@@ -955,14 +955,16 @@ pub fn settled(tx: Tx, line: String) -> Result(Nil, decisions.Refusal) {
 
 A model can take a while, and a newer event about the same subject can arrive
 meanwhile. In the transaction that receives a trigger, call
-`decisions.happened` with the point's superseding event and then
-`decisions.expect` with the trigger's key, in that order. From then on a later
-`happened` supersedes the expected record before it begins, and the late
-recommendation is refused. `happened` first takes a lock per point and subject
-(the subject lock), so two triggers about one subject admitted at the same
-moment are handled one after the other and the second supersedes the first's
-expectation. In the other order two admissions can deadlock; the store refuses
-one with `Contended`, and it is delivered again.
+`decisions.expect` with the trigger's key. From then on a later `happened`
+supersedes the expected record before it begins, and the late recommendation
+is refused. When the trigger is itself an event the point declares with
+`superseded_by`, the same transaction also calls `decisions.happened` for it,
+and calls it before `expect`. `happened` first takes a lock per point and
+subject (the subject lock), so two such triggers about one subject admitted at
+the same moment are handled one after the other and the second supersedes the
+first's expectation. In the other order two admissions can deadlock; the store
+refuses one with `Contended`, and it is delivered again. A transaction that
+calls `expect` without `happened` takes no subject lock.
 
 | The trigger was                            | Then                                 | Result                                                                                                                                                                                                      |
 | ------------------------------------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -971,7 +973,8 @@ one with `Contended`, and it is delivered again.
 | Never expected                             | `recommend_once` after `happened`    | The occurrence begins; nothing supersedes it                                                                                                                                                                |
 
 In the example below a statement line is expected when it arrives, and a
-corrected statement for the same company later supersedes it. A record that
+corrected statement for the same company later supersedes it. A statement line
+is not an event the point declares, so its transaction calls `expect` alone. A record that
 has been expected and not yet recommended has the head status `pending`; `decisions_postgres/queue.pending` lists them, oldest first.
 
 <!-- prettier-ignore-start -->
