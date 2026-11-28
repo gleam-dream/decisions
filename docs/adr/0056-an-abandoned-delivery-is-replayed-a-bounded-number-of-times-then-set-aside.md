@@ -2,6 +2,8 @@
 
 <a id="adr-0056"></a>
 
+Note: the Grind 0.2 range and Grind schema version 14 below describe the package when this decision was made. `decisions_postgres` now depends on Grind 0.3 (`>= 0.3.0 and < 0.4.0`) and requires Grind's schema at version 15 or later, as its module documentation and `docs/MIGRATION.md` state. The settlement rule this ADR decides is unchanged.
+
 Amends [ADR-0045](0045-a-pending-row-always-has-a-job.md#adr-0045): `sweep` no longer takes every job that is not finished for live work.
 
 ## Decision
