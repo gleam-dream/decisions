@@ -1,5 +1,5 @@
 #let terms = (
-  (slug: "term-port", title: [Storage port], body: [The nine functions the desk needs from a store, each run in the caller's transaction: `load`, `append`, `waiting`, `schedule`, `settled`, `atomically`, `now`, `new_id`, and `members`. It is the type `decisions/store.Port(tx)`.]),
+  (slug: "term-port", title: [Storage port], body: [The ten functions the desk needs from a store, each run in the caller's transaction: `load`, `append`, `waiting`, `schedule`, `settled`, `atomically`, `now`, `new_id`, `members`, and `entries`. It is the type `decisions/store.Port(tx)`.]),
   (slug: "term-adapter", title: [Adapter], body: [An implementation of the storage port for one store, with an inspection for tests. This repository holds three: the single-process memory store, the process-safe OTP store, and PostgreSQL.]),
   (slug: "term-transaction", title: [Transaction], body: [The caller's unit of commit, passed to every verb and every port function as `tx`. The library never opens, commits, or rolls back a transaction.]),
   (slug: "term-stored-entry", title: [Stored entry], body: [An entry as a store keeps it: sequence number, time, kind name, and the event as JSON text that only the point's codec decodes.]),

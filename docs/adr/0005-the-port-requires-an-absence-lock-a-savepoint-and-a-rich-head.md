@@ -2,7 +2,7 @@
 
 <a id="adr-0005"></a>
 
-Note: the port has nine functions since [ADR-0058](0058-occurrences-proposed-together-are-a-bundle-completed-by-a-follower.md#adr-0058) added `members`; "eight functions" below describes the port when this decision was made.
+Note: the port has nine functions since [ADR-0058](0058-occurrences-proposed-together-are-a-bundle-completed-by-a-follower.md#adr-0058) added `members`, and ten since [ADR-0077](0077-a-bundle-is-a-declared-plan-whose-release-is-its-one-follow-on.md#adr-0077) added `entries`; "eight functions" below describes the port when this decision was made.
 
 ## Decision
 

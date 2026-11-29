@@ -1,18 +1,20 @@
 # Migrating to decisions 0.4
 
-decisions 0.4.0 is a breaking release: every bundle has a composition, a
-validator can add a member the recommender missed, and a bundle is closed by
-a verdict on its composition. The integrations expose the core's types, so
-each needs a release that accepts core 0.4 (decisions_otp 0.4.0 and
-decisions_postgres 0.5.0, tagged once core 0.4.0 is on Hex). They change
-nothing else, except that decisions_postgres adds migration 3, which accepts
-the `grown` entry kind.
+decisions 0.4.0 is a breaking release: a bundle is declared, as a point is,
+and has a plan, the one truth about which items it holds. Reviewers judge each
+item, revise the plan (add, move, or drop an item that never arrived), and
+approve or reject the plan as a whole. The plan's own release is the bundle's
+one follow-on, run once by the library when the plan is final. The
+integrations expose the core's types, so each needs a release that accepts
+core 0.4 (decisions_otp 0.4.0 and decisions_postgres 0.5.0, tagged once core
+0.4.0 is on Hex). decisions_otp adds `runtime.plan`, and decisions_postgres
+adds migration 3.
 
-| Package              | From  | To    | What changes for the application                                                                 |
-| -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------ |
-| `decisions`          | 0.3.0 | 0.4.0 | a bundle has a composition; `add_member`, `close_bundle` and `diff`; `members` returns `Members` |
-| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4                                                                                 |
-| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; migration 3                                                                    |
+| Package              | From  | To    | What changes for the application                                                                       |
+| -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------ |
+| `decisions`          | 0.3.0 | 0.4.0 | a bundle is a `BundleDesk` with a plan; `revise`, `close`, `finish`, `follower`, `read_bundle`, `diff` |
+| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4; `runtime.plan` wires a plan's point; the store implements `entries`                  |
+| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; migration 3; the store implements `entries`                                          |
 
 ```toml
 [dependencies]
@@ -23,96 +25,123 @@ decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref
 
 ## decisions 0.4.0
 
-### A bundle's composition is an occurrence of its own
+### Drain 0.3 bundles before you upgrade
 
-Approving every member of a bundle said nothing about whether the bundle was
-whole. A bundle now has a composition: an occurrence, at a point you declare
-with `decisions.composition_point(name)`, whose output is the ordered list of
-the bundle's items (`decisions.Composition`, built with `decisions.compose`).
-Its key is `decisions.composition_key(bundle)`, the bundle's key and a slash.
+A bundle admitted under 0.3 has members and no plan. 0.4 keeps its members as
+ordinary occurrences, but nothing completes it, and admitting anything more to
+it is refused with `BadBundle(PredatesPlans)` (disposition `Poisoned`):
+`propose`, `propose_bundle` and `recommend_member` all refuse it. Let every
+0.3 bundle settle, and start what follows it, before you upgrade.
+
+### A bundle is declared, and its desk is opaque
+
+Declare the bundle with `decisions.bundle_point(name)`; every edit is allowed
+until `decisions.editable([Adding, Moving, Dropping])` narrows it, and
+`decisions.bundle_valid_for(duration)` gives its plan a validity. Bind it with
+one of two desks, which say when the items take effect (`Runs`):
+
+- `decisions.plan_desk(point, items:, items_under:, drives:, under:, over:)`
+  (`WithThePlan`): the items are of one point. An item's approval or
+  correction ends it `accepted`, a recorded future action, and runs nothing.
+  The plan's tool receives `List(#(Item, o))`, the kept items with their final
+  outputs, in order. `decisions.items_of(plans)` is the items' `Desk(o, tx)`.
+- `decisions.bundle_desk(point, members:, drives:, under:, over:)`
+  (`Individually`): each member releases through its own point's tool, at any
+  of the `decisions.member_point(desk)` points. The plan's tool receives the
+  released items, `List(Item)`, once every listed item has settled.
 
 ```gleam
 // Before (0.3)
 decisions.recommend_bundle(lines, tx, bundle: "report-7", items:)
 
-// After (0.4)
+// After (0.4), items that run with the plan
+let plans =
+  decisions.plan_desk(decisions.bundle_point("deploy.plan"),
+    items: decisions.point("deploy.command", codec),
+    items_under: fn(_) { Ok(command_policy) },
+    drives: fn(_) { run_plan },
+    under: fn(_) { Ok(plan_policy) },
+    over: port)
+decisions.propose(plans, tx, key: "deploy-9", items:)
+
+// After (0.4), items that run individually
 let reports =
-  decisions.desk(
-    decisions.composition_point("expense.report"),
-    drives: fn(_) { reports_tool },
-    under: fn(_) { Ok(reports_policy) },
-    over: port,
-  )
-decisions.recommend_bundle(lines, tx, bundle: "report-7", composed_at: reports, items:)
+  decisions.bundle_desk(decisions.bundle_point("expense.report"),
+    members: [decisions.member_point(lines)],
+    drives: fn(_) { pay_report },
+    under: fn(_) { Ok(report_policy) },
+    over: port)
+decisions.propose_bundle(reports, tx, key: "report-7", proposal:)
+decisions.recommend_member(lines, tx, of: bundle, item:, proposal:)
 ```
 
-For a bundle that spans points, admit the composition first with
-`decisions.recommend_composition(reports, tx, bundle:, proposal:)`, whose
-proposal recommends `decisions.compose(items)`, then each member with
-`recommend_member` as before. `recommend_member` refuses a bundle with no
-composition (`BadBundle(NoComposition)`, disposition `Retry`), another size
-(`SizeDiffers`) and an item the composition does not list (`NotListed`).
-`BundleFull` is gone.
+`propose` takes the plan's proposal from the first item's, as
+`recommend_bundle` did. `recommend_member` refuses a bundle with no plan yet
+(`NoPlan`, disposition `Retry`), an item the plan does not list (`NotListed`)
+and a plan rejected or expired before the member arrived (`Closed`). The items
+desk of a plan desk admits nothing itself: `recommend`, `recommend_once` and
+`recommend_member` refuse it with `ItemsOfAPlan`.
 
-The composition's policy says who closes the bundle. A policy that proceeds
-closes it at once, which keeps 0.3's behaviour: the bundle is complete when
-every member has settled.
+`composition_point`, `Composition`, `compose`, `recommend_bundle`,
+`recommend_composition`, `add_member`, `close_bundle`, `members`, `Members`,
+`is_complete`, `change`, `composition_key`, `bundle_lock` and
+`bundle_lock_prefix` are gone. `composition_key` is now `plan_key`. The
+refusal `BundleComposition` and the faults `SizeDiffers`, `NoComposition`,
+`NotAComposition` and `PredatesCompositions` are gone; `BundleFault` gains
+`NoPlan`, `Arrived`, `NotEditable`, `NotAMember` and `PredatesPlans`.
 
-### A validator can add a member, and closing the bundle is their verdict
+### The plan is revised and closed on a plan card
 
-`decisions.add_member(lines, tx, to: card, composed_at: reports, item:, output:, signals:)`
-admits a member the recommender missed, on a card of the composition. It is
-the validator's own act (`Person(subject)`, `OwnAct`) and records the bundle
-grown by one, so `Member.added` is `True` for it. It refuses an item the
-composition lists (`Listed`) and a closed bundle (`Closed`, disposition
-`Final`). Every bundle verb refuses a composition desk not built with
-`composition_point` (`NotAComposition`).
+`decisions.open_plan(desk, tx, bundle:, by:, latest:)` and `resume_plan` give
+a `PlanCard`, which `decide` does not take. `decisions.revise(desk, tx, card,
+revision)` takes `Add(item, at:, output:)` (`decisions.addition(output,
+signals:)` for a plan desk, `decisions.member_addition(at: desk, output:,
+signals:)` for a bundle desk), `Move(item, at:)` and `DropItem(item)` for an
+item that never arrived; a place is `Before(item)`, `After(item)` or `AtEnd`.
+Rejecting an item, its own verdict, is how it leaves the plan's release.
+`decisions.close(desk, tx, card, ApprovePlan | RejectPlan(reason))` is the
+plan's verdict. A rejection ends every open item in the same act, `expired`
+with `BundleEnded`.
 
-Each addition also appends a `grown` entry to the composition, so its list
-grows with the bundle and whatever accepts it, a close or its policy, accepts
-the grown list. `decisions.close_bundle(reports, tx, card)` is the
-composition's only verdict, an approval of the list as it stands. `decide` on a
-composition is refused with `BundleComposition`. `entry.Event` gains `Grown`:
-code that matches events exhaustively adds it.
+### What follows a bundle is the library's
+
+Remove the follower that recommended the follow-on under a derived key. Wire
+`decisions.follower(desk)` to the settlements of the plan's point and of the
+items' point or every member point: it calls `decisions.finish(desk, tx,
+bundle:)`, which releases an accepted plan once every listed item is decided,
+once. Deliver the plan's wake-ups with `decisions.plan_waker(desk)`. On
+decisions_otp, `runtime.plan(desk)` wires both for the plan's point, and
+`runtime.member(desk, of: bundle)` wires an item or member point to the
+follower.
+
+### Records and types
+
+- `vocabulary.Bundle` is the key alone: build it with `vocabulary.bundle(key:)`.
+  `bundle_size` is gone. A record written by 0.3 decodes; its size is read
+  past.
+- `entry.Event` gains `Revised(by, output)`, kind `revised`, on a plan's
+  record. Code that matches events exhaustively adds it.
+- `vocabulary.ExpiryCause` gains `BundleEnded`. Code that matches it
+  exhaustively adds it.
+- `store.Port` gains `entries(tx, id)`, a committed read of a record without
+  a lock. An adapter implements it; `decisions/conformance` checks it.
+  `read_bundle` and `diff` use it.
+- `decisions.read_bundle(desk, tx, bundle:)` returns `Bundled(plan:, members:,
+changes:)`; `decisions.diff` returns the changes: `Proposed` or `Added(by)`,
+  and `NotArrived`, `Open`, `Kept`, `Corrected`, `Removed`, `Ended` or
+  `Dropped`. `learning.bundle_tally` counts them per recommender.
+- `decisions/testing` gains `audit_plan(desk)`; I9 is checked when a plan's
+  point is audited.
 
 ### decisions_postgres 0.5.0 adds migration 3
 
 Apply migration 3 (`priv/migrations/20261129000000-decisions_postgres_v3.sql`,
 or `migrate(db)`) on every database, and upgrade every node, before the first
-composition is admitted: it replaces the entries' kind check with one that
-accepts `grown`. A node still on 0.4.0 cannot read a composition's record.
-
-### `diff` says what a bundle became
-
-`decisions.diff(lines, tx, bundle:, composed_at: reports)` returns one
-`Change(item, origin, outcome)` per item: `Proposed` or `Added(by)`, and
-`NotArrived`, `Open`, `Kept`, `Corrected`, `Removed` or `Ended`. For a bundle
-whose members span points, read each member with its own desk and call
-`decisions.change(composition, item, member)`.
-
-### `members` returns the composition too
-
-`decisions.members` returns `Members(composition:, members:)`, and each
-`Member` has `added`. Pass the whole value to `is_complete`, which now holds
-only once the composition has settled too. Follow the composition's point as
-well as the members' points: the close may be what completes the bundle.
-
-```gleam
-// Before (0.3)
-use members <- result.try(decisions.members(lines, tx, bundle: key))
-list.length(members)
-
-// After (0.4)
-use found <- result.try(decisions.members(lines, tx, bundle: key))
-list.length(found.members)
-decisions.is_complete(found)
-```
-
-A bundle admitted before 0.4 has no composition: `is_complete` judges it as
-before, but `recommend_member` refuses its remaining members with
-`NoComposition`, and `recommend_bundle` refuses a trigger of it delivered
-again with `PredatesCompositions`. Finish admitting such bundles before you
-upgrade.
+plan is proposed. It replaces the entries' kind check with one that accepts
+`revised`, and relaxes the head's bundle check so a key without a size is
+allowed. The `bundle_size` column stays, and so does the version 2 append, so
+a 0.4.0 node keeps writing during a rolling deploy; new appends write no
+size. A node still on 0.4.0 cannot read a plan's record.
 
 # Migrating to decisions 0.3
 

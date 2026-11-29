@@ -4,6 +4,8 @@
 
 Recorded on 2026-11-27.
 
+Note: refined by [ADR-0077](0077-a-bundle-is-a-declared-plan-whose-release-is-its-one-follow-on.md#adr-0077): a bundle is now a declared plan, its plan's record is the one truth about membership, and the plan's release is its follow-on, so no head records a size and no follower recommends a follow-on.
+
 ## Decision
 
 - One recommendation that proposes several separable items (the lines of an expense report, a reply and a process to start, extracted entities, a batch of labels) is admitted as several ordinary occurrences that name one **bundle**: a key and the number of occurrences it holds (`vocabulary.Bundle(key, size)`). Each member is judged, released, reported and assessed on its own, at its own point, under its own policy and its own release key. The members may belong to several points.
