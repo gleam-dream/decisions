@@ -19,9 +19,11 @@ import decisions/vocabulary.{
   Reject, RuleFired, Rules, Trigger,
 }
 import decisions/wire
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/time/duration
 import support/policies
 import support/world.{type World}
 
@@ -280,15 +282,23 @@ pub fn a_validator_adds_a_command_the_model_missed_test() {
     ))
   decide(w, "deploy-9/smoke", world.caio, Approve)
   assert !complete(w)
-  // Closing records what the plan became: the model's list and the
-  // addition, at its end.
+  // The plan's record shows the addition and who made it, and closing
+  // approves the plan as it grew: the model's list and the addition, at
+  // its end.
+  let grown = world.read(w, plan_desk(), plan)
+  assert list.filter_map(grown.entries, fn(e) {
+      case e.event {
+        entry.Grown(by:, output:) -> Ok(#(by, names(output)))
+        _ -> Error(Nil)
+      }
+    })
+    == [#("bia", ["migrate", "build", "deploy", "smoke"])]
   let assert Ok(closed) = close(w, world.bia)
   assert names(occurrence.standing(closed).0)
     == ["migrate", "build", "deploy", "smoke"]
   assert list.any(closed.entries, fn(e) {
     case e.event {
-      entry.Decided(by:, verdict: Correct(reason:, ..), ..) ->
-        by == "bia" && reason.category == "added"
+      entry.Decided(by:, verdict: Approve, ..) -> by == "bia"
       _ -> False
     }
   })
@@ -680,4 +690,78 @@ pub fn a_member_is_not_added_at_a_composition_point_test() {
     })
     |> result.map(fn(known) { known.id })
     == Error(decisions.BundleComposition)
+}
+
+fn plan_desk_proceeding_after(minutes: Int) -> Desk(Composition, Tx) {
+  decisions.desk(
+    decisions.composition_point("deploy.plan"),
+    drives: fn(_) {
+      Gated(name: "plans", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) {
+      Ok(policies.checked(
+        version: 1,
+        rules: [
+          policy.When(
+            policy.AtLeast(fact: "waited_minutes", limit: int.to_float(minutes)),
+            policy.Proceed(policy.Never, None),
+          ),
+        ],
+        otherwise: AnyoneHolding("operators"),
+      ))
+    },
+    over: memory.port(),
+  )
+}
+
+/// A composition whose policy proceeds on its own after a while releases
+/// the list as it grew, not the one the model proposed.
+pub fn a_policy_that_proceeds_later_releases_the_grown_list_test() {
+  let w = world.new()
+  let plans = plan_desk_proceeding_after(60)
+  let assert Ok(_) =
+    world.in_tx(
+      w,
+      decisions.recommend_bundle(
+        command_desk(),
+        _,
+        bundle: "deploy-9",
+        composed_at: plans,
+        items: [#(named("migrate"), proposal("migrate db"))],
+      ),
+    )
+  let assert Ok(_) =
+    world.in_tx(w, fn(tx) {
+      use card <- result.try(world.open(plans, tx, plan, world.bia))
+      decisions.add_member(
+        command_desk(),
+        tx,
+        to: card,
+        composed_at: plans,
+        item: named("smoke"),
+        output: "smoke test",
+        signals: [],
+      )
+    })
+  world.at(w, duration.minutes(61))
+  let _ = world.deliver_due(w, [decisions.waker(plans)])
+  let released = world.read(w, plans, plan)
+  let assert occurrence.Released(final:, ..) = released.status
+  assert names(final) == ["migrate", "smoke"]
+}
+
+/// A card shown before someone else added an item shows a list that no
+/// longer stands: its close is refused, and the validator looks again.
+pub fn a_card_shown_before_an_addition_is_stale_test() {
+  let w = world.new()
+  admit_plan(w)
+  let assert Ok(card) =
+    world.in_tx(w, world.open(plan_desk(), _, plan, world.caio))
+  let assert Ok(_) = add(w, world.bia, "smoke", "smoke test")
+  assert world.in_tx(w, decisions.close_bundle(plan_desk(), _, card))
+    |> result.map(fn(known) { known.id })
+    == Error(decisions.OutputChanged)
+  let assert Ok(_) = close(w, world.caio)
 }

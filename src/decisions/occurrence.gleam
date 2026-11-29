@@ -627,6 +627,7 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
           False -> list.append(given, [#(by, holds)])
         }
       entry.Decided(by:, verdict: Correct(..), holds:, ..) -> [#(by, holds)]
+      entry.Grown(..) -> []
       _ -> given
     }
   })
@@ -733,7 +734,9 @@ pub fn recommended_at(occurrence: Occurrence(o)) -> Timestamp {
 
 /// The output that stands and who has approved exactly that output, in
 /// order. A correction replaces the output and counts as its corrector's
-/// approval; approvals of the earlier output no longer count.
+/// approval; approvals of the earlier output no longer count. A bundle's
+/// growth replaces a composition's list the same way, and counts as
+/// nobody's approval.
 pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
   list.fold(
     events(occurrence),
@@ -746,6 +749,8 @@ pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
             False -> #(standing.0, list.append(standing.1, [by]))
           }
         entry.Decided(by:, verdict: Correct(output:, ..), ..) -> #(output, [by])
+        // A member added to the bundle grows the list; nobody approved it.
+        entry.Grown(output:, ..) -> #(output, [])
         _ -> standing
       }
     },

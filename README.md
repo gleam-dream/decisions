@@ -816,11 +816,12 @@ member. `decisions.add_member` admits a member the model missed, on a card of
 the composition: the member is that person's own act, so the policy reads it
 as theirs, and it records the bundle grown by one, so `decisions.members`
 marks it `added`. Removing a member is a rejection of it.
-`decisions.close_bundle` is the person's verdict on the composition, and the
-library derives it from the members: an approval when nothing was added, a
-correction to the grown list when something was. `learning.tally` counts a
-corrected composition as a disagreement, so "the model missed an item" is
-measured where agreement is. A closed bundle takes no more members.
+Each addition also grows the composition's list, so whatever accepts the
+composition, the person's close or a policy that proceeds on its own, accepts
+the list with every addition. `decisions.close_bundle` is the person's
+approval of that list. `learning.tally` counts a composition accepted after it
+grew as a disagreement, so "the model missed an item" is measured where
+agreement is. A closed bundle takes no more members.
 `decisions.diff` says what the bundle became against what the model
 proposed: per item, whether it was `Proposed` or `Added(by)`, and whether it
 was `Kept`, `Corrected`, `Removed`, `Ended`, is still `Open` or has
@@ -841,7 +842,7 @@ follower that sees it complete into nothing: the report is paid once.
 | A line is rejected                       | Nothing of it is released                          |
 | A missed line is added                   | It is the adder's own act, judged under its policy |
 | The bundle is closed with nothing added  | The composition is approved: the model agreed      |
-| The bundle is closed after an addition   | The composition is corrected: the model disagreed  |
+| The bundle is closed after an addition   | The grown list is approved: the model disagreed    |
 | The last of the bundle to settle settles | Its follower recommends the payout once            |
 
 <!-- prettier-ignore-start -->

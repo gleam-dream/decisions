@@ -573,6 +573,9 @@ fn one_verdict_each(
           set.from_list([by]),
           found,
         )
+        // A bundle's growth replaces a composition's list too, and its
+        // author has not approved the grown list.
+        entry.Grown(..) -> #(round + 1, set.new(), found)
         entry.Decided(by:, ..) ->
           case set.contains(deciders, by) {
             True -> #(round, deciders, [

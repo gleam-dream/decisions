@@ -5,14 +5,14 @@ validator can add a member the recommender missed, and a bundle is closed by
 a verdict on its composition. The integrations expose the core's types, so
 each needs a release that accepts core 0.4 (decisions_otp 0.4.0 and
 decisions_postgres 0.5.0, tagged once core 0.4.0 is on Hex). They change
-nothing else, and decisions_postgres adds no migration: a database at
-migration 2 is current.
+nothing else, except that decisions_postgres adds migration 3, which accepts
+the `grown` entry kind.
 
 | Package              | From  | To    | What changes for the application                                                                 |
 | -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------ |
 | `decisions`          | 0.3.0 | 0.4.0 | a bundle has a composition; `add_member`, `close_bundle` and `diff`; `members` returns `Members` |
 | `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4                                                                                 |
-| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no migration                                                                   |
+| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; migration 3                                                                    |
 
 ```toml
 [dependencies]
@@ -68,9 +68,19 @@ composition lists (`Listed`) and a closed bundle (`Closed`, disposition
 `Final`). Every bundle verb refuses a composition desk not built with
 `composition_point` (`NotAComposition`).
 
-`decisions.close_bundle(reports, tx, card)` is the composition's only verdict:
-an approval when nothing was added, a correction to the grown list when
-something was. `decide` on a composition is refused with `BundleComposition`.
+Each addition also appends a `grown` entry to the composition, so its list
+grows with the bundle and whatever accepts it, a close or its policy, accepts
+the grown list. `decisions.close_bundle(reports, tx, card)` is the
+composition's only verdict, an approval of the list as it stands. `decide` on a
+composition is refused with `BundleComposition`. `entry.Event` gains `Grown`:
+code that matches events exhaustively adds it.
+
+### decisions_postgres 0.5.0 adds migration 3
+
+Apply migration 3 (`priv/migrations/20261129000000-decisions_postgres_v3.sql`,
+or `migrate(db)`) on every database, and upgrade every node, before the first
+composition is admitted: it replaces the entries' kind check with one that
+accepts `grown`. A node still on 0.4.0 cannot read a composition's record.
 
 ### `diff` says what a bundle became
 

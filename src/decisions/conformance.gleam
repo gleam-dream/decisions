@@ -1088,15 +1088,15 @@ fn desk_bundle(adapter: Adapter(tx)) -> Result(Nil, String) {
   use Nil <- result.try(reads(#(2, [], False), "with one member settled"))
   use Nil <- result.try(decide(key <> "/2", Reject(Reason("wrong", None))))
   use Nil <- result.try(reads(#(2, [], False), "with the bundle still open"))
-  use Nil <- result.try(close_bundle(adapter, bundled, key, Approve))
+  use Nil <- result.try(close_bundle(adapter, bundled, key, [one(), two()]))
   use Nil <- result.try(reads(#(2, [], True), "once closed"))
   invariants(adapter, bundled.0)
 }
 
 /// A validator adds a member to an open bundle; it is told apart from the
-/// proposed members, the bundle is complete only once it settled and the
-/// bundle was closed, and the close corrects the composition to the
-/// grown list.
+/// proposed members, the composition's list grows with it, and the bundle
+/// is complete only once the member settled and the grown list was
+/// approved.
 fn desk_bundle_grows(adapter: Adapter(tx)) -> Result(Nil, String) {
   let bundled = bundle_desks(adapter)
   let #(desk, composing, _) = bundled
@@ -1140,21 +1140,15 @@ fn desk_bundle_grows(adapter: Adapter(tx)) -> Result(Nil, String) {
     #(3, [key <> "/3"], False),
     "with every member settled and the bundle open",
   ))
-  let assert Ok(grown) = decisions.compose([one(), two(), three])
-  use Nil <- result.try(close_bundle(
-    adapter,
-    bundled,
-    key,
-    decisions_correct(grown),
-  ))
+  use Nil <- result.try(
+    close_bundle(adapter, bundled, key, [
+      one(),
+      two(),
+      three,
+    ]),
+  )
   use Nil <- result.try(reads(#(3, [key <> "/3"], True), "once closed"))
   invariants(adapter, desk)
-}
-
-fn decisions_correct(
-  composition: decisions.Composition,
-) -> vocabulary.Verdict(decisions.Composition) {
-  vocabulary.Correct(composition, Reason("added", None))
 }
 
 fn one() -> vocabulary.Item {
@@ -1270,12 +1264,12 @@ fn bundle_decide(
   }
 }
 
-/// Close the bundle and check the composition's verdict was `expected`.
+/// Close the bundle and check it was closed with an approval of `listed`.
 fn close_bundle(
   adapter: Adapter(tx),
   bundled: Bundled(tx),
   key: String,
-  expected: vocabulary.Verdict(decisions.Composition),
+  listed: List(vocabulary.Item),
 ) -> Result(Nil, String) {
   let composing = bundled.1
   within(adapter, fn(tx) {
@@ -1297,9 +1291,15 @@ fn close_bundle(
           _ -> Error(Nil)
         }
       })
+    let standing = decisions.composition_items(occurrence.standing(closed).0)
     expect(
-      given == [expected] && occurrence.is_settled(closed.status),
-      "the bundle was closed with " <> string.inspect(given),
+      given == [Approve]
+        && standing == listed
+        && occurrence.is_settled(closed.status),
+      "the bundle was closed with "
+        <> string.inspect(given)
+        <> " of "
+        <> string.inspect(standing),
     )
   })
 }

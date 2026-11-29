@@ -17,6 +17,10 @@
 //// | --- | --- |
 //// | 1 | The record, the queues, wake-ups, notices, `decisions_load` and `decisions_append` |
 //// | 2 | The bundle columns of a head, their check and index, and a `decisions_append` that writes them |
+//// | 3 | The `grown` entry kind, which a bundle's composition records when a validator adds a member |
+
+import gleam/list
+import gleam/string
 
 pub type Migration {
   Migration(version: Int, file: String, up: List(String), down: List(String))
@@ -41,6 +45,21 @@ pub const kinds_v1 = [
   "opened", "expanded", "noted", "decided", "verdict_refused", "reviewed",
   "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
 ]
+
+/// Every entry kind the version 3 schema accepts: version 1's and
+/// `grown`. `migrations_test` checks it against `decisions/entry.kinds`.
+pub const kinds_v3 = [
+  "attempt_failed", "expected", "recommended", "informed", "policy_applied",
+  "opened", "expanded", "noted", "decided", "grown", "verdict_refused",
+  "reviewed", "held", "withdrawn", "released", "effected", "refused", "expired",
+  "assessed",
+]
+
+fn kinds_check(kinds: List(String)) -> String {
+  "ALTER TABLE decisions_entries ADD CONSTRAINT decisions_entries_kind CHECK (kind IN ("
+  <> string.join(list.map(kinds, fn(kind) { "'" <> kind <> "'" }), ", ")
+  <> ")) NOT VALID"
+}
 
 /// The bundle columns version 2 adds, checked by
 /// `decisions_occurrences_bundle`: both or neither, a size of at least
@@ -122,6 +141,28 @@ pub fn all() -> List(Migration) {
         "ALTER TABLE decisions_occurrences DROP CONSTRAINT decisions_occurrences_bundle",
         "ALTER TABLE decisions_occurrences DROP COLUMN bundle_size, DROP COLUMN bundle_key",
         "DELETE FROM decisions_schema_migrations WHERE version = 2",
+      ],
+    ),
+    // Version 3: a bundle's composition records `grown` when a validator
+    // adds a member. The kinds check is replaced by one that also accepts
+    // it, `NOT VALID` because every row before holds a version 1 kind.
+    // A node still on the previous release never writes `grown`; it cannot
+    // read a composition's record either, so upgrade every node before
+    // the first composition is admitted.
+    Migration(
+      version: 3,
+      file: "20261129000000-decisions_postgres_v3.sql",
+      up: [
+        lock,
+        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
+        kinds_check(kinds_v3),
+        "INSERT INTO decisions_schema_migrations (version) VALUES (3)",
+      ],
+      down: [
+        lock,
+        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
+        kinds_check(kinds_v1),
+        "DELETE FROM decisions_schema_migrations WHERE version = 3",
       ],
     ),
   ]

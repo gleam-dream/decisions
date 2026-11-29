@@ -111,6 +111,11 @@ pub type Event(output) {
   /// validator held then, which decide which alternative of an `Either`
   /// their approval counts toward.
   Decided(by: String, verdict: Verdict(output), seen: Int, holds: List(String))
+  /// The validator `by` added a member to the bundle this occurrence
+  /// composes, so `output`, the grown list, stands from now on, and
+  /// approvals of the earlier list stop counting. It is not a verdict.
+  /// Only a composition's record holds one (`decisions.add_member`).
+  Grown(by: String, output: output)
   /// A verdict whose release the guard or the gated tool refused, so the
   /// verdict's transaction rolled back. Appended afterwards by
   /// `decisions.record_refusal`, in a transaction of its own. It changes
@@ -151,6 +156,7 @@ pub fn kind(event: Event(output)) -> String {
     Expanded(..) -> "expanded"
     Noted(..) -> "noted"
     Decided(..) -> "decided"
+    Grown(..) -> "grown"
     VerdictRefused(..) -> "verdict_refused"
     Reviewed(..) -> "reviewed"
     Held(..) -> "held"
@@ -166,8 +172,9 @@ pub fn kind(event: Event(output)) -> String {
 /// Every kind name, in the order of `Event`.
 pub const kinds = [
   "attempt_failed", "expected", "recommended", "informed", "policy_applied",
-  "opened", "expanded", "noted", "decided", "verdict_refused", "reviewed",
-  "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
+  "opened", "expanded", "noted", "decided", "grown", "verdict_refused",
+  "reviewed", "held", "withdrawn", "released", "effected", "refused", "expired",
+  "assessed",
 ]
 
 /// The entry as a store keeps it. An error means the point's codec cannot
@@ -244,6 +251,15 @@ pub fn from_stored(
       rest(others, recommended_decoder(recommendation))
     }
     "decided" -> with_verdict(decided_decoder)
+    "grown" -> {
+      use #(grown, others) <- result.try(
+        split("output", wire.decode(output, _)),
+      )
+      rest(others, {
+        use by <- decode.field("by", decode.string)
+        decode.success(Grown(by:, output: grown))
+      })
+    }
     "verdict_refused" -> with_verdict(verdict_refused_decoder)
     "reviewed" -> with_verdict(reviewed_decoder)
     "assessed" ->
@@ -384,6 +400,10 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
         #("seen", json.int(seen)),
         #("holds", json.array(holds, json.string)),
       ])
+    }
+    Grown(by:, output: grown) -> {
+      use grown <- result.map(wire.encode(output, grown))
+      exact_object([#("by", json.string(by))], #("output", grown), [])
     }
     VerdictRefused(by:, verdict:, seen:, reason:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))

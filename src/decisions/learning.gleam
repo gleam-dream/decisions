@@ -24,6 +24,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Point}
+import decisions/entry
 import decisions/internal/exact
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
@@ -522,13 +523,38 @@ fn let_through(known: Occurrence(o)) -> Option(o) {
     Person(_) -> Some(recommended)
     _ -> None
   }
-  list.fold(verdicts(known), own, fn(judged, verdict) {
-    case verdict.1 {
-      Approve -> Some(option.unwrap(judged, recommended))
-      Correct(output:, ..) -> Some(output)
-      Reject(_) -> None
-    }
-  })
+  // A bundle's growth replaces a composition's list, so an approval after
+  // it approves the grown list.
+  let grown =
+    list.filter_map(known.entries, fn(entry) {
+      case entry.event {
+        entry.Decided(verdict:, ..) -> Ok(Judged(verdict))
+        entry.Grown(output:, ..) -> Ok(Grew(output))
+        _ -> Error(Nil)
+      }
+    })
+  let steps =
+    list.append(
+      grown,
+      list.map(occurrence.reviews(known), fn(review) { Judged(review.1) }),
+    )
+  let #(judged, _) =
+    list.fold(steps, #(own, recommended), fn(state, step) {
+      let #(judged, standing) = state
+      case step {
+        Grew(output) -> #(judged, output)
+        Judged(Approve) -> #(Some(option.unwrap(judged, standing)), standing)
+        Judged(Correct(output:, ..)) -> #(Some(output), output)
+        Judged(Reject(_)) -> #(None, standing)
+      }
+    })
+  judged
+}
+
+/// What `let_through` reads, in order: a verdict, or a bundle's growth.
+type Judgement(o) {
+  Judged(Verdict(o))
+  Grew(o)
 }
 
 fn score(

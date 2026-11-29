@@ -89,7 +89,7 @@ import decisions/vocabulary.{
   type Manifest, type Parent, type Recommendation, type Ref, type Stop,
   type Subject, type Trigger, type Validator, type Verdict, type Verdicts,
   Approve, ApproveOrReject, ApproveRejectOrCorrect, Correct, OwnAct, Person,
-  Reason, Recommendation, Ref, Refuse, Reject, Superseded, Unsure,
+  Recommendation, Ref, Refuse, Reject, Superseded, Unsure,
 }
 import decisions/wire.{type Codec}
 import gleam/bit_array
@@ -1272,9 +1272,10 @@ pub fn recommend_member(
 /// trigger, subject, context and parent are the composition's. It records
 /// the bundle with its size grown by one: the composition's size plus the
 /// number of members added before it, plus one, so `members` tells it
-/// apart (`added`). The composition is not written; `close_bundle` lists
-/// the added items after the recommended ones, in the order they were
-/// added.
+/// apart (`added`). The composition's list grows with it: a `grown`
+/// entry by the validator appends the item to the standing list and voids
+/// approvals of the earlier one, so whatever accepts the composition
+/// next, `close_bundle` or its policy, accepts the grown list.
 ///
 /// It loads the composition, then the member's key, and takes no bundle
 /// lock: the composition's lock orders it with every other addition, the
@@ -1367,19 +1368,38 @@ pub fn add_member(
           requester: None,
           valid_until: None,
         )
-      admit_once(desk, tx, id, proposal, Some(grown))
+      use added <- result.try(admit_once(desk, tx, id, proposal, Some(grown)))
+      // The composition's list grows with it, so whatever accepts the
+      // composition next, a close or its policy, accepts the grown list.
+      let listed = occurrence.standing(composed).0.items
+      use _ <- result.try(
+        add(
+          draft,
+          entry.Grown(
+            by: validator.subject,
+            output: Composition(items: list.append(listed, [item])),
+          ),
+        )
+        |> save(composition, tx, _),
+      )
+      Ok(added)
     }
   }
 }
 
-/// Close a bundle: the verdict of the validator the card was shown to on
-/// the bundle's composition, the one its members support. Under the
-/// composition's lock it reads the members; when no member was added
-/// that the standing list leaves out, it approves the list, and otherwise
-/// it corrects it to the standing list followed by those items, in the
-/// order they were added, with the reason category `"added"`. Everything
-/// else is `decide`'s: the checks on the card, the policy's quorum, the
-/// hold and the release of the composition, and the refusals.
+/// Close a bundle: the approval, by the validator the card was shown to,
+/// of the bundle's composition as it stands. The standing list is the
+/// recommended one followed by every item added to it (`add_member`
+/// writes each on the composition), so nothing is missing from it, and a
+/// card shown before someone else added an item is refused with
+/// `OutputChanged`. A close sent again on the same card stands, as a
+/// repeated `decide` does. Everything else is `decide`'s: the checks on
+/// the card, the policy's quorum, the hold and the release of the
+/// composition, and the refusals.
+///
+/// A bundle that grew is closed with an approval of a list other than the
+/// recommended one, so `learning.tally` counts it as a disagreement with
+/// the recommender; one closed as proposed agrees.
 ///
 /// Once the composition settles the bundle is closed: `add_member`
 /// refuses it with `BadBundle(Closed)`, and `is_complete` holds once every
@@ -1390,13 +1410,11 @@ pub fn close_bundle(
   tx: tx,
   card: Card(Composition),
 ) -> Result(Occurrence(Composition), Refusal) {
-  use bundle <- result.try(composed_bundle(desk, card))
+  use _ <- result.try(composed_bundle(desk, card))
   use draft <- result.try(load(desk, tx, card.occurrence.id))
-  let key = vocabulary.bundle_key(bundle)
-  use found <- result.try(members(desk, tx, bundle: key))
   // A close sent again on the same card gives the verdict it gave, so
   // `decide` finds it standing and returns the occurrence.
-  let given =
+  let verdict =
     list.find_map(draft.occurrence.entries, fn(entry) {
       case entry.event {
         entry.Decided(by:, verdict:, seen:, ..)
@@ -1405,22 +1423,7 @@ pub fn close_bundle(
         _ -> Error(Nil)
       }
     })
-  let standing = occurrence.standing(draft.occurrence).0.items
-  let missing =
-    found.members
-    |> list.filter(fn(member) { member.added })
-    |> list.sort(fn(a, b) { int.compare(a.size, b.size) })
-    |> list.filter_map(fn(member) { item_of(key, member.occurrence) })
-    |> list.filter(fn(item) { !list.contains(standing, item) })
-  let verdict = case given, missing {
-    Ok(given), _ -> given
-    Error(Nil), [] -> Approve
-    Error(Nil), _ ->
-      Correct(
-        output: Composition(items: list.append(standing, missing)),
-        reason: Reason(category: "added", note: None),
-      )
-  }
+    |> result.unwrap(Approve)
   give(desk, tx, card, verdict)
 }
 
@@ -2548,6 +2551,8 @@ fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
     case entry.event {
       entry.Decided(by:, verdict: Correct(..), seen: given_on, ..) ->
         entry.seq > seen && { by != validator.subject || given_on != seen }
+      // Someone else grew the bundle after this card showed its list.
+      entry.Grown(by:, ..) -> entry.seq > seen && by != validator.subject
       _ -> False
     }
   })
