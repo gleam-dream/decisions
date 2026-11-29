@@ -1,12 +1,16 @@
-//// Members of one bundle admitted by concurrent transactions over the
-//// process-safe store never exceed the bundle's size.
+//// Transactions that grow or close one bundle over the process-safe store
+//// run one after the other: concurrent admissions never take an item the
+//// composition does not list, a close sees every member added before it,
+//// and an addition after a close is refused.
 
-import decisions
+import decisions.{type Composition, type Desk, Gated}
+import decisions/occurrence
 import decisions/vocabulary.{
   Manifest, Recommendation, RuleFired, Subject, Trigger,
 }
-import decisions_otp/store
+import decisions_otp/store.{type Tx}
 import gleam/erlang/process
+import gleam/list
 import gleam/option.{None}
 import gleam/result
 import support/lab
@@ -31,71 +35,210 @@ fn report() -> vocabulary.Bundle {
   report
 }
 
-pub fn concurrent_admissions_never_exceed_the_size_test() {
-  let s = lab.start()
-  let desk = lab.desk(lab.point("bundle.lines", None), lab.asking("finance"))
-  let holding = process.new_subject()
-  let ended = process.new_subject()
-  // The first transaction admits one line and stays open.
-  process.spawn(fn() {
-    let gate = process.new_subject()
-    let outcome =
-      store.transaction(s, fn(tx) {
-        use _ <- result.try(decisions.recommend_member(
-          desk,
-          tx,
-          of: report(),
-          item: item("a"),
-          proposal: member("a"),
-        ))
-        process.send(holding, gate)
-        let _ = process.receive(gate, 5000)
+fn composing() -> Desk(Composition, Tx) {
+  decisions.desk(
+    decisions.composition_point("bundle.report"),
+    drives: fn(_) {
+      Gated(name: "reports", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
         Ok(Nil)
       })
+    },
+    under: fn(_) { Ok(lab.asking("finance")) },
+    over: store.port(),
+  )
+}
+
+fn lines() -> Desk(String, Tx) {
+  lab.desk(lab.point("bundle.lines", None), lab.asking("finance"))
+}
+
+/// The report's composition, listing `a` and `b`, and its line `a`.
+fn admit(s: store.Store) -> Nil {
+  let assert Ok(composed) = decisions.compose([item("a"), item("b")])
+  let assert Ok(_) =
+    store.transaction(s, fn(tx) {
+      use _ <- result.try(decisions.recommend_composition(
+        composing(),
+        tx,
+        bundle: "report-7",
+        proposal: decisions.proposal(
+          trigger: Trigger(kind: "report", id: "report-7"),
+          about: Subject("employee", "ana"),
+          context: Manifest(refs: [], renderer: "expense-1"),
+          recommending: Recommendation(
+            output: composed,
+            by: vocabulary.Rules("reader", "1"),
+            explanation: RuleFired("lines"),
+            signals: [],
+            reads: [],
+          ),
+        ),
+      ))
+      decisions.recommend_member(
+        lines(),
+        tx,
+        of: report(),
+        item: item("a"),
+        proposal: member("a"),
+      )
+    })
+  Nil
+}
+
+fn card(tx: Tx) -> Result(decisions.Card(Composition), decisions.Refusal) {
+  decisions.open(
+    composing(),
+    tx,
+    occurrence: decisions.composition_key("report-7"),
+    by: lab.bia,
+    latest: fn(ref) { ref.revision },
+  )
+}
+
+fn add(tx: Tx, name: String) {
+  use card <- result.try(card(tx))
+  decisions.add_member(
+    lines(),
+    tx,
+    to: card,
+    composed_at: composing(),
+    item: item(name),
+    output: name,
+    signals: [],
+  )
+}
+
+fn close(tx: Tx) {
+  use card <- result.try(card(tx))
+  decisions.close_bundle(composing(), tx, card)
+}
+
+/// Run `body` in a transaction that stays open until the returned gate
+/// is sent `Nil`; its outcome arrives on `ended`.
+fn held(
+  s: store.Store,
+  body: fn(Tx) -> Result(a, decisions.Refusal),
+  ended: process.Subject(Result(a, decisions.Refusal)),
+) -> process.Subject(Nil) {
+  let holding = process.new_subject()
+  process.spawn(fn() {
+    let gate = process.new_subject()
+    let box = process.new_subject()
+    let _ =
+      store.transaction(s, fn(tx) {
+        let outcome = body(tx)
+        process.send(box, outcome)
+        process.send(holding, gate)
+        let _ = process.receive(gate, 5000)
+        outcome |> result.replace(Nil)
+      })
+    let assert Ok(outcome) = process.receive(box, 0)
     process.send(ended, outcome)
   })
   let assert Ok(gate) = process.receive(holding, 5000)
-  // The second admits two more lines while the first is open.
-  let second = process.new_subject()
-  process.spawn(fn() {
-    let outcome =
-      store.transaction(s, fn(tx) {
-        use _ <- result.try(decisions.recommend_member(
-          desk,
-          tx,
-          of: report(),
-          item: item("b"),
-          proposal: member("b"),
-        ))
-        use _ <- result.try(decisions.recommend_member(
-          desk,
-          tx,
-          of: report(),
-          item: item("c"),
-          proposal: member("c"),
-        ))
-        Ok(Nil)
-      })
-    process.send(second, outcome)
-  })
+  gate
+}
+
+fn alone(
+  s: store.Store,
+  body: fn(Tx) -> Result(a, decisions.Refusal),
+) -> process.Subject(Result(a, decisions.Refusal)) {
+  let reply = process.new_subject()
+  process.spawn(fn() { process.send(reply, store.transaction(s, body)) })
+  reply
+}
+
+pub fn concurrent_admissions_take_only_listed_items_test() {
+  let s = lab.start()
+  admit(s)
+  let ended = process.new_subject()
+  // The first transaction admits line b and stays open.
+  let gate =
+    held(
+      s,
+      decisions.recommend_member(
+        lines(),
+        _,
+        of: report(),
+        item: item("b"),
+        proposal: member("b"),
+      ),
+      ended,
+    )
+  // The second admits b and c while the first is open.
+  let second =
+    alone(s, fn(tx) {
+      use _ <- result.try(decisions.recommend_member(
+        lines(),
+        tx,
+        of: report(),
+        item: item("b"),
+        proposal: member("b"),
+      ))
+      decisions.recommend_member(
+        lines(),
+        tx,
+        of: report(),
+        item: item("c"),
+        proposal: member("c"),
+      )
+    })
   // The second waits for the bundle's lock, which the first holds.
   assert process.receive(second, 200) == Error(Nil)
   process.send(gate, Nil)
-  let assert Ok(Ok(Nil)) = process.receive(ended, 5000)
-  // Then it sees the first's line: "b" fills the bundle and "c" is one
-  // too many, so its whole transaction is refused.
-  let assert Ok(Error(decisions.BadBundle("report-7", decisions.BundleFull))) =
+  let assert Ok(Ok(_)) = process.receive(ended, 5000)
+  // Then it finds b and is refused c, which the composition does not
+  // list, so its whole transaction is refused.
+  let assert Ok(Error(decisions.BadBundle("report-7", decisions.NotListed("c")))) =
     process.receive(second, 5000)
-  let assert Ok(members) =
-    store.transaction(s, decisions.members(desk, _, bundle: "report-7"))
-  assert list_length(members) == 1
+  let assert Ok(found) =
+    store.transaction(s, decisions.members(lines(), _, bundle: "report-7"))
+  assert list.length(found.members) == 2
 }
 
-fn list_length(items: List(a)) -> Int {
-  case items {
-    [] -> 0
-    [_, ..rest] -> 1 + list_length(rest)
-  }
+pub fn a_close_waits_for_an_addition_and_lists_it_test() {
+  let s = lab.start()
+  admit(s)
+  let ended = process.new_subject()
+  let gate = held(s, add(_, "extra"), ended)
+  let closing = alone(s, close)
+  // The close waits for the composition's lock, which the addition holds.
+  assert process.receive(closing, 200) == Error(Nil)
+  process.send(gate, Nil)
+  let assert Ok(Ok(_)) = process.receive(ended, 5000)
+  let assert Ok(Ok(closed)) = process.receive(closing, 5000)
+  assert list.map(
+      decisions.composition_items(occurrence.standing(closed).0),
+      vocabulary.item_name,
+    )
+    == ["a", "b", "extra"]
+}
+
+pub fn an_addition_waits_for_a_close_and_is_refused_test() {
+  let s = lab.start()
+  admit(s)
+  let ended = process.new_subject()
+  // The validator opened the composition before it was closed.
+  let assert Ok(opened) = store.transaction(s, card)
+  let gate = held(s, close, ended)
+  let adding =
+    alone(
+      s,
+      decisions.add_member(
+        lines(),
+        _,
+        to: opened,
+        composed_at: composing(),
+        item: item("extra"),
+        output: "extra",
+        signals: [],
+      ),
+    )
+  assert process.receive(adding, 200) == Error(Nil)
+  process.send(gate, Nil)
+  let assert Ok(Ok(_)) = process.receive(ended, 5000)
+  let assert Ok(Error(decisions.BadBundle("report-7", decisions.Closed))) =
+    process.receive(adding, 5000)
 }
 
 /// A bundle item from a name the test knows holds no slash.

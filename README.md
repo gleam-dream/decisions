@@ -3,10 +3,12 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions 0.3.0 makes a bundle item a `vocabulary.Item`, lets a
-> tool answer `Contended`, and makes `decisions.showing` public. decisions_otp
-> 0.3.0 and decisions_postgres 0.4.0 accept only core 0.3. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-03).
+> **Breaking:** decisions 0.4.0 gives every bundle a composition, an
+> occurrence of its own that lists the bundle's items, lets a validator add a
+> member the model missed (`add_member`), and closes a bundle with
+> `close_bundle`. The integrations need a release that accepts core 0.4. See
+> the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
 
 Decisions keeps the record of a **decision point** in Gleam: a place in your
 system where a model recommends an output, a policy either proceeds or asks a
@@ -795,33 +797,48 @@ pub fn take_back(
 ## Several actions from one recommendation
 
 A model often proposes several separable things at once: the lines of an
-expense report, a reply and a process to start, the entities it found in a
-document. Admit each as an occurrence of its own, at its own point, so each
-is judged by its own policy, released under its own key, and measured on
-its own. Name the bundle they belong to and how many it holds:
-`decisions.recommend_bundle` does that for the items of one point, and
-`decisions.recommend_member` admits one member of a bundle that spans
-points. A member's key is the bundle's key, a slash and its item, so a
-member delivered again is found. An item (`vocabulary.item`) holds no slash,
-so members of two bundles never share a key. Admission holds the bundle's lock, so
-members admitted by concurrent transactions never exceed its size.
+expense report, a reply and a process to start, the commands of a plan.
+Admit each as an occurrence of its own, at its own point, so each is judged
+by its own policy, released under its own key, and measured on its own. The
+bundle they belong to has a **composition**: one more occurrence, at a point
+you declare with `decisions.composition_point`, whose output is the ordered
+list of the bundle's items. `decisions.recommend_bundle` admits the
+composition and every item of one point; for a bundle that spans points,
+`decisions.recommend_composition` admits the composition and
+`decisions.recommend_member` each member. A member's key is the bundle's key,
+a slash and its item, so a member delivered again is found. An item
+(`vocabulary.item`) holds no slash, so members of two bundles never share a
+key. Admission holds the bundle's lock, and a member must be one the
+composition lists.
+
+The person judging the bundle can do more than approve or reject each
+member. `decisions.add_member` admits a member the model missed, on a card of
+the composition: the member is that person's own act, so the policy reads it
+as theirs, and it records the bundle grown by one, so `decisions.members`
+marks it `added`. Removing a member is a rejection of it.
+`decisions.close_bundle` is the person's verdict on the composition, and the
+library derives it from the members: an approval when nothing was added, a
+correction to the grown list when something was. `learning.tally` counts a
+corrected composition as a disagreement, so "the model missed an item" is
+measured where agreement is. A closed bundle takes no more members.
 
 What follows the bundle, such as one payout of the approved lines, belongs
-to the point's follower. On each settlement notice it reads the bundle with
-`decisions.members`; once `decisions.is_complete` holds, it recommends the
-follow-on with `recommend_once` under a key derived from the bundle. The
-follower of the line that committed last sees the bundle complete, and the
-key turns every other follower that sees it complete into nothing, so the
-report is paid once. A bundle admitted in pieces is not complete until every
-member has arrived, because each member records the bundle's size.
-A key that already holds an occurrence outside the bundle, or whose record
-ended before it was recommended, cannot join it: `BadBundle` says which.
+to the follower of its points, the composition's point included. On each
+settlement notice it reads the bundle with `decisions.members`; once
+`decisions.is_complete` holds, it recommends the follow-on with
+`recommend_once` under a key derived from the bundle. A bundle is complete
+when its composition and every member have settled, so the follower of
+whichever settled last sees it complete, and the key turns every other
+follower that sees it complete into nothing: the report is paid once.
 
-| A line was                       | Then                                              |
-| -------------------------------- | ------------------------------------------------- |
-| Approved                         | It is released at once, under its own release key |
-| Rejected                         | Nothing of it is released                         |
-| The last of the bundle to settle | Its follower recommends the payout once           |
+| Then                                     | What happens                                       |
+| ---------------------------------------- | -------------------------------------------------- |
+| A line is approved                       | It is released at once, under its own release key  |
+| A line is rejected                       | Nothing of it is released                          |
+| A missed line is added                   | It is the adder's own act, judged under its policy |
+| The bundle is closed with nothing added  | The composition is approved: the model agreed      |
+| The bundle is closed after an addition   | The composition is corrected: the model disagreed  |
+| The last of the bundle to settle settles | Its follower recommends the payout once            |
 
 <!-- prettier-ignore-start -->
 
@@ -829,6 +846,7 @@ ended before it was recommended, cannot join it: `BadBundle` says which.
 ```gleam
 import decisions
 import decisions/memory.{type Memory, type Tx}
+import decisions/occurrence
 import decisions/policy.{AnyoneHolding, Never, Proceed}
 import decisions/vocabulary.{
   Approve, Manifest, ModelCall, Reason, Recommendation, Reject, RuleFired,
@@ -838,7 +856,7 @@ import decisions/wire
 import decisions_usage/clinic
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleam/result
 
 fn tool(table: String) -> decisions.Gated(String, Tx) {
@@ -861,6 +879,24 @@ pub fn lines() -> decisions.Desk(String, Tx) {
   decisions.desk(
     decisions.point("expense.line", wire.text()),
     drives: fn(_) { tool("approved") },
+    under: fn(_) {
+      Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("finance"))))
+    },
+    over: memory.port(),
+  )
+}
+
+/// The list of a report's lines. Finance closes it.
+pub fn reports() -> decisions.Desk(decisions.Composition, Tx) {
+  decisions.desk(
+    decisions.composition_point("expense.report"),
+    drives: fn(_) {
+      decisions.Gated(
+        name: "reports",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(_, _) { Ok(Nil) },
+      )
+    },
     under: fn(_) {
       Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("finance"))))
     },
@@ -901,8 +937,8 @@ fn proposal(report: String, output: String) -> decisions.Proposal(String) {
   )
 }
 
-/// The model's answer for a report: one occurrence per line, admitted as
-/// one bundle in one transaction.
+/// The model's answer for a report: its list of lines and one occurrence
+/// per line, admitted as one bundle in one transaction.
 pub fn admit(
   store: Memory,
   report: String,
@@ -912,6 +948,7 @@ pub fn admit(
     lines(),
     _,
     bundle: report,
+    composed_at: reports(),
     items: list.index_map(amounts, fn(amount, n) {
       // An item names a member within its bundle and holds no slash.
       let assert Ok(line) =
@@ -922,28 +959,74 @@ pub fn admit(
   |> result.map(list.map(_, fn(line) { line.id }))
 }
 
-/// What follows the line point, handed each settled line: once its
-/// bundle is complete, recommend the payout under a key derived from the
-/// bundle, so a second follower that sees it complete adds nothing.
-pub fn settled(tx: Tx, line: String) -> Result(Nil, decisions.Refusal) {
-  use known <- result.try(decisions.read(lines(), tx, occurrence: line))
-  case known.bundle {
-    None -> Ok(Nil)
-    Some(bundle) -> {
-      let report = vocabulary.bundle_key(bundle)
-      use members <- result.try(decisions.members(lines(), tx, bundle: report))
-      case decisions.is_complete(members) {
-        False -> Ok(Nil)
-        True ->
-          decisions.recommend_once(
-            payouts(),
-            tx,
-            key: "payout:" <> report,
-            proposal: proposal(report, "pay " <> report),
-          )
-          |> result.replace(Nil)
-      }
-    }
+/// A person adds a line the model missed, on the report's card. The line
+/// is theirs: someone else in finance approves it.
+pub fn add(
+  tx: Tx,
+  report: String,
+  by validator: vocabulary.Validator,
+  line name: String,
+  amount amount: String,
+) -> Result(String, decisions.Refusal) {
+  use card <- result.try(
+    decisions.open(
+      reports(),
+      tx,
+      occurrence: decisions.composition_key(report),
+      by: validator,
+      latest: fn(ref) { ref.revision },
+    ),
+  )
+  let assert Ok(line) = vocabulary.item(name:)
+  decisions.add_member(
+    lines(),
+    tx,
+    to: card,
+    composed_at: reports(),
+    item: line,
+    output: amount,
+    signals: [],
+  )
+  |> result.map(fn(added) { added.id })
+}
+
+/// Close the report: the person's verdict on its list of lines.
+pub fn close(
+  tx: Tx,
+  report: String,
+  by validator: vocabulary.Validator,
+) -> Result(List(String), decisions.Refusal) {
+  use card <- result.try(
+    decisions.open(
+      reports(),
+      tx,
+      occurrence: decisions.composition_key(report),
+      by: validator,
+      latest: fn(ref) { ref.revision },
+    ),
+  )
+  use closed <- result.map(decisions.close_bundle(reports(), tx, card))
+  occurrence.standing(closed).0
+  |> decisions.composition_items
+  |> list.map(vocabulary.item_name)
+}
+
+/// What follows the line point and the report point, handed each settled
+/// line or report: once the bundle is complete, recommend the payout
+/// under a key derived from the bundle, so a second follower that sees it
+/// complete adds nothing.
+pub fn settled(tx: Tx, report: String) -> Result(Nil, decisions.Refusal) {
+  use found <- result.try(decisions.members(lines(), tx, bundle: report))
+  case decisions.is_complete(found) {
+    False -> Ok(Nil)
+    True ->
+      decisions.recommend_once(
+        payouts(),
+        tx,
+        key: "payout:" <> report,
+        proposal: proposal(report, "pay " <> report),
+      )
+      |> result.replace(Nil)
   }
 }
 

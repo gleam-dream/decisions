@@ -14,7 +14,7 @@
 //// | I6 | A settled occurrence has exactly one settlement notice, an unsettled one none |
 //// | I7 | Entries are numbered 1, 2, 3 and so on, and their times never decrease, so the record as known earlier is a prefix of the record now |
 //// | I8 | The head equals the head the record implies (`occurrence.head`), field by field |
-//// | I9 | The members of a bundle among the audited points agree on its size, and are no more than it |
+//// | I9 | The members of a bundle among the audited points that its recommender proposed agree on its size, the one its composition records, and are no more than it; each member a validator added records a size of its own above it. A bundle with no composition: its members agree on its size and are no more than it |
 ////
 //// I4 differs from STRESS.md's "one deciding verdict per validator per
 //// occurrence" on purpose. A correction replaces the output that stands,
@@ -199,33 +199,88 @@ fn bundles(
     let #(key, pairs) = group
     let found =
       list.map(pairs, fn(pair) { pair.1 })
+      |> list.filter(fn(member) { member.0 != key <> "/" })
       |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-    let sizes = list.unique(list.map(found, fn(member) { member.1 }))
-    let violation = fn(detail) {
-      let assert [#(first, _), ..] = found
-      [Violation(invariant: "I9", occurrence: first, detail:)]
+    // The composition is found by its key, whether or not its point is
+    // audited.
+    let composed = case inspect.head(tx, key <> "/") {
+      Ok(Some(store.Head(bundle: Some(bundle), ..))) ->
+        Some(vocabulary.bundle_size(bundle))
+      _ -> None
     }
-    case sizes {
-      [size] ->
-        case list.length(found) > size {
-          True ->
+    let violation = fn(detail) {
+      case found {
+        [#(first, _), ..] -> [
+          Violation(invariant: "I9", occurrence: first, detail:),
+        ]
+        [] -> []
+      }
+    }
+    case composed {
+      Some(size) -> {
+        let proposed = list.filter(found, fn(member) { member.1 == size })
+        let added =
+          list.filter_map(found, fn(member) {
+            case member.1 > size {
+              True -> Ok(member.1)
+              False -> Error(Nil)
+            }
+          })
+        case
+          list.find(found, fn(member) { member.1 < size }),
+          list.length(proposed) > size,
+          list.length(list.unique(added)) != list.length(added)
+        {
+          Ok(below), _, _ ->
+            violation(
+              "a member of bundle "
+              <> key
+              <> " records a size below its composition's: "
+              <> string.inspect(below),
+            )
+          _, True, _ ->
             violation(
               "bundle "
               <> key
               <> " holds "
-              <> int.to_string(list.length(found))
-              <> " members but its size is "
+              <> int.to_string(list.length(proposed))
+              <> " proposed members but its composition lists "
               <> int.to_string(size),
             )
-          False -> []
+          _, _, True ->
+            violation(
+              "two added members of bundle "
+              <> key
+              <> " record one size: "
+              <> string.inspect(found),
+            )
+          Error(Nil), False, False -> []
         }
-      _ ->
-        violation(
-          "the members of bundle "
-          <> key
-          <> " record different sizes: "
-          <> string.inspect(found),
-        )
+      }
+      None ->
+        case list.unique(list.map(found, fn(member) { member.1 })) {
+          [] -> []
+          [size] ->
+            case list.length(found) > size {
+              True ->
+                violation(
+                  "bundle "
+                  <> key
+                  <> " holds "
+                  <> int.to_string(list.length(found))
+                  <> " members but its size is "
+                  <> int.to_string(size),
+                )
+              False -> []
+            }
+          _ ->
+            violation(
+              "the members of bundle "
+              <> key
+              <> " record different sizes: "
+              <> string.inspect(found),
+            )
+        }
     }
   })
 }

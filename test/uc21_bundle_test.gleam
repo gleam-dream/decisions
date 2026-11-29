@@ -5,7 +5,7 @@
 //// follows the line point starts the payout once, when every member of
 //// the bundle has settled.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Composition, type Desk, Gated}
 import decisions/memory.{type Tx}
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding, Never, Proceed}
@@ -72,6 +72,51 @@ fn payout_desk() -> Desk(String, Tx) {
   )
 }
 
+/// The composition of each bundle: its policy proceeds, so a bundle is
+/// closed as soon as it is admitted and nobody judges it whole.
+fn report_desk() -> Desk(Composition, Tx) {
+  decisions.desk(
+    decisions.composition_point("expense.report"),
+    drives: fn(_) {
+      Gated(name: "reports", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) {
+      Ok(policies.checked(
+        version: 1,
+        rules: [policy.When(policy.Always, Proceed(Never, None))],
+        otherwise: policy.AnyoneHolding("nobody"),
+      ))
+    },
+    over: memory.port(),
+  )
+}
+
+/// Admit the composition of bundle `key`, listing `items`.
+fn compose(w: World, key: String, items: List(String)) -> Nil {
+  let assert Ok(composed) = decisions.compose(list.map(items, named))
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_composition(
+      report_desk(),
+      _,
+      bundle: key,
+      proposal: decisions.proposal(
+        trigger: Trigger(kind: "report", id: key),
+        about: world.ana,
+        context: Manifest(refs: [], renderer: "expense-1"),
+        recommending: Recommendation(
+          output: composed,
+          by: Rules("expense-model", "1"),
+          explanation: RuleFired("report"),
+          signals: [],
+          reads: [],
+        ),
+      ),
+    ))
+  Nil
+}
+
 fn bundle(key: String, size: Int) -> Bundle {
   let assert Ok(made) = vocabulary.bundle(key:, size:)
   made
@@ -108,11 +153,17 @@ fn admit_lines(w: World) -> List(String) {
   let assert Ok(lines) =
     world.in_tx(
       w,
-      decisions.recommend_bundle(line_desk(), _, bundle: "report-7", items: [
-        #(named("l1"), proposal("l1: 30.00")),
-        #(named("l2"), proposal("l2: 1200.00")),
-        #(named("l3"), proposal("l3: 80.00")),
-      ]),
+      decisions.recommend_bundle(
+        line_desk(),
+        _,
+        bundle: "report-7",
+        composed_at: report_desk(),
+        items: [
+          #(named("l1"), proposal("l1: 30.00")),
+          #(named("l2"), proposal("l2: 1200.00")),
+          #(named("l3"), proposal("l3: 80.00")),
+        ],
+      ),
     )
   list.map(lines, fn(line) { line.id })
 }
@@ -138,7 +189,7 @@ fn follow(tx: Tx, bundle: String) -> Result(Nil, decisions.Refusal) {
 fn statuses(w: World, bundle: String) -> List(#(String, store.Status)) {
   let assert Ok(members) =
     world.in_tx(w, decisions.members(line_desk(), _, bundle:))
-  list.map(members, fn(member) { #(member.occurrence, member.status) })
+  list.map(members.members, fn(member) { #(member.occurrence, member.status) })
 }
 
 pub fn every_line_is_an_occurrence_of_its_own_bundle_test() {
@@ -208,6 +259,7 @@ pub fn each_line_is_judged_alone_and_the_payout_starts_once_test() {
 pub fn a_bundle_may_span_points_test() {
   let w = world.new()
   let report = bundle("report-8", 2)
+  compose(w, "report-8", ["l1", "receipt"])
   let assert Ok(_) =
     world.in_tx(w, fn(tx) {
       use _ <- result.try(decisions.recommend_member(
@@ -228,7 +280,7 @@ pub fn a_bundle_may_span_points_test() {
   // The receipt settled at admission; the line still waits.
   let assert Ok(members) =
     world.in_tx(w, decisions.members(receipt_desk(), _, bundle: "report-8"))
-  assert list.map(members, fn(m) { #(m.occurrence, m.point, m.status) })
+  assert list.map(members.members, fn(m) { #(m.occurrence, m.point, m.status) })
     == [
       #("report-8/l1", "expense.line", store.Awaiting),
       #("report-8/receipt", "expense.receipt", store.Released),
@@ -247,6 +299,7 @@ pub fn a_trigger_delivered_again_admits_nothing_new_test() {
 pub fn a_bundle_admitted_in_pieces_is_not_complete_until_all_arrive_test() {
   let w = world.new()
   let report = bundle("report-9", 3)
+  compose(w, "report-9", ["a", "b", "c"])
   let admit = fn(item) {
     let assert Ok(_) =
       world.in_tx(w, decisions.recommend_member(
@@ -263,7 +316,7 @@ pub fn a_bundle_admitted_in_pieces_is_not_complete_until_all_arrive_test() {
   // Both members settled, but the bundle holds three.
   let assert Ok(members) =
     world.in_tx(w, decisions.members(receipt_desk(), _, bundle: "report-9"))
-  assert list.length(members) == 2
+  assert list.length(members.members) == 2
   assert !decisions.is_complete(members)
   admit("c")
   let assert Ok(members) =
@@ -283,6 +336,7 @@ pub fn a_bundle_that_contradicts_itself_is_refused_test() {
     ))
     |> result.map(fn(known) { known.id })
   }
+  compose(w, "r10", ["a", "b"])
   // A bundle without a key or with no room cannot be built.
   assert vocabulary.bundle(key: "r10", size: 0) == Error(vocabulary.EmptyBundle)
   assert vocabulary.bundle(key: "", size: 1) == Error(vocabulary.NoBundleKey)
@@ -290,11 +344,15 @@ pub fn a_bundle_that_contradicts_itself_is_refused_test() {
   assert recommend("b", 3)
     == Error(decisions.BadBundle("r10", decisions.SizeDiffers(recorded: 2)))
   assert recommend("b", 2) == Ok("r10/b")
+  // Only the items the composition lists are its members.
   assert recommend("c", 2)
-    == Error(decisions.BadBundle("r10", decisions.BundleFull))
+    == Error(decisions.BadBundle("r10", decisions.NotListed("c")))
   // A member delivered again is found, not refused as a third.
   assert recommend("a", 2) == Ok("r10/a")
-  assert decisions.disposition(decisions.BadBundle("r10", decisions.BundleFull))
+  assert decisions.disposition(decisions.BadBundle(
+      "r10",
+      decisions.NotListed("c"),
+    ))
     == decisions.Poisoned
 }
 
@@ -303,6 +361,7 @@ pub fn a_bundle_that_contradicts_itself_is_refused_test() {
 pub fn a_member_key_is_scoped_by_its_bundle_test() {
   let w = world.new()
   let report = bundle("r15", 2)
+  compose(w, "r15", ["a", "b"])
   assert decisions.member_key(report, named("a")) == "r15/a"
   let admit = fn() {
     world.in_tx(w, decisions.recommend_member(
@@ -318,14 +377,14 @@ pub fn a_member_key_is_scoped_by_its_bundle_test() {
   assert admit() == Ok("r15/a")
   let assert Ok(members) =
     world.in_tx(w, decisions.members(receipt_desk(), _, bundle: "r15"))
-  assert list.length(members) == 1
+  assert list.length(members.members) == 1
 }
 
 pub fn an_unknown_bundle_has_no_members_test() {
   let w = world.new()
   let assert Ok(members) =
     world.in_tx(w, decisions.members(line_desk(), _, bundle: "nothing"))
-  assert members == []
+  assert members == decisions.Members(composition: None, members: [])
   assert !decisions.is_complete(members)
 }
 
@@ -345,37 +404,32 @@ pub fn an_occurrence_outside_a_bundle_has_none_test() {
   assert known.bundle == None
 }
 
-/// Two members that name different sizes break I9. Only an adapter whose
-/// `members` misses a member lets the desk admit them.
+/// A member that records a size below its composition's breaks I9. The
+/// desk never admits one, so the test writes its head through the port.
 pub fn the_invariant_checker_catches_a_bundle_that_disagrees_test() {
   let w = world.new()
-  let blind = store.Port(..memory.port(), members: fn(_, _) { Ok([]) })
-  let desk =
-    decisions.desk(
-      decisions.point("expense.receipt", wire.text()),
-      drives: fn(_) { tool("receipts_filed") },
-      under: fn(_) {
-        Ok(policies.checked(
-          version: 1,
-          rules: [policy.When(policy.Always, Proceed(Never, None))],
-          otherwise: policy.AnyoneHolding("nobody"),
-        ))
-      },
-      over: blind,
-    )
-  let admit = fn(item, size) {
-    let assert Ok(_) =
-      world.in_tx(w, decisions.recommend_member(
-        desk,
-        _,
-        of: bundle("r11", size),
-        item: named(item),
-        proposal: proposal(item),
-      ))
-    Nil
-  }
-  admit("a", 2)
-  admit("b", 3)
+  compose(w, "r11", ["a", "b"])
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_member(
+      receipt_desk(),
+      _,
+      of: bundle("r11", 2),
+      item: named("a"),
+      proposal: proposal("a"),
+    ))
+  let port = memory.port()
+  let inspection = memory.inspection()
+  let assert Ok(Nil) =
+    memory.transaction(w.db, fn(tx) {
+      let assert Ok(Some(head)) = inspection.head(tx, "r11/a")
+      let assert Ok(stored) = port.load(tx, "r11/a")
+      port.append(
+        tx,
+        "r11/b",
+        store.Head(..head, bundle: Some(bundle("r11", 1))),
+        stored,
+      )
+    })
   let assert Error(violations) =
     memory.transaction(
       w.db,
@@ -383,7 +437,7 @@ pub fn the_invariant_checker_catches_a_bundle_that_disagrees_test() {
         testing.audit(receipt_desk(), effects: world.effects("receipts_filed")),
       ]),
     )
-  assert list.map(violations, fn(v) { v.invariant }) == ["I9"]
+  assert list.contains(list.map(violations, fn(v) { v.invariant }), "I9")
 }
 
 /// An item key given twice would count two items for one occurrence, and
@@ -394,10 +448,16 @@ pub fn an_item_key_given_twice_is_refused_test() {
   let admitted =
     world.in_tx(
       w,
-      decisions.recommend_bundle(line_desk(), _, bundle: "r12", items: [
-        #(named("a"), proposal("a")),
-        #(named("a"), proposal("a again")),
-      ]),
+      decisions.recommend_bundle(
+        line_desk(),
+        _,
+        bundle: "r12",
+        composed_at: report_desk(),
+        items: [
+          #(named("a"), proposal("a")),
+          #(named("a"), proposal("a again")),
+        ],
+      ),
     )
   assert admitted
     == Error(decisions.BadBundle("r12", decisions.RepeatedItem("a")))
@@ -419,16 +479,19 @@ pub fn a_key_outside_the_bundle_is_refused_test() {
   let admitted =
     world.in_tx(
       w,
-      decisions.recommend_bundle(line_desk(), _, bundle: "r13", items: [
-        #(named("a"), proposal("a")),
-        #(named("b"), proposal("b")),
-      ]),
+      decisions.recommend_bundle(
+        line_desk(),
+        _,
+        bundle: "r13",
+        composed_at: report_desk(),
+        items: [#(named("a"), proposal("a")), #(named("b"), proposal("b"))],
+      ),
     )
   assert admitted
     == Error(decisions.BadBundle("r13", decisions.KeyOutsideBundle("r13/a")))
   // Nothing of the bundle was written.
   assert statuses(w, "r13") == []
-  // A member of another size is outside too.
+  // A member of another size than its composition's is refused.
   let _ = admit_lines(w)
   let again =
     world.in_tx(w, decisions.recommend_member(
@@ -439,10 +502,7 @@ pub fn a_key_outside_the_bundle_is_refused_test() {
       proposal: proposal("l1"),
     ))
   assert again
-    == Error(decisions.BadBundle(
-      "report-7",
-      decisions.KeyOutsideBundle("report-7/l1"),
-    ))
+    == Error(decisions.BadBundle("report-7", decisions.SizeDiffers(recorded: 3)))
 }
 
 /// A key whose own deadline passed before anything was recommended has
@@ -461,6 +521,7 @@ pub fn a_key_that_ended_before_it_was_recommended_is_refused_test() {
     ))
   world.at(w, duration.minutes(2))
   assert world.deliver_due(w, [decisions.waker(receipt_desk())]) == 1
+  compose(w, "r14", ["a"])
   let late =
     world.in_tx(w, decisions.recommend_member(
       receipt_desk(),
@@ -523,6 +584,10 @@ pub fn members_of_different_bundles_never_share_a_key_test() {
     ))
     |> result.map(fn(known) { known.id })
   }
+  compose(w, "a/b", ["c"])
+  compose(w, "a", ["b"])
   assert admit("a/b", "c") == Ok("a/b/c")
   assert admit("a", "b") == Ok("a/b")
+  // Nor does a composition share a key with a member.
+  assert decisions.composition_key("a/b") == "a/b" <> "/"
 }

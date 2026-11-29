@@ -62,7 +62,7 @@
     [`atomically`], [Runs a body in a savepoint. On `Error` its writes are undone and the transaction stays usable; on `Ok` they stay. The body's error is the tool's `vocabulary.Stop`, passed back as it is (#adr(67)). The outer result is the savepoint's own failure.], [Conformance: rolls back alone, keeps what succeeded, rolls back alone when the body raises, and its writes go with a transaction that rolls back.],
     [`now`], [The wall clock at the moment of the call, at any resolution, not the start of the transaction: in PostgreSQL `clock_timestamp()`. The desk reduces it to whole milliseconds. A store that cannot read its clock returns its `StoreError`; no other clock stands in (#adr(69)).], [Several processes only: one process cannot tell a frozen clock from a moving one. The suite assumes nothing about two reads.],
     [`new_id`], [A new, unique occurrence id.], [Conformance: new ids are unique.],
-    [`members`], [Returns the ids and heads of every occurrence, of any point, whose head names a bundle's key, in ascending id order, without a lock; a record set aside is still returned. A follower reads it to tell when a bundle is complete (#adr(58)).], [Conformance: a bundle's records of every point in id order, with their heads as last written, and none of another bundle; a desk admits a bundle and tells when it is complete.],
+    [`members`], [Returns the ids and heads of every occurrence, of any point, whose head names a bundle's key, in ascending id order, without a lock; a record set aside is still returned. A follower reads it to tell when a bundle is complete (#adr(58)). The bundle's composition is one of them, under the bundle's key and a slash (#adr(77)).], [Conformance: a bundle's records of every point in id order, with their heads as last written, and none of another bundle; a desk admits a bundle and tells when it is complete; a validator grows a bundle and closes it.],
     [Transactions], [Uncommitted writes, wake-ups and notices are invisible to other transactions; a rolled-back transaction leaves nothing; a process killed inside a transaction or a savepoint leaves nothing and releases its locks.], [Conformance: a rolled-back transaction leaves nothing. Several processes: invisibility and kills.],
     [Locks], [Concurrent `happened` and `decide` do not deadlock, because `waiting` returns ids in one order.], [Several processes.],
     [Durability], [Wake-ups and notices survive a store restart.], [Several processes.],
@@ -88,7 +88,7 @@
     [new ids are unique], [`new_id`],
     [a desk keeps every invariant; a refused release leaves nothing behind; an early wake-up says when to come back], [the whole contract under a desk],
     [a subject lock stores nothing and orders two admissions], [`load` of an id used purely as a lock],
-    [members returns a bundle's records of every point, in id order; a desk admits a bundle and tells when it is complete], [`members`],
+    [members returns a bundle's records of every point, in id order; a desk admits a bundle and tells when it is complete; a validator grows a bundle and closes it], [`members`],
   ))
   #points(
     [`decisions/testing.check(tx, inspection, audits)` reads every occurrence of the audited points through the inspection and their desks and reports each violation of I1 to I9, as the root design states them. `testing.audit(desk, effects:)` also counts the gated tool's effects for I1; `testing.audit_record(desk)` does not.],

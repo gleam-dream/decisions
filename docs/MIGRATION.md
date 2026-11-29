@@ -1,3 +1,99 @@
+# Migrating to decisions 0.4
+
+decisions 0.4.0 is a breaking release: every bundle has a composition, a
+validator can add a member the recommender missed, and a bundle is closed by
+a verdict on its composition. The integrations expose the core's types, so
+each needs a release that accepts core 0.4 (decisions_otp 0.4.0 and
+decisions_postgres 0.5.0, tagged once core 0.4.0 is on Hex). They change
+nothing else, and decisions_postgres adds no migration: a database at
+migration 2 is current.
+
+| Package              | From  | To    | What changes for the application                                                         |
+| -------------------- | ----- | ----- | ---------------------------------------------------------------------------------------- |
+| `decisions`          | 0.3.0 | 0.4.0 | a bundle has a composition; `add_member` and `close_bundle`; `members` returns `Members` |
+| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4                                                                         |
+| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no migration                                                           |
+
+```toml
+[dependencies]
+decisions = ">= 0.4.0 and < 0.5.0"
+decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.4.0", path = "integrations/decisions_otp" }
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.5.0", path = "integrations/decisions_postgres" }
+```
+
+## decisions 0.4.0
+
+### A bundle's composition is an occurrence of its own
+
+Approving every member of a bundle said nothing about whether the bundle was
+whole. A bundle now has a composition: an occurrence, at a point you declare
+with `decisions.composition_point(name)`, whose output is the ordered list of
+the bundle's items (`decisions.Composition`, built with `decisions.compose`).
+Its key is `decisions.composition_key(bundle)`, the bundle's key and a slash.
+
+```gleam
+// Before (0.3)
+decisions.recommend_bundle(lines, tx, bundle: "report-7", items:)
+
+// After (0.4)
+let reports =
+  decisions.desk(
+    decisions.composition_point("expense.report"),
+    drives: fn(_) { reports_tool },
+    under: fn(_) { Ok(reports_policy) },
+    over: port,
+  )
+decisions.recommend_bundle(lines, tx, bundle: "report-7", composed_at: reports, items:)
+```
+
+For a bundle that spans points, admit the composition first with
+`decisions.recommend_composition(reports, tx, bundle:, proposal:)`, whose
+proposal recommends `decisions.compose(items)`, then each member with
+`recommend_member` as before. `recommend_member` refuses a bundle with no
+composition (`BadBundle(NoComposition)`, disposition `Retry`), another size
+(`SizeDiffers`) and an item the composition does not list (`NotListed`).
+`BundleFull` is gone.
+
+The composition's policy says who closes the bundle. A policy that proceeds
+closes it at once, which keeps 0.3's behaviour: the bundle is complete when
+every member has settled.
+
+### A validator can add a member, and closing the bundle is their verdict
+
+`decisions.add_member(lines, tx, to: card, composed_at: reports, item:, output:, signals:)`
+admits a member the recommender missed, on a card of the composition. It is
+the validator's own act (`Person(subject)`, `OwnAct`) and records the bundle
+grown by one, so `Member.added` is `True` for it. It refuses an item the
+composition lists (`Listed`) and a closed bundle (`Closed`, disposition
+`Final`). Every bundle verb refuses a composition desk not built with
+`composition_point` (`NotAComposition`).
+
+`decisions.close_bundle(reports, tx, card)` is the composition's only verdict:
+an approval when nothing was added, a correction to the grown list when
+something was. `decide` on a composition is refused with `BundleComposition`.
+
+### `members` returns the composition too
+
+`decisions.members` returns `Members(composition:, members:)`, and each
+`Member` has `added`. Pass the whole value to `is_complete`, which now holds
+only once the composition has settled too. Follow the composition's point as
+well as the members' points: the close may be what completes the bundle.
+
+```gleam
+// Before (0.3)
+use members <- result.try(decisions.members(lines, tx, bundle: key))
+list.length(members)
+
+// After (0.4)
+use found <- result.try(decisions.members(lines, tx, bundle: key))
+list.length(found.members)
+decisions.is_complete(found)
+```
+
+A bundle admitted before 0.4 has no composition: `is_complete` judges it as
+before, but `recommend_member` refuses its remaining members with
+`NoComposition`. Finish admitting such bundles before you upgrade.
+
 # Migrating to decisions 0.3
 
 decisions 0.3.0, decisions_otp 0.3.0 and decisions_postgres 0.4.0 are

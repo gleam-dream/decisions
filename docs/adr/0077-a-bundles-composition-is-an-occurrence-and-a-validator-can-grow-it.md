@@ -1,0 +1,40 @@
+# A bundle's composition is an occurrence of its own, and a validator can grow it
+
+<a id="adr-0077"></a>
+
+Recorded on 2026-11-29. Refines ADR-0058 and ADR-0062.
+
+## Decision
+
+- A bundle has a **composition**: one occurrence, at a point the application declares with `decisions.composition_point(name)`, whose output is the bundle's ordered list of items (`decisions.Composition`, built with `decisions.compose(items)`). Its key is `composition_key(bundle)`, the bundle's key followed by a slash, which no member's key can be, because an item is never empty. Its head names the bundle with the recommended size.
+- `recommend_bundle(desk, tx, bundle:, composed_at:, items:)` admits the composition first, recommended by the first item's recommender, then every member. For a bundle that spans points, `recommend_composition(desk, tx, bundle:, proposal:)` admits the composition and `recommend_member` admits each member at its point. `recommend_member` refuses a bundle with no composition (`NoComposition`), a size other than the composition's (`SizeDiffers`) and an item the composition does not list (`NotListed`). `BundleFull` is gone: an item the composition lists always has room.
+- `add_member(desk, tx, to: card, composed_at:, item:, output:, signals:)` admits one member the recommender missed. The card is a showing of the composition to the validator who adds it; the validator must still be eligible to decide it. The member's recommender is that validator's own act (`Person(subject)`, `OwnAct`), so the policy treats it as theirs and `SomeoneElseHolding` keeps them from approving it alone. It takes the bundle's lock, then the composition's, then the member's key, and records the bundle with its size grown by one, so the k-th added member records the recommended size plus k. The composition is not written. It refuses an item the composition already lists (`Listed`) and a composition that has settled (`Closed`). A member added again by the same validator is found; another validator adding the same item is refused `Listed`. In a transaction that also expects a member or the composition of the bundle, admit them first, and a composition's gated tool admits no member: either would take a key before the bundle lock.
+- `close_bundle(desk, tx, card)` is the composition's only verdict. Under the composition's lock it reads the members and gives the verdict the record supports: `Approve` when no member was added since the standing list, or `Correct` to the standing list followed by the added items, in the order they were added, with the reason category `"added"`. `decide` on a composition point is refused with `BundleComposition`, and every bundle verb refuses a composition desk that `composition_point` did not build, or a card that is not of the bundle's composition (`NotAComposition`), so no other point can hold a composition whose verdict was chosen. A close sent again on the same card gives the verdict it gave, so it stands as a repeated `decide` does. A composition settles by its close, by its policy, at its deadline or by a withdrawal. Once it settles, the bundle takes no more added members.
+- `members(desk, tx, bundle:)` returns `Members(composition:, members:)`, and each `Member` says whether it was `added`: its recorded size is above the composition's. `is_complete` holds when the composition has settled, every member has settled, the recommended members number the composition's size, and the added members' sizes run from one above it without a gap. A bundle with no composition, admitted before this release, completes as before.
+- Removing a member stays a rejection of that member. The bundle's diff, from what the recommender proposed to what was done, is the composition's recommendation against its final output, plus each member's own verdicts.
+
+## Why
+
+- Approving every member said nothing about whether the bundle was whole. A validator who approved every command of a plan and then saw that one was missing had no way to say so, and the record read the same as a plan approved as proposed. The owner ruled on 2026-11-29 that the bundle as a whole must have its own act, with three states the record can tell apart: the bundle as proposed, a bundle changed through its members, and a bundle whose members were all approved but which grew.
+- As an occurrence, the composition reuses what an occurrence already has: eligibility, showings, deadlines, holds, the settlement notice that wakes the follower, and the tally. `learning.tally` counts a composition closed with a correction as a disagreement with its recommender, so "the model missed an item" is measured where agreement is measured already.
+- The verdict is derived, not chosen, so the composition cannot say "nothing is missing" while an added member exists, nor list an item nobody admitted. `Composition` is opaque, and `decide` is refused on its point.
+- An added member and a close both lock the composition, so they run one after the other: a close sees every member added before it, and an addition after a close is refused. A bundle is complete only once its composition has settled, and a settled composition takes no addition, so no follower can see the bundle complete and then see it grow. The composition's settlement sends a notice like any member's, so the follower is told when the close is what completes the bundle.
+- The grown size on each added member, rather than a new head field, keeps the storage port and the PostgreSQL schema unchanged: no migration, and the conformance suite still checks the same `members` read.
+
+## Alternatives
+
+- **A seal verb on a bundle record.** A separate record for "nothing is missing" needs its own notice to the follower, with its own delivery and set-aside rules in every store, a migration, and a count of bundle agreement beside the tally. ADR-0058 rejected a bundle record for these reasons.
+- **Only `add_member`, and "approved as is" derived from the members.** It needs no breaking change, but "every member approved and nothing missing" stays implicit: a validator who adds nothing cannot say they checked.
+- **Allow additions after the bundle is complete.** The follow-on may already have started without the added member, and `recommend_once` under the follow-on key would then turn the added member's follower into nothing, so the member would be left out silently. The owner ruled that such an addition is refused.
+- **Grow the size on every member's head.** Records are appended and heads follow the record, so every member would need a new entry when a member is added, written in the adding transaction under every member's lock.
+
+## What changes for consumers
+
+- `decisions` 0.4.0 (breaking). Declare a composition point and desk; pass it to `recommend_bundle(.., composed_at:)`; follow the composition point as well as the members' points; read `members(..).members` and pass the whole `Members` to `is_complete`. `BundleFault` loses `BundleFull` and gains `NoComposition`, `NotListed`, `Listed`, `Closed` and `NotAComposition`; `Refusal` gains `BundleComposition`; `Member` gains `added`. Records written before decode unchanged. Admit no member of a bundle admitted before the upgrade with `recommend_member`: it has no composition and is refused `NoComposition`.
+- `decisions_otp` and `decisions_postgres` accept core 0.4 and change nothing else: no migration.
+
+## Evidence and history
+
+- The owner's rulings of 2026-11-29: an addition once the bundle is complete is refused; the bundle's composition is an occurrence of its own.
+- Consumer evidence (ADR-0036): an application whose model proposes an ordered list of commands as one bundle needs the validator to add a command the model missed and to count such additions apart from the recommended commands.
+- `test/uc22_bundle_grows_test.gleam`; `decisions/conformance` (a validator grows a bundle and closes it); `decisions/testing` (I9); the stress scenario "each bundle starts exactly one follow-on", which closes each composition at once with its members; `integrations/decisions_postgres/test/decisions_postgres/bundle_test.gleam`; `examples/usage/src/decisions_usage/bundle.gleam`.

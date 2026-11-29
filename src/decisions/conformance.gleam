@@ -19,8 +19,9 @@
 //// a subject lock (`decisions.subject_lock`) stores nothing and changes
 //// no `waiting` answer, and two admissions about one subject, one after
 //// the other, see each other. `members` returns the records of a bundle,
-//// of every point, in id order and with their heads as last written, and
-//// a desk admits a bundle whole and tells when it is complete. This
+//// of every point, in id order and with their heads as last written, a
+//// desk admits a bundle whole and tells when it is complete, and a
+//// validator who adds a member and closes the bundle completes it. This
 //// package's own tests break an in-memory adapter in each of these clauses
 //// in turn and show that the check naming it fails.
 ////
@@ -58,6 +59,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Desk, Gated}
+import decisions/entry
 import decisions/internal/rescue
 import decisions/model
 import decisions/occurrence
@@ -149,6 +151,7 @@ pub fn checks() -> List(Check(tx)) {
       bundle_members,
     ),
     Check("a desk admits a bundle and tells when it is complete", desk_bundle),
+    Check("a validator grows a bundle and closes it", desk_bundle_grows),
   ]
 }
 
@@ -1070,29 +1073,163 @@ fn bundle_members(adapter: Adapter(tx)) -> Result(Nil, String) {
   expect(none == [], "an unknown bundle has members " <> string.inspect(none))
 }
 
-/// A desk admits two members in one transaction; the bundle is complete
-/// only once both have settled, and a second admission adds nothing.
+/// A desk admits a composition and two members in one transaction; the
+/// bundle is complete only once both members and the composition have
+/// settled, and a second admission adds nothing.
 fn desk_bundle(adapter: Adapter(tx)) -> Result(Nil, String) {
-  let #(desk, name) = conformance_desk(adapter, ask(), None, None)
-  let bia = Validator("bia", ["finance"])
+  let bundled = bundle_desks(adapter)
   let key = fresh_id(adapter, "bundle")
-  let assert Ok(one) = vocabulary.item(name: "1")
-  let assert Ok(two) = vocabulary.item(name: "2")
-  let items = [#(one, proposal(name)), #(two, proposal(name))]
-  let admit = fn() {
+  use Nil <- result.try(admit_bundle(adapter, bundled, key))
+  use Nil <- result.try(admit_bundle(adapter, bundled, key))
+  let reads = bundle_reads(adapter, bundled, key)
+  let decide = bundle_decide(adapter, bundled)
+  use Nil <- result.try(reads(#(2, [], False), "after admission"))
+  use Nil <- result.try(decide(key <> "/1", Approve))
+  use Nil <- result.try(reads(#(2, [], False), "with one member settled"))
+  use Nil <- result.try(decide(key <> "/2", Reject(Reason("wrong", None))))
+  use Nil <- result.try(reads(#(2, [], False), "with the bundle still open"))
+  use Nil <- result.try(close_bundle(adapter, bundled, key, Approve))
+  use Nil <- result.try(reads(#(2, [], True), "once closed"))
+  invariants(adapter, bundled.0)
+}
+
+/// A validator adds a member to an open bundle; it is told apart from the
+/// proposed members, the bundle is complete only once it settled and the
+/// bundle was closed, and the close corrects the composition to the
+/// grown list.
+fn desk_bundle_grows(adapter: Adapter(tx)) -> Result(Nil, String) {
+  let bundled = bundle_desks(adapter)
+  let #(desk, composing, _) = bundled
+  let key = fresh_id(adapter, "bundle")
+  let assert Ok(three) = vocabulary.item(name: "3")
+  use Nil <- result.try(admit_bundle(adapter, bundled, key))
+  let reads = bundle_reads(adapter, bundled, key)
+  let decide = bundle_decide(adapter, bundled)
+  use Nil <- result.try(decide(key <> "/1", Approve))
+  use Nil <- result.try(decide(key <> "/2", Approve))
+  let add = fn() {
     within(adapter, fn(tx) {
-      decisions.recommend_bundle(desk, tx, bundle: key, items:)
-      |> result.replace(Nil)
+      {
+        use card <- result.try(open_as_bia(
+          composing,
+          tx,
+          decisions.composition_key(key),
+        ))
+        decisions.add_member(
+          desk,
+          tx,
+          to: card,
+          composed_at: composing,
+          item: three,
+          output: "approve the refund too",
+          signals: [],
+        )
+      }
       |> result.map_error(decisions.describe)
+      |> result.try(fn(added) {
+        expect(added.id == key <> "/3", "the member was added as " <> added.id)
+      })
     })
   }
-  // Whether the bundle reads `expected`, in a transaction of its own.
-  let reads = fn(expected, when) {
+  use Nil <- result.try(add())
+  // Added again, it is found.
+  use Nil <- result.try(add())
+  use Nil <- result.try(reads(#(3, [key <> "/3"], False), "after the addition"))
+  use Nil <- result.try(decide(key <> "/3", Approve))
+  use Nil <- result.try(reads(
+    #(3, [key <> "/3"], False),
+    "with every member settled and the bundle open",
+  ))
+  let assert Ok(grown) = decisions.compose([one(), two(), three])
+  use Nil <- result.try(close_bundle(
+    adapter,
+    bundled,
+    key,
+    decisions_correct(grown),
+  ))
+  use Nil <- result.try(reads(#(3, [key <> "/3"], True), "once closed"))
+  invariants(adapter, desk)
+}
+
+fn decisions_correct(
+  composition: decisions.Composition,
+) -> vocabulary.Verdict(decisions.Composition) {
+  vocabulary.Correct(composition, Reason("added", None))
+}
+
+fn one() -> vocabulary.Item {
+  let assert Ok(item) = vocabulary.item(name: "1")
+  item
+}
+
+fn two() -> vocabulary.Item {
+  let assert Ok(item) = vocabulary.item(name: "2")
+  item
+}
+
+/// The members' desk, the composition's desk, and the members' point.
+type Bundled(tx) =
+  #(Desk(String, tx), Desk(decisions.Composition, tx), String)
+
+fn bundle_desks(adapter: Adapter(tx)) -> Bundled(tx) {
+  let #(desk, name) = conformance_desk(adapter, ask(), None, None)
+  let composing =
+    decisions.desk(
+      decisions.composition_point(fresh_id(adapter, "conformance.composition")),
+      drives: fn(_) {
+        Gated(
+          name: "conformance_composition",
+          guard: fn(_, _) { Ok([]) },
+          execute: fn(_, _) { Ok(Nil) },
+        )
+      },
+      under: fn(_) { Ok(ask()) },
+      over: adapter.port,
+    )
+  #(desk, composing, name)
+}
+
+fn admit_bundle(
+  adapter: Adapter(tx),
+  bundled: Bundled(tx),
+  key: String,
+) -> Result(Nil, String) {
+  let #(desk, composing, name) = bundled
+  within(adapter, fn(tx) {
+    decisions.recommend_bundle(
+      desk,
+      tx,
+      bundle: key,
+      composed_at: composing,
+      items: [#(one(), proposal(name)), #(two(), proposal(name))],
+    )
+    |> result.replace(Nil)
+    |> result.map_error(decisions.describe)
+  })
+}
+
+/// Whether the bundle reads `expected` (how many members, which were
+/// added, whether it is complete), in a transaction of its own.
+fn bundle_reads(
+  adapter: Adapter(tx),
+  bundled: Bundled(tx),
+  key: String,
+) -> fn(#(Int, List(String), Bool), String) -> Result(Nil, String) {
+  fn(expected, when) {
     use tx <- within(adapter)
     use seen <- result.try(
-      decisions.members(desk, tx, bundle: key)
-      |> result.map(fn(members) {
-        #(list.length(members), decisions.is_complete(members))
+      decisions.members(bundled.0, tx, bundle: key)
+      |> result.map(fn(found) {
+        #(
+          list.length(found.members),
+          list.filter_map(found.members, fn(member) {
+            case member.added {
+              True -> Ok(member.occurrence)
+              False -> Error(Nil)
+            }
+          }),
+          decisions.is_complete(found),
+        )
       })
       |> result.map_error(decisions.describe),
     )
@@ -1101,28 +1238,70 @@ fn desk_bundle(adapter: Adapter(tx)) -> Result(Nil, String) {
       when <> " the bundle read " <> string.inspect(seen),
     )
   }
-  let decide = fn(id, verdict) {
+}
+
+fn open_as_bia(
+  desk: Desk(o, tx),
+  tx: tx,
+  id: String,
+) -> Result(decisions.Card(o), decisions.Refusal) {
+  decisions.open(
+    desk,
+    tx,
+    occurrence: id,
+    by: Validator("bia", ["finance"]),
+    latest: fn(ref) { ref.revision },
+  )
+}
+
+fn bundle_decide(
+  adapter: Adapter(tx),
+  bundled: Bundled(tx),
+) -> fn(String, vocabulary.Verdict(String)) -> Result(Nil, String) {
+  fn(id, verdict) {
     within(adapter, fn(tx) {
       {
-        use card <- result.try(
-          decisions.open(desk, tx, occurrence: id, by: bia, latest: fn(ref) {
-            ref.revision
-          }),
-        )
-        decisions.decide(desk, tx, card, verdict)
+        use card <- result.try(open_as_bia(bundled.0, tx, id))
+        decisions.decide(bundled.0, tx, card, verdict)
       }
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     })
   }
-  use Nil <- result.try(admit())
-  use Nil <- result.try(admit())
-  use Nil <- result.try(reads(#(2, False), "after admission"))
-  use Nil <- result.try(decide(key <> "/1", Approve))
-  use Nil <- result.try(reads(#(2, False), "with one member settled"))
-  use Nil <- result.try(decide(key <> "/2", Reject(Reason("wrong", None))))
-  use Nil <- result.try(reads(#(2, True), "with both settled"))
-  invariants(adapter, desk)
+}
+
+/// Close the bundle and check the composition's verdict was `expected`.
+fn close_bundle(
+  adapter: Adapter(tx),
+  bundled: Bundled(tx),
+  key: String,
+  expected: vocabulary.Verdict(decisions.Composition),
+) -> Result(Nil, String) {
+  let composing = bundled.1
+  within(adapter, fn(tx) {
+    use closed <- result.try(
+      {
+        use card <- result.try(open_as_bia(
+          composing,
+          tx,
+          decisions.composition_key(key),
+        ))
+        decisions.close_bundle(composing, tx, card)
+      }
+      |> result.map_error(decisions.describe),
+    )
+    let given =
+      list.filter_map(closed.entries, fn(entry) {
+        case entry.event {
+          entry.Decided(verdict:, ..) -> Ok(verdict)
+          _ -> Error(Nil)
+        }
+      })
+    expect(
+      given == [expected] && occurrence.is_settled(closed.status),
+      "the bundle was closed with " <> string.inspect(given),
+    )
+  })
 }
 
 fn invariants(

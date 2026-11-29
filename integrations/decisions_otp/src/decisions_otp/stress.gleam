@@ -27,7 +27,7 @@
 //// | B7 | a model that raises and one that hangs: a typed failure within the deadline, on the record |
 //// | own deadline | four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure and a late verdict are refused |
 //// | every notice | a record superseded before it began, one lapsed at its own deadline, two lapsed and recommended late (before and after their wake-up), and one rejected: the runtime hands each settlement notice to the point's follower exactly once, none dropped or set aside |
-//// | bundles | a quarter of A2's queue in bundles of five, each admitted in one transaction, every member decided at once from its own process after a random wait: the follower that sees a bundle complete recommends its follow-on under a key derived from the bundle, so each bundle starts exactly one follow-on, never none and never two |
+//// | bundles | a quarter of A2's queue in bundles of five with their compositions, each admitted in one transaction, every member decided and every bundle closed at once from its own process after a random wait, while in every other bundle a validator races an added member against the close: the follower that sees a bundle complete recommends its follow-on under a key derived from the bundle, so each bundle starts exactly one follow-on, never none and never two |
 ////
 //// A database adapter's test runs them like this:
 ////
@@ -39,7 +39,7 @@
 //// }
 //// ```
 
-import decisions.{type Desk, type Refusal, Gated}
+import decisions.{type Composition, type Desk, type Refusal, Gated}
 import decisions/conformance.{type Adapter}
 import decisions/entry
 import decisions/fact.{type Key}
@@ -3250,15 +3250,31 @@ fn monotonic_ms() -> Int {
   monotonic_us() / 1000
 }
 
-/// Bundles of five whose members settle at once: the follower of whichever
-/// member commits last sees the bundle complete, and `recommend_once`
-/// under the bundle's follow-on key turns every other follower that sees
-/// it complete into nothing. Each bundle starts exactly one follow-on.
+/// Bundles of five whose members and composition settle at once: the
+/// follower of whichever commits last sees the bundle complete, and
+/// `recommend_once` under the bundle's follow-on key turns every other
+/// follower that sees it complete into nothing. In every other bundle a
+/// validator races an added member against the close: the addition is
+/// either refused as closed or admitted, decided, and listed by the
+/// close. Each bundle starts exactly one follow-on.
 fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
   let size = 5
   let count = int.max(4, load.a2_queue / 4)
   let items =
     desk(target, point(unique(target, "bundle.items"), None), asking("finance"))
+  let composing =
+    decisions.desk(
+      decisions.composition_point(unique(target, "bundle.composition")),
+      drives: fn(_) {
+        Gated(
+          name: "compositions",
+          guard: fn(_, _) { Ok([]) },
+          execute: fn(_, _) { Ok(Nil) },
+        )
+      },
+      under: fn(_) { Ok(asking("finance")) },
+      over: target.adapter.port,
+    )
   let follow_on =
     desk(target, point(unique(target, "bundle.follow_on"), None), proceeding())
   let bundles = list.map(numbers(1, count), fn(_) { unique(target, "bundle") })
@@ -3269,6 +3285,7 @@ fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
         items,
         _,
         bundle:,
+        composed_at: composing,
         items: list.map(numbers(1, size), fn(n) {
           #(
             item(int.to_string(n)),
@@ -3280,37 +3297,39 @@ fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
       |> result.map_error(said)
     }),
   )
+  let follow_bundle = fn(tx, bundle: option.Option(vocabulary.Bundle)) {
+    case bundle {
+      Some(bundle) -> {
+        let key = vocabulary.bundle_key(bundle)
+        use found <- result.try(
+          decisions.members(items, tx, bundle: key)
+          |> result.map_error(decisions.DeskRefused),
+        )
+        case decisions.is_complete(found) {
+          False -> Ok(Nil)
+          True ->
+            decisions.recommend_once(
+              follow_on,
+              tx,
+              key: "after:" <> key,
+              proposal: stress_proposal("after:" <> key, key),
+            )
+            |> result.replace(Nil)
+            |> result.map_error(decisions.DeskRefused)
+        }
+      }
+      None -> Ok(Nil)
+    }
+  }
   let follow = fn(tx, record: decisions.Record(String)) {
     case record {
-      decisions.Begun(occurrence: known) ->
-        case known.bundle {
-          Some(bundle) -> {
-            use members <- result.try(
-              decisions.members(
-                items,
-                tx,
-                bundle: vocabulary.bundle_key(bundle),
-              )
-              |> result.map_error(decisions.DeskRefused),
-            )
-            case decisions.is_complete(members) {
-              False -> Ok(Nil)
-              True ->
-                decisions.recommend_once(
-                  follow_on,
-                  tx,
-                  key: "after:" <> vocabulary.bundle_key(bundle),
-                  proposal: stress_proposal(
-                    "after:" <> vocabulary.bundle_key(bundle),
-                    vocabulary.bundle_key(bundle),
-                  ),
-                )
-                |> result.replace(Nil)
-                |> result.map_error(decisions.DeskRefused)
-            }
-          }
-          None -> Ok(Nil)
-        }
+      decisions.Begun(occurrence: known) -> follow_bundle(tx, known.bundle)
+      decisions.NotBegun(_) -> Ok(Nil)
+    }
+  }
+  let follow_composition = fn(tx, record: decisions.Record(Composition)) {
+    case record {
+      decisions.Begun(occurrence: known) -> follow_bundle(tx, known.bundle)
       decisions.NotBegun(_) -> Ok(Nil)
     }
   }
@@ -3319,26 +3338,45 @@ fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
       target.backlog,
       points: [
         runtime.point(items, settled: follow),
+        runtime.point(composing, settled: follow_composition),
         runtime.point(follow_on, settled: runtime.nothing_follows),
       ],
       work: nothing,
     )
     |> quick
   use supervisor <- result.try(start_runtime(config))
-  let ids =
-    list.flat_map(bundles, fn(bundle) {
-      list.map(numbers(1, size), member(bundle, _))
-    })
   let bia = Validator(subject: "bia", holds: ["finance"])
-  let decided =
-    race(ids, fn(id) {
-      process.sleep(int.random(100))
-      let verdict = case int.random(3) {
-        0 -> Reject(Reason("no", None))
-        _ -> Approve
-      }
-      until_decided(target, items, id, bia, verdict, 50)
+  let decisions_of =
+    list.flat_map(bundles, fn(bundle) {
+      list.map(numbers(1, size), fn(n) {
+        fn() {
+          process.sleep(int.random(100))
+          let verdict = case int.random(3) {
+            0 -> Reject(Reason("no", None))
+            _ -> Approve
+          }
+          until_decided(target, items, member(bundle, n), bia, verdict, 50)
+        }
+      })
     })
+  let closes =
+    list.map(bundles, fn(bundle) {
+      fn() {
+        process.sleep(int.random(100))
+        until_closed(target, composing, bundle, bia, 50)
+      }
+    })
+  let additions =
+    list.index_map(bundles, fn(bundle, index) { #(bundle, index) })
+    |> list.filter(fn(pair) { pair.1 % 2 == 0 })
+    |> list.map(fn(pair) {
+      fn() {
+        process.sleep(int.random(100))
+        until_added(target, items, composing, pair.0, bia, 50)
+      }
+    })
+  let decided =
+    race(list.flatten([decisions_of, closes, additions]), fn(run) { run() })
   let started = fn() {
     effects(target, follow_on) |> result.map(list.length) |> result.unwrap(0)
   }
@@ -3375,7 +3413,94 @@ fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
     ),
     "the follow-ons started were " <> string.inspect(started_for),
   ))
+  // A follow-on started only once its bundle was complete.
+  use Nil <- result.try(
+    list.try_each(bundles, fn(bundle) {
+      use complete <- result.try(
+        transaction(target, fn(tx) {
+          decisions.members(items, tx, bundle:)
+          |> result.map(decisions.is_complete)
+          |> result.map_error(decisions.describe)
+        }),
+      )
+      expect(complete, "bundle " <> bundle <> " is not complete")
+    }),
+  )
   invariants(target, [items, follow_on])
+}
+
+/// Close `bundle`, trying again while the store is contended.
+fn until_closed(
+  target: Target(tx),
+  composing: Desk(Composition, tx),
+  bundle: String,
+  validator: vocabulary.Validator,
+  tries: Int,
+) -> Result(Nil, String) {
+  let close = fn(tx) {
+    use card <- result.try(
+      decisions.open(
+        composing,
+        tx,
+        occurrence: decisions.composition_key(bundle),
+        by: validator,
+        latest: fn(ref) { ref.revision },
+      ),
+    )
+    decisions.close_bundle(composing, tx, card)
+  }
+  case within(target, close) {
+    Ok(_) -> Ok(Nil)
+    Error(_) if tries > 0 -> {
+      process.sleep(int.random(10))
+      until_closed(target, composing, bundle, validator, tries - 1)
+    }
+    Error(said_) -> Error("closing " <> bundle <> ": " <> said(said_))
+  }
+}
+
+/// Add the member `extra` to `bundle` and decide it, or find the bundle
+/// closed first, trying again while the store is contended.
+fn until_added(
+  target: Target(tx),
+  items: Desk(String, tx),
+  composing: Desk(Composition, tx),
+  bundle: String,
+  validator: vocabulary.Validator,
+  tries: Int,
+) -> Result(Nil, String) {
+  let add = fn(tx) {
+    use card <- result.try(
+      decisions.open(
+        composing,
+        tx,
+        occurrence: decisions.composition_key(bundle),
+        by: validator,
+        latest: fn(ref) { ref.revision },
+      ),
+    )
+    decisions.add_member(
+      items,
+      tx,
+      to: card,
+      composed_at: composing,
+      item: item("extra"),
+      output: "extra line",
+      signals: [],
+    )
+  }
+  case within(target, add) {
+    Ok(added) -> until_decided(target, items, added.id, validator, Approve, 50)
+    // Closed first: either refused as closed, or the card no longer opens.
+    Error(Refused(decisions.BadBundle(fault: decisions.Closed, ..)))
+    | Error(Refused(decisions.NotAwaiting))
+    | Error(Refused(decisions.AlreadyDecided(_))) -> Ok(Nil)
+    Error(_) if tries > 0 -> {
+      process.sleep(int.random(10))
+      until_added(target, items, composing, bundle, validator, tries - 1)
+    }
+    Error(said_) -> Error("adding to " <> bundle <> ": " <> said(said_))
+  }
 }
 
 /// Decide `id`, trying again while the store is contended.

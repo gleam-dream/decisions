@@ -6,6 +6,7 @@ import decisions/conformance.{type Adapter}
 import decisions/memory.{type Memory, type Tx}
 import decisions/store.{Conflict, Stored}
 import decisions/vocabulary
+import gleam/int
 import gleam/list
 import gleam/option
 import gleam/result
@@ -280,6 +281,18 @@ pub fn each_check_catches_its_broken_adapter_test() {
         // An adapter that sees only the first member of a bundle.
         store.Port(..p, members: fn(tx, bundle) {
           p.members(tx, bundle) |> result.map(list.take(_, 1))
+        })
+      }),
+    ),
+    #(
+      "a validator grows a bundle and closes it",
+      port(fn(p) {
+        // An adapter that misses the last member of a bundle in id order.
+        store.Port(..p, members: fn(tx, bundle) {
+          p.members(tx, bundle)
+          |> result.map(fn(found) {
+            list.take(found, int.max(0, list.length(found) - 1))
+          })
         })
       }),
     ),

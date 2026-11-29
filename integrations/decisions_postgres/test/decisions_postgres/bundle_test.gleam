@@ -1,11 +1,12 @@
 //// Bundles over PostgreSQL: the members of a bundle settle from many
 //// connections at once while the Grind settlement worker hands each
 //// notice to the point's follower, and every bundle starts exactly one
-//// follow-on. The schema keeps a bundle's columns consistent, the port
+//// follow-on, while a validator races an added member against the
+//// bundle's close. The schema keeps a bundle's columns consistent, the port
 //// bounds its key, and the version 1 append still writes for a node that
 //// has not been upgraded yet.
 
-import decisions
+import decisions.{type Composition, Gated}
 import decisions/store.{Head, Stored}
 import decisions/vocabulary.{Approve, Reason, Reject}
 import decisions/wire
@@ -25,8 +26,36 @@ fn count(env: kit.Env, sql: String, params: List(pog.Value)) -> Int {
   kit.scalar(env.db, sql, params, decode.int)
 }
 
-/// What follows the line point: once every member of the bundle has
+/// What follows a bundle: once its composition and every member have
 /// settled, recommend the payout under a key derived from the bundle.
+fn follow(
+  items: decisions.Desk(String, decisions_postgres.Tx),
+  payout: decisions.Desk(String, decisions_postgres.Tx),
+  tx: decisions_postgres.Tx,
+  report: String,
+) -> Result(Nil, decisions.HandlerFailure) {
+  use found <- result.try(
+    decisions.members(items, tx, bundle: report)
+    |> result.map_error(decisions.DeskRefused),
+  )
+  case decisions.is_complete(found) {
+    False -> Ok(Nil)
+    True ->
+      decisions.recommend_once(
+        payout,
+        tx,
+        key: "payout:" <> report,
+        proposal: kit.proposal(
+          decisions.name(decisions.point_of(payout)),
+          kit.ana,
+        ),
+      )
+      |> result.replace(Nil)
+      |> result.map_error(decisions.DeskRefused)
+  }
+}
+
+/// The line point's follower: a line names its bundle.
 fn follower(
   items: decisions.Desk(String, decisions_postgres.Tx),
   payout: decisions.Desk(String, decisions_postgres.Tx),
@@ -38,49 +67,98 @@ fn follower(
     )
     case known.bundle {
       None -> Ok(Nil)
-      Some(bundle) -> {
-        let report = vocabulary.bundle_key(bundle)
-        use members <- result.try(
-          decisions.members(items, tx, bundle: report)
-          |> result.map_error(decisions.DeskRefused),
-        )
-        case decisions.is_complete(members) {
-          False -> Ok(Nil)
-          True ->
-            decisions.recommend_once(
-              payout,
-              tx,
-              key: "payout:" <> report,
-              proposal: kit.proposal(
-                decisions.name(decisions.point_of(payout)),
-                kit.ana,
-              ),
-            )
-            |> result.replace(Nil)
-            |> result.map_error(decisions.DeskRefused)
-        }
-      }
+      Some(bundle) -> follow(items, payout, tx, vocabulary.bundle_key(bundle))
     }
   })
 }
 
-fn decide_until_done(env, desk, id, verdict) -> Nil {
-  case
-    kit.tx(env, kit.open_and_decide(desk, _, id, kit.finance("bia"), verdict))
-  {
-    Ok(_) -> Nil
-    Error(decisions_postgres.Contended(_)) ->
-      decide_until_done(env, desk, id, verdict)
-    Error(other) ->
-      panic as { "deciding " <> id <> ": " <> string.inspect(other) }
+/// The composition point's follower: a composition names its bundle too.
+fn composition_follower(
+  composing: decisions.Desk(Composition, decisions_postgres.Tx),
+  items: decisions.Desk(String, decisions_postgres.Tx),
+  payout: decisions.Desk(String, decisions_postgres.Tx),
+) -> decisions_postgres.Follower {
+  #(decisions.name(decisions.point_of(composing)), fn(tx, id) {
+    use known <- result.try(
+      decisions.read(composing, tx, occurrence: id)
+      |> result.map_error(decisions.DeskRefused),
+    )
+    case known.bundle {
+      None -> Ok(Nil)
+      Some(bundle) -> follow(items, payout, tx, vocabulary.bundle_key(bundle))
+    }
+  })
+}
+
+fn composition_desk(
+  store: decisions_postgres.Store,
+  name: String,
+) -> decisions.Desk(Composition, decisions_postgres.Tx) {
+  decisions.desk(
+    decisions.composition_point(name),
+    drives: fn(_) {
+      Gated(name: "reports", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) { Ok(kit.ask()) },
+    over: decisions_postgres.port(store),
+  )
+}
+
+/// Run `body` until it is not contended; `done` says which refusals end
+/// it as expected.
+fn until_done(
+  env: kit.Env,
+  what: String,
+  body: fn(decisions_postgres.Tx) -> Result(a, decisions.Refusal),
+  done: fn(decisions.Refusal) -> Bool,
+) -> Result(a, Nil) {
+  case kit.tx(env, body) {
+    Ok(value) -> Ok(value)
+    Error(decisions_postgres.Contended(_)) -> until_done(env, what, body, done)
+    Error(decisions_postgres.Refused(refusal)) ->
+      case done(refusal) {
+        True -> Error(Nil)
+        False -> panic as { what <> ": " <> string.inspect(refusal) }
+      }
+    Error(other) -> panic as { what <> ": " <> string.inspect(other) }
   }
 }
 
+fn decide_until_done(env, desk, id, verdict) -> Nil {
+  let _ =
+    until_done(
+      env,
+      "deciding " <> id,
+      kit.open_and_decide(desk, _, id, kit.finance("bia"), verdict),
+      fn(_) { False },
+    )
+  Nil
+}
+
+fn open_composition(composing, tx, report) {
+  decisions.open(
+    composing,
+    tx,
+    occurrence: decisions.composition_key(report),
+    by: kit.finance("bia"),
+    latest: fn(ref) { ref.revision },
+  )
+}
+
+/// Every bundle's lines and composition settle from many connections at
+/// once, and in every other bundle a validator races an added line
+/// against the close.
 pub fn each_bundle_starts_exactly_one_payout_test() {
   let #(name, store) = kit.store()
   let items = kit.spec("bundle_line")
   let payout = kit.Spec(..kit.spec("bundle_payout"), policy: kit.proceed())
-  let store = decisions_postgres.following(store, items.name)
+  let report = kit.tag("bundle_report")
+  let store =
+    decisions_postgres.following(store, items.name)
+    |> decisions_postgres.following(report)
+  let composing = composition_desk(store, report)
   let item_desk = kit.desk(store, items)
   let payout_desk = kit.desk(store, payout)
   let options =
@@ -92,6 +170,7 @@ pub fn each_bundle_starts_exactly_one_payout_test() {
     )
   use env <- kit.run(name, store, options, [], [
     follower(item_desk, payout_desk),
+    composition_follower(composing, item_desk, payout_desk),
   ])
   let size = 5
   let bundles = list.map(kit.int_range(40), fn(_) { kit.tag("report") })
@@ -102,46 +181,118 @@ pub fn each_bundle_starts_exactly_one_payout_test() {
           item_desk,
           _,
           bundle:,
+          composed_at: composing,
           items: list.map(kit.int_range(size), fn(n) {
             #(item("l" <> int.to_string(n)), kit.proposal(items.name, kit.ana))
           }),
         ))
       list.map(admitted, fn(known) { known.id })
     })
-  let _ =
-    kit.race(list.length(ids), 120_000, fn(n) {
-      let assert Ok(id) = list.drop(ids, n) |> list.first
-      process.sleep(int.random(200))
-      let verdict = case n % 3 {
-        0 -> Reject(Reason("no", None))
-        _ -> Approve
+  let decide =
+    list.index_map(ids, fn(id, n) {
+      fn() {
+        let verdict = case n % 3 {
+          0 -> Reject(Reason("no", None))
+          _ -> Approve
+        }
+        decide_until_done(env, item_desk, id, verdict)
       }
-      decide_until_done(env, item_desk, id, verdict)
+    })
+  let close =
+    list.map(bundles, fn(bundle) {
+      fn() {
+        let _ =
+          until_done(
+            env,
+            "closing " <> bundle,
+            fn(tx) {
+              use card <- result.try(open_composition(composing, tx, bundle))
+              decisions.close_bundle(composing, tx, card)
+            },
+            fn(_) { False },
+          )
+        Nil
+      }
+    })
+  let add =
+    list.index_map(bundles, fn(bundle, n) { #(bundle, n) })
+    |> list.filter(fn(pair) { pair.1 % 2 == 0 })
+    |> list.map(fn(pair) {
+      fn() {
+        let added =
+          until_done(
+            env,
+            "adding to " <> pair.0,
+            fn(tx) {
+              use card <- result.try(open_composition(composing, tx, pair.0))
+              decisions.add_member(
+                item_desk,
+                tx,
+                to: card,
+                composed_at: composing,
+                item: item("extra"),
+                // The test tool reads its point from the output.
+                output: items.name <> "@extra",
+                signals: [],
+              )
+            },
+            // Closed first: refused as closed, or the card no longer opens.
+            fn(refusal) {
+              case refusal {
+                decisions.BadBundle(fault: decisions.Closed, ..)
+                | decisions.NotAwaiting
+                | decisions.AlreadyDecided(_) -> True
+                _ -> False
+              }
+            },
+          )
+        case added {
+          Ok(known) -> decide_until_done(env, item_desk, known.id, Approve)
+          Error(Nil) -> Nil
+        }
+      }
+    })
+  let work = list.flatten([decide, close, add])
+  let _ =
+    kit.race(list.length(work), 120_000, fn(n) {
+      let assert Ok(run) = list.drop(work, n) |> list.first
+      process.sleep(int.random(200))
+      run()
     })
   let assert True =
     kit.eventually(60_000, fn() {
       count(
         env,
         "SELECT count(*) FROM decisions_settled
-         WHERE point = $1 AND delivered_at IS NULL",
-        [pog.text(items.name)],
+         WHERE point IN ($1, $2) AND delivered_at IS NULL",
+        [
+          pog.text(items.name),
+          pog.text(decisions.name(decisions.point_of(composing))),
+        ],
       )
       == 0
       && kit.effects(env.db, payout.name) == list.length(bundles)
     })
-  // Exactly one payout per bundle, under its own key.
+  // Exactly one payout per bundle, under its own key, each once the
+  // bundle was complete.
   list.each(bundles, fn(bundle) {
     assert count(env, "SELECT count(*) FROM test_effects WHERE key = $1", [
         pog.text("release:payout:" <> bundle),
       ])
       == 1
+    let assert Ok(found) = kit.tx(env, decisions.members(item_desk, _, bundle:))
+    assert decisions.is_complete(found)
   })
   assert kit.effects(env.db, payout.name) == list.length(bundles)
   assert count(
       env,
       "SELECT count(*) FROM decisions_settled
-       WHERE set_aside_at IS NOT NULL AND point IN ($1, $2)",
-      [pog.text(items.name), pog.text(payout.name)],
+       WHERE set_aside_at IS NOT NULL AND point IN ($1, $2, $3)",
+      [
+        pog.text(items.name),
+        pog.text(payout.name),
+        pog.text(decisions.name(decisions.point_of(composing))),
+      ],
     )
     == 0
   kit.check(env, [item_desk, payout_desk])
