@@ -33,8 +33,9 @@ outright).
 **A bundle is one occurrence whose output is an ordered list of named
 commands, judged by one operator in one atomic verdict** (decisions 9 and 10,
 owner, 2026-11-29). Everything an occurrence already has applies to it
-unchanged: one card, one verdict, the point's policy over facts of the whole
-list, deadlines, holds, release exactly once, assessments, the tally, replay.
+unchanged: one card, verdicts given through it (one operator's atomic verdict
+may be followed by another approval when the policy, asked again on a changed
+list, requires one), the point's policy over facts of the whole list, deadlines, holds, release exactly once, assessments, the tally, replay.
 
 - `decisions.Bundle(o)` is an opaque, ordered list of `#(Item, o)`: every item
   named by a `vocabulary.Item`, no name twice. `decisions.bundle_point(name,
@@ -87,8 +88,10 @@ The diff reads migrate kept, build corrected, deploy removed, smoke added.
   a move, a policy that reads a fact of the list, and the tally are tests;
   the usage example shows them.
 - The member-bundle machinery of 0.2 and 0.3, and everything this branch
-  added for plans and compositions, is gone; nothing in the port, the stores
-  or the schema exists only for bundles.
+  added for plans and compositions, is gone; nothing in the port or the stores
+  exists only for bundles. The schema keeps the head's two 0.3 bundle columns
+  (and their index) for compatibility, written NULL and never read, with no
+  migration.
 - A fresh independent review finds no defect the design admits.
 - ADR 0077 records the decisions; the design layer, the README and the
   migration guide show the final interface.

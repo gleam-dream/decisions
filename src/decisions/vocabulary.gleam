@@ -53,8 +53,9 @@ pub type Parent {
 }
 
 /// The name of one command in a bundle (`decisions/bundle`), such as
-/// `"build"`. A name is never empty and holds no slash, so it can stand in
-/// a path or a key as it is. Build it with `item`.
+/// `"build"`. `item` guarantees only that a name is not empty and holds no
+/// slash; a caller that puts a name in a file path or a URL validates it
+/// for that use (`".."`, for one, is a valid name). Build it with `item`.
 pub opaque type Item {
   Item(name: String)
 }

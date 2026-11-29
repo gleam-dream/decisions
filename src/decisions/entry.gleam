@@ -106,10 +106,12 @@ pub type Event(output) {
   /// A verdict the occurrence waited for. `seen` is the entry that showed
   /// the card the verdict was given on; `holds` the decision sets the
   /// validator held then, which decide which alternative of an `Either`
-  /// their approval counts toward. `reasons` names, for a bundle
-  /// (`decisions.decide_bundle`), the reason the validator gave for each
-  /// item they changed, by the item's name; it is empty for every other
-  /// verdict.
+  /// their approval counts toward. `reasons` holds the item reasons the
+  /// validator supplied on a bundle (`decisions.decide_bundle` or
+  /// `decisions.reject_bundle`), by item name: one for every item a
+  /// correction changed, which `decide_bundle` requires, and any others
+  /// they gave, for unchanged items or, on a rejection, for items of the
+  /// list shown. It is empty for every other verdict.
   Decided(
     by: String,
     verdict: Verdict(output),
@@ -128,8 +130,9 @@ pub type Event(output) {
     reason: String,
   )
   /// A verdict after the fact, on a sampled and released occurrence.
-  /// `reasons`, as on `Decided`, names the reason given for each item of a
-  /// bundle the reviewer changed (`decisions.review_bundle`); empty
+  /// `reasons`, as on `Decided`, holds the item reasons the reviewer
+  /// supplied (`decisions.review_bundle`): one for every item a correction
+  /// changed, and any others they gave for unchanged items; empty
   /// otherwise.
   Reviewed(
     by: String,

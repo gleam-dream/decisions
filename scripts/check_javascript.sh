@@ -157,7 +157,8 @@ pub fn main() -> Nil {
       decisions.bundle_point("check.plan", of: wire.text()),
       drives: fn(_) {
         decisions.Gated(name: "deploy", guard: fn(_, _) { Ok([]) }, execute: fn(tx, released) {
-          memory.put(tx, "deployed", string.inspect(list.length(bundle.items(decisions.output(released)))))
+          let received = list.map(bundle.items(decisions.output(released)), fn(item) { vocabulary.item_name(item.0) <> "=" <> item.1 })
+          memory.put(tx, "deployed", string.join(received, ","))
           Ok(Nil)
         })
       },
@@ -183,7 +184,7 @@ pub fn main() -> Nil {
     })
   let assert occurrence.Released(..) = deployed.status
   let assert [_, _] = bundle.diff(proposed, final)
-  let assert Ok("2") = memory.transaction(store, memory.get(_, "deployed"))
+  let assert Ok("build=build --release,smoke=smoke") = memory.transaction(store, memory.get(_, "deployed"))
   let _ = entry.kinds
   let _ = store.describe(store.Unavailable("x"))
   let _ = view.ticket_decoder()
