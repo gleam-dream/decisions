@@ -55,7 +55,8 @@ pub fn the_schema_accepts_exactly_the_core_entry_kinds_test() {
     _,
     "kind IN (" <> quoted(entry.kinds) <> ")",
   ))
-  // Version 1 accepted the kinds before `grown`, and version 3 adds only it.
+  // Version 1 accepted the kinds before `revised`, and version 3 adds only
+  // it.
   let assert [first, ..] = migrations.all()
   assert list.any(first.up, string.contains(
     _,
@@ -64,7 +65,7 @@ pub fn the_schema_accepts_exactly_the_core_entry_kinds_test() {
   assert list.filter(entry.kinds, fn(kind) {
       !list.contains(migrations.kinds_v1, kind)
     })
-    == ["grown"]
+    == ["revised"]
 }
 
 pub fn the_schema_accepts_exactly_the_core_statuses_test() {

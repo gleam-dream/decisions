@@ -358,7 +358,26 @@ pub fn port(store: Store) -> Port(Tx) {
     now: fn(tx: Tx) { clock(store, tx.connection) },
     new_id: fn(_) { sql.new_id() },
     members: fn(tx: Tx, bundle) { members(tx.connection, bundle) },
+    entries: fn(tx: Tx, id) { entries(tx.connection, id) },
   )
+}
+
+/// A record's entries as this transaction sees them under READ COMMITTED,
+/// with a plain `SELECT`: it takes no row lock and no advisory lock, so a
+/// transaction holding the record's lock neither blocks it nor is blocked.
+fn entries(tx: pog.Connection, id: String) -> Result(List(Stored), StoreError) {
+  pog.query(
+    "SELECT e.seq, decisions_ms(e.at), e.kind, e.event FROM decisions_entries e WHERE e.occurrence_id = $1 ORDER BY e.seq",
+  )
+  |> pog.parameter(pog.text(id))
+  |> pog.returning({
+    use seq <- decode.field(0, decode.int)
+    use at <- decode.field(1, sql.time())
+    use kind <- decode.field(2, decode.string)
+    use event <- decode.field(3, decode.string)
+    decode.success(Stored(seq:, at:, kind:, event:))
+  })
+  |> sql.run(tx)
 }
 
 /// The store's clock: the database's, plus the store's test offset.
@@ -412,7 +431,9 @@ fn append(
     )
   }
   let bundle_key = option.map(head.bundle, vocabulary.bundle_key)
-  let bundle_size = option.map(head.bundle, vocabulary.bundle_size)
+  // A head names its bundle by key alone; the size column stays for rows
+  // written by 0.3 and is written empty.
+  let bundle_size: option.Option(Int) = None
   let key = option.unwrap(bundle_key, "")
   case
     string.byte_size(id) > max_name_bytes,
@@ -738,14 +759,15 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use may_not_decide <- decode.field(at + 8, decode.list(decode.string))
   use review_pending <- decode.field(at + 9, decode.bool)
   use bundle_key <- decode.field(at + 10, decode.optional(decode.string))
-  use bundle_size <- decode.field(at + 11, decode.optional(decode.int))
-  use bundle <- decode.then(case bundle_key, bundle_size {
-    Some(key), Some(size) ->
-      case vocabulary.bundle(key:, size:) {
+  // A row written by 0.3 also holds the bundle's size, which is read past:
+  // the plan's record is the one truth about membership.
+  use bundle <- decode.then(case bundle_key {
+    Some(key) ->
+      case vocabulary.bundle(key:) {
         Ok(bundle) -> decode.success(Some(bundle))
-        Error(_) -> decode.failure(None, "a bundle with a key and a size")
+        Error(_) -> decode.failure(None, "a bundle with a key")
       }
-    _, _ -> decode.success(None)
+    None -> decode.success(None)
   })
   decode.success(Head(
     point:,

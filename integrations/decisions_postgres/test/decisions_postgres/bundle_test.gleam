@@ -1,14 +1,17 @@
-//// Bundles over PostgreSQL: the members of a bundle settle from many
-//// connections at once while the Grind settlement worker hands each
-//// notice to the point's follower, and every bundle starts exactly one
-//// follow-on, while a validator races an added member against the
-//// bundle's close. The schema keeps a bundle's columns consistent, the port
-//// bounds its key, and the version 1 append still writes for a node that
+//// Bundles over PostgreSQL: the commands of many plans are decided, the
+//// plans approved, and commands added, from many connections at once,
+//// while the Grind settlement worker hands every notice to the library's
+//// follower; each plan is released exactly once with the commands kept.
+//// The schema keeps a head's bundle columns consistent and lets a new row
+//// name its bundle by key alone, the port bounds its key, reads a record
+//// without a lock, and the version 1 append still writes for a node that
 //// has not been upgraded yet.
 
-import decisions.{type Composition, Gated}
+import decisions.{type BundleDesk, Gated}
+import decisions/occurrence
 import decisions/store.{Head, Stored}
-import decisions/vocabulary.{Approve, Reason, Reject}
+import decisions/testing
+import decisions/vocabulary.{type Item, Approve, Reason, Reject}
 import decisions/wire
 import decisions_postgres
 import gleam/dynamic/decode
@@ -26,80 +29,47 @@ fn count(env: kit.Env, sql: String, params: List(pog.Value)) -> Int {
   kit.scalar(env.db, sql, params, decode.int)
 }
 
-/// What follows a bundle: once its composition and every member have
-/// settled, recommend the payout under a key derived from the bundle.
-fn follow(
-  items: decisions.Desk(String, decisions_postgres.Tx),
-  payout: decisions.Desk(String, decisions_postgres.Tx),
-  tx: decisions_postgres.Tx,
-  report: String,
-) -> Result(Nil, decisions.HandlerFailure) {
-  use found <- result.try(
-    decisions.members(items, tx, bundle: report)
-    |> result.map_error(decisions.DeskRefused),
-  )
-  case decisions.is_complete(found) {
-    False -> Ok(Nil)
-    True ->
-      decisions.recommend_once(
-        payout,
-        tx,
-        key: "payout:" <> report,
-        proposal: kit.proposal(
-          decisions.name(decisions.point_of(payout)),
-          kit.ana,
-        ),
-      )
-      |> result.replace(Nil)
-      |> result.map_error(decisions.DeskRefused)
-  }
+type Plans =
+  BundleDesk(List(#(Item, String)), decisions_postgres.Tx)
+
+fn payload_text(payload: List(#(Item, String))) -> String {
+  list.map(payload, fn(pair) { vocabulary.item_name(pair.0) <> ":" <> pair.1 })
+  |> string.join(",")
 }
 
-/// The line point's follower: a line names its bundle.
-fn follower(
-  items: decisions.Desk(String, decisions_postgres.Tx),
-  payout: decisions.Desk(String, decisions_postgres.Tx),
-) -> decisions_postgres.Follower {
-  #(decisions.name(decisions.point_of(items)), fn(tx, id) {
-    use known <- result.try(
-      decisions.read(items, tx, occurrence: id)
-      |> result.map_error(decisions.DeskRefused),
-    )
-    case known.bundle {
-      None -> Ok(Nil)
-      Some(bundle) -> follow(items, payout, tx, vocabulary.bundle_key(bundle))
-    }
-  })
-}
-
-/// The composition point's follower: a composition names its bundle too.
-fn composition_follower(
-  composing: decisions.Desk(Composition, decisions_postgres.Tx),
-  items: decisions.Desk(String, decisions_postgres.Tx),
-  payout: decisions.Desk(String, decisions_postgres.Tx),
-) -> decisions_postgres.Follower {
-  #(decisions.name(decisions.point_of(composing)), fn(tx, id) {
-    use known <- result.try(
-      decisions.read(composing, tx, occurrence: id)
-      |> result.map_error(decisions.DeskRefused),
-    )
-    case known.bundle {
-      None -> Ok(Nil)
-      Some(bundle) -> follow(items, payout, tx, vocabulary.bundle_key(bundle))
-    }
-  })
-}
-
-fn composition_desk(
+/// A plan desk whose tool writes one effect row per release, its key the
+/// release key followed by the commands it ran.
+fn plan_desk(
   store: decisions_postgres.Store,
   name: String,
-) -> decisions.Desk(Composition, decisions_postgres.Tx) {
-  decisions.desk(
-    decisions.composition_point(name),
+  items: String,
+) -> Plans {
+  decisions.plan_desk(
+    decisions.bundle_point(name),
+    items: decisions.point(items, wire.text()),
+    items_under: fn(_) { Ok(kit.ask()) },
     drives: fn(_) {
-      Gated(name: "reports", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-        Ok(Nil)
-      })
+      Gated(
+        name: "plans",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(tx, released) {
+          pog.query(
+            "INSERT INTO test_effects (occurrence, key, point) VALUES ($1, $2, $3)",
+          )
+          |> pog.parameter(pog.text(decisions.occurrence_of(released)))
+          |> pog.parameter(pog.text(
+            decisions.key(released)
+            <> "|"
+            <> payload_text(decisions.output(released)),
+          ))
+          |> pog.parameter(pog.text(name))
+          |> pog.execute(decisions_postgres.connection(tx))
+          |> result.replace(Nil)
+          |> result.map_error(fn(error) {
+            vocabulary.Refuse(string.inspect(error))
+          })
+        },
+      )
     },
     under: fn(_) { Ok(kit.ask()) },
     over: decisions_postgres.port(store),
@@ -137,30 +107,29 @@ fn decide_until_done(env, desk, id, verdict) -> Nil {
   Nil
 }
 
-fn open_composition(composing, tx, report) {
-  decisions.open(
-    composing,
+fn open_plan(plans: Plans, tx, bundle) {
+  decisions.open_plan(
+    plans,
     tx,
-    occurrence: decisions.composition_key(report),
+    bundle:,
     by: kit.finance("bia"),
     latest: fn(ref) { ref.revision },
   )
 }
 
-/// Every bundle's lines and composition settle from many connections at
-/// once, and in every other bundle a validator races an added line
-/// against the close.
-pub fn each_bundle_starts_exactly_one_payout_test() {
+/// Every plan's commands are decided, every plan approved, and in every
+/// other plan a validator races an added command against the close, from
+/// many connections at once; the settlement worker delivers every notice
+/// to the library's follower.
+pub fn each_plan_is_released_once_test() {
   let #(name, store) = kit.store()
-  let items = kit.spec("bundle_line")
-  let payout = kit.Spec(..kit.spec("bundle_payout"), policy: kit.proceed())
-  let report = kit.tag("bundle_report")
+  let items = kit.tag("plan_command")
+  let plan = kit.tag("plan")
   let store =
-    decisions_postgres.following(store, items.name)
-    |> decisions_postgres.following(report)
-  let composing = composition_desk(store, report)
-  let item_desk = kit.desk(store, items)
-  let payout_desk = kit.desk(store, payout)
+    decisions_postgres.following(store, items)
+    |> decisions_postgres.following(plan)
+  let plans = plan_desk(store, plan, items)
+  let commands = decisions.items_of(plans)
   let options =
     kit.Options(
       ..kit.delivering(),
@@ -169,24 +138,23 @@ pub fn each_bundle_starts_exactly_one_payout_test() {
       deadline: duration.seconds(8),
     )
   use env <- kit.run(name, store, options, [], [
-    follower(item_desk, payout_desk),
-    composition_follower(composing, item_desk, payout_desk),
+    #(items, decisions.follower(plans)),
+    #(plan, decisions.follower(plans)),
   ])
   let size = 5
-  let bundles = list.map(kit.int_range(40), fn(_) { kit.tag("report") })
+  let bundles = list.map(kit.int_range(40), fn(_) { kit.tag("deploy") })
   let ids =
     list.flat_map(bundles, fn(bundle) {
-      let assert Ok(admitted) =
-        kit.tx(env, decisions.recommend_bundle(
-          item_desk,
+      let assert Ok(_) =
+        kit.tx(env, decisions.propose(
+          plans,
           _,
-          bundle:,
-          composed_at: composing,
+          key: bundle,
           items: list.map(kit.int_range(size), fn(n) {
-            #(item("l" <> int.to_string(n)), kit.proposal(items.name, kit.ana))
+            #(item("c" <> int.to_string(n)), kit.proposal(items, kit.ana))
           }),
         ))
-      list.map(admitted, fn(known) { known.id })
+      list.map(kit.int_range(size), fn(n) { bundle <> "/c" <> int.to_string(n) })
     })
   let decide =
     list.index_map(ids, fn(id, n) {
@@ -195,7 +163,7 @@ pub fn each_bundle_starts_exactly_one_payout_test() {
           0 -> Reject(Reason("no", None))
           _ -> Approve
         }
-        decide_until_done(env, item_desk, id, verdict)
+        decide_until_done(env, commands, id, verdict)
       }
     })
   let close =
@@ -206,8 +174,8 @@ pub fn each_bundle_starts_exactly_one_payout_test() {
             env,
             "closing " <> bundle,
             fn(tx) {
-              use card <- result.try(open_composition(composing, tx, bundle))
-              decisions.close_bundle(composing, tx, card)
+              use card <- result.try(open_plan(plans, tx, bundle))
+              decisions.close(plans, tx, card, decisions.ApprovePlan)
             },
             fn(_) { False },
           )
@@ -224,16 +192,16 @@ pub fn each_bundle_starts_exactly_one_payout_test() {
             env,
             "adding to " <> pair.0,
             fn(tx) {
-              use card <- result.try(open_composition(composing, tx, pair.0))
-              decisions.add_member(
-                item_desk,
+              use card <- result.try(open_plan(plans, tx, pair.0))
+              decisions.revise(
+                plans,
                 tx,
-                to: card,
-                composed_at: composing,
-                item: item("extra"),
-                // The test tool reads its point from the output.
-                output: items.name <> "@extra",
-                signals: [],
+                card,
+                decisions.Add(
+                  item("extra"),
+                  at: decisions.AtEnd,
+                  output: decisions.addition("extra command", signals: []),
+                ),
               )
             },
             // Closed first: refused as closed, or the card no longer opens.
@@ -247,7 +215,7 @@ pub fn each_bundle_starts_exactly_one_payout_test() {
             },
           )
         case added {
-          Ok(known) -> decide_until_done(env, item_desk, known.id, Approve)
+          Ok(_) -> decide_until_done(env, commands, pair.0 <> "/extra", Approve)
           Error(Nil) -> Nil
         }
       }
@@ -265,37 +233,95 @@ pub fn each_bundle_starts_exactly_one_payout_test() {
         env,
         "SELECT count(*) FROM decisions_settled
          WHERE point IN ($1, $2) AND delivered_at IS NULL",
-        [
-          pog.text(items.name),
-          pog.text(decisions.name(decisions.point_of(composing))),
-        ],
+        [pog.text(items), pog.text(plan)],
       )
       == 0
-      && kit.effects(env.db, payout.name) == list.length(bundles)
+      && kit.effects(env.db, plan) == list.length(bundles)
     })
-  // Exactly one payout per bundle, under its own key, each once the
-  // bundle was complete.
+  // Exactly one release per plan, with the commands its record kept.
   list.each(bundles, fn(bundle) {
+    let assert Ok(expected) =
+      kit.tx(env, fn(tx) {
+        use read <- result.try(decisions.read_bundle(plans, tx, bundle:))
+        use kept <- result.map(
+          list.try_map(occurrence.standing(read.plan).0, fn(one) {
+            use known <- result.map(decisions.read(
+              commands,
+              tx,
+              occurrence: bundle <> "/" <> vocabulary.item_name(one),
+            ))
+            case known.status {
+              occurrence.Released(final:, ..) -> [#(one, final)]
+              _ -> []
+            }
+          }),
+        )
+        "release:"
+        <> decisions.plan_key(bundle:)
+        <> "|"
+        <> payload_text(list.flatten(kept))
+      })
+    assert count(
+        env,
+        "SELECT count(*) FROM test_effects WHERE occurrence = $1",
+        [
+          pog.text(decisions.plan_key(bundle:)),
+        ],
+      )
+      == 1
     assert count(env, "SELECT count(*) FROM test_effects WHERE key = $1", [
-        pog.text("release:payout:" <> bundle),
+        pog.text(expected),
       ])
       == 1
-    let assert Ok(found) = kit.tx(env, decisions.members(item_desk, _, bundle:))
-    assert decisions.is_complete(found)
   })
-  assert kit.effects(env.db, payout.name) == list.length(bundles)
   assert count(
       env,
       "SELECT count(*) FROM decisions_settled
-       WHERE set_aside_at IS NOT NULL AND point IN ($1, $2, $3)",
-      [
-        pog.text(items.name),
-        pog.text(payout.name),
-        pog.text(decisions.name(decisions.point_of(composing))),
-      ],
+       WHERE set_aside_at IS NOT NULL AND point IN ($1, $2)",
+      [pog.text(items), pog.text(plan)],
     )
     == 0
-  kit.check(env, [item_desk, payout_desk])
+  let assert Ok(_) =
+    decisions_postgres.transaction_with(env.pool, fn(tx) {
+      testing.check(tx, decisions_postgres.inspection(), [
+        testing.audit_plan(plans),
+        testing.audit_record(commands),
+      ])
+      |> result.map_error(fn(violations) {
+        decisions_postgres.Own(string.inspect(violations))
+      })
+    })
+}
+
+/// A transaction holding a record's lock does not block `entries`.
+pub fn entries_reads_past_a_held_lock_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let port = decisions_postgres.port(env.store)
+  let id = kit.tag("entries")
+  let assert Ok(Nil) =
+    kit.within(env, port.append(_, id, head(kit.tag("p"), None), recommended()))
+  let holding = process.new_subject()
+  process.spawn(fn() {
+    let release = process.new_subject()
+    let _ =
+      decisions_postgres.transaction(env.pool, fn(tx) {
+        let assert Ok(_) = port.load(tx, id)
+        process.send(holding, release)
+        let _ = process.receive(release, 10_000)
+        Ok(Nil)
+      })
+    Nil
+  })
+  let assert Ok(release) = process.receive(holding, 5000)
+  let read = process.new_subject()
+  process.spawn(fn() {
+    process.send(read, kit.within(env, fn(tx) { port.entries(tx, id) }))
+  })
+  // The read finishes while the lock is still held.
+  let found = process.receive(read, 2000)
+  process.send(release, Nil)
+  assert found == Ok(Ok(recommended()))
 }
 
 fn head(point: String, bundle: option.Option(vocabulary.Bundle)) -> store.Head {
@@ -327,7 +353,7 @@ pub fn a_bundle_key_longer_than_an_id_is_refused_before_the_append_test() {
     kit.within(env, port.append(
       _,
       id,
-      head(kit.tag("p"), Some(bundle_of(long, 1))),
+      head(kit.tag("p"), Some(bundle_of(long))),
       recommended(),
     ))
   assert string.contains(detail, "the bundle key")
@@ -346,7 +372,7 @@ pub fn the_schema_keeps_a_bundle_whole_test() {
     kit.within(env, port.append(
       _,
       id,
-      head(kit.tag("p"), Some(bundle_of(kit.tag("b"), 2))),
+      head(kit.tag("p"), Some(bundle_of(kit.tag("b")))),
       recommended(),
     ))
   let violated = fn(sql) {
@@ -356,10 +382,15 @@ pub fn the_schema_keeps_a_bundle_whole_test() {
       Error(error) -> string.inspect(error)
     }
   }
+  // A key alone is a bundle as 0.4 writes it.
   assert violated(
       "UPDATE decisions_occurrences SET bundle_size = NULL WHERE id = $1",
     )
-    == "decisions_occurrences_bundle"
+    == "accepted"
+  assert violated(
+      "UPDATE decisions_occurrences SET bundle_size = 2 WHERE id = $1",
+    )
+    == "accepted"
   assert violated(
       "UPDATE decisions_occurrences SET bundle_size = 0 WHERE id = $1",
     )
@@ -395,7 +426,7 @@ pub fn members_reads_a_bundle_in_id_order_across_points_test() {
   let #(name, store) = kit.store()
   use env <- kit.run(name, store, kit.options(), [], [])
   let port = decisions_postgres.port(env.store)
-  let bundle = bundle_of(kit.tag("b"), 3)
+  let bundle = bundle_of(kit.tag("b"))
   let ids = [kit.tag("m-c"), kit.tag("m-a"), kit.tag("m-b")]
   list.index_map(ids, fn(id, n) {
     let assert Ok(Nil) =
@@ -419,8 +450,8 @@ pub fn members_reads_a_bundle_in_id_order_across_points_test() {
   assert list.all(found, fn(pair) { { pair.1 }.bundle == Some(bundle) })
 }
 
-fn bundle_of(key: String, size: Int) -> vocabulary.Bundle {
-  let assert Ok(made) = vocabulary.bundle(key:, size:)
+fn bundle_of(key: String) -> vocabulary.Bundle {
+  let assert Ok(made) = vocabulary.bundle(key:)
   made
 }
 
