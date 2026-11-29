@@ -139,27 +139,23 @@ fn held(
   gate
 }
 
-/// Run `body` in a transaction of its own, in another process. It
-/// returns once that transaction has begun and is about to run `body`, so
-/// a contender that has not answered 200 ms later is waiting inside it.
+/// Run `body` in a transaction of its own, in another process, and
+/// return once that process is blocked waiting for a store lock, which
+/// the caller's held transaction holds. It fails the test when the
+/// contender is not seen waiting within five seconds.
 fn alone(
   s: store.Store,
   body: fn(Tx) -> Result(a, decisions.Refusal),
 ) -> process.Subject(Result(a, decisions.Refusal)) {
   let reply = process.new_subject()
-  let started = process.new_subject()
-  process.spawn(fn() {
-    process.send(
-      reply,
-      store.transaction(s, fn(tx) {
-        process.send(started, Nil)
-        body(tx)
-      }),
-    )
-  })
-  let assert Ok(Nil) = process.receive(started, 5000)
+  let pid =
+    process.spawn(fn() { process.send(reply, store.transaction(s, body)) })
+  let assert True = lab.wait_until(fn() { waiting_for_lock(pid) }, within: 5000)
   reply
 }
+
+@external(erlang, "probe_ffi", "waiting_for_lock")
+fn waiting_for_lock(pid: process.Pid) -> Bool
 
 pub fn concurrent_admissions_take_only_listed_items_test() {
   let s = lab.start()
@@ -196,8 +192,8 @@ pub fn concurrent_admissions_take_only_listed_items_test() {
         proposal: member("c"),
       )
     })
-  // The second waits for the bundle's lock, which the first holds.
-  assert process.receive(second, 200) == Error(Nil)
+  // The second is waiting for the bundle's lock, which the first holds.
+  assert process.receive(second, 0) == Error(Nil)
   process.send(gate, Nil)
   let assert Ok(Ok(_)) = process.receive(ended, 5000)
   // Then it finds b and is refused c, which the composition does not
@@ -215,8 +211,9 @@ pub fn a_close_waits_for_an_addition_and_lists_it_test() {
   let ended = process.new_subject()
   let gate = held(s, add(_, "extra"), ended)
   let closing = alone(s, close)
-  // The close waits for the composition's lock, which the addition holds.
-  assert process.receive(closing, 200) == Error(Nil)
+  // The close is waiting for the composition's lock, which the addition
+  // holds.
+  assert process.receive(closing, 0) == Error(Nil)
   process.send(gate, Nil)
   let assert Ok(Ok(_)) = process.receive(ended, 5000)
   let assert Ok(Ok(closed)) = process.receive(closing, 5000)
@@ -247,7 +244,9 @@ pub fn an_addition_waits_for_a_close_and_is_refused_test() {
         signals: [],
       ),
     )
-  assert process.receive(adding, 200) == Error(Nil)
+  // The addition is waiting for the composition's lock, which the close
+  // holds.
+  assert process.receive(adding, 0) == Error(Nil)
   process.send(gate, Nil)
   let assert Ok(Ok(_)) = process.receive(ended, 5000)
   let assert Ok(Error(decisions.BadBundle("report-7", decisions.Closed))) =
