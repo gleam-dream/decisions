@@ -28,10 +28,12 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import gleam/float
+import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import json/blueprint/codec
 import json/blueprint/number.{type Number}
 import json/blueprint/value
@@ -475,11 +477,15 @@ pub fn a_policy_reads_a_fact_of_the_whole_list_test() {
 pub fn a_reason_for_an_unknown_item_is_refused_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-13", deploy_9())
-  assert judge(w, "deploy-13", deploy_9_final(), [#("rollback", "why not")])
+  let shown = card(w, desk(), "deploy-13", world.felipe)
+  let assert Ok(before) = world.in_tx(w, decisions.read(desk(), _, "deploy-13"))
+  assert decide_on(w, desk(), shown, deploy_9_final(), [
+      #("rollback", "why not"),
+    ])
     == Error(decisions.UnknownItem("rollback"))
-  // Nothing was written: the occurrence still waits.
-  let assert Ok(still) = world.in_tx(w, decisions.read(desk(), _, "deploy-13"))
-  let assert occurrence.Awaiting(..) = still.status
+  // The refused verdict wrote nothing.
+  let assert Ok(after) = world.in_tx(w, decisions.read(desk(), _, "deploy-13"))
+  assert after.entries == before.entries
 }
 
 pub fn a_reason_given_twice_is_refused_test() {
@@ -779,13 +785,17 @@ pub fn a_reason_is_required_for_every_change_test() {
     ])
     == Error(decisions.ReasonMissing("deploy"))
   // A reason for an unchanged item is kept.
-  let assert Ok(_) =
+  let assert Ok(judged) =
     judge(w, "deploy-23", deploy_9_final(), [
       #("migrate", "fine as is"),
       #("build", "needs the release flag"),
       #("deploy", "deploys tomorrow"),
       #("smoke", "missed the smoke test"),
     ])
+  assert list.contains(
+    occurrence.item_reasons(judged),
+    ItemReason("felipe", named("migrate"), Reason("fine as is", None)),
+  )
 }
 
 pub fn a_rejection_may_carry_item_reasons_test() {
@@ -884,4 +894,195 @@ pub fn a_plain_correction_asks_the_policy_again_too_test() {
     ))
   assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
   assert occurrence.item_reasons(corrected) == []
+}
+
+// -- Round three: retries, holds, consults and stale reviews -----------------------
+
+pub fn a_retry_after_resume_gives_the_same_verdict_test() {
+  let w = world.new()
+  let _ = recommend(w, desk(), "deploy-30", deploy_9())
+  let shown = card(w, desk(), "deploy-30", oscar)
+  let changes = [
+    #("build", "needs the release flag"),
+    #("deploy", "deploys tomorrow"),
+    #("smoke", "missed the smoke test"),
+  ]
+  let assert Ok(first) = decide_on(w, desk(), shown, deploy_9_final(), changes)
+  let assert occurrence.Released(..) = first.status
+  // The reply was lost: the card is resumed from its ticket and the same
+  // verdict sent again, which stands and writes nothing.
+  let assert Ok(resumed) =
+    world.in_tx(w, decisions.resume(
+      desk(),
+      _,
+      decisions.ticket(shown),
+      by: oscar,
+    ))
+  let assert Ok(again) =
+    decide_on(w, desk(), resumed, deploy_9_final(), changes)
+  assert again.entries == first.entries
+  // Other item reasons are another verdict, not a retry.
+  assert decide_on(w, desk(), resumed, deploy_9_final(), [
+      #("build", "needs the release flag"),
+      #("deploy", "deploys tomorrow"),
+      #("smoke", "another reason"),
+    ])
+    == Error(decisions.AlreadyDecided("oscar"))
+}
+
+pub fn a_corrector_waiting_for_another_set_may_resume_test() {
+  let w = world.new()
+  let _ = recommend(w, desk(), "reply-30", reply_only())
+  let shown = card(w, desk(), "reply-30", oscar)
+  let assert Ok(waiting) =
+    decide_on(w, desk(), shown, reply_and_bill(), [#("bill", "owed")])
+  assert waiting.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  // Oscar holds no finance set, yet his recorded verdict on that showing
+  // stands, so his ticket resumes and the retry writes nothing.
+  let assert Ok(resumed) =
+    world.in_tx(w, decisions.resume(
+      desk(),
+      _,
+      decisions.ticket(shown),
+      by: oscar,
+    ))
+  let assert Ok(again) =
+    decide_on(w, desk(), resumed, reply_and_bill(), [#("bill", "owed")])
+  assert again.entries == waiting.entries
+  // Someone with no recorded verdict there is still refused.
+  let assert Error(decisions.NotEligible) =
+    world.in_tx(
+      w,
+      decisions.open(
+        desk(),
+        _,
+        occurrence: "reply-30",
+        by: otto,
+        latest: fn(ref) { ref.revision },
+      ),
+    )
+}
+
+/// Finance approves plans with a large invoice; any other plan proceeds
+/// after a thirty-minute undo window.
+fn holding_desk() -> Desk(Bundle(Command), Tx) {
+  desk_over(
+    point(),
+    policies.checked(
+      version: 1,
+      rules: [
+        When(
+          policy.at_least(largest_invoice(), 1000.0),
+          Ask(AnyoneHolding("finance")),
+        ),
+        When(Always, Proceed(Never, Some(duration.minutes(30)))),
+      ],
+      otherwise: AnyoneHolding("nobody"),
+    ),
+  )
+}
+
+pub fn a_reask_that_proceeds_with_a_hold_holds_test() {
+  let w = world.new()
+  let waiting = recommend(w, holding_desk(), "deploy-31", reply_and_bill())
+  assert waiting.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  let assert Ok(held) =
+    decide_on(
+      w,
+      holding_desk(),
+      card(w, holding_desk(), "deploy-31", fiona),
+      reply_only(),
+      [#("bill", "not owed")],
+    )
+  let assert occurrence.Held(..) = held.status
+  assert world.all(w.db, "deployed") == []
+}
+
+/// The plan is checked by another point once it has waited an hour; until
+/// then a large invoice asks finance and any other plan two operators.
+fn consulting_desk(consulted: fn(Bundle(Command)) -> Nil) {
+  desk_over(
+    point(),
+    policies.checked(
+      version: 1,
+      rules: [
+        When(policy.waited(60), policy.Consult("deploy.check")),
+        When(
+          policy.at_least(largest_invoice(), 1000.0),
+          Ask(AnyoneHolding("finance")),
+        ),
+      ],
+      otherwise: Several(2, AnyoneHolding("operators")),
+    ),
+  )
+  |> decisions.consulting(fn(_, consultation: decisions.Consultation(_)) {
+    consulted(consultation.recommendation.output)
+    Ok(Nil)
+  })
+}
+
+pub fn a_later_consultation_sends_the_corrected_list_test() {
+  let w = world.new()
+  let seen = fn(list: Bundle(Command)) {
+    world.commit(w.outside, fn(tx) {
+      world.push(
+        tx,
+        "consulted",
+        int.to_string(list.length(bundle.items(list))),
+      )
+    })
+  }
+  let d = consulting_desk(seen)
+  let _ = recommend(w, d, "deploy-32", reply_only())
+  let assert Ok(corrected) =
+    decide_on(w, d, card(w, d, "deploy-32", otto), reply_and_bill(), [
+      #("bill", "owed"),
+    ])
+  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  world.at(w, duration.minutes(61))
+  let _ = world.deliver_due(w, [decisions.waker(d)])
+  // The consulted point is shown the corrected list of two items.
+  assert world.all(w.outside, "consulted") == ["2"]
+}
+
+pub fn a_review_on_a_showing_before_a_correction_is_refused_test() {
+  let w = world.new()
+  let d =
+    desk_over(
+      point() |> decisions.reviewed_by("auditors"),
+      policies.checked(
+        version: 1,
+        rules: [
+          When(
+            policy.at_least(largest_invoice(), 1000.0),
+            Ask(AnyoneHolding("finance")),
+          ),
+          When(Always, Proceed(PerCent(100), None)),
+        ],
+        otherwise: AnyoneHolding("nobody"),
+      ),
+    )
+  let rhea_too = Validator(subject: "rhea", holds: ["finance", "auditors"])
+  let _ = recommend(w, d, "deploy-33", reply_and_bill())
+  let old = card(w, d, "deploy-33", rhea_too)
+  // Fiona removes the invoice; the policy asked again proceeds, sampled.
+  let assert Ok(released) =
+    decide_on(w, d, card(w, d, "deploy-33", fiona), reply_only(), [
+      #("bill", "not owed"),
+    ])
+  let assert occurrence.Released(..) = released.status
+  // Rhea's card shows the list before the correction.
+  assert world.in_tx(
+      w,
+      decisions.review_bundle(d, _, old, final: reply_and_bill(), reasons: []),
+    )
+    == Error(decisions.OutputChanged)
+  // On a fresh showing the current list stands, so restoring the invoice
+  // is a correction that needs its reason.
+  let fresh = card(w, d, "deploy-33", rhea_too)
+  assert world.in_tx(
+      w,
+      decisions.review_bundle(d, _, fresh, final: reply_and_bill(), reasons: []),
+    )
+    == Error(decisions.ReasonMissing("bill"))
 }

@@ -161,8 +161,11 @@ pub fn allowing(point: Point(o), verdicts: Verdicts) -> Point(o) {
 /// released only when that answer proceeds or its eligibility is met by
 /// the approvals of the corrected list (the correction counts as its
 /// author's); otherwise it waits for whoever the new eligibility admits.
-/// An answer that would consult another point asks the policy's default
-/// instead.
+/// A proceeding answer's hold takes the place of the point's hold, as for
+/// a first answer. An immediate answer that would consult another point
+/// asks the policy's default instead; a later step that consults, and the
+/// policy read on its answer, judge the standing list, which is what is
+/// released.
 pub fn bundle_point(name: String, of codec: Codec(o)) -> Point(Bundle(o)) {
   Point(..point(name, bundle.codec(codec)), reask: True)
   |> allowing(ApproveRejectOrCorrect)
@@ -1499,7 +1502,10 @@ pub fn showing(
 /// this occurrence to this validator is refused with `NeverShown`; one
 /// shown before the output was corrected by someone else, with
 /// `OutputChanged`; one whose occurrence's validity has passed, with
-/// `NotAwaiting`.
+/// `NotAwaiting`; and, while the occurrence awaits, a holder the
+/// eligibility does not admit, with `NotEligible`, unless their verdict on
+/// this showing still counts toward the output that stands, so they can
+/// send it again.
 pub fn resume(
   desk: Desk(o, tx),
   tx: tx,
@@ -1517,15 +1523,27 @@ pub fn resume(
     !is_stale(current, validator, ticket.seen),
     OutputChanged,
   ))
-  // Admitted as `decide` would admit them. An approver may resume their
-  // card, so that the same verdict sent again on it stands.
-  use Nil <- result.try(case current.status {
-    occurrence.Awaiting(eligible:) ->
+  // Admitted as `decide` would admit them. A holder whose verdict on this
+  // showing still counts (they approve, or corrected to, the output that
+  // stands) may resume it whatever the eligibility now asks, so that the
+  // same verdict sent again on it stands: a correction on a bundle point
+  // may wait for a set its author does not hold.
+  let decided_here =
+    list.any(current.entries, fn(entry) {
+      case entry.event {
+        entry.Decided(by:, seen:, ..) ->
+          by == validator.subject && seen == ticket.seen
+        _ -> False
+      }
+    })
+    && list.contains(occurrence.standing(current).1, validator.subject)
+  use Nil <- result.try(case current.status, decided_here {
+    occurrence.Awaiting(eligible:), False ->
       check(
         occurrence.admits(current, eligible, validator.subject, validator.holds),
         NotEligible,
       )
-    _ -> Ok(Nil)
+    _, _ -> Ok(Nil)
   })
   Ok(Card(
     occurrence: current,
@@ -1764,7 +1782,7 @@ pub fn decide_bundle(
   final final: Bundle(o),
   reasons reasons: List(#(Item, Reason)),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
-  let shown = occurrence.standing(card.occurrence).0
+  let shown = shown_at(card)
   let verdict = case final == shown {
     True -> Approve
     False -> Correct(output: final, reason: vocabulary.Reason("revised", None))
@@ -1790,7 +1808,7 @@ pub fn reject_bundle(
   reason reason: Reason,
   reasons reasons: List(#(Item, Reason)),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
-  let shown = occurrence.standing(card.occurrence).0
+  let shown = shown_at(card)
   decide_with(
     desk,
     tx,
@@ -1813,7 +1831,7 @@ pub fn review_bundle(
   final final: Bundle(o),
   reasons reasons: List(#(Item, Reason)),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
-  let shown = occurrence.standing(card.occurrence).0
+  let shown = shown_at(card)
   let verdict = case final == shown {
     True -> Approve
     False -> Correct(output: final, reason: vocabulary.Reason("revised", None))
@@ -1825,6 +1843,21 @@ pub fn review_bundle(
     verdict,
     bundle_reasons(shown, final, reasons, card.validator, required: True),
   )
+}
+
+/// The output that stood when the card was shown: the standing output of
+/// the record up to the card's showing. A card resumed later carries the
+/// record as it is now, so the verdict a retry computes is the one the
+/// first call computed.
+fn shown_at(card: Card(o)) -> o {
+  occurrence.Occurrence(
+    ..card.occurrence,
+    entries: list.filter(card.occurrence.entries, fn(entry) {
+      entry.seq <= card.seen
+    }),
+  )
+  |> occurrence.standing
+  |> fn(standing) { standing.0 }
 }
 
 /// The check of a bundle verdict's item reasons, run on the record loaded
@@ -1898,11 +1931,17 @@ fn decide_with(
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   let validator = card.validator
   let waiting = draft.occurrence
+  // The item reasons, checked against the record loaded under the lock.
+  // A refusal is returned below, after the card's own checks.
+  let checked = item_reasons(waiting)
   let given_here =
     list.any(waiting.entries, fn(entry) {
       case entry.event {
-        entry.Decided(by:, verdict: given, seen:, ..) ->
-          by == validator.subject && given == verdict && seen == card.seen
+        entry.Decided(by:, verdict: given, seen:, reasons:, ..) ->
+          by == validator.subject
+          && given == verdict
+          && seen == card.seen
+          && checked == Ok(reasons)
         _ -> False
       }
     })
@@ -1936,7 +1975,7 @@ fn decide_with(
         validator,
         verdict,
       ))
-      use reasons <- result.try(item_reasons(waiting))
+      use reasons <- result.try(checked)
       let draft =
         add(
           draft,
@@ -1950,13 +1989,13 @@ fn decide_with(
         )
       // On a bundle point, a correction asks the policy again on the new
       // list before anything is accepted.
-      use draft <- result.try(case desk.point.reask, verdict {
+      use #(draft, hold) <- result.try(case desk.point.reask, verdict {
         True, Correct(..) -> reask(desk, tx, draft)
-        _, _ -> Ok(draft)
+        _, _ -> Ok(#(draft, None))
       })
       case draft.occurrence.status {
         occurrence.Accepted(..) ->
-          accept(desk, tx, draft, None, Some(#(validator, card.seen, verdict)))
+          accept(desk, tx, draft, hold, Some(#(validator, card.seen, verdict)))
           |> result.try(save(desk, tx, _))
         // Rejected, or more approvals are needed.
         _ -> save(desk, tx, draft)
@@ -1976,25 +2015,20 @@ fn decide_with(
 /// appended as a `policy_applied` entry, and the fold decides from it
 /// whether the acceptance stands or the occurrence waits. A consult asks
 /// the policy's default instead: the occurrence is past its consultation.
+/// It returns the hold of a proceeding answer, which takes the place of
+/// the point's hold for this acceptance, as the first answer's would.
 fn reask(
   desk: Desk(o, tx),
   tx: tx,
   draft: Draft(o),
-) -> Result(Draft(o), Refusal) {
+) -> Result(#(Draft(o), Option(Duration)), Refusal) {
   let current = draft.occurrence
   use published <- result.try(desk.policy(tx) |> result.map_error(NoPolicy))
   use Nil <- result.try(
     publishable(desk.point, published) |> result.map_error(Unpublishable),
   )
   let facts =
-    policy_facts(
-      desk.point,
-      vocabulary.Recommendation(
-        ..current.recommendation,
-        output: occurrence.standing(current).0,
-      ),
-      informed: current.informed,
-    )
+    policy_facts(desk.point, judged(desk, current), informed: current.informed)
   let #(outcome, later) =
     policy.timeline(
       published,
@@ -2006,18 +2040,21 @@ fn reask(
     policy.Consult(..) -> #(policy.Ask(policy.otherwise(published)), [])
     _ -> #(outcome, later)
   }
-  let sampled = case outcome {
-    policy.Proceed(sample:, ..) -> is_sampled(sample, current.id)
-    policy.Ask(_) | policy.Consult(..) -> False
+  let #(sampled, hold) = case outcome {
+    policy.Proceed(sample:, hold:) -> #(is_sampled(sample, current.id), hold)
+    policy.Ask(_) | policy.Consult(..) -> #(False, None)
   }
-  Ok(add(
-    draft,
-    entry.PolicyApplied(
-      version: policy.version(published),
-      outcome:,
-      sampled:,
-      later:,
+  Ok(#(
+    add(
+      draft,
+      entry.PolicyApplied(
+        version: policy.version(published),
+        outcome:,
+        sampled:,
+        later:,
+      ),
     ),
+    hold,
   ))
 }
 
@@ -2087,6 +2124,10 @@ fn review_with(
       use Nil <- result.try(check(
         was_shown(current, card.validator, card.seen),
         NeverShown,
+      ))
+      use Nil <- result.try(check(
+        !is_stale(current, card.validator, card.seen),
+        OutputChanged,
       ))
       use Nil <- result.try(check(
         may_review(desk, current, card.validator),
@@ -2843,7 +2884,7 @@ fn settle(
     publishable(desk.point, published) |> result.map_error(Unpublishable),
   )
   let facts =
-    policy_facts(desk.point, current.recommendation, informed: current.informed)
+    policy_facts(desk.point, judged(desk, current), informed: current.informed)
   let #(outcome, later) =
     policy.timeline(
       published,
@@ -2906,13 +2947,31 @@ fn act_on(
             occurrence: saved.id,
             subject: saved.subject,
             context: saved.context,
-            recommendation: saved.recommendation,
+            recommendation: judged(desk, saved),
           ),
         )
         |> result.map_error(ConsultFailed(point:, reason: _)),
       )
       read(desk, tx, saved.id)
     }
+  }
+}
+
+/// The recommendation the policy and a consulted point judge: on a bundle
+/// point, with the standing output in place of the recommended one, so a
+/// later consultation and its answer read the corrected list that would be
+/// released; on any other point, the recommendation as it came.
+fn judged(
+  desk: Desk(o, tx),
+  current: Occurrence(o),
+) -> vocabulary.Recommendation(o) {
+  case desk.point.reask {
+    True ->
+      vocabulary.Recommendation(
+        ..current.recommendation,
+        output: occurrence.standing(current).0,
+      )
+    False -> current.recommendation
   }
 }
 
