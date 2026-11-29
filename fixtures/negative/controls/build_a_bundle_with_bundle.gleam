@@ -2,5 +2,5 @@
 import decisions/vocabulary
 
 pub fn sound() {
-  vocabulary.bundle(key: "report-7", size: 2)
+  vocabulary.bundle(key: "report-7")
 }
