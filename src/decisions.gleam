@@ -1293,6 +1293,7 @@ pub fn add_member(
   output output: o,
   signals signals: Facts,
 ) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(check(!desk.point.composes, BundleComposition))
   use bundle <- result.try(composed_bundle(composition, card))
   let key = vocabulary.bundle_key(bundle)
   let name = vocabulary.item_name(item)

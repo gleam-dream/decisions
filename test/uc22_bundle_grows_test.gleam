@@ -660,3 +660,24 @@ pub fn an_item_that_starts_with_a_combining_mark_keeps_its_name_test() {
   assert names(occurrence.standing(closed).0)
     == ["migrate", "build", "deploy", "\u{0301}x"]
 }
+
+/// A member is never added at a composition point: nothing could judge it.
+pub fn a_member_is_not_added_at_a_composition_point_test() {
+  let w = world.new()
+  admit_plan(w)
+  let assert Ok(composed) = decisions.compose([named("smoke")])
+  assert world.in_tx(w, fn(tx) {
+      use card <- result.try(world.open(plan_desk(), tx, plan, world.bia))
+      decisions.add_member(
+        plan_desk(),
+        tx,
+        to: card,
+        composed_at: plan_desk(),
+        item: named("smoke"),
+        output: composed,
+        signals: [],
+      )
+    })
+    |> result.map(fn(known) { known.id })
+    == Error(decisions.BundleComposition)
+}
