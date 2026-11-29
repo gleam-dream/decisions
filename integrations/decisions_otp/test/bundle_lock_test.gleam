@@ -139,12 +139,25 @@ fn held(
   gate
 }
 
+/// Run `body` in a transaction of its own, in another process. It
+/// returns once that transaction has begun and is about to run `body`, so
+/// a contender that has not answered 200 ms later is waiting inside it.
 fn alone(
   s: store.Store,
   body: fn(Tx) -> Result(a, decisions.Refusal),
 ) -> process.Subject(Result(a, decisions.Refusal)) {
   let reply = process.new_subject()
-  process.spawn(fn() { process.send(reply, store.transaction(s, body)) })
+  let started = process.new_subject()
+  process.spawn(fn() {
+    process.send(
+      reply,
+      store.transaction(s, fn(tx) {
+        process.send(started, Nil)
+        body(tx)
+      }),
+    )
+  })
+  let assert Ok(Nil) = process.receive(started, 5000)
   reply
 }
 

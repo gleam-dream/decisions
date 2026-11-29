@@ -205,8 +205,9 @@ fn bundles(
     // audited.
     let composed = case inspect.head(tx, key <> "/") {
       Ok(Some(store.Head(bundle: Some(bundle), ..))) ->
-        Some(vocabulary.bundle_size(bundle))
-      _ -> None
+        Ok(Some(vocabulary.bundle_size(bundle)))
+      Ok(_) -> Ok(None)
+      Error(error) -> Error(error)
     }
     let violation = fn(detail) {
       case found {
@@ -217,7 +218,16 @@ fn bundles(
       }
     }
     case composed {
-      Some(size) -> {
+      // The size the members must match could not be read.
+      Error(error) -> [
+        Violation(
+          invariant: "I9",
+          occurrence: key <> "/",
+          detail: "the composition's head could not be read: "
+            <> store.describe(error),
+        ),
+      ]
+      Ok(Some(size)) -> {
         let proposed = list.filter(found, fn(member) { member.1 == size })
         let added =
           list.filter_map(found, fn(member) {
@@ -257,7 +267,7 @@ fn bundles(
           Error(Nil), False, False -> []
         }
       }
-      None ->
+      Ok(None) ->
         case list.unique(list.map(found, fn(member) { member.1 })) {
           [] -> []
           [size] ->

@@ -749,8 +749,9 @@ pub type Refusal {
   /// The bundle cannot take this occurrence; `fault` says why. Nothing was
   /// written.
   BadBundle(bundle: String, fault: BundleFault)
-  /// The occurrence is a bundle's composition: only `close_bundle` gives
-  /// it a verdict, the one its members support.
+  /// The desk is a composition point's: only `recommend_bundle` and
+  /// `recommend_composition` admit one of its occurrences, and only
+  /// `close_bundle` gives it a verdict, the one its members support.
   BundleComposition
   /// The store refused or failed.
   StoreFailed(error: StoreError)
@@ -776,6 +777,9 @@ pub type BundleFault {
   /// point's (`composition_point`), or the card is not of the bundle's
   /// composition.
   NotAComposition(point: String)
+  /// The bundle's members were admitted before compositions existed: it
+  /// takes no composition, so it cannot grow after it completed.
+  PredatesCompositions
   /// `recommend_bundle` or `compose` was given this item more than once.
   RepeatedItem(item: String)
   /// The key already holds an occurrence that is not a member of this
@@ -879,14 +883,26 @@ pub type Disposition {
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
 /// | `NoPolicy`, `ConsultFailed`, `ToolUnsure`, `BadBundle(NoComposition)` | `Retry` | May pass later (a policy published, a handler wired, a provider back, the composition admitted), or may never |
 /// | `BadBundle(Closed)` | `Final` | The bundle was closed; the addition can never apply |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken`, any other `BadBundle` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec, the key or the bundle; the occurrence or its trigger still waits |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken`, every other `BadBundle` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec, the key or the bundle; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {
     StoreFailed(store.Contended(_)) | StoreFailed(store.Unavailable(_)) ->
       Transient
-    BadBundle(fault: NoComposition, ..) -> Retry
-    BadBundle(fault: Closed, ..) -> Final
+    BadBundle(fault:, ..) ->
+      case fault {
+        NoComposition -> Retry
+        Closed -> Final
+        Malformed(_)
+        | SizeDiffers(_)
+        | NotListed(_)
+        | Listed(_)
+        | NotAComposition(_)
+        | PredatesCompositions
+        | RepeatedItem(_)
+        | KeyOutsideBundle(_)
+        | EndedBefore(_) -> Poisoned
+      }
     StoreFailed(store.Conflict(_))
     | NoPolicy(_)
     | ConsultFailed(..)
@@ -895,8 +911,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | Unpublishable(_)
     | InvalidFacts(_)
     | Unencodable(_)
-    | KeyTaken(_)
-    | BadBundle(..) -> Poisoned
+    | KeyTaken(_) -> Poisoned
     UnknownOccurrence
     | BundleComposition
     | NotRecommended(_)
@@ -999,6 +1014,7 @@ pub fn describe(refusal: Refusal) -> String {
         Closed -> "it was closed"
         NotAComposition(point:) ->
           point <> " is not the point of its composition"
+        PredatesCompositions -> "it was admitted before compositions existed"
         RepeatedItem(item:) -> "the item " <> item <> " is given twice"
         KeyOutsideBundle(key:) ->
           "the key " <> key <> " already holds an occurrence outside it"
@@ -1022,6 +1038,7 @@ pub fn recommend(
   tx: tx,
   proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(check(!desk.point.composes, BundleComposition))
   let id = desk.port.new_id(tx)
   use now <- result.try(clock(desk, tx))
   begin(desk, tx, id, proposal, None, [], None, now)
@@ -1061,6 +1078,7 @@ pub fn recommend_once(
   key key: String,
   proposal proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(check(!desk.point.composes, BundleComposition))
   admit_once(desk, tx, key, proposal, None)
 }
 
@@ -1137,7 +1155,9 @@ pub fn recommend_bundle(
       Error(BadBundle(bundle: key, fault: Malformed(vocabulary.EmptyBundle)))
     Ok(bundle), Ok(composed), [#(_, first), ..] -> {
       use Nil <- result.try(composes(composition, key))
+      use Nil <- result.try(check(!desk.point.composes, BundleComposition))
       use Nil <- result.try(lock_bundle(desk, tx, bundle))
+      use Nil <- result.try(uncomposed(desk, tx, key))
       use _ <- result.try(admit_once(
         composition,
         tx,
@@ -1200,6 +1220,7 @@ pub fn recommend_composition(
     Ok(bundle) -> {
       use Nil <- result.try(composes(desk, key))
       use Nil <- result.try(lock_bundle(desk, tx, bundle))
+      use Nil <- result.try(uncomposed(desk, tx, key))
       admit_once(desk, tx, composition_key(key), proposal, Some(bundle))
     }
   }
@@ -1232,6 +1253,7 @@ pub fn recommend_member(
   item item: Item,
   proposal proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(check(!desk.point.composes, BundleComposition))
   use Nil <- result.try(lock_bundle(desk, tx, bundle))
   use Nil <- result.try(listed(desk, tx, bundle, item))
   admit_once(desk, tx, member_key(bundle, item), proposal, Some(bundle))
@@ -1254,7 +1276,10 @@ pub fn recommend_member(
 /// the added items after the recommended ones, in the order they were
 /// added.
 ///
-/// It loads `bundle_lock`, then the composition, then the member's key.
+/// It loads the composition, then the member's key, and takes no bundle
+/// lock: the composition's lock orders it with every other addition, the
+/// close and every admission of the bundle, and a card opened or resumed
+/// in the same transaction already holds it.
 /// The desk refuses an item the composition already lists
 /// (`BadBundle(Listed(item))`) and a composition that has settled
 /// (`BadBundle(Closed)`): once a bundle is closed it takes no member. An
@@ -1273,7 +1298,10 @@ pub fn add_member(
   let name = vocabulary.item_name(item)
   let id = member_key(bundle, item)
   let validator = card.validator
-  use Nil <- result.try(lock_bundle(desk, tx, bundle))
+  // The composition's lock orders this addition with every other one, with
+  // the close and with every admission of the bundle, which all load the
+  // composition. No bundle lock is taken, so a card opened in this same
+  // transaction, which holds the composition, keeps the order.
   use draft <- result.try(load(composition, tx, card.occurrence.id))
   let composed = draft.occurrence
   use found <- result.try(members(desk, tx, bundle: key))
@@ -1400,6 +1428,19 @@ pub fn close_bundle(
 /// empty.
 pub fn composition_key(bundle key: String) -> String {
   key <> "/"
+}
+
+/// Refused when the bundle has members and no composition: it was
+/// admitted before compositions existed, may have completed and started
+/// what follows it, and must not take a composition that would let it
+/// grow. A trigger of such a bundle delivered again is refused, and
+/// writes nothing. The caller holds the bundle's lock.
+fn uncomposed(desk: Desk(o, tx), tx: tx, key: String) -> Result(Nil, Refusal) {
+  use found <- result.try(members(desk, tx, bundle: key))
+  case found.composition, found.members {
+    None, [_, ..] -> Error(BadBundle(bundle: key, fault: PredatesCompositions))
+    _, _ -> Ok(Nil)
+  }
 }
 
 /// Refused unless `desk` is a composition point's, so only
@@ -1696,9 +1737,23 @@ pub fn change(
 
 /// The item a member's key names within the bundle `key`.
 fn item_of(key: String, id: String) -> Result(Item, Nil) {
-  string.drop_start(id, string.length(key <> "/"))
-  |> fn(name) { vocabulary.item(name:) }
-  |> result.replace_error(Nil)
+  // By bytes, not graphemes: an item that starts with a combining mark
+  // joins the slash before it into one grapheme.
+  let prefix = bit_array.from_string(key <> "/")
+  let whole = bit_array.from_string(id)
+  let size = bit_array.byte_size(prefix)
+  use start <- result.try(bit_array.slice(whole, 0, size))
+  use Nil <- result.try(case start == prefix {
+    True -> Ok(Nil)
+    False -> Error(Nil)
+  })
+  use rest <- result.try(bit_array.slice(
+    whole,
+    size,
+    bit_array.byte_size(whole) - size,
+  ))
+  use name <- result.try(bit_array.to_string(rest))
+  vocabulary.item(name:) |> result.replace_error(Nil)
 }
 
 /// `member_key` from a bundle's key.

@@ -3426,7 +3426,17 @@ fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
       expect(complete, "bundle " <> bundle <> " is not complete")
     }),
   )
-  invariants(target, [items, follow_on])
+  // Every record's invariants, the compositions' included.
+  use tx <- transaction(target)
+  testing.check(tx, target.adapter.inspect, [
+    audit(target, items),
+    audit(target, follow_on),
+    testing.audit_record(composing),
+  ])
+  |> result.replace(Nil)
+  |> result.map_error(fn(violations) {
+    "invariants broken: " <> string.inspect(violations)
+  })
 }
 
 /// Close `bundle`, trying again while the store is contended.

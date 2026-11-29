@@ -489,8 +489,10 @@ pub fn a_key_outside_the_bundle_is_refused_test() {
     )
   assert admitted
     == Error(decisions.BadBundle("r13", decisions.KeyOutsideBundle("r13/a")))
-  // Nothing of the bundle was written.
-  assert statuses(w, "r13") == []
+  // Nothing of the bundle was written, its composition included.
+  let assert Ok(found) =
+    world.in_tx(w, decisions.members(line_desk(), _, bundle: "r13"))
+  assert found == decisions.Members(composition: None, members: [])
   // A member of another size than its composition's is refused.
   let _ = admit_lines(w)
   let again =

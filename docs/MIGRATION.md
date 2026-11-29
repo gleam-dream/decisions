@@ -100,7 +100,9 @@ decisions.is_complete(found)
 
 A bundle admitted before 0.4 has no composition: `is_complete` judges it as
 before, but `recommend_member` refuses its remaining members with
-`NoComposition`. Finish admitting such bundles before you upgrade.
+`NoComposition`, and `recommend_bundle` refuses a trigger of it delivered
+again with `PredatesCompositions`. Finish admitting such bundles before you
+upgrade.
 
 # Migrating to decisions 0.3
 

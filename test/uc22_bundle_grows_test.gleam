@@ -12,6 +12,7 @@ import decisions/learning
 import decisions/memory.{type Tx}
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding, SomeoneElseHolding}
+import decisions/store
 import decisions/testing
 import decisions/vocabulary.{
   type Item, Approve, Correct, Manifest, OwnAct, Person, Reason, Recommendation,
@@ -502,10 +503,9 @@ pub fn a_composition_needs_a_composition_point_test() {
       "deploy-11",
       decisions.NotAComposition("deploy.loose"),
     ))
-  // Nor does a plain occurrence under a composition's key count as one.
+  // Nor does a composition desk admit anything but a composition.
   let assert Ok(composed) = decisions.compose([named("a")])
-  let assert Ok(_) =
-    world.in_tx(w, decisions.recommend_once(
+  assert world.in_tx(w, decisions.recommend_once(
       plan_desk(),
       _,
       key: "deploy-12/",
@@ -522,16 +522,8 @@ pub fn a_composition_needs_a_composition_point_test() {
         ),
       ),
     ))
-  let assert Ok(one) = vocabulary.bundle(key: "deploy-12", size: 1)
-  assert world.in_tx(w, decisions.recommend_member(
-      command_desk(),
-      _,
-      of: one,
-      item: named("a"),
-      proposal: proposal("a"),
-    ))
     |> result.map(fn(known) { known.id })
-    == Error(decisions.BadBundle("deploy-12", decisions.NoComposition))
+    == Error(decisions.BundleComposition)
 }
 
 fn diff(w: World) -> List(#(String, decisions.Origin, decisions.Outcome)) {
@@ -616,4 +608,55 @@ pub fn the_diff_shows_an_item_still_to_arrive_test() {
       #("a", decisions.Proposed, decisions.Open),
       #("b", decisions.Proposed, decisions.NotArrived),
     ]
+}
+
+/// A bundle admitted before compositions existed takes none, so a trigger
+/// of it delivered again cannot let it grow after it completed.
+pub fn a_bundle_without_a_composition_takes_none_test() {
+  let w = world.new()
+  let assert Ok(legacy) = vocabulary.bundle(key: "deploy-13", size: 1)
+  let port = memory.port()
+  let assert Ok(Nil) =
+    memory.transaction(w.db, fn(tx) {
+      port.append(
+        tx,
+        "deploy-13/a",
+        store.Head(
+          point: "deploy.command",
+          subject: world.clinica,
+          status: store.Released,
+          awaiting: [],
+          due: None,
+          arrived: world.t0(),
+          approved: [],
+          may_not_decide: [],
+          review_pending: False,
+          bundle: Some(legacy),
+        ),
+        [],
+      )
+    })
+  assert world.in_tx(
+      w,
+      decisions.recommend_bundle(
+        command_desk(),
+        _,
+        bundle: "deploy-13",
+        composed_at: plan_desk(),
+        items: [#(named("a"), proposal("a"))],
+      ),
+    )
+    |> result.map(list.length)
+    == Error(decisions.BadBundle("deploy-13", decisions.PredatesCompositions))
+}
+
+/// An item that starts with a combining mark keeps its name: the bundle's
+/// key is taken off a member's key by bytes.
+pub fn an_item_that_starts_with_a_combining_mark_keeps_its_name_test() {
+  let w = world.new()
+  admit_plan(w)
+  let assert Ok(_) = add(w, world.bia, "\u{0301}x", "accent")
+  let assert Ok(closed) = close(w, world.bia)
+  assert names(occurrence.standing(closed).0)
+    == ["migrate", "build", "deploy", "\u{0301}x"]
 }
