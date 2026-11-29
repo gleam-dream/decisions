@@ -276,16 +276,14 @@ pub fn each_check_catches_its_broken_adapter_test() {
       }),
     ),
     #(
-      "a desk admits a bundle and tells when it is complete",
+      "entries reads a record as committed, without its lock",
       port(fn(p) {
-        // An adapter that sees only the first member of a bundle.
-        store.Port(..p, members: fn(tx, bundle) {
-          p.members(tx, bundle) |> result.map(list.take(_, 1))
-        })
+        // An adapter whose lock-free read sees nothing.
+        store.Port(..p, entries: fn(_, _) { Ok([]) })
       }),
     ),
     #(
-      "a validator grows a bundle and closes it",
+      "a plan desk proposes, revises and closes a plan that releases once",
       port(fn(p) {
         // An adapter that misses the last member of a bundle in id order.
         store.Port(..p, members: fn(tx, bundle) {
@@ -293,6 +291,15 @@ pub fn each_check_catches_its_broken_adapter_test() {
           |> result.map(fn(found) {
             list.take(found, int.max(0, list.length(found) - 1))
           })
+        })
+      }),
+    ),
+    #(
+      "a bundle desk releases its plan once every member settled",
+      port(fn(p) {
+        // An adapter that sees only the first member of a bundle.
+        store.Port(..p, members: fn(tx, bundle) {
+          p.members(tx, bundle) |> result.map(list.take(_, 1))
         })
       }),
     ),

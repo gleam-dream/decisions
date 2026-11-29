@@ -54,44 +54,34 @@ pub type Parent {
 
 /// The bundle an occurrence belongs to: the occurrences one recommendation
 /// proposed together, each judged, released and measured on its own.
-/// Its key names the bundle and its size is how many occurrences it holds,
-/// so a reader can tell a bundle that is complete from one still arriving.
-/// Build it with `bundle`, so its key is never empty and its size is at
-/// least one.
+/// It is the bundle's key alone: which items the bundle holds is its
+/// plan's record, the one truth about membership, never a count each
+/// member keeps. Build it with `bundle`, so its key is never empty.
 pub opaque type Bundle {
-  Bundle(key: String, size: Int)
+  Bundle(key: String)
 }
 
-/// Why `bundle` refuses a key and a size.
+/// Why a bundle cannot be made or proposed.
 pub type MalformedBundle {
   /// The bundle's key is empty.
   NoBundleKey
-  /// The bundle's size is below one.
+  /// The bundle was proposed with no items.
   EmptyBundle
 }
 
-/// A bundle of `size` occurrences named `key`. Bundle keys are one
-/// namespace across every point of a store, as occurrence keys are, so
-/// begin the key with something the application owns.
-pub fn bundle(
-  key key: String,
-  size size: Int,
-) -> Result(Bundle, MalformedBundle) {
-  case key, size {
-    "", _ -> Error(NoBundleKey)
-    _, size if size < 1 -> Error(EmptyBundle)
-    _, _ -> Ok(Bundle(key:, size:))
+/// The bundle named `key`. Bundle keys are one namespace across every
+/// point of a store, as occurrence keys are, so begin the key with
+/// something the application owns.
+pub fn bundle(key key: String) -> Result(Bundle, MalformedBundle) {
+  case key {
+    "" -> Error(NoBundleKey)
+    _ -> Ok(Bundle(key:))
   }
 }
 
 /// The bundle's key.
 pub fn bundle_key(bundle: Bundle) -> String {
   bundle.key
-}
-
-/// How many occurrences the bundle holds.
-pub fn bundle_size(bundle: Bundle) -> Int {
-  bundle.size
 }
 
 /// The name of one member of a bundle, such as `"l1"`. A member's key is
@@ -230,6 +220,10 @@ pub type Finding(output) {
 pub type ExpiryCause {
   DeadlinePassed
   Superseded(event: String)
+  /// The bundle it belongs to ended without it: its plan was rejected or
+  /// expired while this item was still open, or decided and waiting for
+  /// the plan's release.
+  BundleEnded
 }
 
 /// A person, or another system, giving verdicts, with the decision sets

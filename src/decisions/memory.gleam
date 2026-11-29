@@ -149,6 +149,9 @@ pub fn port() -> Port(Tx) {
       "occ-" <> int.to_string(next)
     },
     members: fn(tx: Tx, bundle) { Ok(members(tx.memory, bundle)) },
+    // One transaction runs at a time here, so a read that takes no lock
+    // is the same read as `load`'s.
+    entries: fn(tx: Tx, id) { Ok(entries(tx.memory, id)) },
   )
 }
 

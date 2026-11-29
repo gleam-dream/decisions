@@ -49,14 +49,15 @@
 ////   recommender runs. `happened` locks the point and subject first, so
 ////   two admissions about one subject run one after the other.
 //// - A recommender: `recommend`, `recommend_once`, `record_failure`, and
-////   `recommend_bundle` (or `recommend_composition` and
-////   `recommend_member`) for several occurrences proposed together.
+////   for several occurrences proposed together as a bundle, `propose`
+////   (a plan desk) or `propose_bundle` and `recommend_member` (a bundle
+////   desk).
 //// - A validator: `open`, `resume` (with a `Ticket`), `expand`, `note`,
-////   `decide`, `review`, `withdraw`, `record_refusal`, and `add_member`
-////   with `close_bundle` for a bundle.
+////   `decide`, `review`, `withdraw`, `record_refusal`, and for a bundle's
+////   plan `open_plan`, `resume_plan`, `revise` and `close`.
 //// - The world and the system: `happened`, `inform`, `wake` (or `waker`),
-////   `report`, `assess`, `read`, `read_record`, and `members` with
-////   `is_complete` for whoever follows a bundle.
+////   `report`, `assess`, `read`, `read_record`, and for a bundle
+////   `finish` (or its `follower`), `plan_waker`, `read_bundle` and `diff`.
 ////
 //// A record's life, by the status of its head: `pending` (expected, or
 //// only failed attempts so far), then `recommended`, `awaiting` a person,
@@ -88,8 +89,8 @@ import decisions/vocabulary.{
   type Assessment, type Bundle, type Effect, type Fact, type Facts, type Item,
   type Manifest, type Parent, type Recommendation, type Ref, type Stop,
   type Subject, type Trigger, type Validator, type Verdict, type Verdicts,
-  Approve, ApproveOrReject, ApproveRejectOrCorrect, Correct, OwnAct, Person,
-  Recommendation, Ref, Refuse, Reject, Superseded, Unsure,
+  Approve, ApproveOrReject, Correct, OwnAct, Person, Recommendation, Ref, Refuse,
+  Reject, Superseded, Unsure,
 }
 import decisions/wire.{type Codec}
 import gleam/bit_array
@@ -122,9 +123,6 @@ pub opaque type Point(output) {
     superseded_by: List(String),
     reviewers: Option(String),
     withdrawers: Option(String),
-    /// Declared by `composition_point`: its occurrences are bundles'
-    /// compositions, judged only by `close_bundle`.
-    composes: Bool,
   )
 }
 
@@ -142,81 +140,6 @@ pub fn point(name: String, output: Codec(output)) -> Point(output) {
     superseded_by: [],
     reviewers: None,
     withdrawers: None,
-    composes: False,
-  )
-}
-
-/// A point whose occurrences are bundles' compositions: each is the
-/// ordered list of a bundle's items, as its recommender proposed it and
-/// as validators grew it (`add_member`). It allows approve, reject and
-/// correct, so `close_bundle` can record a grown list; keep that. A
-/// composition takes no verdict through `decide`: `close_bundle` gives the
-/// one the members support. Its policy says who may close the bundle, or
-/// proceeds, which closes it at once; its tool runs when the composition
-/// is released, with the list the bundle was closed with.
-pub fn composition_point(name: String) -> Point(Composition) {
-  Point(
-    ..point(name, composition_codec()),
-    verdicts: ApproveRejectOrCorrect,
-    composes: True,
-  )
-}
-
-/// The ordered items of a bundle: a composition's output. Build one with
-/// `compose`; it always lists at least one item and lists none twice.
-pub opaque type Composition {
-  Composition(items: List(Item))
-}
-
-/// A composition of these items, in this order. It refuses no items
-/// (`Malformed(EmptyBundle)`) and an item given twice (`RepeatedItem`).
-pub fn compose(items: List(Item)) -> Result(Composition, BundleFault) {
-  case items, repeated(items) {
-    [], _ -> Error(Malformed(reason: vocabulary.EmptyBundle))
-    _, Ok(item) -> Error(RepeatedItem(item:))
-    _, Error(Nil) -> Ok(Composition(items:))
-  }
-}
-
-/// The composition's items, in order.
-pub fn composition_items(composition: Composition) -> List(Item) {
-  composition.items
-}
-
-/// The name of the first item that appears twice.
-fn repeated(items: List(Item)) -> Result(String, Nil) {
-  let names = list.map(items, vocabulary.item_name)
-  list.index_fold(names, Error(Nil), fn(found, name, index) {
-    case found {
-      Ok(_) -> found
-      Error(Nil) ->
-        case list.contains(list.take(names, index), name) {
-          True -> Ok(name)
-          False -> Error(Nil)
-        }
-    }
-  })
-}
-
-/// A composition as a JSON array of item names.
-fn composition_codec() -> Codec(Composition) {
-  wire.plain(
-    fn(composition: Composition) {
-      json.array(composition.items, fn(item) {
-        json.string(vocabulary.item_name(item))
-      })
-    },
-    {
-      use names <- decode.then(decode.list(decode.string))
-      let items =
-        list.try_map(names, fn(name) {
-          vocabulary.item(name:) |> result.replace_error(Nil)
-        })
-      case result.map(items, compose) {
-        Ok(Ok(composition)) -> decode.success(composition)
-        _ -> decode.failure(Composition(items: []), "Composition")
-      }
-    },
   )
 }
 
@@ -533,6 +456,18 @@ pub opaque type Desk(output, tx) {
     port: Port(tx),
     consult: fn(tx, Consultation(output)) -> Result(Nil, String),
     check: fn(tx, ToRelease(output)) -> Result(List(Ref), Stop),
+    mode: Mode(output, tx),
+  )
+}
+
+/// What kind of point a desk serves: an ordinary one, a plan desk's items,
+/// or a bundle's plan, whose saves release or end the bundle.
+type Mode(output, tx) {
+  Plain
+  ItemOfPlan
+  PlanOf(
+    after: fn(tx, Bool, Occurrence(output)) ->
+      Result(Occurrence(output), Refusal),
   )
 }
 
@@ -569,6 +504,7 @@ pub fn desk(
       Error("no decision point is wired to answer " <> consultation.point)
     },
     check: fn(_, _) { Ok([]) },
+    mode: Plain,
   )
 }
 
@@ -746,50 +682,53 @@ pub type Refusal {
   Unreadable(reason: String)
   /// The point's codec cannot encode an output to be stored.
   Unencodable(reason: String)
-  /// The bundle cannot take this occurrence; `fault` says why. Nothing was
-  /// written.
+  /// The bundle cannot take this occurrence or this change; `fault` says
+  /// why. Nothing was written.
   BadBundle(bundle: String, fault: BundleFault)
-  /// The desk is a composition point's: only `recommend_bundle` and
-  /// `recommend_composition` admit one of its occurrences, and only
-  /// `close_bundle` gives it a verdict, the one its members support.
-  BundleComposition
+  /// The desk is the item desk of a plan (`items_of`): its occurrences are
+  /// a plan's items, admitted only by `propose` and `revise`, so
+  /// `recommend`, `recommend_once` and `recommend_member` refuse it.
+  ItemsOfAPlan
   /// The store refused or failed.
   StoreFailed(error: StoreError)
 }
 
-/// Why a bundle cannot take an occurrence.
+/// Why a bundle cannot take an occurrence or a change.
 pub type BundleFault {
-  /// `recommend_bundle` was given an empty key or no items.
+  /// The bundle's key is empty, or it was proposed with no items.
   Malformed(reason: vocabulary.MalformedBundle)
-  /// The bundle's composition lists this other number of items.
-  SizeDiffers(recorded: Int)
-  /// The bundle has no composition yet (`recommend_composition`), so it
-  /// cannot say which members it holds.
-  NoComposition
-  /// The composition does not list this item: only `add_member` admits a
-  /// member the recommender did not propose.
+  /// The bundle has no plan yet (`propose_bundle`), so it cannot say which
+  /// members it holds.
+  NoPlan
+  /// The plan does not list this item: only `revise` with `Add` lists one
+  /// the recommender did not propose.
   NotListed(item: String)
-  /// The composition already lists this item, so it cannot be added.
+  /// The plan already lists this item, so it cannot be added.
   Listed(item: String)
-  /// The composition has settled: the bundle takes no more members.
+  /// The item has a member, so it cannot be dropped: reject the member
+  /// instead, which removes it from the plan's release.
+  Arrived(item: String)
+  /// The bundle's declaration does not allow this edit (`editable`).
+  NotEditable(edit: Edit)
+  /// The plan has been approved, rejected, released or has expired: it
+  /// takes no revision, and a rejected or expired plan no new member.
   Closed
-  /// The desk given for the bundle's composition is not a composition
-  /// point's (`composition_point`), or the card is not of the bundle's
-  /// composition.
-  NotAComposition(point: String)
-  /// The bundle's members were admitted before compositions existed: it
-  /// takes no composition, so it cannot grow after it completed.
-  PredatesCompositions
-  /// `recommend_bundle` or `compose` was given this item more than once.
+  /// The member is at a point the bundle desk does not declare
+  /// (`member_point`), so the plan cannot end or measure it.
+  NotAMember(point: String)
+  /// The bundle's members were admitted before plans existed (0.3): it has
+  /// no plan, takes none, and admits nothing more.
+  PredatesPlans
+  /// The bundle was proposed with this item more than once.
   RepeatedItem(item: String)
   /// The key already holds an occurrence that is not a member of this
-  /// bundle: one proposed alone, or a member of another bundle or size.
+  /// bundle: one proposed alone, or a member of another bundle.
   KeyOutsideBundle(key: String)
   /// The key's record ended before anything was recommended under it (its
   /// own deadline passed), and its one settlement notice went out then,
   /// before it belonged to the bundle. Admitted now, it would settle
   /// without a notice, and if it were the last member to settle nothing
-  /// would see the bundle complete.
+  /// would see the plan's items decided.
   EndedBefore(key: String)
 }
 
@@ -881,9 +820,9 @@ pub type Disposition {
 /// | --- | --- | --- |
 /// | `StoreFailed(Contended)`, `StoreFailed(Unavailable)` | `Transient` | Nothing written, or the outcome is unknown; another try is the remedy |
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
-/// | `NoPolicy`, `ConsultFailed`, `ToolUnsure`, `BadBundle(NoComposition)` | `Retry` | May pass later (a policy published, a handler wired, a provider back, the composition admitted), or may never |
-/// | `BadBundle(Closed)` | `Final` | The bundle was closed; the addition can never apply |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken`, every other `BadBundle` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec, the key or the bundle; the occurrence or its trigger still waits |
+/// | `NoPolicy`, `ConsultFailed`, `ToolUnsure`, `BadBundle(NoPlan)` | `Retry` | May pass later (a policy published, a handler wired, a provider back, the plan admitted), or may never |
+/// | `BadBundle(Closed)`, `BadBundle(NotEditable)`, `BadBundle(Arrived)` | `Final` | The plan was decided, the declaration forbids the edit, or the item arrived; the change can never apply |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken`, `BadBundle(Malformed)`, `BadBundle(NotListed)`, `BadBundle(Listed)`, `BadBundle(NotAMember)`, `BadBundle(PredatesPlans)`, `BadBundle(RepeatedItem)`, `BadBundle(KeyOutsideBundle)`, `BadBundle(EndedBefore)` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec, the key or the bundle; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {
@@ -891,14 +830,13 @@ pub fn disposition(refusal: Refusal) -> Disposition {
       Transient
     BadBundle(fault:, ..) ->
       case fault {
-        NoComposition -> Retry
-        Closed -> Final
+        NoPlan -> Retry
+        Closed | NotEditable(_) | Arrived(_) -> Final
         Malformed(_)
-        | SizeDiffers(_)
         | NotListed(_)
         | Listed(_)
-        | NotAComposition(_)
-        | PredatesCompositions
+        | NotAMember(_)
+        | PredatesPlans
         | RepeatedItem(_)
         | KeyOutsideBundle(_)
         | EndedBefore(_) -> Poisoned
@@ -913,7 +851,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | Unencodable(_)
     | KeyTaken(_) -> Poisoned
     UnknownOccurrence
-    | BundleComposition
+    | ItemsOfAPlan
     | NotRecommended(_)
     | NotAwaiting
     | AlreadyDecided(_)
@@ -1006,22 +944,23 @@ pub fn describe(refusal: Refusal) -> String {
       <> case fault {
         Malformed(reason: vocabulary.NoBundleKey) -> "its key is empty"
         Malformed(reason: vocabulary.EmptyBundle) -> "it has no items"
-        SizeDiffers(recorded:) ->
-          "its composition lists " <> int.to_string(recorded) <> " items"
-        NoComposition -> "it has no composition"
-        NotListed(item:) -> "its composition does not list " <> item
-        Listed(item:) -> "its composition already lists " <> item
-        Closed -> "it was closed"
-        NotAComposition(point:) ->
-          point <> " is not the point of its composition"
-        PredatesCompositions -> "it was admitted before compositions existed"
+        NoPlan -> "it has no plan"
+        NotListed(item:) -> "its plan does not list " <> item
+        Listed(item:) -> "its plan already lists " <> item
+        Arrived(item:) -> item <> " has arrived: reject it instead"
+        NotEditable(edit:) ->
+          "its declaration does not allow " <> edit_name(edit)
+        Closed -> "its plan has been decided"
+        NotAMember(point:) -> point <> " is not one of its member points"
+        PredatesPlans -> "it was admitted before plans existed"
         RepeatedItem(item:) -> "the item " <> item <> " is given twice"
         KeyOutsideBundle(key:) ->
           "the key " <> key <> " already holds an occurrence outside it"
         EndedBefore(key:) ->
           "the record under " <> key <> " ended before it was recommended"
       }
-    BundleComposition -> "a composition is judged only by closing its bundle"
+    ItemsOfAPlan ->
+      "a plan's items are admitted only by proposing or revising it"
     StoreFailed(error:) -> store.describe(error)
   }
 }
@@ -1038,7 +977,7 @@ pub fn recommend(
   tx: tx,
   proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(check(!desk.point.composes, BundleComposition))
+  use Nil <- result.try(check(!is_item_desk(desk), ItemsOfAPlan))
   let id = desk.port.new_id(tx)
   use now <- result.try(clock(desk, tx))
   begin(desk, tx, id, proposal, None, [], None, now)
@@ -1078,7 +1017,7 @@ pub fn recommend_once(
   key key: String,
   proposal proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(check(!desk.point.composes, BundleComposition))
+  use Nil <- result.try(check(!is_item_desk(desk), ItemsOfAPlan))
   admit_once(desk, tx, key, proposal, None)
 }
 
@@ -1111,6 +1050,8 @@ fn admit_once(
     Error(occurrence.NotYet(pending)) ->
       case pending.ended {
         Some(Superseded(event:)) -> Error(SupersededBefore(event:))
+        // The desk never ends a record that has not begun this way.
+        Some(vocabulary.BundleEnded) -> Error(NotAwaiting)
         Some(vocabulary.DeadlinePassed) | None ->
           begin(desk, tx, key, proposal, bundle, entries, Some(pending), now)
       }
@@ -1118,361 +1059,470 @@ fn admit_once(
   }
 }
 
-/// Admit the occurrences one recommendation proposed together, at this
-/// desk's point, as one bundle: first its composition at `composed_at`,
-/// the items in the order given, recommended by the first item's
-/// recommender with its trigger, subject, context and deadline; then
-/// `recommend_member` for each item. The bundle's size is the number of
-/// items. Call it in one transaction, so the bundle is admitted whole or
-/// not at all. A trigger delivered again finds its composition and its
-/// members and writes nothing; it returns the members.
-///
-/// Each item names its member (`vocabulary.item`, which refuses an empty
-/// name or a slash), and the member's key is `member_key(bundle, item)`.
-/// The desk refuses an empty key or no items with
-/// `BadBundle(Malformed(..))`, and an item given twice with
-/// `BadBundle(RepeatedItem(item))`, before anything is written. For a
-/// bundle that spans several points, admit the composition with
-/// `recommend_composition` and each member with `recommend_member` at its
-/// point.
-pub fn recommend_bundle(
-  desk: Desk(o, tx),
-  tx: tx,
-  bundle key: String,
-  composed_at composition: Desk(Composition, tx),
-  items items: List(#(Item, Proposal(o))),
-) -> Result(List(Occurrence(o)), Refusal) {
-  let names = list.map(items, fn(item) { item.0 })
-  case
-    vocabulary.bundle(key:, size: list.length(items)),
-    compose(names),
-    items
-  {
-    Error(malformed), _, _ ->
-      Error(BadBundle(bundle: key, fault: Malformed(malformed)))
-    _, Error(fault), _ -> Error(BadBundle(bundle: key, fault:))
-    Ok(_), Ok(_), [] ->
-      Error(BadBundle(bundle: key, fault: Malformed(vocabulary.EmptyBundle)))
-    Ok(bundle), Ok(composed), [#(_, first), ..] -> {
-      use Nil <- result.try(composes(composition, key))
-      use Nil <- result.try(check(!desk.point.composes, BundleComposition))
-      use Nil <- result.try(lock_bundle(desk, tx, bundle))
-      use Nil <- result.try(uncomposed(desk, tx, key))
-      use _ <- result.try(admit_once(
-        composition,
-        tx,
-        composition_key(key),
-        recast(first, composed),
-        Some(bundle),
-      ))
-      list.try_map(items, fn(item) {
-        use Nil <- result.try(listed(desk, tx, bundle, item.0))
-        admit_once(desk, tx, member_key(bundle, item.0), item.1, Some(bundle))
-      })
-    }
+// -- Bundles ------------------------------------------------------------------------
+
+/// An edit a reviewer may make to a plan besides judging its items. Each
+/// changes only what has no item record of its own: rejecting an item,
+/// its own verdict, is how an item leaves the plan's release.
+pub type Edit {
+  /// Add an item the recommender missed, at a place in the order.
+  Adding
+  /// Move an item to another place in the order.
+  Moving
+  /// Drop an item that never arrived.
+  Dropping
+}
+
+fn edit_name(edit: Edit) -> String {
+  case edit {
+    Adding -> "adding an item"
+    Moving -> "moving an item"
+    Dropping -> "dropping an item"
   }
 }
 
-/// The proposal of a composition, made from one of its items' proposals:
-/// the same trigger, subject, context, requester, parent and deadline, and
-/// the same recommender, explanation and reads, recommending the items.
-/// A composition carries no signals.
-fn recast(
-  proposal: Proposal(o),
-  composed: Composition,
-) -> Proposal(Composition) {
-  let recommendation = proposal.recommendation
-  Proposal(
-    trigger: proposal.trigger,
-    subject: proposal.subject,
-    context: proposal.context,
-    recommendation: Recommendation(
-      output: composed,
-      by: recommendation.by,
-      explanation: recommendation.explanation,
-      signals: [],
-      reads: recommendation.reads,
-    ),
-    parent: proposal.parent,
-    requester: proposal.requester,
-    valid_until: proposal.valid_until,
+/// A bundle's declaration, as a point is a decision's: its name, the
+/// edits reviewers may make to its plan, and how long its plan may wait
+/// to be decided. The plan's verdicts are approve and reject. Build it
+/// with `bundle_point`.
+pub opaque type BundlePoint {
+  BundlePoint(name: String, edits: List(Edit), validity: Option(Duration))
+}
+
+/// A bundle declared under `name`, the name of its plan's point. Every
+/// edit is allowed, and its plan has no validity. The name is stored on
+/// every plan: keep it stable.
+pub fn bundle_point(name: String) -> BundlePoint {
+  BundlePoint(name:, edits: [Adding, Moving, Dropping], validity: None)
+}
+
+/// The edits reviewers may make to the plan; `revise` refuses any other
+/// with `BadBundle(NotEditable(edit))`.
+pub fn editable(point: BundlePoint, edits: List(Edit)) -> BundlePoint {
+  BundlePoint(..point, edits: list.unique(edits))
+}
+
+/// How long a plan may wait to be decided. After it, the plan expires,
+/// and so does every item still open.
+pub fn bundle_valid_for(point: BundlePoint, validity: Duration) -> BundlePoint {
+  BundlePoint(..point, validity: Some(validity))
+}
+
+/// The bundle's name: the name of its plan's point.
+pub fn bundle_name(point: BundlePoint) -> String {
+  point.name
+}
+
+/// The edits the declaration allows.
+pub fn edits(point: BundlePoint) -> List(Edit) {
+  point.edits
+}
+
+/// When a bundle's items take effect.
+pub type Runs {
+  /// An item's approval or correction is a recorded future action: its
+  /// item ends `accepted` and nothing takes effect until the plan as a
+  /// whole is approved. The plan's one release carries the final items,
+  /// typed and in order (`plan_desk`).
+  WithThePlan
+  /// Each item is released through its own point's tool when it is
+  /// accepted; the plan's release follows once every item has settled
+  /// (`bundle_desk`).
+  Individually
+}
+
+/// A point whose occurrences may be members of a bundle desk's bundles,
+/// with its output type erased. Build it with `member_point`.
+pub opaque type MemberPoint(tx) {
+  MemberPoint(
+    name: String,
+    end: fn(tx, String) -> Result(Nil, Refusal),
+    outcome: fn(tx, String) -> Result(Outcome, Refusal),
   )
 }
 
-/// Admit the composition of the bundle `key` at this desk's point, a
-/// composition point: the ordered list of the items one recommendation
-/// proposed, which the bundle's size counts. Call it before any member is
-/// admitted with `recommend_member`, in the same transaction or an
-/// earlier one; `recommend_bundle` calls it for a bundle of one point. A
-/// trigger delivered again finds the composition and writes nothing. It
-/// loads `bundle_lock` first, then the composition's key,
-/// `composition_key(key)`.
-pub fn recommend_composition(
-  desk: Desk(Composition, tx),
-  tx: tx,
-  bundle key: String,
-  proposal proposal: Proposal(Composition),
-) -> Result(Occurrence(Composition), Refusal) {
-  let size = list.length(proposal.recommendation.output.items)
-  case vocabulary.bundle(key:, size:) {
-    Error(malformed) ->
-      Error(BadBundle(bundle: key, fault: Malformed(malformed)))
-    Ok(bundle) -> {
-      use Nil <- result.try(composes(desk, key))
-      use Nil <- result.try(lock_bundle(desk, tx, bundle))
-      use Nil <- result.try(uncomposed(desk, tx, key))
-      admit_once(desk, tx, composition_key(key), proposal, Some(bundle))
-    }
-  }
+/// The desk's point as a member point of a bundle desk.
+pub fn member_point(desk: Desk(o, tx)) -> MemberPoint(tx) {
+  member_of(desk, with_plan: False)
 }
 
-/// Admit one occurrence of `bundle`, named `item`, at this desk's point:
-/// `recommend_once` under `member_key(bundle, item)`. Members of one
-/// bundle may belong to several points and be admitted in several
-/// transactions. A trigger delivered again finds its member and writes
-/// nothing.
-///
-/// The bundle's composition must be admitted first and must list the
-/// item: the desk refuses, with `BadBundle`, a bundle with no composition
-/// (`NoComposition`), a size other than the number of items the
-/// composition lists (`SizeDiffers`), an item it does not list
-/// (`NotListed`), a key that already holds an occurrence outside the
-/// bundle, and a key whose record ended before it was recommended. It
-/// first loads `bundle_lock(bundle)` through the port, which locks that id
-/// for the rest of the transaction, then the composition's key, then the
-/// member's key; every verb that takes more than one of these takes them
-/// in that order. In a transaction that also expects a member or the
-/// composition of the same bundle (`expect`), admit them first, and a
-/// composition's gated tool admits no member of its bundle: either would
-/// take a key before the bundle lock. Expect the member, or record its
-/// failed attempts, under `member_key(bundle, item)`.
-pub fn recommend_member(
-  desk: Desk(o, tx),
-  tx: tx,
-  of bundle: Bundle,
-  item item: Item,
-  proposal proposal: Proposal(o),
-) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(check(!desk.point.composes, BundleComposition))
-  use Nil <- result.try(lock_bundle(desk, tx, bundle))
-  use Nil <- result.try(listed(desk, tx, bundle, item))
-  admit_once(desk, tx, member_key(bundle, item), proposal, Some(bundle))
+fn member_of(desk: Desk(o, tx), with_plan with_plan: Bool) -> MemberPoint(tx) {
+  MemberPoint(
+    name: desk.point.name,
+    end: fn(tx, id) { end_item(desk, tx, id) },
+    outcome: fn(tx, id) { committed_outcome(desk, tx, id, with_plan) },
+  )
 }
 
-/// Admit into a bundle a member its recommender missed, at this desk's
-/// point, by the validator the card was shown to. The card is a showing of
-/// the bundle's composition at `composed_at`, which must still wait for
-/// verdicts and admit the validator, as `decide` would; `output` and
-/// `signals` are the member's. The member's key is
-/// `member_key(bundle, item)`.
-///
-/// The member is the validator's own act: its recommender is
-/// `Person(subject)` and its explanation `OwnAct`, so a policy reads it as
-/// theirs and `SomeoneElseHolding` keeps them from approving it alone. Its
-/// trigger, subject, context and parent are the composition's. It records
-/// the bundle with its size grown by one: the composition's size plus the
-/// number of members added before it, plus one, so `members` tells it
-/// apart (`added`). The composition's list grows with it: a `grown`
-/// entry by the validator appends the item to the standing list and voids
-/// approvals of the earlier one, so whatever accepts the composition
-/// next, `close_bundle` or its policy, accepts the grown list.
-///
-/// It loads the composition, then the member's key, and takes no bundle
-/// lock: the composition's lock orders it with every other addition, the
-/// close and every admission of the bundle, and a card opened or resumed
-/// in the same transaction already holds it.
-/// The desk refuses an item the composition already lists
-/// (`BadBundle(Listed(item))`) and a composition that has settled
-/// (`BadBundle(Closed)`): once a bundle is closed it takes no member. An
-/// item added again is found, and nothing is written.
-pub fn add_member(
-  desk: Desk(o, tx),
-  tx: tx,
-  to card: Card(Composition),
-  composed_at composition: Desk(Composition, tx),
-  item item: Item,
+/// A declared bundle bound to its items, its plan's gated tool, its
+/// plan's policy and a storage port. The plan is an occurrence of the
+/// bundle's point, behind this desk: no `Desk` of it exists, so only the
+/// verbs that mean something on a plan can be called on one. `payload` is
+/// what the plan's tool receives: the final items with their outputs for
+/// a `plan_desk`, the final item list for a `bundle_desk`.
+pub opaque type BundleDesk(payload, tx) {
+  BundleDesk(
+    parts: Parts(payload, tx),
+    plan: Desk(List(Item), tx),
+    items: Erased,
+  )
+}
+
+/// Everything a bundle desk is made of except its plan's desk, which is
+/// built from it.
+type Parts(payload, tx) {
+  Parts(
+    point: BundlePoint,
+    runs: Runs,
+    policy: fn(tx) -> Result(Policy, String),
+    port: Port(tx),
+    drives: fn(payload) -> Gated(payload, tx),
+    members: List(MemberPoint(tx)),
+    /// The plan's payload from its listed items, each with its member's id
+    /// and head, once every one is decided.
+    collect: fn(tx, List(#(Item, String, store.Head))) ->
+      Result(payload, Refusal),
+    /// Marks a kept item released under the plan's release key.
+    mark: fn(tx, String, String, String, List(Ref)) -> Result(Nil, Refusal),
+    /// Admits an item a validator adds.
+    admit: fn(tx, Admission, Addition(payload, tx)) -> Result(Nil, Refusal),
+  )
+}
+
+/// An item a validator adds to a plan, and where it is admitted from.
+type Admission {
+  Admission(
+    bundle: Bundle,
+    item: Item,
+    plan: Occurrence(List(Item)),
+    by: String,
+  )
+}
+
+/// A value whose type is known only where it was made.
+type Erased
+
+@external(erlang, "gleam_stdlib", "identity")
+@external(javascript, "../gleam_stdlib/gleam_stdlib.mjs", "identity")
+fn erase(value: a) -> Erased
+
+@external(erlang, "gleam_stdlib", "identity")
+@external(javascript, "../gleam_stdlib/gleam_stdlib.mjs", "identity")
+fn recover(value: Erased) -> a
+
+/// A bundle whose items run with the plan (`WithThePlan`), all of one
+/// point, `items`, under `items_under`. An item's approval or correction
+/// ends it `accepted`, a recorded future action, and runs nothing: the
+/// item point has no gated tool, and a hold on it does not apply. The
+/// plan's tool, which `drives` picks from the final items, receives each
+/// kept item with its final output, in the plan's order, once the plan is
+/// approved and every item is decided; each kept item is then recorded
+/// `released` under the plan's release key. Items rejected by their own
+/// verdict are left out. `under` is the plan's policy: it says who may
+/// close the plan, or proceeds, which approves the plan as it stands.
+pub fn plan_desk(
+  point: BundlePoint,
+  items items: Point(o),
+  items_under items_policy: fn(tx) -> Result(Policy, String),
+  drives tool: fn(List(#(Item, o))) -> Gated(List(#(Item, o)), tx),
+  under policy: fn(tx) -> Result(Policy, String),
+  over port: Port(tx),
+) -> BundleDesk(List(#(Item, o)), tx) {
+  let item_desk =
+    Desk(
+      ..desk(
+        items,
+        drives: fn(_) { no_tool() },
+        under: items_policy,
+        over: port,
+      ),
+      mode: ItemOfPlan,
+    )
+  let parts =
+    Parts(
+      point:,
+      runs: WithThePlan,
+      policy:,
+      port:,
+      drives: tool,
+      members: [member_of(item_desk, with_plan: True)],
+      collect: fn(tx, listed) {
+        list.try_map(listed, fn(found) {
+          let #(item, id, head) = found
+          case head.status {
+            store.Accepted -> {
+              use known <- result.map(read(item_desk, tx, occurrence: id))
+              case known.status {
+                occurrence.Accepted(final:, ..) -> [#(item, final)]
+                _ -> []
+              }
+            }
+            _ -> Ok([])
+          }
+        })
+        |> result.map(list.flatten)
+      },
+      mark: fn(tx, id, key, tool, relied) {
+        use draft <- result.try(load(item_desk, tx, id))
+        case draft.occurrence.status {
+          occurrence.Accepted(..) ->
+            add(draft, entry.Released(key:, tool:, relied:))
+            |> save(item_desk, tx, _)
+            |> result.replace(Nil)
+          _ -> Ok(Nil)
+        }
+      },
+      admit: fn(tx, admission, addition) {
+        case addition {
+          ItemAddition(payload:, signals:) ->
+            case payload(admission.item) {
+              [#(_, output)] ->
+                admit_once(
+                  item_desk,
+                  tx,
+                  member_key(admission.bundle, admission.item),
+                  added_proposal(admission, output, signals),
+                  Some(admission.bundle),
+                )
+                |> result.replace(Nil)
+              _ -> Error(ItemsOfAPlan)
+            }
+          MemberAddition(..) -> Error(ItemsOfAPlan)
+        }
+      },
+    )
+  BundleDesk(parts:, plan: plan_of(parts), items: erase(item_desk))
+}
+
+/// A bundle whose items run individually (`Individually`), at any of the
+/// `members` points: each is released through its own point's tool when
+/// it is accepted, as an expense line is paid. The plan's tool, which
+/// `drives` picks, receives the items that were released, in the plan's
+/// order, once the plan is approved and every listed item has settled.
+/// `under` is the plan's policy.
+pub fn bundle_desk(
+  point: BundlePoint,
+  members members: List(MemberPoint(tx)),
+  drives tool: fn(List(Item)) -> Gated(List(Item), tx),
+  under policy: fn(tx) -> Result(Policy, String),
+  over port: Port(tx),
+) -> BundleDesk(List(Item), tx) {
+  let parts =
+    Parts(
+      point:,
+      runs: Individually,
+      policy:,
+      port:,
+      drives: tool,
+      members:,
+      collect: fn(_, listed) {
+        Ok(
+          list.filter_map(listed, fn(found) {
+            case { found.2 }.status {
+              store.Released -> Ok(found.0)
+              _ -> Error(Nil)
+            }
+          }),
+        )
+      },
+      mark: fn(_, _, _, _, _) { Ok(Nil) },
+      admit: fn(tx, admission, addition) {
+        case addition {
+          MemberAddition(point:, admit:) ->
+            case list.any(members, fn(member) { member.name == point }) {
+              True -> admit(tx, admission)
+              False ->
+                Error(BadBundle(
+                  bundle: vocabulary.bundle_key(admission.bundle),
+                  fault: NotAMember(point:),
+                ))
+            }
+          ItemAddition(..) -> Error(ItemsOfAPlan)
+        }
+      },
+    )
+  BundleDesk(parts:, plan: plan_of(parts), items: erase(Nil))
+}
+
+/// The desk of a plan desk's items: `open`, `decide`, `read` and every
+/// other verb on an item works as on any occurrence. It admits no item
+/// itself (`ItemsOfAPlan`): `propose` and `revise` do. Wire its waker and
+/// its settlements to the runtime, the settlements to `follower`.
+pub fn items_of(plans: BundleDesk(List(#(Item, o)), tx)) -> Desk(o, tx) {
+  recover(plans.items)
+}
+
+/// When the bundle's items take effect.
+pub fn runs(desk: BundleDesk(payload, tx)) -> Runs {
+  desk.parts.runs
+}
+
+/// The bundle desk's declaration.
+pub fn bundle_point_of(desk: BundleDesk(payload, tx)) -> BundlePoint {
+  desk.parts.point
+}
+
+/// The plan's desk, which releases through the bundle's own tool when it
+/// is final and ends the open items when it is rejected or expires.
+fn plan_of(parts: Parts(payload, tx)) -> Desk(List(Item), tx) {
+  let declared =
+    Point(
+      ..point(parts.point.name, items_codec()),
+      validity: parts.point.validity,
+    )
+  Desk(
+    ..desk(
+      declared,
+      drives: fn(_) { no_tool() },
+      under: parts.policy,
+      over: parts.port,
+    ),
+    mode: PlanOf(after: fn(tx, was_settled, plan) {
+      after_plan(parts, tx, was_settled, plan)
+    }),
+  )
+}
+
+/// A tool for a desk whose releases the library makes itself: it refuses
+/// whatever it is handed. Nothing reaches it.
+fn no_tool() -> Gated(o, tx) {
+  Gated(name: "decisions.none", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+    Error(Refuse("this desk releases nothing by itself"))
+  })
+}
+
+/// The items of a plan as a JSON array of their names.
+fn items_codec() -> Codec(List(Item)) {
+  wire.plain(
+    fn(items: List(Item)) {
+      json.array(items, fn(item) { json.string(vocabulary.item_name(item)) })
+    },
+    {
+      use names <- decode.then(decode.list(decode.string))
+      case
+        list.try_map(names, fn(name) {
+          vocabulary.item(name:) |> result.replace_error(Nil)
+        })
+      {
+        Ok(items) -> decode.success(items)
+        Error(Nil) -> decode.failure([], "a list of items")
+      }
+    },
+  )
+}
+
+/// What a plan desk adds as an item, or a bundle desk as a member: build
+/// one with `addition` or `member_addition`.
+pub opaque type Addition(payload, tx) {
+  ItemAddition(payload: fn(Item) -> payload, signals: Facts)
+  MemberAddition(
+    point: String,
+    admit: fn(tx, Admission) -> Result(Nil, Refusal),
+  )
+}
+
+/// An item for a plan desk's plan, with this output and these signals.
+pub fn addition(
+  output: o,
+  signals signals: Facts,
+) -> Addition(List(#(Item, o)), tx) {
+  ItemAddition(payload: fn(item) { [#(item, output)] }, signals:)
+}
+
+/// A member for a bundle desk's bundle, at the point of `desk`, which must
+/// be one of the bundle desk's member points, with this output and these
+/// signals.
+pub fn member_addition(
+  at desk: Desk(o, tx),
   output output: o,
   signals signals: Facts,
-) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(check(!desk.point.composes, BundleComposition))
-  use bundle <- result.try(composed_bundle(composition, card))
-  let key = vocabulary.bundle_key(bundle)
-  let name = vocabulary.item_name(item)
-  let id = member_key(bundle, item)
-  let validator = card.validator
-  // The composition's lock orders this addition with every other one, with
-  // the close and with every admission of the bundle, which all load the
-  // composition. No bundle lock is taken, so a card opened in this same
-  // transaction, which holds the composition, keeps the order.
-  use draft <- result.try(load(composition, tx, card.occurrence.id))
-  let composed = draft.occurrence
-  use found <- result.try(members(desk, tx, bundle: key))
-  case list.find(found.members, fn(member) { member.occurrence == id }) {
-    // Added again by the same validator: found. Added by someone else,
-    // it is listed for this one.
-    Ok(Member(added: True, ..)) -> {
-      use known <- result.try(read(desk, tx, occurrence: id))
-      case known.recommendation.by == Person(subject: validator.subject) {
-        True -> Ok(known)
-        False -> Error(BadBundle(bundle: key, fault: Listed(item: name)))
-      }
-    }
-    Ok(_) -> Error(BadBundle(bundle: key, fault: Listed(item: name)))
-    Error(Nil) -> {
-      use eligible <- result.try(case composed.status {
-        occurrence.Awaiting(eligible:) -> Ok(eligible)
-        status ->
-          case occurrence.is_settled(status) {
-            True -> Error(BadBundle(bundle: key, fault: Closed))
-            False -> Error(NotAwaiting)
-          }
-      })
-      use Nil <- result.try(check(
-        !list.contains(
-          list.append(
-            composed.recommendation.output.items,
-            occurrence.standing(composed).0.items,
-          ),
-          item,
-        ),
-        BadBundle(bundle: key, fault: Listed(item: name)),
-      ))
-      use Nil <- result.try(check(
-        was_shown(composed, validator, card.seen),
-        NeverShown,
-      ))
-      use Nil <- result.try(live(draft))
-      use Nil <- result.try(check(
-        is_eligible(eligible, validator, composed),
-        NotEligible,
-      ))
-      let added = list.count(found.members, fn(member) { member.added })
-      let assert Ok(grown) =
-        vocabulary.bundle(
-          key:,
-          size: vocabulary.bundle_size(bundle) + added + 1,
-        )
-      let proposal =
-        Proposal(
-          trigger: composed.trigger,
-          subject: composed.subject,
-          context: composed.context,
-          recommendation: Recommendation(
-            output:,
-            by: Person(subject: validator.subject),
-            explanation: OwnAct,
-            signals:,
-            reads: [],
-          ),
-          parent: composed.parent,
-          requester: None,
-          valid_until: None,
-        )
-      use added <- result.try(admit_once(desk, tx, id, proposal, Some(grown)))
-      // The composition's list grows with it, so whatever accepts the
-      // composition next, a close or its policy, accepts the grown list.
-      let listed = occurrence.standing(composed).0.items
-      use _ <- result.try(
-        add(
-          draft,
-          entry.Grown(
-            by: validator.subject,
-            output: Composition(items: list.append(listed, [item])),
-          ),
-        )
-        |> save(composition, tx, _),
-      )
-      Ok(added)
-    }
-  }
+) -> Addition(List(Item), tx) {
+  MemberAddition(point: desk.point.name, admit: fn(tx, admission) {
+    use Nil <- result.try(check(!is_item_desk(desk), ItemsOfAPlan))
+    admit_once(
+      desk,
+      tx,
+      member_key(admission.bundle, admission.item),
+      added_proposal(admission, output, signals),
+      Some(admission.bundle),
+    )
+    |> result.replace(Nil)
+  })
 }
 
-/// Close a bundle: the approval, by the validator the card was shown to,
-/// of the bundle's composition as it stands. The standing list is the
-/// recommended one followed by every item added to it (`add_member`
-/// writes each on the composition), so nothing is missing from it, and a
-/// card shown before someone else added an item is refused with
-/// `OutputChanged`. A close sent again on the same card stands, as a
-/// repeated `decide` does. Everything else is `decide`'s: the checks on
-/// the card, the policy's quorum, the hold and the release of the
-/// composition, and the refusals.
-///
-/// A bundle that grew is closed with an approval of a list other than the
-/// recommended one, so `learning.tally` counts it as a disagreement with
-/// the recommender; one closed as proposed agrees.
-///
-/// Once the composition settles the bundle is closed: `add_member`
-/// refuses it with `BadBundle(Closed)`, and `is_complete` holds once every
-/// member has settled too. A close and an addition both lock the
-/// composition, so they run one after the other.
-pub fn close_bundle(
-  desk: Desk(Composition, tx),
-  tx: tx,
-  card: Card(Composition),
-) -> Result(Occurrence(Composition), Refusal) {
-  use _ <- result.try(composed_bundle(desk, card))
-  use draft <- result.try(load(desk, tx, card.occurrence.id))
-  // A close sent again on the same card gives the verdict it gave, so
-  // `decide` finds it standing and returns the occurrence.
-  let verdict =
-    list.find_map(draft.occurrence.entries, fn(entry) {
-      case entry.event {
-        entry.Decided(by:, verdict:, seen:, ..)
-          if by == card.validator.subject && seen == card.seen
-        -> Ok(verdict)
-        _ -> Error(Nil)
-      }
-    })
-    |> result.unwrap(Approve)
-  give(desk, tx, card, verdict)
-}
-
-/// The key of a bundle's composition: the bundle's key and a slash, such
-/// as `"report-7/"`. No member's key is one, since an item is never
-/// empty.
-pub fn composition_key(bundle key: String) -> String {
-  key <> "/"
-}
-
-/// Refused when the bundle has members and no composition: it was
-/// admitted before compositions existed, may have completed and started
-/// what follows it, and must not take a composition that would let it
-/// grow. A trigger of such a bundle delivered again is refused, and
-/// writes nothing. The caller holds the bundle's lock.
-fn uncomposed(desk: Desk(o, tx), tx: tx, key: String) -> Result(Nil, Refusal) {
-  use found <- result.try(members(desk, tx, bundle: key))
-  case found.composition, found.members {
-    None, [_, ..] -> Error(BadBundle(bundle: key, fault: PredatesCompositions))
-    _, _ -> Ok(Nil)
-  }
-}
-
-/// Refused unless `desk` is a composition point's, so only
-/// `close_bundle` gives its occurrences a verdict.
-fn composes(desk: Desk(o, tx), key: String) -> Result(Nil, Refusal) {
-  check(
-    desk.point.composes,
-    BadBundle(bundle: key, fault: NotAComposition(point: desk.point.name)),
+/// The proposal of an added item: the validator's own act, about what the
+/// plan is about.
+fn added_proposal(
+  admission: Admission,
+  output: o,
+  signals: Facts,
+) -> Proposal(o) {
+  let plan = admission.plan
+  Proposal(
+    trigger: plan.trigger,
+    subject: plan.subject,
+    context: plan.context,
+    recommendation: Recommendation(
+      output:,
+      by: Person(subject: admission.by),
+      explanation: OwnAct,
+      signals:,
+      reads: [],
+    ),
+    parent: plan.parent,
+    requester: None,
+    valid_until: None,
   )
 }
 
-/// The bundle a card of a composition shows: refused unless the card is
-/// of a composition point's occurrence under its bundle's composition key.
-fn composed_bundle(
-  desk: Desk(o, tx),
-  card: Card(Composition),
-) -> Result(Bundle, Refusal) {
-  use bundle <- result.try(option.to_result(
-    card.occurrence.bundle,
-    UnknownOccurrence,
-  ))
-  let key = vocabulary.bundle_key(bundle)
-  use Nil <- result.try(composes(desk, key))
-  use Nil <- result.try(check(
-    card.occurrence.id == composition_key(key),
-    BadBundle(bundle: key, fault: NotAComposition(point: desk.point.name)),
-  ))
-  Ok(bundle)
+/// Where a moved or added item goes, named by another item of the plan.
+pub type Place {
+  Before(item: Item)
+  After(item: Item)
+  AtEnd
+}
+
+/// A change to a plan that has no item record of its own. Rejecting an
+/// item is its own verdict, not a revision.
+pub type Revision(payload, tx) {
+  /// Add `item`, which the plan does not list, at a place; `output` is the
+  /// item's (`addition` for a plan desk, `member_addition` for a bundle
+  /// desk). It is admitted as the validator's own act.
+  Add(item: Item, at: Place, output: Addition(payload, tx))
+  /// Move a listed item to another place.
+  Move(item: Item, at: Place)
+  /// Drop a listed item that never arrived, so the plan stops waiting for
+  /// it.
+  DropItem(item: Item)
+}
+
+fn edit_of(revision: Revision(payload, tx)) -> Edit {
+  case revision {
+    Add(..) -> Adding
+    Move(..) -> Moving
+    DropItem(..) -> Dropping
+  }
+}
+
+/// A showing of a plan to one validator: the only way to revise or close
+/// it. Only `open_plan` and `resume_plan` make one, and it is no `Card`,
+/// so `decide` does not take it.
+pub opaque type PlanCard {
+  PlanCard(card: Card(List(Item)))
+}
+
+/// What the plan's verdict is.
+pub type PlanVerdict {
+  /// Approve the plan as it stands, as proposed or as revised.
+  ApprovePlan
+  /// Reject the plan outright: nothing more of it runs.
+  RejectPlan(reason: vocabulary.Reason)
+}
+
+/// The key of a bundle's plan: the bundle's key and a slash, such as
+/// `"deploy-9/"`. No member's key is one, since an item is never empty.
+pub fn plan_key(bundle key: String) -> String {
+  key <> "/"
 }
 
 /// The key of the member `item` of `bundle`: the bundle's key, a slash and
@@ -1485,176 +1535,790 @@ fn composed_bundle(
 /// with `uri.percent_encode` from `gleam/uri`, and decode it before you
 /// look the occurrence up.
 pub fn member_key(bundle: Bundle, item: Item) -> String {
-  vocabulary.bundle_key(bundle) <> "/" <> vocabulary.item_name(item)
+  member_key_of(vocabulary.bundle_key(bundle), item)
 }
 
-/// The prefix of every bundle lock id (`bundle_lock`). It is reserved: do
-/// not use it for keys of your own.
-pub const bundle_lock_prefix = "decisions.bundle-lock:"
+/// Refused unless the key and items can make a bundle: a key, at least one
+/// item, none twice.
+fn proposable(key: String, items: List(Item)) -> Result(Bundle, Refusal) {
+  let refuse = fn(fault) { Error(BadBundle(bundle: key, fault:)) }
+  case vocabulary.bundle(key:), items, repeated(items) {
+    Error(malformed), _, _ -> refuse(Malformed(malformed))
+    _, [], _ -> refuse(Malformed(vocabulary.EmptyBundle))
+    _, _, Ok(item) -> refuse(RepeatedItem(item:))
+    Ok(bundle), _, Error(Nil) -> Ok(bundle)
+  }
+}
 
-/// The id `recommend_member` and `recommend_bundle` load, purely as a
-/// lock, before they count a bundle's members: `bundle_lock_prefix`
-/// followed by the lowercase hex SHA-256 of the bundle's key. No entry is
-/// ever stored under it.
-pub fn bundle_lock(bundle: Bundle) -> String {
-  bundle_lock_prefix
-  <> crypto.hash(
-    crypto.Sha256,
-    bit_array.from_string(vocabulary.bundle_key(bundle)),
+/// The name of the first item that appears twice.
+fn repeated(items: List(Item)) -> Result(String, Nil) {
+  let names = list.map(items, vocabulary.item_name)
+  list.index_fold(names, Error(Nil), fn(found, name, index) {
+    case found {
+      Ok(_) -> found
+      Error(Nil) ->
+        case list.contains(list.take(names, index), name) {
+          True -> Ok(name)
+          False -> Error(Nil)
+        }
+    }
+  })
+}
+
+/// Admit a plan desk's bundle: its plan, the items in the order given,
+/// recommended by the first item's recommender with its trigger, subject,
+/// context and deadline, and then each item, in one transaction. The plan
+/// is loaded first, then the items in ascending id order. A trigger
+/// delivered again finds the plan and its items and writes nothing.
+///
+/// Each item names its member (`vocabulary.item`, which refuses an empty
+/// name or a slash), and the member's key is `member_key(bundle, item)`.
+/// The desk refuses an empty key or no items with
+/// `BadBundle(Malformed(..))`, an item given twice with
+/// `BadBundle(RepeatedItem(item))`, and a bundle whose members were
+/// admitted before plans existed with `BadBundle(PredatesPlans)`, before
+/// anything is written. When the plan's policy proceeds and every item's
+/// does too, the plan is released here.
+pub fn propose(
+  plans: BundleDesk(List(#(Item, o)), tx),
+  tx: tx,
+  key key: String,
+  items items: List(#(Item, Proposal(o))),
+) -> Result(Occurrence(List(Item)), Refusal) {
+  let names = list.map(items, fn(item) { item.0 })
+  use bundle <- result.try(proposable(key, names))
+  let item_desk = items_of(plans)
+  use first <- result.try(
+    list.first(items)
+    |> result.replace_error(BadBundle(
+      bundle: key,
+      fault: Malformed(vocabulary.EmptyBundle),
+    )),
   )
-  |> bit_array.base16_encode
-  |> string.lowercase
+  use plan <- result.try(admit_plan(plans, tx, bundle, recast(first.1, names)))
+  let in_order =
+    list.sort(items, fn(a, b) {
+      string.compare(member_key(bundle, a.0), member_key(bundle, b.0))
+    })
+  use Nil <- result.try(
+    list.try_each(in_order, fn(item) {
+      use Nil <- result.try(check(
+        list.contains(plan.recommendation.output, item.0),
+        BadBundle(bundle: key, fault: NotListed(vocabulary.item_name(item.0))),
+      ))
+      admit_once(
+        item_desk,
+        tx,
+        member_key(bundle, item.0),
+        item.1,
+        Some(bundle),
+      )
+      |> result.replace(Nil)
+    }),
+  )
+  finish(plans, tx, bundle: key)
 }
 
-fn lock_bundle(
-  desk: Desk(o, tx),
+/// Admit a bundle desk's plan: the ordered items one recommendation
+/// proposed, which `recommend_member` then admits at their points, each
+/// refused unless the plan lists it. A trigger delivered again finds the
+/// plan and writes nothing. It refuses what `propose` refuses.
+pub fn propose_bundle(
+  reports: BundleDesk(List(Item), tx),
+  tx: tx,
+  key key: String,
+  proposal proposal: Proposal(List(Item)),
+) -> Result(Occurrence(List(Item)), Refusal) {
+  use bundle <- result.try(proposable(key, proposal.recommendation.output))
+  use _ <- result.try(admit_plan(reports, tx, bundle, proposal))
+  finish(reports, tx, bundle: key)
+}
+
+/// Load the plan's key, which locks it before any item, and admit the
+/// plan once. A bundle with members and no plan predates plans.
+fn admit_plan(
+  desk: BundleDesk(payload, tx),
   tx: tx,
   bundle: Bundle,
-) -> Result(Nil, Refusal) {
-  desk.port.load(tx, bundle_lock(bundle))
-  |> result.map_error(StoreFailed)
-  |> result.replace(Nil)
+  proposal: Proposal(List(Item)),
+) -> Result(Occurrence(List(Item)), Refusal) {
+  let key = vocabulary.bundle_key(bundle)
+  use #(entries, _) <- result.try(fetch(desk.plan, tx, plan_key(key)))
+  use Nil <- result.try(case entries {
+    [] -> no_members_yet(desk.parts.port, tx, key)
+    _ -> Ok(Nil)
+  })
+  admit_once(desk.plan, tx, plan_key(key), proposal, Some(bundle))
 }
 
-/// An occurrence of a bundle, as its head stands: what `members` returns.
+/// Refused when the bundle already has members: with no plan, it was
+/// admitted before plans existed.
+fn no_members_yet(port: Port(tx), tx: tx, key: String) -> Result(Nil, Refusal) {
+  use found <- result.try(
+    port.members(tx, key) |> result.map_error(StoreFailed),
+  )
+  case list.any(found, fn(pair) { pair.0 != plan_key(key) }) {
+    True -> Error(BadBundle(bundle: key, fault: PredatesPlans))
+    False -> Ok(Nil)
+  }
+}
+
+/// The proposal of a plan, made from one of its items' proposals: the
+/// same trigger, subject, context, requester, parent and deadline, and the
+/// same recommender, explanation and reads, recommending the items. A plan
+/// carries no signals.
+fn recast(proposal: Proposal(o), items: List(Item)) -> Proposal(List(Item)) {
+  let recommendation = proposal.recommendation
+  Proposal(
+    trigger: proposal.trigger,
+    subject: proposal.subject,
+    context: proposal.context,
+    recommendation: Recommendation(
+      output: items,
+      by: recommendation.by,
+      explanation: recommendation.explanation,
+      signals: [],
+      reads: recommendation.reads,
+    ),
+    parent: proposal.parent,
+    requester: proposal.requester,
+    valid_until: proposal.valid_until,
+  )
+}
+
+/// Admit one occurrence of `bundle`, named `item`, at this desk's point:
+/// `recommend_once` under `member_key(bundle, item)`, for a bundle desk's
+/// bundle, whose members may belong to several points and be admitted in
+/// several transactions. A trigger delivered again finds its member and
+/// writes nothing.
+///
+/// It loads the bundle's plan first, which locks it, then the member's
+/// key. The plan must list the item: the desk refuses, with `BadBundle`, a
+/// bundle with no plan yet (`NoPlan`, which may pass once the plan is
+/// admitted), one admitted before plans existed (`PredatesPlans`), an
+/// item the plan does not list (`NotListed`), a plan rejected or expired
+/// before the member arrived (`Closed`), a key that already holds an
+/// occurrence outside the bundle, and a key whose record ended before it
+/// was recommended. The item desk of a plan desk is refused with
+/// `ItemsOfAPlan`. Expect the member, or record its failed attempts, under
+/// `member_key(bundle, item)`.
+pub fn recommend_member(
+  desk: Desk(o, tx),
+  tx: tx,
+  of bundle: Bundle,
+  item item: Item,
+  proposal proposal: Proposal(o),
+) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(check(!is_item_desk(desk), ItemsOfAPlan))
+  let key = vocabulary.bundle_key(bundle)
+  use plan <- result.try(plan_for(desk.port, tx, key))
+  use Nil <- result.try(check(
+    list.contains(occurrence.standing(plan).0, item),
+    BadBundle(bundle: key, fault: NotListed(vocabulary.item_name(item))),
+  ))
+  let id = member_key(bundle, item)
+  use Nil <- result.try(case occurrence.is_settled(plan.status) {
+    False -> Ok(Nil)
+    // Every item of a released plan had arrived; a rejected or expired
+    // plan takes no new member.
+    True -> {
+      use #(entries, _) <- result.try(fetch(desk, tx, id))
+      case occurrence.fold(id, entries) {
+        Ok(_) -> Ok(Nil)
+        Error(_) -> Error(BadBundle(bundle: key, fault: Closed))
+      }
+    }
+  })
+  admit_once(desk, tx, id, proposal, Some(bundle))
+}
+
+/// The plan of the bundle `key`, loaded and so locked.
+fn plan_for(
+  port: Port(tx),
+  tx: tx,
+  key: String,
+) -> Result(Occurrence(List(Item)), Refusal) {
+  use stored <- result.try(
+    port.load(tx, plan_key(key)) |> result.map_error(StoreFailed),
+  )
+  use entries <- result.try(
+    list.try_map(stored, entry.from_stored(_, items_codec()))
+    |> result.map_error(Unreadable),
+  )
+  case occurrence.fold(plan_key(key), entries) {
+    Ok(plan) if plan.bundle != None -> Ok(plan)
+    Ok(_) -> Error(BadBundle(bundle: key, fault: NoPlan))
+    Error(_) -> {
+      use Nil <- result.try(no_members_yet(port, tx, key))
+      Error(BadBundle(bundle: key, fault: NoPlan))
+    }
+  }
+}
+
+/// Show a bundle's plan to a validator, and record the showing, as `open`
+/// does for an occurrence: only a plan waiting for verdicts opens, to a
+/// validator its policy admits.
+pub fn open_plan(
+  desk: BundleDesk(payload, tx),
+  tx: tx,
+  bundle key: String,
+  by validator: Validator,
+  latest latest: fn(Ref) -> String,
+) -> Result(PlanCard, Refusal) {
+  open(desk.plan, tx, occurrence: plan_key(key), by: validator, latest:)
+  |> result.map(PlanCard)
+}
+
+/// The plan card again, in a later request, from its ticket, as `resume`
+/// does for an occurrence.
+pub fn resume_plan(
+  desk: BundleDesk(payload, tx),
+  tx: tx,
+  ticket: Ticket,
+  by validator: Validator,
+) -> Result(PlanCard, Refusal) {
+  resume(desk.plan, tx, ticket, by: validator) |> result.map(PlanCard)
+}
+
+/// The plan card's ticket.
+pub fn plan_ticket(card: PlanCard) -> Ticket {
+  ticket(card.card)
+}
+
+/// The plan as the card shows it.
+pub fn plan_shown(card: PlanCard) -> Occurrence(List(Item)) {
+  card.card.occurrence
+}
+
+/// Who holds the plan card.
+pub fn plan_holder(card: PlanCard) -> Validator {
+  card.card.validator
+}
+
+/// Change the plan, by the validator the card was shown to, who must be
+/// one its policy admits, on a plan that still waits for verdicts. The
+/// change is recorded on the plan as a `revised` entry by the validator
+/// holding the list that stands after it: from then on that list stands
+/// and approvals of the earlier one stop counting, as after a correction,
+/// though the revision is nobody's approval. A card shown before someone
+/// else revised the plan is refused with `OutputChanged`.
+///
+/// - `Add(item, at:, output:)` admits the item as the validator's own act
+///   (recommender `Person(subject)`, explanation `OwnAct`), about what the
+///   plan is about, so `SomeoneElseHolding` keeps them from approving it
+///   alone. It refuses an item the plan lists (`Listed`).
+/// - `Move(item, at:)` refuses an item the plan does not list.
+/// - `DropItem(item)` refuses an item with a member (`Arrived`): reject
+///   it instead.
+///
+/// A place naming an item the plan does not list is refused with
+/// `NotListed`, an edit the declaration does not allow with
+/// `NotEditable`, and a plan already approved, rejected, released or
+/// expired with `Closed`. The same revision sent again by the same
+/// validator is found and writes nothing. It loads the plan first, then
+/// the item's key.
+pub fn revise(
+  desk: BundleDesk(payload, tx),
+  tx: tx,
+  card: PlanCard,
+  revision: Revision(payload, tx),
+) -> Result(PlanCard, Refusal) {
+  let shown = card.card
+  let validator = shown.validator
+  use draft <- result.try(load(desk.plan, tx, shown.occurrence.id))
+  let plan = draft.occurrence
+  use bundle <- result.try(option.to_result(plan.bundle, UnknownOccurrence))
+  let key = vocabulary.bundle_key(bundle)
+  let fault = fn(fault) { BadBundle(bundle: key, fault:) }
+  let edit = edit_of(revision)
+  use Nil <- result.try(check(
+    list.contains(desk.parts.point.edits, edit),
+    fault(NotEditable(edit)),
+  ))
+  let listed = occurrence.standing(plan).0
+  let history = plan_history(plan)
+  let found = case revision {
+    Add(item:, ..) ->
+      list.contains(listed, item)
+      && origin_in(history, item) == Added(by: validator.subject)
+    Move(item:, at:) ->
+      list.contains(listed, item)
+      && place(list.filter(listed, fn(x) { x != item }), item, at) == Ok(listed)
+    DropItem(item:) ->
+      !list.contains(listed, item)
+      && list.any(history, fn(step) { list.contains(step.1, item) })
+  }
+  case found {
+    True -> Ok(PlanCard(Card(..shown, occurrence: plan)))
+    False -> {
+      use eligible <- result.try(case plan.status {
+        occurrence.Awaiting(eligible:) -> Ok(eligible)
+        occurrence.Recommended(_) -> Error(NotAwaiting)
+        _ -> Error(fault(Closed))
+      })
+      use Nil <- result.try(check(
+        was_shown(plan, validator, shown.seen),
+        NeverShown,
+      ))
+      use Nil <- result.try(live(draft))
+      use Nil <- result.try(check(
+        !is_stale(plan, validator, shown.seen),
+        OutputChanged,
+      ))
+      use Nil <- result.try(check(
+        is_eligible(eligible, validator, plan),
+        NotEligible,
+      ))
+      let placed = fn(items, item, at) {
+        place(items, item, at)
+        |> result.map_error(fn(missing) { fault(NotListed(missing)) })
+      }
+      use revised <- result.try(case revision {
+        Add(item:, at:, output:) -> {
+          use Nil <- result.try(check(
+            !list.contains(listed, item),
+            fault(Listed(vocabulary.item_name(item))),
+          ))
+          use revised <- result.try(placed(listed, item, at))
+          use Nil <- result.try(desk.parts.admit(
+            tx,
+            Admission(bundle:, item:, plan:, by: validator.subject),
+            output,
+          ))
+          Ok(revised)
+        }
+        Move(item:, at:) -> {
+          use Nil <- result.try(check(
+            list.contains(listed, item),
+            fault(NotListed(vocabulary.item_name(item))),
+          ))
+          placed(list.filter(listed, fn(x) { x != item }), item, at)
+        }
+        DropItem(item:) -> {
+          use Nil <- result.try(check(
+            list.contains(listed, item),
+            fault(NotListed(vocabulary.item_name(item))),
+          ))
+          use arrived <- result.try(has_begun(
+            desk.parts.port,
+            tx,
+            member_key_of(key, item),
+          ))
+          use Nil <- result.try(check(
+            !arrived,
+            fault(Arrived(vocabulary.item_name(item))),
+          ))
+          Ok(list.filter(listed, fn(x) { x != item }))
+        }
+      })
+      add(draft, entry.Revised(by: validator.subject, output: revised))
+      |> save(desk.plan, tx, _)
+      |> result.map(fn(saved) { PlanCard(Card(..shown, occurrence: saved)) })
+    }
+  }
+}
+
+/// `items` with `item` placed at `at`; `Error(name)` when the place names
+/// an item `items` does not hold.
+fn place(
+  items: List(Item),
+  item: Item,
+  at: Place,
+) -> Result(List(Item), String) {
+  let split = fn(other: Item, after: Bool) {
+    let #(before, rest) = list.split_while(items, fn(x) { x != other })
+    case rest, after {
+      [], _ -> Error(vocabulary.item_name(other))
+      [found, ..rest], True -> Ok(list.flatten([before, [found, item], rest]))
+      _, False -> Ok(list.flatten([before, [item], rest]))
+    }
+  }
+  case at {
+    AtEnd -> Ok(list.append(items, [item]))
+    Before(item: other) -> split(other, False)
+    After(item: other) -> split(other, True)
+  }
+}
+
+/// Whether the record under `id` has a recommendation. It loads the id,
+/// which locks it.
+fn has_begun(port: Port(tx), tx: tx, id: String) -> Result(Bool, Refusal) {
+  port.load(tx, id)
+  |> result.map(list.any(_, fn(stored) { stored.kind == "recommended" }))
+  |> result.map_error(StoreFailed)
+}
+
+/// The plan's verdict, by the validator the card was shown to: an approval
+/// of the plan as it stands, original or revised, or its rejection
+/// outright. Everything else is `decide`'s: the checks on the card, the
+/// policy's quorum and the refusals; a verdict sent again on the same card
+/// stands.
+///
+/// An approved plan is `accepted` until every item it lists is decided
+/// (for a plan desk: accepted, rejected or expired; for a bundle desk:
+/// settled), then released once, here when that already holds, otherwise
+/// by `finish` when the last item is decided. A rejected plan ends every
+/// open item in the same act, each `expired` with `BundleEnded`, and for
+/// a plan desk every accepted item too; items already decided keep their
+/// verdicts, items already released stand, and the plan is never released.
+/// It loads the plan, then the items in ascending id order.
+pub fn close(
+  desk: BundleDesk(payload, tx),
+  tx: tx,
+  card: PlanCard,
+  verdict: PlanVerdict,
+) -> Result(Occurrence(List(Item)), Refusal) {
+  give(desk.plan, tx, card.card, case verdict {
+    ApprovePlan -> Approve
+    RejectPlan(reason:) -> Reject(reason:)
+  })
+}
+
+/// Release the bundle's plan once it is accepted and every item it lists
+/// is decided; otherwise nothing. Safe to repeat: a released plan, or one
+/// not ready, is returned as it is. It loads the plan, then the items in
+/// ascending id order, so it and the last item's verdict, or the plan's
+/// close, meet in either order and the plan is released once. A refusal by
+/// the plan's tool ends the plan `Refused`, and its items as a rejection
+/// would.
+pub fn finish(
+  desk: BundleDesk(payload, tx),
+  tx: tx,
+  bundle key: String,
+) -> Result(Occurrence(List(Item)), Refusal) {
+  use draft <- result.try(load(desk.plan, tx, plan_key(key)))
+  release_if_ready(desk.parts, tx, draft.occurrence)
+}
+
+/// The settlement follower of a bundle desk: given the id of any settled
+/// occurrence, it finishes the bundle that occurrence belongs to
+/// (`finish`), and does nothing for one that belongs to no bundle of this
+/// desk. Wire it to the settlements of the plan's point, of the items'
+/// point (`items_of`) or of every member point, so the follower of the
+/// last item decided, or of the plan's own acceptance, releases the plan.
+/// Its signature is a PostgreSQL `Follower`'s handler; for the OTP runtime,
+/// call it with the record's id.
+pub fn follower(
+  desk: BundleDesk(payload, tx),
+) -> fn(tx, String) -> Result(Nil, HandlerFailure) {
+  fn(tx, id) {
+    case bundle_of(id) {
+      Error(Nil) -> Ok(Nil)
+      Ok(key) ->
+        case finish(desk, tx, bundle: key) {
+          Ok(_) | Error(UnknownOccurrence) | Error(NotRecommended(_)) -> Ok(Nil)
+          Error(refusal) -> Error(DeskRefused(refusal))
+        }
+    }
+  }
+}
+
+/// The plan point's `waker`, so a runtime delivers its wake-ups: its
+/// validity and its policy's later steps.
+pub fn plan_waker(
+  desk: BundleDesk(payload, tx),
+) -> #(String, fn(tx, String) -> Result(Option(Timestamp), Refusal)) {
+  waker(desk.plan)
+}
+
+/// The record under a plan's key, as `read_record` reads an occurrence's.
+pub fn plan_record(
+  desk: BundleDesk(payload, tx),
+  tx: tx,
+  key key: String,
+) -> Result(Record(List(Item)), Refusal) {
+  read_record(desk.plan, tx, key:)
+}
+
+/// The bundle's key from an occurrence's id: everything before its last
+/// slash, by bytes.
+fn bundle_of(id: String) -> Result(String, Nil) {
+  let whole = bit_array.from_string(id)
+  case last_slash(whole, 0, -1) {
+    -1 -> Error(Nil)
+    at -> bit_array.slice(whole, 0, at) |> result.try(bit_array.to_string)
+  }
+}
+
+fn last_slash(bits: BitArray, at: Int, found: Int) -> Int {
+  case bits {
+    <<47, rest:bytes>> -> last_slash(rest, at + 1, at)
+    <<_, rest:bytes>> -> last_slash(rest, at + 1, found)
+    _ -> found
+  }
+}
+
+/// After the plan was saved: an accepted plan is released when its items
+/// are decided; one that settled without a release ends its open items.
+fn after_plan(
+  parts: Parts(payload, tx),
+  tx: tx,
+  was_settled: Bool,
+  plan: Occurrence(List(Item)),
+) -> Result(Occurrence(List(Item)), Refusal) {
+  case plan.status {
+    occurrence.Accepted(..) -> release_if_ready(parts, tx, plan)
+    occurrence.Released(..) -> Ok(plan)
+    status ->
+      case occurrence.is_settled(status) && !was_settled {
+        True -> end_items(parts, tx, plan) |> result.replace(plan)
+        False -> Ok(plan)
+      }
+  }
+}
+
+/// The plan's listed items, each with its member's id, in ascending id
+/// order, loaded and so locked.
+fn lock_listed(
+  parts: Parts(payload, tx),
+  tx: tx,
+  key: String,
+  listed: List(Item),
+) -> Result(List(#(Item, String, Option(store.Head))), Refusal) {
+  let ids =
+    list.map(listed, fn(item) { #(item, member_key_of(key, item)) })
+    |> list.sort(fn(a, b) { string.compare(a.1, b.1) })
+  use Nil <- result.try(
+    list.try_each(ids, fn(pair) {
+      parts.port.load(tx, pair.1)
+      |> result.replace(Nil)
+      |> result.map_error(StoreFailed)
+    }),
+  )
+  use heads <- result.try(
+    parts.port.members(tx, key) |> result.map_error(StoreFailed),
+  )
+  Ok(
+    list.map(ids, fn(pair) {
+      #(pair.0, pair.1, list.key_find(heads, pair.1) |> option.from_result)
+    }),
+  )
+}
+
+fn is_decided(runs: Runs, status: store.Status) -> Bool {
+  case runs, status {
+    _, store.Pending | _, store.Recommended | _, store.Awaiting -> False
+    WithThePlan, _ -> status != store.Held
+    Individually, _ -> store.is_settled(status)
+  }
+}
+
+/// Release an accepted plan whose listed items are all decided.
+fn release_if_ready(
+  parts: Parts(payload, tx),
+  tx: tx,
+  plan: Occurrence(List(Item)),
+) -> Result(Occurrence(List(Item)), Refusal) {
+  case plan.status, plan.bundle {
+    occurrence.Accepted(final: listed, by:), Some(bundle) -> {
+      let key = vocabulary.bundle_key(bundle)
+      use found <- result.try(lock_listed(parts, tx, key, listed))
+      let heads =
+        list.filter_map(found, fn(one) {
+          case one.2 {
+            Some(head) -> Ok(#(one.0, one.1, head))
+            None -> Error(Nil)
+          }
+        })
+      let ready =
+        list.length(heads) == list.length(listed)
+        && list.all(heads, fn(one) { is_decided(parts.runs, { one.2 }.status) })
+      case ready {
+        False -> Ok(plan)
+        True -> {
+          // The payload in the plan's order.
+          let ordered =
+            list.filter_map(listed, fn(item) {
+              list.find(heads, fn(one) { one.0 == item })
+            })
+          use payload <- result.try(parts.collect(tx, ordered))
+          release_plan(parts, tx, plan, by, payload, heads)
+        }
+      }
+    }
+    _, _ -> Ok(plan)
+  }
+}
+
+/// Run the plan's tool with its payload, record the release, and mark
+/// each kept item released under the plan's key.
+fn release_plan(
+  parts: Parts(payload, tx),
+  tx: tx,
+  plan: Occurrence(List(Item)),
+  by: Decider,
+  payload: payload,
+  items: List(#(Item, String, store.Head)),
+) -> Result(Occurrence(List(Item)), Refusal) {
+  let plans = plan_of(parts)
+  let tool = parts.drives(payload)
+  let key = "release:" <> plan.id
+  use ran <- result.try(
+    parts.port.atomically(tx, fn(tx) {
+      use relied <- result.try(tool.guard(tx, plan.subject))
+      Released(
+        occurrence: plan.id,
+        key:,
+        subject: plan.subject,
+        parent: plan.parent,
+        by:,
+        output: payload,
+        context: plan.context,
+      )
+      |> tool.execute(tx, _)
+      |> result.replace(relied)
+    })
+    |> result.map_error(StoreFailed),
+  )
+  use draft <- result.try(load(plans, tx, plan.id))
+  case ran {
+    Ok(relied) -> {
+      use saved <- result.try(
+        add(draft, entry.Released(key:, tool: tool.name, relied:))
+        |> save(plans, tx, _),
+      )
+      list.try_each(items, fn(one) {
+        case { one.2 }.status {
+          store.Accepted -> parts.mark(tx, one.1, key, tool.name, relied)
+          _ -> Ok(Nil)
+        }
+      })
+      |> result.replace(saved)
+    }
+    Error(Unsure(reason:)) -> Error(ToolUnsure(reason:))
+    Error(vocabulary.Contended(detail:)) ->
+      Error(StoreFailed(store.Contended(detail:)))
+    Error(Refuse(reason:)) ->
+      add(draft, entry.Refused(reason:)) |> save(plans, tx, _)
+  }
+}
+
+/// End every open item of a plan that settled without a release: in
+/// ascending id order, each still undecided, and for a plan desk each
+/// accepted, records `expired` with `BundleEnded`.
+fn end_items(
+  parts: Parts(payload, tx),
+  tx: tx,
+  plan: Occurrence(List(Item)),
+) -> Result(Nil, Refusal) {
+  case plan.bundle {
+    None -> Ok(Nil)
+    Some(bundle) -> {
+      let key = vocabulary.bundle_key(bundle)
+      use found <- result.try(lock_listed(
+        parts,
+        tx,
+        key,
+        occurrence.standing(plan).0,
+      ))
+      list.try_each(found, fn(one) {
+        case one.2 {
+          Some(store.Head(status: store.Pending, ..)) | None -> Ok(Nil)
+          Some(head) -> {
+            use member <- result.try(member_named(parts, key, head.point))
+            member.end(tx, one.1)
+          }
+        }
+      })
+    }
+  }
+}
+
+fn member_named(
+  parts: Parts(payload, tx),
+  key: String,
+  point: String,
+) -> Result(MemberPoint(tx), Refusal) {
+  list.find(parts.members, fn(member) { member.name == point })
+  |> result.replace_error(BadBundle(bundle: key, fault: NotAMember(point:)))
+}
+
+/// End an item the plan's end leaves open.
+fn end_item(desk: Desk(o, tx), tx: tx, id: String) -> Result(Nil, Refusal) {
+  use draft <- result.try(load(desk, tx, id))
+  let open = case draft.occurrence.status {
+    occurrence.Recommended(_) | occurrence.Awaiting(_) -> True
+    occurrence.Accepted(..) -> is_item_desk(desk)
+    _ -> False
+  }
+  case open {
+    True ->
+      add(draft, entry.Expired(vocabulary.BundleEnded))
+      |> save(desk, tx, _)
+      |> result.replace(Nil)
+    False -> Ok(Nil)
+  }
+}
+
+/// Whether this desk is a plan desk's item desk.
+fn is_item_desk(desk: Desk(o, tx)) -> Bool {
+  case desk.mode {
+    ItemOfPlan -> True
+    Plain | PlanOf(..) -> False
+  }
+}
+
+/// Whether an occurrence in this status has admitted its one settlement
+/// notice at this desk: once it settled, and for an item of a plan desk
+/// (`items_of`), once it was decided, since the plan's release, which
+/// marks it released later, admits no second one. `decisions/testing`
+/// checks I6 by it.
+pub fn notified(desk: Desk(o, tx), status: occurrence.Status(o)) -> Bool {
+  occurrence.is_settled(status)
+  || case status, desk.mode {
+    occurrence.Accepted(..), ItemOfPlan -> True
+    _, _ -> False
+  }
+}
+
+/// An occurrence of a bundle, as its head stands.
 pub type Member {
   Member(
     occurrence: String,
+    item: Item,
     /// The decision point it is an occurrence of.
     point: String,
     status: store.Status,
-    /// The bundle's size as this member recorded it: the composition's
-    /// size for a member the recommender proposed, and the size it grew
-    /// the bundle to for one a validator added.
-    size: Int,
-    /// A validator added it with `add_member`: its recorded size is above
-    /// the composition's.
-    added: Bool,
   )
 }
 
-/// A bundle as the store holds it now: its composition, when it has one,
-/// and its members, in ascending id order.
-pub type Members {
-  Members(composition: Option(Member), members: List(Member))
-}
-
-/// The composition and the members of the bundle `key`, of every point,
-/// in ascending id order, as the store holds them now. It writes nothing
-/// and locks nothing. No composition and no members for a key no
-/// occurrence names. A bundle admitted before compositions existed has
-/// none.
-///
-/// Whoever follows the bundle's points, its composition's point among
-/// them, calls it with each settlement notice and starts what follows
-/// once `is_complete` holds, with `recommend_once` under a key derived
-/// from the bundle. A follower runs after the settlement it was told of
-/// committed, so the follower of whichever settled last, a member or the
-/// composition, sees the bundle complete; followers of earlier ones may
-/// see it too, and `recommend_once` makes their extra calls write
-/// nothing. A follower must check, not assume: a bundle whose last notice
-/// is never delivered stays complete with nothing started.
-pub fn members(
-  desk: Desk(o, tx),
-  tx: tx,
-  bundle key: String,
-) -> Result(Members, Refusal) {
-  use found <- result.map(
-    desk.port.members(tx, key) |> result.map_error(StoreFailed),
+/// A bundle as committed: its plan, its members in ascending id order, and
+/// what each item became (`diff`).
+pub type Bundled {
+  Bundled(
+    plan: Occurrence(List(Item)),
+    members: List(Member),
+    changes: List(Change),
   )
-  let found =
-    list.filter_map(found, fn(pair) {
-      let #(id, head) = pair
-      case head.bundle {
-        Some(bundle) ->
-          case vocabulary.bundle_key(bundle) == key {
-            True ->
-              Ok(Member(
-                occurrence: id,
-                point: head.point,
-                status: head.status,
-                size: vocabulary.bundle_size(bundle),
-                added: False,
-              ))
-            False -> Error(Nil)
-          }
-        _ -> Error(Nil)
-      }
-    })
-  let #(composed, items) =
-    list.partition(found, fn(member) {
-      member.occurrence == composition_key(key)
-    })
-  case composed {
-    [composition, ..] ->
-      Members(
-        composition: Some(composition),
-        members: list.map(items, fn(member) {
-          Member(..member, added: member.size > composition.size)
-        }),
-      )
-    [] -> Members(composition: None, members: items)
-  }
-}
-
-/// Whether a bundle is complete. With a composition: the composition has
-/// settled (closed, released by its policy, expired or withdrawn), every
-/// member has settled (released, rejected, expired, withdrawn or
-/// refused), the members the recommender proposed number the
-/// composition's size, and the added members' sizes run from one above it
-/// without a gap. A bundle admitted before compositions existed is
-/// complete when it has as many members as every member says it holds and
-/// every one has settled. A bundle still arriving, still open to
-/// additions, or whose members disagree on its size, is not.
-pub fn is_complete(found: Members) -> Bool {
-  let settled =
-    list.all(found.members, fn(member) { store.is_settled(member.status) })
-  case found.composition {
-    Some(composition) -> {
-      let #(added, proposed) =
-        list.partition(found.members, fn(member) { member.added })
-      let sizes =
-        list.map(added, fn(member) { member.size }) |> list.sort(int.compare)
-      store.is_settled(composition.status)
-      && settled
-      && list.length(proposed) == composition.size
-      && list.all(proposed, fn(member) { member.size == composition.size })
-      && sizes
-      == list.index_map(added, fn(_, index) { composition.size + index + 1 })
-    }
-    None -> {
-      let count = list.length(found.members)
-      count > 0
-      && settled
-      && list.all(found.members, fn(member) { member.size == count })
-    }
-  }
 }
 
 /// Where an item of a bundle came from.
 pub type Origin {
   /// The bundle's recommender proposed it.
   Proposed
-  /// The validator `by` added it with `add_member`: the recommender
+  /// The validator `by` added it (`revise` with `Add`): the recommender
   /// missed it.
   Added(by: String)
 }
 
 /// What became of an item of a bundle.
 pub type Outcome {
-  /// The composition lists it, and no member was admitted for it yet.
+  /// The plan lists it, and no member was admitted for it yet.
   NotArrived
-  /// Its member has not settled yet.
+  /// Its member has not been decided yet; for a bundle desk, not settled.
   Open
-  /// Released with the output that was recommended for it.
+  /// Kept with the output that was recommended for it: released, or for a
+  /// plan desk accepted to run with the plan.
   Kept
-  /// Released with another output: a validator corrected it.
+  /// Kept with another output: a validator corrected it.
   Corrected
-  /// A validator rejected it: it was removed from the bundle.
+  /// A validator rejected it: it was removed from the plan's release.
   Removed
   /// It expired, was withdrawn, or its tool refused it, so nothing of it
-  /// was released, and nobody rejected it.
+  /// was kept, and nobody rejected it.
   Ended
+  /// A validator dropped it from the plan before it arrived.
+  Dropped
 }
 
 /// One item of a bundle: where it came from and what became of it.
@@ -1662,81 +2326,172 @@ pub type Change {
   Change(item: Item, origin: Origin, outcome: Outcome)
 }
 
+/// The bundle `key` as committed: its plan, its members and what each item
+/// became. It writes nothing and takes no lock: it reads through the
+/// port's `entries` and `members`, so it neither waits for a verdict in
+/// flight nor delays one. A plan that does not exist is
+/// `UnknownOccurrence`; a member at a point the bundle desk does not
+/// declare is refused with `BadBundle(NotAMember(point))`.
+pub fn read_bundle(
+  desk: BundleDesk(payload, tx),
+  tx: tx,
+  bundle key: String,
+) -> Result(Bundled, Refusal) {
+  let port = desk.parts.port
+  use stored <- result.try(
+    port.entries(tx, plan_key(key)) |> result.map_error(StoreFailed),
+  )
+  use entries <- result.try(case stored {
+    [first, ..] ->
+      case entry.point_of(first) {
+        Ok(point) if point != desk.parts.point.name -> Error(UnknownOccurrence)
+        _ ->
+          list.try_map(stored, entry.from_stored(_, items_codec()))
+          |> result.map_error(Unreadable)
+      }
+    [] -> Error(UnknownOccurrence)
+  })
+  use plan <- result.try(case occurrence.fold(plan_key(key), entries) {
+    Ok(plan) -> mine(desk.plan, plan)
+    Error(occurrence.NotYet(pending)) ->
+      Error(NotRecommended(attempts: pending.attempts))
+    Error(occurrence.NoEntries) -> Error(UnknownOccurrence)
+    Error(occurrence.NoRecommendation) -> Error(not_a_record())
+  })
+  use heads <- result.try(
+    port.members(tx, key) |> result.map_error(StoreFailed),
+  )
+  let members =
+    list.filter_map(heads, fn(pair) {
+      let #(id, head) = pair
+      use item <- result.map(item_of(key, id))
+      Member(occurrence: id, item:, point: head.point, status: head.status)
+    })
+  use changes <- result.map(changes_of(desk.parts, tx, key, plan, members))
+  Bundled(plan:, members:, changes:)
+}
+
 /// What a bundle became, against what its recommender proposed: one
-/// `Change` per item, in the order of the composition's standing list,
-/// then the added items it does not list yet, in the order they were
-/// added. It writes nothing. It reads the composition at `composed_at`
-/// and each member at this desk's point, loading each, so it locks the
-/// composition and then the members, in that order. A member of another
-/// point is refused with `KeyTaken(point)`: for a bundle that spans
-/// points, read each member with its own desk and call `change`.
+/// `Change` per item, in the plan's final order, then the items removed
+/// (rejected), then the items dropped. It reads as `read_bundle` does,
+/// without a lock.
 ///
 /// The bundle was right as proposed when every change is
 /// `Change(_, Proposed, Kept)`; the recommender missed every `Added`
-/// item, and was wrong about every `Corrected` and `Removed` one.
+/// item, and was wrong about every `Corrected`, `Removed` and `Dropped`
+/// one. `learning.bundle_tally` counts them.
 pub fn diff(
-  desk: Desk(o, tx),
+  desk: BundleDesk(payload, tx),
   tx: tx,
   bundle key: String,
-  composed_at composition: Desk(Composition, tx),
 ) -> Result(List(Change), Refusal) {
-  use composed <- result.try(read(composition, tx, composition_key(key)))
-  use Nil <- result.try(composes(composition, key))
-  use found <- result.try(members(desk, tx, bundle: key))
-  let listed = occurrence.standing(composed).0.items
-  let added =
-    found.members
-    |> list.filter(fn(member) { member.added })
-    |> list.sort(fn(a, b) { int.compare(a.size, b.size) })
-    |> list.filter_map(fn(member) { item_of(key, member.occurrence) })
-    |> list.filter(fn(item) { !list.contains(listed, item) })
-  list.try_map(list.append(listed, added), fn(item) {
-    let id = member_key_of(key, item)
-    case list.any(found.members, fn(member) { member.occurrence == id }) {
-      False -> Ok(Change(item:, origin: Proposed, outcome: NotArrived))
-      True -> {
-        use #(entries, _) <- result.try(fetch(desk, tx, id))
-        case occurrence.fold(id, entries) {
-          Ok(member) -> Ok(change(composed, item, member))
-          Error(_) -> Error(not_a_record())
-        }
-      }
-    }
-  })
+  read_bundle(desk, tx, bundle: key) |> result.map(fn(read) { read.changes })
 }
 
-/// What became of `member`, the member `item` of the bundle whose
-/// composition is `composed`: the change `diff` reports for it.
-pub fn change(
-  composed: Occurrence(Composition),
+fn changes_of(
+  parts: Parts(payload, tx),
+  tx: tx,
+  key: String,
+  plan: Occurrence(List(Item)),
+  members: List(Member),
+) -> Result(List(Change), Refusal) {
+  let listed = occurrence.standing(plan).0
+  let history = plan_history(plan)
+  let dropped =
+    list.flat_map(history, fn(step) { step.1 })
+    |> list.unique
+    |> list.filter(fn(item) { !list.contains(listed, item) })
+  use changes <- result.map(
+    list.try_map(listed, fn(item) {
+      let origin = origin_in(history, item)
+      case list.find(members, fn(member) { member.item == item }) {
+        Error(Nil) | Ok(Member(status: store.Pending, ..)) ->
+          Ok(Change(item:, origin:, outcome: NotArrived))
+        Ok(member) -> {
+          use point <- result.try(member_named(parts, key, member.point))
+          use outcome <- result.map(point.outcome(tx, member.occurrence))
+          Change(item:, origin:, outcome:)
+        }
+      }
+    }),
+  )
+  let #(removed, kept) =
+    list.partition(changes, fn(change) { change.outcome == Removed })
+  list.flatten([
+    kept,
+    removed,
+    list.map(dropped, fn(item) {
+      Change(item:, origin: origin_in(history, item), outcome: Dropped)
+    }),
+  ])
+}
+
+/// Every list the plan stood at, in order: the proposed one, by nobody,
+/// then each revision's, by its author.
+fn plan_history(
+  plan: Occurrence(List(Item)),
+) -> List(#(Option(String), List(Item))) {
+  [
+    #(None, plan.recommendation.output),
+    ..list.filter_map(plan.entries, fn(entry) {
+      case entry.event {
+        entry.Revised(by:, output:) -> Ok(#(Some(by), output))
+        _ -> Error(Nil)
+      }
+    })
+  ]
+}
+
+/// Proposed, or added by the author of the first revision that listed it.
+fn origin_in(
+  history: List(#(Option(String), List(Item))),
   item: Item,
-  member: Occurrence(o),
-) -> Change {
-  let size = fn(known: Option(Bundle)) {
-    option.map(known, vocabulary.bundle_size) |> option.unwrap(0)
+) -> Origin {
+  case list.find(history, fn(step) { list.contains(step.1, item) }) {
+    Ok(#(Some(by), _)) -> Added(by:)
+    _ -> Proposed
   }
-  let origin = case
-    size(member.bundle) > size(composed.bundle),
-    member.recommendation.by
-  {
-    True, Person(subject:) -> Added(by: subject)
-    _, _ -> Proposed
+}
+
+/// What became of a member, read as committed, without a lock.
+fn committed_outcome(
+  desk: Desk(o, tx),
+  tx: tx,
+  id: String,
+  with_plan: Bool,
+) -> Result(Outcome, Refusal) {
+  use stored <- result.try(
+    desk.port.entries(tx, id) |> result.map_error(StoreFailed),
+  )
+  use entries <- result.try(
+    list.try_map(stored, entry.from_stored(_, desk.point.output))
+    |> result.map_error(Unreadable),
+  )
+  case occurrence.fold(id, entries) {
+    Ok(member) -> Ok(outcome_of(member, with_plan))
+    Error(_) -> Ok(NotArrived)
   }
-  let outcome = case member.status {
-    occurrence.Released(final:, ..) ->
-      case final == member.recommendation.output {
-        True -> Kept
-        False -> Corrected
+}
+
+fn outcome_of(member: Occurrence(o), with_plan: Bool) -> Outcome {
+  let kept = fn(final) {
+    case final == member.recommendation.output {
+      True -> Kept
+      False -> Corrected
+    }
+  }
+  case member.status {
+    occurrence.Released(final:, ..) -> kept(final)
+    occurrence.Accepted(final:, ..) | occurrence.Held(final:, ..) ->
+      case with_plan {
+        True -> kept(final)
+        False -> Open
       }
     occurrence.Rejected(_) -> Removed
     occurrence.Expired(_) | occurrence.Withdrawn(_) | occurrence.Refused(_) ->
       Ended
-    occurrence.Recommended(_)
-    | occurrence.Awaiting(_)
-    | occurrence.Accepted(..)
-    | occurrence.Held(..) -> Open
+    occurrence.Recommended(_) | occurrence.Awaiting(_) -> Open
   }
-  Change(item:, origin:, outcome:)
 }
 
 /// The item a member's key names within the bundle `key`.
@@ -1763,47 +2518,6 @@ fn item_of(key: String, id: String) -> Result(Item, Nil) {
 /// `member_key` from a bundle's key.
 fn member_key_of(key: String, item: Item) -> String {
   key <> "/" <> vocabulary.item_name(item)
-}
-
-/// Whether `bundle` lists `item`: it has a composition, of the bundle's
-/// size, that lists the item. The caller holds the bundle's lock; the
-/// composition's key is loaded, and so locked, after it.
-fn listed(
-  desk: Desk(o, tx),
-  tx: tx,
-  bundle: Bundle,
-  item: Item,
-) -> Result(Nil, Refusal) {
-  let key = vocabulary.bundle_key(bundle)
-  let size = vocabulary.bundle_size(bundle)
-  use stored <- result.try(
-    desk.port.load(tx, composition_key(key)) |> result.map_error(StoreFailed),
-  )
-  use entries <- result.try(
-    list.try_map(stored, entry.from_stored(_, composition_codec()))
-    |> result.map_error(Unreadable),
-  )
-  case occurrence.fold(composition_key(key), entries) {
-    Ok(composed) if composed.bundle == None ->
-      Error(BadBundle(bundle: key, fault: NoComposition))
-    Error(_) -> Error(BadBundle(bundle: key, fault: NoComposition))
-    Ok(composed) -> {
-      let items = composed.recommendation.output.items
-      case list.length(items) == size, list.contains(items, item) {
-        False, _ ->
-          Error(BadBundle(
-            bundle: key,
-            fault: SizeDiffers(recorded: list.length(items)),
-          ))
-        True, False ->
-          Error(BadBundle(
-            bundle: key,
-            fault: NotListed(item: vocabulary.item_name(item)),
-          ))
-        True, True -> Ok(Nil)
-      }
-    }
-  }
 }
 
 /// Record, in the transaction that receives a trigger, that a
@@ -1940,6 +2654,8 @@ fn ended_before(
   case cause {
     Superseded(event:) -> SupersededBefore(event:)
     vocabulary.DeadlinePassed -> deadline_passed_before(pending)
+    // The desk never ends a record that has not begun this way.
+    vocabulary.BundleEnded -> NotAwaiting
   }
 }
 
@@ -2551,8 +3267,8 @@ fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
     case entry.event {
       entry.Decided(by:, verdict: Correct(..), seen: given_on, ..) ->
         entry.seq > seen && { by != validator.subject || given_on != seen }
-      // Someone else grew the bundle after this card showed its list.
-      entry.Grown(by:, ..) -> entry.seq > seen && by != validator.subject
+      // Someone else revised the plan after this card showed its list.
+      entry.Revised(by:, ..) -> entry.seq > seen && by != validator.subject
       _ -> False
     }
   })
@@ -2582,14 +3298,10 @@ pub fn decide(
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
-  case desk.point.composes {
-    True -> Error(BundleComposition)
-    False -> give(desk, tx, card, verdict)
-  }
+  give(desk, tx, card, verdict)
 }
 
-/// `decide`, for any point: `close_bundle` gives a composition its
-/// verdict here.
+/// `decide`, for any point: `close` gives a plan its verdict here.
 fn give(
   desk: Desk(o, tx),
   tx: tx,
@@ -3282,7 +3994,7 @@ pub fn read(
 
 /// An occurrence with entries not yet appended, the time the verb runs at,
 /// and what the store held before: its pending wake-ups and whether it had
-/// settled.
+/// admitted its settlement notice (`notified`).
 type Draft(o) {
   Draft(
     occurrence: Occurrence(o),
@@ -3373,7 +4085,7 @@ fn drafted(
         saved: list.length(entries),
         now:,
         wakes: occurrence.wake_times(found),
-        settled: occurrence.is_settled(found.status),
+        settled: notified(desk, found.status),
       )
     }
     Error(occurrence.NoEntries) -> Error(UnknownOccurrence)
@@ -3436,7 +4148,7 @@ fn save(
   use stored <- result.try(encode(fresh, desk.point.output))
   let port = desk.port
   let wakes = occurrence.wake_times(current)
-  let settled = occurrence.is_settled(current.status)
+  let settled = notified(desk, current.status)
   {
     use Nil <- result.try(case stored {
       [] -> Ok(Nil)
@@ -3452,7 +4164,12 @@ fn save(
     }
   }
   |> result.map_error(StoreFailed)
-  |> result.replace(current)
+  |> result.try(fn(_) {
+    case desk.mode {
+      PlanOf(after:) -> after(tx, draft.settled, current)
+      Plain | ItemOfPlan -> Ok(current)
+    }
+  })
 }
 
 fn waited_minutes(current: Occurrence(o), now: Timestamp) -> Int {
@@ -3572,10 +4289,13 @@ fn accept(
     Some(hold) -> Some(hold)
     None -> desk.point.hold
   }
-  case hold {
-    Some(hold) ->
+  case desk.mode, hold {
+    // An item of a plan desk waits, accepted, for the plan's release; a
+    // plan is released by its bundle once its items are decided.
+    ItemOfPlan, _ | PlanOf(..), _ -> Ok(draft)
+    Plain, Some(hold) ->
       Ok(add(draft, entry.Held(until: timestamp.add(draft.now, hold))))
-    None -> release(desk, tx, draft, on_refusal)
+    Plain, None -> release(desk, tx, draft, on_refusal)
   }
 }
 

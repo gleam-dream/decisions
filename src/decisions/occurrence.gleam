@@ -12,8 +12,12 @@
 ////   Expired               Expired                Refused     Refused
 //// ```
 ////
-//// `Accepted` lasts only inside a verb: an accepted output is held or
-//// released in the same transaction. `Released`, `Rejected`, `Expired`,
+//// `Accepted` lasts only inside a verb, an accepted output held or
+//// released in the same transaction, except for a plan and an item of a
+//// plan whose items run with it (`decisions.plan_desk`): an accepted plan
+//// waits for its items to be decided, and an accepted item, a recorded
+//// future action, waits for the plan's release, or ends `Expired` with
+//// `BundleEnded` when the plan is rejected or expires. `Released`, `Rejected`, `Expired`,
 //// `Withdrawn` and `Refused` are settled: nothing changes the outcome
 //// after that. Only assessments, effect reports and recorded refusals are
 //// appended to a settled occurrence, and, on a sampled one, its review and
@@ -474,6 +478,10 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
     | entry.Expired(cause:), Awaiting(_)
     | entry.Expired(cause:), Held(..)
     -> Occurrence(..occurrence, status: Expired(cause:))
+    // An item of a plan, accepted and waiting for the plan's release,
+    // ends when the plan is rejected or expires.
+    entry.Expired(cause: vocabulary.BundleEnded), Accepted(..) ->
+      Occurrence(..occurrence, status: Expired(vocabulary.BundleEnded))
     _, _ -> occurrence
   }
 }
@@ -627,7 +635,7 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
           False -> list.append(given, [#(by, holds)])
         }
       entry.Decided(by:, verdict: Correct(..), holds:, ..) -> [#(by, holds)]
-      entry.Grown(..) -> []
+      entry.Revised(..) -> []
       _ -> given
     }
   })
@@ -734,9 +742,9 @@ pub fn recommended_at(occurrence: Occurrence(o)) -> Timestamp {
 
 /// The output that stands and who has approved exactly that output, in
 /// order. A correction replaces the output and counts as its corrector's
-/// approval; approvals of the earlier output no longer count. A bundle's
-/// growth replaces a composition's list the same way, and counts as
-/// nobody's approval.
+/// approval; approvals of the earlier output no longer count. A plan's
+/// revision replaces its list the same way, and counts as nobody's
+/// approval.
 pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
   list.fold(
     events(occurrence),
@@ -749,8 +757,8 @@ pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
             False -> #(standing.0, list.append(standing.1, [by]))
           }
         entry.Decided(by:, verdict: Correct(output:, ..), ..) -> #(output, [by])
-        // A member added to the bundle grows the list; nobody approved it.
-        entry.Grown(output:, ..) -> #(output, [])
+        // A revision of a plan replaces its list; nobody approved it.
+        entry.Revised(output:, ..) -> #(output, [])
         _ -> standing
       }
     },

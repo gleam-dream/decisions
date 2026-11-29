@@ -3,7 +3,7 @@
 //// store; `decisions/memory` is the one in this package, and
 //// `decisions/conformance` checks any adapter against the contract below.
 ////
-//// The port has nine functions. Each exists because a guarantee rests on
+//// The port has ten functions. Each exists because a guarantee rests on
 //// the store and the core cannot provide it alone:
 ////
 //// | Function | Why it exists |
@@ -16,7 +16,8 @@
 //// | `atomically` | A savepoint around the guard and the gated tool, so a tool that writes and then refuses leaves nothing behind |
 //// | `now` | The store's clock, read after the lock |
 //// | `new_id` | An id for an occurrence admitted without a key |
-//// | `members` | Finds the occurrences of a bundle across every point, so whoever follows them can tell when all have settled |
+//// | `members` | Finds the occurrences of a bundle across every point, so a plan can tell when its items have been decided |
+//// | `entries` | Reads a record as committed without taking its lock, so measuring a bundle (`decisions.read_bundle`, `decisions.diff`) never waits on, or blocks, a verdict |
 ////
 //// The port offers no way to take, acknowledge or postpone a wake-up or a
 //// notice. Delivery belongs to the runtime that drives the desk: the
@@ -298,6 +299,12 @@ pub type Port(tx) {
     /// is committed and what this transaction wrote, and takes no lock. A
     /// record set aside as poison is still returned, with the head it had.
     members: fn(tx, String) -> Result(List(#(String, Head)), StoreError),
+    /// A record's entries in sequence order, as committed, and those this
+    /// transaction wrote, **without taking its lock**: a transaction that
+    /// holds the id's lock does not block it, and it blocks nobody. Empty
+    /// when there is none. It is what `load` returns, read the way
+    /// `members` reads heads; a verb that writes uses `load`.
+    entries: fn(tx, String) -> Result(List(Stored), StoreError),
   )
 }
 

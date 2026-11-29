@@ -34,6 +34,7 @@ import decisions/vocabulary.{
   type Ref, type Verdict, Approve, Correct, Person, Ref, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
+import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -435,12 +436,149 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
             Coverage(..sum, superseded_before: sum.superseded_before + 1)
           Some(vocabulary.DeadlinePassed), _ ->
             Coverage(..sum, lapsed_before: sum.lapsed_before + 1)
+          // The desk never ends a record that has not begun this way.
+          Some(vocabulary.BundleEnded), _ -> sum
           None, True -> Coverage(..sum, still_expected: sum.still_expected + 1)
           None, False -> sum
         }
       }
     }
   })
+}
+
+/// What a recommender's bundles became, from each plan's `decisions.diff`
+/// (`decisions.read_bundle`). A plan counts once in `plans`; once released
+/// it counts as approved `as_proposed` when every item is
+/// `Change(_, Proposed, Kept)`, and `as_modified` otherwise; a plan
+/// rejected outright counts in `rejected`, and its items count nowhere, so
+/// a wrong approach is not counted again as wrong steps. A plan still open,
+/// approved and waiting for its items, or ended otherwise (expired, its
+/// tool refused it) counts only in `plans`.
+///
+/// The items of released plans only: `proposed` counts what the
+/// recommender proposed, of which `kept` stayed unchanged, `corrected` was
+/// corrected and `removed` was rejected or dropped; `added` counts what a
+/// validator added and the plan kept. A proposed item that ended otherwise
+/// (expired) is counted only in `proposed`.
+pub type BundleTally {
+  BundleTally(
+    plans: Int,
+    as_proposed: Int,
+    as_modified: Int,
+    rejected: Int,
+    proposed: Int,
+    kept: Int,
+    corrected: Int,
+    removed: Int,
+    added: Int,
+  )
+}
+
+/// A bundle tally of nothing.
+pub const no_bundles =
+  BundleTally(
+    plans: 0,
+    as_proposed: 0,
+    as_modified: 0,
+    rejected: 0,
+    proposed: 0,
+    kept: 0,
+    corrected: 0,
+    removed: 0,
+    added: 0,
+  )
+
+/// `BundleTally` per recommender of the plan, in the order each first
+/// appears.
+pub fn bundle_tally(
+  bundles: List(decisions.Bundled),
+) -> List(#(Recommender, BundleTally)) {
+  list.fold(bundles, [], fn(tallies, bundled) {
+    let by = bundled.plan.recommendation.by
+    let before = list.key_find(tallies, by) |> result.unwrap(no_bundles)
+    let after = count_bundle(before, bundled)
+    case list.key_find(tallies, by) {
+      Ok(_) ->
+        list.map(tallies, fn(pair) {
+          case pair.0 == by {
+            True -> #(by, after)
+            False -> pair
+          }
+        })
+      Error(Nil) -> list.append(tallies, [#(by, after)])
+    }
+  })
+}
+
+fn count_bundle(tally: BundleTally, bundled: decisions.Bundled) -> BundleTally {
+  let tally = BundleTally(..tally, plans: tally.plans + 1)
+  case bundled.plan.status {
+    occurrence.Rejected(_) -> BundleTally(..tally, rejected: tally.rejected + 1)
+    occurrence.Released(..) -> {
+      let changes = bundled.changes
+      let of = fn(keep: fn(decisions.Change) -> Bool) {
+        list.count(changes, keep)
+      }
+      let proposed = fn(outcome: fn(decisions.Outcome) -> Bool) {
+        of(fn(change) {
+          change.origin == decisions.Proposed && outcome(change.outcome)
+        })
+      }
+      let unchanged =
+        list.all(changes, fn(change) {
+          change
+          == decisions.Change(
+            ..change,
+            origin: decisions.Proposed,
+            outcome: decisions.Kept,
+          )
+        })
+      BundleTally(
+        ..tally,
+        as_proposed: tally.as_proposed + count(unchanged),
+        as_modified: tally.as_modified + count(!unchanged),
+        proposed: tally.proposed + proposed(fn(_) { True }),
+        kept: tally.kept + proposed(fn(outcome) { outcome == decisions.Kept }),
+        corrected: tally.corrected
+          + proposed(fn(outcome) { outcome == decisions.Corrected }),
+        removed: tally.removed
+          + proposed(fn(outcome) {
+            outcome == decisions.Removed || outcome == decisions.Dropped
+          }),
+        added: tally.added
+          + of(fn(change) {
+            case change.origin, change.outcome {
+              decisions.Added(..), decisions.Kept
+              | decisions.Added(..), decisions.Corrected
+              -> True
+              _, _ -> False
+            }
+          }),
+      )
+    }
+    _ -> tally
+  }
+}
+
+/// Of the items the recommender proposed in released plans, the share kept
+/// unchanged: `kept / proposed`. `Error(Nil)` when it proposed none.
+pub fn bundle_precision(tally: BundleTally) -> Result(Float, Nil) {
+  ratio(tally.kept, tally.proposed)
+}
+
+/// Of the items released plans kept (kept, corrected or added), the share
+/// the recommender proposed: `(kept + corrected) / (kept + corrected +
+/// added)`. `Error(Nil)` when no item was kept.
+pub fn bundle_recall(tally: BundleTally) -> Result(Float, Nil) {
+  let found = tally.kept + tally.corrected
+  ratio(found, found + tally.added)
+}
+
+fn ratio(part: Int, whole: Int) -> Result(Float, Nil) {
+  case whole {
+    0 -> Error(Nil)
+    _ -> Ok(int.to_float(part) /. int.to_float(whole))
+  }
 }
 
 /// Add up replays that ran apart, keeping their order.
@@ -523,26 +661,26 @@ fn let_through(known: Occurrence(o)) -> Option(o) {
     Person(_) -> Some(recommended)
     _ -> None
   }
-  // A bundle's growth replaces a composition's list, so an approval after
-  // it approves the grown list.
-  let grown =
+  // A plan's revision replaces its list, so an approval after it
+  // approves the revised list.
+  let judged =
     list.filter_map(known.entries, fn(entry) {
       case entry.event {
         entry.Decided(verdict:, ..) -> Ok(Judged(verdict))
-        entry.Grown(output:, ..) -> Ok(Grew(output))
+        entry.Revised(output:, ..) -> Ok(Revision(output))
         _ -> Error(Nil)
       }
     })
   let steps =
     list.append(
-      grown,
+      judged,
       list.map(occurrence.reviews(known), fn(review) { Judged(review.1) }),
     )
   let #(judged, _) =
     list.fold(steps, #(own, recommended), fn(state, step) {
       let #(judged, standing) = state
       case step {
-        Grew(output) -> #(judged, output)
+        Revision(output) -> #(judged, output)
         Judged(Approve) -> #(Some(option.unwrap(judged, standing)), standing)
         Judged(Correct(output:, ..)) -> #(Some(output), output)
         Judged(Reject(_)) -> #(None, standing)
@@ -551,10 +689,10 @@ fn let_through(known: Occurrence(o)) -> Option(o) {
   judged
 }
 
-/// What `let_through` reads, in order: a verdict, or a bundle's growth.
+/// What `let_through` reads, in order: a verdict, or a plan's revision.
 type Judgement(o) {
   Judged(Verdict(o))
-  Grew(o)
+  Revision(o)
 }
 
 fn score(
