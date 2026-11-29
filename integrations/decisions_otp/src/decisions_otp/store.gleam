@@ -105,10 +105,10 @@ import decisions_otp/backlog.{
 import decisions_otp/internal/owner.{type Change, type Message, Change}
 import decisions_otp/internal/rows.{
   type Buffer, type Key, type Lock, type Row, AppKey, AppRow, AsideKey, AsideRow,
-  BundleKey, EntryKey, EntryRow, EvidenceKey, EvidenceRow, HeadKey, HeadRow,
-  IndexRow, NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow,
-  PointKey, QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey,
-  WakeAtKey, WakeKey, WakeRow,
+  EntryKey, EntryRow, EvidenceKey, EvidenceRow, HeadKey, HeadRow, IndexRow,
+  NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow, PointKey,
+  QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey, WakeAtKey,
+  WakeKey, WakeRow,
 }
 import decisions_otp/live.{type Hint, type Topic}
 import gleam/bool
@@ -642,7 +642,6 @@ pub fn port() -> Port(Tx) {
     atomically: atomically,
     now: fn(tx: Tx) { Ok(now(tx.store)) },
     new_id: fn(_) { new_id() },
-    members: members,
   )
 }
 
@@ -654,27 +653,6 @@ pub fn port() -> Port(Tx) {
 /// Ids made later sort later.
 @external(erlang, "decisions_otp_ffi", "new_id")
 fn new_id() -> String
-
-fn members(
-  tx: Tx,
-  bundle: String,
-) -> Result(List(#(String, Head)), StoreError) {
-  use store, open <- within(tx)
-  stable(store, fn() {
-    rows.scan(store.tables.rows, open.buffer, BundleKey(bundle, ""))
-    |> list.filter_map(fn(pair) {
-      case pair.0 {
-        BundleKey(id:, ..) ->
-          case rows.read(store.tables.rows, open.buffer, HeadKey(id, 0)) {
-            Ok(HeadRow(head:, ..)) -> Ok(#(id, head))
-            _ -> Error(Nil)
-          }
-        _ -> Error(Nil)
-      }
-    })
-  })
-  |> Ok
-}
 
 fn load(tx: Tx, id: String) -> Result(List(Stored), StoreError) {
   use store, open <- within(tx)
@@ -786,15 +764,6 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
   case new.review_pending {
     True -> rows.put(open.buffer, ReviewKey(new.point, id), IndexRow)
     False -> Nil
-  }
-  case new.bundle {
-    Some(bundle) ->
-      rows.put(
-        open.buffer,
-        BundleKey(vocabulary.bundle_key(bundle), id),
-        IndexRow,
-      )
-    None -> Nil
   }
   list.each(new.awaiting, fn(set) {
     rows.put(open.buffer, QueueKey(set, queue_order(id, new)), IndexRow)

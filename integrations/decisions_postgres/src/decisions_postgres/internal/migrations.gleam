@@ -17,6 +17,12 @@
 //// | --- | --- |
 //// | 1 | The record, the queues, wake-ups, notices, `decisions_load` and `decisions_append` |
 //// | 2 | The bundle columns of a head, their check and index, and a `decisions_append` that writes them |
+////
+//// Since core 0.4 the 0.3 member bundles are gone: the store passes NULL
+//// for the two bundle columns of version 2's `decisions_append` and never
+//// reads them, and their partial index, which only rows with a bundle key
+//// enter, stays empty for new rows. No migration removes them; a row a 0.3
+//// node wrote with the columns set still decodes.
 
 pub type Migration {
   Migration(version: Int, file: String, up: List(String), down: List(String))

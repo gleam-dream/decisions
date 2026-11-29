@@ -25,9 +25,9 @@ import decisions/model.{type Failure}
 import decisions/policy.{type Outcome, type Step}
 import decisions/store.{type Stored, Stored}
 import decisions/vocabulary.{
-  type Assessment, type Bundle, type Effect, type ExpiryCause, type Facts,
-  type Manifest, type Parent, type Recommendation, type Ref, type Subject,
-  type Trigger, type Verdict,
+  type Assessment, type Effect, type ExpiryCause, type Facts, type Manifest,
+  type Parent, type Recommendation, type Ref, type Subject, type Trigger,
+  type Verdict,
 }
 import decisions/wire.{type Codec}
 import gleam/dynamic/decode.{type Decoder}
@@ -83,9 +83,6 @@ pub type Event(output) {
     context: Manifest,
     recommendation: Recommendation(output),
     valid_until: Option(Timestamp),
-    /// The bundle the occurrence belongs to, when it was proposed with
-    /// others. A record written before bundles existed has none.
-    bundle: Option(Bundle),
   )
   /// A consulted decision point's final output, as facts.
   Informed(from: String, facts: Facts)
@@ -306,7 +303,6 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
       context:,
       recommendation:,
       valid_until:,
-      bundle:,
     ) -> {
       use recommendation <- result.map(wire.recommendation(
         recommendation,
@@ -322,15 +318,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           #("context", wire.manifest(context)),
         ],
         #("recommendation", recommendation),
-        list.append(
-          [#("valid_until", wire.optional(valid_until, wire.time))],
-          // Written only when present, so a record outside a bundle has no
-          // bundle member.
-          case bundle {
-            Some(bundle) -> [#("bundle", wire.bundle(bundle))]
-            None -> []
-          },
-        ),
+        [#("valid_until", wire.optional(valid_until, wire.time))],
       )
     }
     Informed(from:, facts:) ->
@@ -523,11 +511,7 @@ fn recommended_decoder(recommendation: Recommendation(o)) -> Decoder(Event(o)) {
     "valid_until",
     decode.optional(wire.time_decoder()),
   )
-  use bundle <- decode.optional_field(
-    "bundle",
-    None,
-    decode.optional(wire.bundle_decoder()),
-  )
+  // A record written by 0.3 may hold a `bundle` member; it is not read.
   decode.success(Recommended(
     point:,
     trigger:,
@@ -537,7 +521,6 @@ fn recommended_decoder(recommendation: Recommendation(o)) -> Decoder(Event(o)) {
     context:,
     recommendation:,
     valid_until:,
-    bundle:,
   ))
 }
 

@@ -52,52 +52,9 @@ pub type Parent {
   ParentOccurrence(id: String)
 }
 
-/// The bundle an occurrence belongs to: the occurrences one recommendation
-/// proposed together, each judged, released and measured on its own.
-/// Its key names the bundle and its size is how many occurrences it holds,
-/// so a reader can tell a bundle that is complete from one still arriving.
-/// Build it with `bundle`, so its key is never empty and its size is at
-/// least one.
-pub opaque type Bundle {
-  Bundle(key: String, size: Int)
-}
-
-/// Why `bundle` refuses a key and a size.
-pub type MalformedBundle {
-  /// The bundle's key is empty.
-  NoBundleKey
-  /// The bundle's size is below one.
-  EmptyBundle
-}
-
-/// A bundle of `size` occurrences named `key`. Bundle keys are one
-/// namespace across every point of a store, as occurrence keys are, so
-/// begin the key with something the application owns.
-pub fn bundle(
-  key key: String,
-  size size: Int,
-) -> Result(Bundle, MalformedBundle) {
-  case key, size {
-    "", _ -> Error(NoBundleKey)
-    _, size if size < 1 -> Error(EmptyBundle)
-    _, _ -> Ok(Bundle(key:, size:))
-  }
-}
-
-/// The bundle's key.
-pub fn bundle_key(bundle: Bundle) -> String {
-  bundle.key
-}
-
-/// How many occurrences the bundle holds.
-pub fn bundle_size(bundle: Bundle) -> Int {
-  bundle.size
-}
-
-/// The name of one member of a bundle, such as `"l1"`. A member's key is
-/// its bundle's key, a slash and the item (`decisions.member_key`), so an
-/// item never holds a slash: bundle `a` with item `b/c` and bundle `a/b`
-/// with item `c` would otherwise name one key. Build it with `item`.
+/// The name of one command in a bundle (`decisions/bundle`), such as
+/// `"build"`. A name is never empty and holds no slash, so it can stand in
+/// a path or a key as it is. Build it with `item`.
 pub opaque type Item {
   Item(name: String)
 }
@@ -106,8 +63,7 @@ pub opaque type Item {
 pub type MalformedItem {
   /// The item's name is empty.
   NoItemName
-  /// The item's name holds a slash, which separates it from its bundle's
-  /// key.
+  /// The item's name holds a slash.
   SlashInItem
 }
 

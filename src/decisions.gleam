@@ -48,14 +48,11 @@
 ////   deadline), in the transaction that receives it, before the
 ////   recommender runs. `happened` locks the point and subject first, so
 ////   two admissions about one subject run one after the other.
-//// - A recommender: `recommend`, `recommend_once`, `record_failure`, and
-////   `recommend_bundle` (or `recommend_member`) for several occurrences
-////   proposed together.
+//// - A recommender: `recommend`, `recommend_once`, `record_failure`.
 //// - A validator: `open`, `resume` (with a `Ticket`), `expand`, `note`,
 ////   `decide`, `review`, `withdraw`, `record_refusal`.
 //// - The world and the system: `happened`, `inform`, `wake` (or `waker`),
-////   `report`, `assess`, `read`, `read_record`, and `members` with
-////   `is_complete` for whoever follows a bundle.
+////   `report`, `assess`, `read`, `read_record`.
 ////
 //// A record's life, by the status of its head: `pending` (expected, or
 //// only failed attempts so far), then `recommended`, `awaiting` a person,
@@ -84,11 +81,10 @@ import decisions/occurrence.{type Attempt, type Decider, type Occurrence}
 import decisions/policy.{type Eligible, type Fault, type Policy, type Sample}
 import decisions/store.{type Port, type StoreError}
 import decisions/vocabulary.{
-  type Assessment, type Bundle, type Effect, type Fact, type Facts, type Item,
-  type Manifest, type Parent, type Recommendation, type Ref, type Stop,
-  type Subject, type Trigger, type Validator, type Verdict, type Verdicts,
-  Approve, ApproveOrReject, Correct, Person, Ref, Refuse, Reject, Superseded,
-  Unsure,
+  type Assessment, type Effect, type Fact, type Facts, type Manifest,
+  type Parent, type Recommendation, type Ref, type Stop, type Subject,
+  type Trigger, type Validator, type Verdict, type Verdicts, Approve,
+  ApproveOrReject, Correct, Person, Ref, Refuse, Reject, Superseded, Unsure,
 }
 import decisions/wire.{type Codec}
 import gleam/bit_array
@@ -665,32 +661,8 @@ pub type Refusal {
   Unreadable(reason: String)
   /// The point's codec cannot encode an output to be stored.
   Unencodable(reason: String)
-  /// The bundle cannot take this occurrence; `fault` says why. Nothing was
-  /// written.
-  BadBundle(bundle: String, fault: BundleFault)
   /// The store refused or failed.
   StoreFailed(error: StoreError)
-}
-
-/// Why a bundle cannot take an occurrence.
-pub type BundleFault {
-  /// `recommend_bundle` was given an empty key or no items.
-  Malformed(reason: vocabulary.MalformedBundle)
-  /// A member already recorded the bundle with this other size.
-  SizeDiffers(recorded: Int)
-  /// The bundle already holds as many members as its size.
-  BundleFull
-  /// `recommend_bundle` was given this item more than once.
-  RepeatedItem(item: String)
-  /// The key already holds an occurrence that is not a member of this
-  /// bundle: one proposed alone, or a member of another bundle or size.
-  KeyOutsideBundle(key: String)
-  /// The key's record ended before anything was recommended under it (its
-  /// own deadline passed), and its one settlement notice went out then,
-  /// before it belonged to the bundle. Admitted now, it would settle
-  /// without a notice, and if it were the last member to settle nothing
-  /// would see the bundle complete.
-  EndedBefore(key: String)
 }
 
 /// What a verdict refused at release leaves behind once its transaction
@@ -782,7 +754,7 @@ pub type Disposition {
 /// | `StoreFailed(Contended)`, `StoreFailed(Unavailable)` | `Transient` | Nothing written, or the outcome is unknown; another try is the remedy |
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
 /// | `NoPolicy`, `ConsultFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken`, `BadBundle` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec, the key or the bundle; the occurrence or its trigger still waits |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec or the key; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {
@@ -796,8 +768,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | Unpublishable(_)
     | InvalidFacts(_)
     | Unencodable(_)
-    | KeyTaken(_)
-    | BadBundle(..) -> Poisoned
+    | KeyTaken(_) -> Poisoned
     UnknownOccurrence
     | NotRecommended(_)
     | NotAwaiting
@@ -884,22 +855,6 @@ pub fn describe(refusal: Refusal) -> String {
       <> string.join(list.map(faults, policy.describe), "; ")
     Unreadable(reason:) -> "the record does not decode: " <> reason
     Unencodable(reason:) -> "the output does not encode: " <> reason
-    BadBundle(bundle:, fault:) ->
-      "bundle "
-      <> string.inspect(bundle)
-      <> " cannot take this occurrence: "
-      <> case fault {
-        Malformed(reason: vocabulary.NoBundleKey) -> "its key is empty"
-        Malformed(reason: vocabulary.EmptyBundle) -> "it has no items"
-        SizeDiffers(recorded:) ->
-          "a member recorded its size as " <> int.to_string(recorded)
-        BundleFull -> "it already holds all its members"
-        RepeatedItem(item:) -> "the item " <> item <> " is given twice"
-        KeyOutsideBundle(key:) ->
-          "the key " <> key <> " already holds an occurrence outside it"
-        EndedBefore(key:) ->
-          "the record under " <> key <> " ended before it was recommended"
-      }
     StoreFailed(error:) -> store.describe(error)
   }
 }
@@ -918,7 +873,7 @@ pub fn recommend(
 ) -> Result(Occurrence(o), Refusal) {
   let id = desk.port.new_id(tx)
   use now <- result.try(clock(desk, tx))
-  begin(desk, tx, id, proposal, None, [], None, now)
+  begin(desk, tx, id, proposal, [], None, now)
 }
 
 /// `recommend`, at most once per `key`, which becomes the occurrence's id.
@@ -955,242 +910,17 @@ pub fn recommend_once(
   key key: String,
   proposal proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  admit_once(desk, tx, key, proposal, None)
-}
-
-/// `recommend_once` under `key`, as a member of `bundle` when it names one.
-fn admit_once(
-  desk: Desk(o, tx),
-  tx: tx,
-  key: String,
-  proposal: Proposal(o),
-  bundle: Option(Bundle),
-) -> Result(Occurrence(o), Refusal) {
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
-    Ok(found) -> {
-      use found <- result.try(mine(desk, found))
-      // A trigger delivered again finds its occurrence; a key that holds
-      // an occurrence outside the bundle would leave the bundle short.
-      case found.bundle == bundle, bundle {
-        True, _ -> Ok(found)
-        False, Some(bundle) ->
-          Error(BadBundle(
-            bundle: vocabulary.bundle_key(bundle),
-            fault: KeyOutsideBundle(key),
-          ))
-        False, None -> Ok(found)
-      }
-    }
-    Error(occurrence.NoEntries) ->
-      begin(desk, tx, key, proposal, bundle, [], None, now)
+    Ok(found) -> mine(desk, found)
+    Error(occurrence.NoEntries) -> begin(desk, tx, key, proposal, [], None, now)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended {
         Some(Superseded(event:)) -> Error(SupersededBefore(event:))
         Some(vocabulary.DeadlinePassed) | None ->
-          begin(desk, tx, key, proposal, bundle, entries, Some(pending), now)
+          begin(desk, tx, key, proposal, entries, Some(pending), now)
       }
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
-  }
-}
-
-/// Admit the occurrences one recommendation proposed together, at this
-/// desk's point, as one bundle: `recommend_member` for each item, with the
-/// bundle's size the number of items. Call it in one transaction, so the
-/// bundle is admitted whole or not at all. A trigger delivered again finds
-/// every occurrence it already made and writes nothing. The occurrences
-/// come back in the order of `items`.
-///
-/// Each item names its member (`vocabulary.item`, which refuses an empty
-/// name or a slash), and the member's key is `member_key(bundle, item)`.
-/// An empty key or empty `items` is refused
-/// with `BadBundle(Malformed(..))`, and an item given twice with
-/// `BadBundle(RepeatedItem(item))`, before anything is written. For a
-/// bundle that spans several points, call `recommend_member` at each
-/// point's desk.
-pub fn recommend_bundle(
-  desk: Desk(o, tx),
-  tx: tx,
-  bundle key: String,
-  items items: List(#(Item, Proposal(o))),
-) -> Result(List(Occurrence(o)), Refusal) {
-  let names = list.map(items, fn(item) { vocabulary.item_name(item.0) })
-  let repeated =
-    list.find(names, fn(item) { list.count(names, fn(n) { n == item }) > 1 })
-  case vocabulary.bundle(key:, size: list.length(items)), repeated {
-    Error(malformed), _ ->
-      Error(BadBundle(bundle: key, fault: Malformed(malformed)))
-    _, Ok(item) -> Error(BadBundle(bundle: key, fault: RepeatedItem(item)))
-    Ok(bundle), Error(Nil) -> {
-      use Nil <- result.try(lock_bundle(desk, tx, bundle))
-      list.try_map(items, fn(item) {
-        admit_once(desk, tx, member_key(bundle, item.0), item.1, Some(bundle))
-      })
-    }
-  }
-}
-
-/// Admit one occurrence of `bundle`, named `item`, at this desk's point:
-/// `recommend_once` under `member_key(bundle, item)`. Members of one
-/// bundle may belong to several points and be admitted in several
-/// transactions. A trigger delivered again finds its member and writes
-/// nothing.
-///
-/// The desk refuses, with `BadBundle`, a size that differs from the one a
-/// member already recorded, a member beyond the size, a key that already
-/// holds an occurrence outside the bundle, and a key whose record ended
-/// before it was recommended. It first loads `bundle_lock(bundle)`
-/// through the port, which locks that id for the rest of the transaction,
-/// so two transactions admitting members of one bundle run one after the
-/// other and the second sees the first's member: the bundle never holds
-/// more members than its size. Locks are taken in one order: the bundle
-/// lock, then the member's key; in a transaction that also expects a
-/// member of the same bundle, admit members first. Expect the member, or
-/// record its failed attempts, under `member_key(bundle, item)`.
-pub fn recommend_member(
-  desk: Desk(o, tx),
-  tx: tx,
-  of bundle: Bundle,
-  item item: Item,
-  proposal proposal: Proposal(o),
-) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(lock_bundle(desk, tx, bundle))
-  admit_once(desk, tx, member_key(bundle, item), proposal, Some(bundle))
-}
-
-/// The key of the member `item` of `bundle`: the bundle's key, a slash and
-/// the item, such as `"report-7/l1"`. It is the member's occurrence id.
-/// An item holds no slash, so two members of different bundles never
-/// share a key: the key's last slash ends the bundle's key.
-///
-/// The key keeps that slash and every character of the bundle's key, so
-/// it is not safe as one segment of a URL path. Encode it there, for one
-/// with `uri.percent_encode` from `gleam/uri`, and decode it before you
-/// look the occurrence up.
-pub fn member_key(bundle: Bundle, item: Item) -> String {
-  vocabulary.bundle_key(bundle) <> "/" <> vocabulary.item_name(item)
-}
-
-/// The prefix of every bundle lock id (`bundle_lock`). It is reserved: do
-/// not use it for keys of your own.
-pub const bundle_lock_prefix = "decisions.bundle-lock:"
-
-/// The id `recommend_member` and `recommend_bundle` load, purely as a
-/// lock, before they count a bundle's members: `bundle_lock_prefix`
-/// followed by the lowercase hex SHA-256 of the bundle's key. No entry is
-/// ever stored under it.
-pub fn bundle_lock(bundle: Bundle) -> String {
-  bundle_lock_prefix
-  <> crypto.hash(
-    crypto.Sha256,
-    bit_array.from_string(vocabulary.bundle_key(bundle)),
-  )
-  |> bit_array.base16_encode
-  |> string.lowercase
-}
-
-fn lock_bundle(
-  desk: Desk(o, tx),
-  tx: tx,
-  bundle: Bundle,
-) -> Result(Nil, Refusal) {
-  desk.port.load(tx, bundle_lock(bundle))
-  |> result.map_error(StoreFailed)
-  |> result.replace(Nil)
-}
-
-/// An occurrence of a bundle, as its head stands: what `members` returns.
-pub type Member {
-  Member(
-    occurrence: String,
-    /// The decision point it is an occurrence of.
-    point: String,
-    status: store.Status,
-    /// The bundle's size as this member recorded it.
-    size: Int,
-  )
-}
-
-/// The occurrences of the bundle `key`, of every point, in ascending id
-/// order, as the store holds them now. It writes nothing and locks
-/// nothing. Empty for a key no occurrence names.
-///
-/// Whoever follows the bundle's points calls it with each settlement
-/// notice and starts what follows once `is_complete` holds, with
-/// `recommend_once` under a key derived from the bundle. A follower runs
-/// after the settlement it was told of committed, so the follower of the
-/// member that committed last sees every member settled; followers of
-/// earlier members may see it too, and `recommend_once` makes their extra
-/// calls write nothing. A follower must check, not assume: a bundle whose
-/// last notice is never delivered stays complete with nothing started.
-pub fn members(
-  desk: Desk(o, tx),
-  tx: tx,
-  bundle key: String,
-) -> Result(List(Member), Refusal) {
-  use found <- result.map(
-    desk.port.members(tx, key) |> result.map_error(StoreFailed),
-  )
-  list.filter_map(found, fn(pair) {
-    let #(id, head) = pair
-    case head.bundle {
-      Some(bundle) ->
-        case vocabulary.bundle_key(bundle) == key {
-          True ->
-            Ok(Member(
-              occurrence: id,
-              point: head.point,
-              status: head.status,
-              size: vocabulary.bundle_size(bundle),
-            ))
-          False -> Error(Nil)
-        }
-      _ -> Error(Nil)
-    }
-  })
-}
-
-/// Whether a bundle is complete: it has as many members as every member
-/// says it holds, and every one has settled (released, rejected, expired,
-/// withdrawn or refused). A bundle still arriving, or one whose members
-/// disagree on its size, is not.
-pub fn is_complete(members: List(Member)) -> Bool {
-  let count = list.length(members)
-  count > 0
-  && list.all(members, fn(member) {
-    member.size == count && store.is_settled(member.status)
-  })
-}
-
-/// Whether `bundle`, if there is one, can take occurrence `id`: the size its
-/// other members recorded, and room for one more. The caller holds the
-/// bundle's lock.
-fn admits_member(
-  desk: Desk(o, tx),
-  tx: tx,
-  id: String,
-  bundle: Option(Bundle),
-) -> Result(Nil, Refusal) {
-  case bundle {
-    None -> Ok(Nil)
-    Some(bundle) -> {
-      let key = vocabulary.bundle_key(bundle)
-      let size = vocabulary.bundle_size(bundle)
-      use found <- result.try(members(desk, tx, bundle: key))
-      let others = list.filter(found, fn(member) { member.occurrence != id })
-      case list.find(others, fn(member) { member.size != size }) {
-        Ok(member) ->
-          Error(BadBundle(
-            bundle: key,
-            fault: SizeDiffers(recorded: member.size),
-          ))
-        Error(Nil) ->
-          case list.length(others) >= size {
-            True -> Error(BadBundle(bundle: key, fault: BundleFull))
-            False -> Ok(Nil)
-          }
-      }
-    }
   }
 }
 
@@ -1499,7 +1229,6 @@ fn begin(
   tx: tx,
   id: String,
   proposal: Proposal(o),
-  bundle: Option(Bundle),
   prior: List(Entry(o)),
   pending: Option(occurrence.Pending),
   now: Timestamp,
@@ -1512,15 +1241,6 @@ fn begin(
       }
     })
   use Nil <- result.try(check(faults == [], InvalidFacts(faults)))
-  use Nil <- result.try(admits_member(desk, tx, id, bundle))
-  use Nil <- result.try(case bundle, pending {
-    Some(bundle), Some(occurrence.Pending(ended: Some(_), ..)) ->
-      Error(BadBundle(
-        bundle: vocabulary.bundle_key(bundle),
-        fault: EndedBefore(id),
-      ))
-    _, _ -> Ok(Nil)
-  })
   // The deadline the occurrence was given itself, on its expectation or
   // its proposal; the point's validity bounds it further.
   let own =
@@ -1576,7 +1296,6 @@ fn begin(
         context: proposal.context,
         recommendation: proposal.recommendation,
         valid_until: deadline,
-        bundle:,
       ),
     )
   case occurrence.fold(id, list.append(prior_written, [first])) {

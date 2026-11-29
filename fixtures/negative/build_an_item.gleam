@@ -1,5 +1,5 @@
 // Must not compile: an item built without `vocabulary.item`, which would
-// skip the refusal of a slash and give two bundles' members one key.
+// skip the refusal of an empty name or a slash.
 import decisions/vocabulary
 
 pub fn forge() {
