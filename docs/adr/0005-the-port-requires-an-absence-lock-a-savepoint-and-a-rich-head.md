@@ -2,6 +2,8 @@
 
 <a id="adr-0005"></a>
 
+Note: the port has nine functions since [ADR-0058](0058-occurrences-proposed-together-are-a-bundle-completed-by-a-follower.md#adr-0058) added `members`; "eight functions" below describes the port when this decision was made.
+
 ## Decision
 
 - `load` locks the occurrence id for the rest of the transaction even when no entry exists, so two deliveries of one trigger cannot both admit it.
