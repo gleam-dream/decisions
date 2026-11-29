@@ -1,12 +1,15 @@
-//// Transactions that grow or close one bundle over the process-safe store
-//// run one after the other: concurrent admissions never take an item the
-//// composition does not list, a close sees every member added before it,
-//// and an addition after a close is refused.
+//// Transactions that admit, revise and close one bundle over the
+//// process-safe store run one after the other on the plan's lock: two
+//// admissions never take an item the plan does not list, a close sees
+//// every revision made before it, and a revision after a close is
+//// refused. A plan's close and its last item's verdict meet in either
+//// order and the plan is released once. Reading the bundle takes no lock:
+//// a transaction holding a member's or the plan's lock does not block it.
 
-import decisions.{type Composition, type Desk, Gated}
+import decisions.{type BundleDesk, type Desk, Gated}
 import decisions/occurrence
 import decisions/vocabulary.{
-  Manifest, Recommendation, RuleFired, Subject, Trigger,
+  type Item, Approve, Manifest, Recommendation, RuleFired, Subject, Trigger,
 }
 import decisions_otp/store.{type Tx}
 import gleam/erlang/process
@@ -15,15 +18,15 @@ import gleam/option.{None}
 import gleam/result
 import support/lab
 
-fn member(item: String) -> decisions.Proposal(String) {
+fn proposal(output: a) -> decisions.Proposal(a) {
   decisions.proposal(
-    trigger: Trigger(kind: "report", id: item),
+    trigger: Trigger(kind: "report", id: "report-7"),
     about: Subject("employee", "ana"),
     context: Manifest(refs: [], renderer: "expense-1"),
     recommending: Recommendation(
-      output: item,
+      output:,
       by: vocabulary.Rules("reader", "1"),
-      explanation: RuleFired("one line"),
+      explanation: RuleFired("lines"),
       signals: [],
       reads: [],
     ),
@@ -31,15 +34,21 @@ fn member(item: String) -> decisions.Proposal(String) {
 }
 
 fn report() -> vocabulary.Bundle {
-  let assert Ok(report) = vocabulary.bundle(key: "report-7", size: 2)
+  let assert Ok(report) = vocabulary.bundle(key: "report-7")
   report
 }
 
-fn composing() -> Desk(Composition, Tx) {
-  decisions.desk(
-    decisions.composition_point("bundle.report"),
+fn lines() -> Desk(String, Tx) {
+  lab.desk(lab.point("bundle.lines", None), lab.asking("finance"))
+}
+
+fn reports() -> BundleDesk(List(Item), Tx) {
+  decisions.bundle_desk(
+    decisions.bundle_point("bundle.report"),
+    members: [decisions.member_point(lines())],
     drives: fn(_) {
-      Gated(name: "reports", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+      Gated(name: "reports", guard: fn(_, _) { Ok([]) }, execute: fn(tx, _) {
+        store.put(tx, "payouts", "report-7", "paid")
         Ok(Nil)
       })
     },
@@ -48,69 +57,58 @@ fn composing() -> Desk(Composition, Tx) {
   )
 }
 
-fn lines() -> Desk(String, Tx) {
-  lab.desk(lab.point("bundle.lines", None), lab.asking("finance"))
-}
-
-/// The report's composition, listing `a` and `b`, and its line `a`.
+/// The report's plan, listing `a` and `b`, and its line `a`.
 fn admit(s: store.Store) -> Nil {
-  let assert Ok(composed) = decisions.compose([item("a"), item("b")])
   let assert Ok(_) =
     store.transaction(s, fn(tx) {
-      use _ <- result.try(decisions.recommend_composition(
-        composing(),
+      use _ <- result.try(decisions.propose_bundle(
+        reports(),
         tx,
-        bundle: "report-7",
-        proposal: decisions.proposal(
-          trigger: Trigger(kind: "report", id: "report-7"),
-          about: Subject("employee", "ana"),
-          context: Manifest(refs: [], renderer: "expense-1"),
-          recommending: Recommendation(
-            output: composed,
-            by: vocabulary.Rules("reader", "1"),
-            explanation: RuleFired("lines"),
-            signals: [],
-            reads: [],
-          ),
-        ),
+        key: "report-7",
+        proposal: proposal([item("a"), item("b")]),
       ))
-      decisions.recommend_member(
-        lines(),
-        tx,
-        of: report(),
-        item: item("a"),
-        proposal: member("a"),
-      )
+      member(tx, "a")
     })
   Nil
 }
 
-fn card(tx: Tx) -> Result(decisions.Card(Composition), decisions.Refusal) {
-  decisions.open(
-    composing(),
+fn member(tx: Tx, name: String) {
+  decisions.recommend_member(
+    lines(),
     tx,
-    occurrence: decisions.composition_key("report-7"),
+    of: report(),
+    item: item(name),
+    proposal: proposal(name),
+  )
+}
+
+fn card(tx: Tx) -> Result(decisions.PlanCard, decisions.Refusal) {
+  decisions.open_plan(
+    reports(),
+    tx,
+    bundle: "report-7",
     by: lab.bia,
     latest: fn(ref) { ref.revision },
   )
 }
 
-fn add(tx: Tx, name: String) {
+fn move(tx: Tx) {
   use card <- result.try(card(tx))
-  decisions.add_member(
-    lines(),
+  decisions.revise(
+    reports(),
     tx,
-    to: card,
-    composed_at: composing(),
-    item: item(name),
-    output: name,
-    signals: [],
+    card,
+    decisions.Move(item("b"), at: decisions.Before(item("a"))),
   )
 }
 
 fn close(tx: Tx) {
   use card <- result.try(card(tx))
-  decisions.close_bundle(composing(), tx, card)
+  decisions.close(reports(), tx, card, decisions.ApprovePlan)
+}
+
+fn decide(tx: Tx, id: String) {
+  lab.open_and_decide(lines(), tx, id, lab.felipe, Approve)
 }
 
 /// Run `body` in a transaction that stays open until the returned gate
@@ -157,100 +155,133 @@ fn alone(
 @external(erlang, "probe_ffi", "waiting_for_lock")
 fn waiting_for_lock(pid: process.Pid) -> Bool
 
+fn payouts(s: store.Store) -> Int {
+  store.transaction(s, fn(tx) { Ok(store.get(tx, "payouts", "report-7")) })
+  |> result.map(fn(found) {
+    case found {
+      Ok(_) -> 1
+      Error(Nil) -> 0
+    }
+  })
+  |> result.unwrap(0)
+}
+
 pub fn concurrent_admissions_take_only_listed_items_test() {
   let s = lab.start()
   admit(s)
   let ended = process.new_subject()
   // The first transaction admits line b and stays open.
-  let gate =
-    held(
-      s,
-      decisions.recommend_member(
-        lines(),
-        _,
-        of: report(),
-        item: item("b"),
-        proposal: member("b"),
-      ),
-      ended,
-    )
+  let gate = held(s, member(_, "b"), ended)
   // The second admits b and c while the first is open.
   let second =
     alone(s, fn(tx) {
-      use _ <- result.try(decisions.recommend_member(
-        lines(),
-        tx,
-        of: report(),
-        item: item("b"),
-        proposal: member("b"),
-      ))
-      decisions.recommend_member(
-        lines(),
-        tx,
-        of: report(),
-        item: item("c"),
-        proposal: member("c"),
-      )
+      use _ <- result.try(member(tx, "b"))
+      member(tx, "c")
     })
-  // The second is waiting for the bundle's lock, which the first holds.
+  // The second is waiting for the plan's lock, which the first holds.
   assert process.receive(second, 0) == Error(Nil)
   process.send(gate, Nil)
   let assert Ok(Ok(_)) = process.receive(ended, 5000)
-  // Then it finds b and is refused c, which the composition does not
-  // list, so its whole transaction is refused.
+  // Then it finds b and is refused c, which the plan does not list, so
+  // its whole transaction is refused.
   let assert Ok(Error(decisions.BadBundle("report-7", decisions.NotListed("c")))) =
     process.receive(second, 5000)
-  let assert Ok(found) =
-    store.transaction(s, decisions.members(lines(), _, bundle: "report-7"))
-  assert list.length(found.members) == 2
+  let assert Ok(read) =
+    store.transaction(s, decisions.read_bundle(reports(), _, bundle: "report-7"))
+  assert list.length(read.members) == 2
 }
 
-pub fn a_close_waits_for_an_addition_and_lists_it_test() {
+pub fn a_close_waits_for_a_revision_and_approves_it_test() {
   let s = lab.start()
   admit(s)
   let ended = process.new_subject()
-  let gate = held(s, add(_, "extra"), ended)
+  let gate = held(s, move, ended)
   let closing = alone(s, close)
-  // The close is waiting for the composition's lock, which the addition
-  // holds.
+  // The close is waiting for the plan's lock, which the revision holds.
   assert process.receive(closing, 0) == Error(Nil)
   process.send(gate, Nil)
   let assert Ok(Ok(_)) = process.receive(ended, 5000)
   let assert Ok(Ok(closed)) = process.receive(closing, 5000)
-  assert list.map(
-      decisions.composition_items(occurrence.standing(closed).0),
-      vocabulary.item_name,
-    )
-    == ["a", "b", "extra"]
+  assert list.map(occurrence.standing(closed).0, vocabulary.item_name)
+    == ["b", "a"]
 }
 
-pub fn an_addition_waits_for_a_close_and_is_refused_test() {
+pub fn a_revision_waits_for_a_close_and_is_refused_test() {
   let s = lab.start()
   admit(s)
   let ended = process.new_subject()
-  // The validator opened the composition before it was closed.
+  // The validator opened the plan before it was closed.
   let assert Ok(opened) = store.transaction(s, card)
   let gate = held(s, close, ended)
-  let adding =
-    alone(
-      s,
-      decisions.add_member(
-        lines(),
-        _,
-        to: opened,
-        composed_at: composing(),
-        item: item("extra"),
-        output: "extra",
-        signals: [],
-      ),
-    )
-  // The addition is waiting for the composition's lock, which the close
-  // holds.
-  assert process.receive(adding, 0) == Error(Nil)
+  let revising =
+    alone(s, fn(tx) {
+      decisions.revise(
+        reports(),
+        tx,
+        opened,
+        decisions.Move(item("b"), at: decisions.Before(item("a"))),
+      )
+    })
+  // The revision is waiting for the plan's lock, which the close holds.
+  assert process.receive(revising, 0) == Error(Nil)
   process.send(gate, Nil)
   let assert Ok(Ok(_)) = process.receive(ended, 5000)
   let assert Ok(Error(decisions.BadBundle("report-7", decisions.Closed))) =
-    process.receive(adding, 5000)
+    process.receive(revising, 5000)
+}
+
+/// The last item's verdict is in flight when the plan is closed: the
+/// close waits for the item's lock, then sees it decided and releases the
+/// plan, once.
+pub fn a_close_meets_the_last_verdict_and_releases_once_test() {
+  let s = lab.start()
+  admit(s)
+  let assert Ok(_) = store.transaction(s, member(_, "b"))
+  let assert Ok(_) = store.transaction(s, decide(_, "report-7/a"))
+  let ended = process.new_subject()
+  let gate = held(s, decide(_, "report-7/b"), ended)
+  let closing = alone(s, close)
+  assert process.receive(closing, 0) == Error(Nil)
+  process.send(gate, Nil)
+  let assert Ok(Ok(_)) = process.receive(ended, 5000)
+  let assert Ok(Ok(closed)) = process.receive(closing, 5000)
+  assert occurrence.status_name(closed.status) == "released"
+  // The follower of the last verdict finds the plan released.
+  let assert Ok(Nil) =
+    store.transaction(s, decisions.follower(reports())(_, "report-7/b"))
+  assert payouts(s) == 1
+}
+
+/// A transaction holds a member's lock, deciding it, and another the
+/// plan's lock, revising it: reading the bundle and its diff waits for
+/// neither.
+pub fn reading_a_bundle_takes_no_lock_test() {
+  let s = lab.start()
+  admit(s)
+  let decided = process.new_subject()
+  let member_gate = held(s, decide(_, "report-7/a"), decided)
+  let revised = process.new_subject()
+  let plan_gate = held(s, move, revised)
+  let reader = process.new_subject()
+  process.spawn(fn() {
+    process.send(
+      reader,
+      store.transaction(s, decisions.diff(reports(), _, bundle: "report-7")),
+    )
+  })
+  // Both writers are still open; the read has already finished, and sees
+  // what is committed: line a open, line b not arrived, the plan as
+  // proposed.
+  let assert Ok(Ok(changes)) = process.receive(reader, 2000)
+  assert changes
+    == [
+      decisions.Change(item("a"), decisions.Proposed, decisions.Open),
+      decisions.Change(item("b"), decisions.Proposed, decisions.NotArrived),
+    ]
+  process.send(member_gate, Nil)
+  process.send(plan_gate, Nil)
+  let assert Ok(Ok(_)) = process.receive(decided, 5000)
+  let assert Ok(Ok(_)) = process.receive(revised, 5000)
 }
 
 /// A bundle item from a name the test knows holds no slash.

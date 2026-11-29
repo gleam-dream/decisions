@@ -83,7 +83,9 @@
 //// |> static_supervisor.add(runtime.supervised(config))
 //// ```
 
-import decisions.{type Desk, type HandlerFailure, type Record, type Refusal}
+import decisions.{
+  type BundleDesk, type Desk, type HandlerFailure, type Record, type Refusal,
+}
 import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
@@ -150,6 +152,33 @@ pub fn point(
       decisions.read_record(desk, tx, key: id) |> result.map_error(refused),
     )
     settled(tx, record) |> result.map_error(from_handler)
+  })
+}
+
+/// A bundle desk's plan point to serve: its wake-ups (the plan's validity
+/// and its policy's later steps) and its settlements, handed to the
+/// bundle's follower (`decisions.follower`), so the plan's own acceptance
+/// releases it once its items are decided.
+pub fn plan(desk: BundleDesk(payload, tx)) -> Wired(tx) {
+  let #(name, wake) = decisions.plan_waker(desk)
+  let follow = decisions.follower(desk)
+  Wired(name:, wake:, settled: fn(tx, id) {
+    follow(tx, id) |> result.map_error(from_handler)
+  })
+}
+
+/// A point whose occurrences are a bundle's items or members (a plan
+/// desk's `decisions.items_of`, or a bundle desk's member point), served
+/// with the bundle's follower: each settlement finishes the bundle, so the
+/// last item decided releases the plan.
+pub fn member(
+  desk: Desk(o, tx),
+  of bundle: BundleDesk(payload, tx),
+) -> Wired(tx) {
+  let #(name, wake) = decisions.waker(desk)
+  let follow = decisions.follower(bundle)
+  Wired(name:, wake:, settled: fn(tx, id) {
+    follow(tx, id) |> result.map_error(from_handler)
   })
 }
 
