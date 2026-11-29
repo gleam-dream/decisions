@@ -804,34 +804,43 @@ deployment, a reply and an invoice to issue, the lines of a report. Make each
 command data, a value of your own union type with its parameters, and declare
 a point whose output is the ordered list: `decisions.bundle_point(name, of:
 codec)` gives a point whose output is a `bundle.Bundle(o)`, where every
-command is named by a `vocabulary.Item` and no name appears twice. Nothing
-runs while the list is judged. It is one occurrence, so everything an
-occurrence has applies unchanged: one card, the point's policy over facts of
-the whole list (`decisions.fact` reads the bundle), deadlines, holds, one
-release, assessments and replay.
+command is named by a `vocabulary.Item`, no name appears twice and the list
+is never empty (abstaining is a command of its own, such as
+`NoReply(reason)`). Nothing runs while the list is judged. It is one
+occurrence, so everything an occurrence has applies unchanged: one card, the
+point's policy over facts of the whole list (`decisions.fact` reads the
+bundle), deadlines, holds, one release, assessments and replay.
 
 One operator judges the whole list in one verdict with
 `decisions.decide_bundle(desk, tx, card, final:, reasons:)`: `final` is the
 list after their changes (a command kept, corrected, removed, added at a
-place, or moved) and `reasons` a reason for each item they changed. A list
-equal to the one shown is an `Approve`; any other is a `Correct` to `final`,
-with the category `"revised"`, and the item reasons are kept on the `decided`
-entry (`occurrence.item_reasons`). Reject the list outright with
-`decide(..., Reject(reason))`. The release hands the final list to the gated
-tool once.
+place, or moved) and `reasons` a reason for each item they changed; every
+corrected, removed or added item needs one (`ReasonMissing`), a move alone
+does not. A list equal to the one shown is an `Approve`; any other is a
+`Correct` to `final`, with the category `"revised"`, and the item reasons
+are kept on the `decided` entry (`occurrence.item_reasons`, with who gave
+each). A correction asks the policy again on the facts of the final list:
+an operator who adds a large invoice to a reply releases nothing until the
+holder the policy now asks for approves. Reject the list outright with
+`decisions.reject_bundle(desk, tx, card, reason:, reasons:)`, and review a
+sampled release with `decisions.review_bundle`.
 
 The record keeps the recommended list beside the released one.
 `bundle.diff(recommended, final)` says, item by item, kept, corrected,
-removed or added, and which items moved; `learning.bundle_tally` counts, per
-recommender, proposals approved as proposed, approved as modified and
-rejected outright, and the items kept, corrected, removed, added and moved,
-with `bundle_precision` and `bundle_recall`.
+removed or added, and which kept or corrected items moved; items match by
+name, so a rename reads as removed and added. `learning.bundle_tally`
+counts, per recommender, proposals approved as proposed, approved as
+modified and rejected outright (a review's correction or rejection
+included), and the items kept, corrected, removed, added and moved.
+`bundle_precision` is the share of proposed items kept unchanged;
+`bundle_recall` the share of final items whose slot the recommender
+proposed.
 
-| The operator                          | The verdict                     | The tool receives          |
-| ------------------------------------- | ------------------------------- | -------------------------- |
-| Approves the list as shown            | `Approve`                       | The recommended list, once |
-| Changes, removes, adds or moves items | `Correct(final, "revised")`     | The final list, once       |
-| Rejects the approach                  | `Reject(reason)`, with `decide` | Nothing                    |
+| The operator                          | The verdict                                         | The tool receives                                   |
+| ------------------------------------- | --------------------------------------------------- | --------------------------------------------------- |
+| Approves the list as shown            | `Approve`                                           | The recommended list, once                          |
+| Changes, removes, adds or moves items | `Correct(final, "revised")`, the policy asked again | The final list, once, when the new answer allows it |
+| Rejects the approach                  | `Reject(reason)`, with `reject_bundle`              | Nothing                                             |
 
 <!-- prettier-ignore-start -->
 

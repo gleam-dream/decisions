@@ -57,15 +57,25 @@ decisions.decide_bundle(desk, tx, card, final: edited, reasons: [
 ```
 
 - `decide_bundle` gives `Approve` when `final` equals the list shown, and
-  otherwise `Correct(final, Reason("revised", None))`. Reject outright with
-  `decide(desk, tx, card, Reject(reason))`.
-- It refuses a reason for an item in neither list (`UnknownItem(item)`) and
-  two reasons for one item (`ReasonGivenTwice(item)`), both `Final`. A
-  `case` over `Refusal` that lists every variant needs them.
-- `entry.Decided` gains `reasons: List(#(String, Reason))`; a pattern that
-  lists every field needs it. `occurrence.item_reasons` reads them.
-- Measure with `bundle.diff(recommended, final)` and
-  `learning.bundle_tally`, `bundle_precision`, `bundle_recall`.
+  otherwise `Correct(final, Reason("revised", None))`. Every corrected,
+  removed or added item needs a reason; a move alone does not. Reject
+  outright with `reject_bundle(desk, tx, card, reason:, reasons:)`, and
+  review a sampled release with `review_bundle`.
+- A correction on a bundle point asks the policy again on the facts of the
+  final list. The corrected list is released only when that answer proceeds
+  or the corrected list's approvals meet it; otherwise it waits for whoever
+  the new answer asks.
+- A bundle is never empty: `bundle.new([])` is `Error(Empty)`. Model
+  abstaining as a command of its own.
+- The refusals `UnknownItem(item)`, `ReasonGivenTwice(item)` and
+  `ReasonMissing(item)` are new, all `Final`. A `case` over `Refusal` that
+  lists every variant needs them.
+- `entry.Decided` and `entry.Reviewed` gain `reasons: List(#(String,
+Reason))`; a pattern that lists every field needs it.
+  `occurrence.item_reasons` returns them as `ItemReason(by, item, reason)`.
+- Measure with `bundle.diff(recommended, final)` (`Kept` and `Corrected`
+  carry `moved`) and `learning.bundle_tally`, `bundle_precision`,
+  `bundle_recall`; the tally reads reviews.
 
 ## decisions_otp and decisions_postgres
 
