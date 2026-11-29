@@ -1,8 +1,10 @@
 import decisions
+import decisions/bundle as decisions_bundle
 import decisions/learning.{Replay, Tally}
 import decisions/view.{Item}
 import decisions/vocabulary.{Ref}
 import decisions_usage/autonomy_ladder
+import decisions_usage/bundle
 import decisions_usage/card_document
 import decisions_usage/deadline_per_occurrence
 import decisions_usage/expect_then_recommend
@@ -14,6 +16,7 @@ import decisions_usage/same_context.{Dossier}
 import decisions_usage/ticket
 import decisions_usage/two_or_one_senior
 import decisions_usage/undo_window
+import gleam/list
 import gleam/option.{Some}
 import gleeunit
 
@@ -96,4 +99,22 @@ pub fn finance_may_take_back_what_the_policy_let_proceed_test() {
 
 pub fn a_card_is_served_and_read_back_typed_test() {
   assert card_document.run()
+}
+
+pub fn one_operator_judges_a_list_of_commands_test() {
+  let #(diff, deployed, tally) = bundle.run()
+  assert list.map(diff, fn(item) { item.change })
+    == [
+      decisions_bundle.Kept(bundle.Migrate(2)),
+      decisions_bundle.Corrected(
+        from: bundle.Run("build"),
+        to: bundle.Run("build --release"),
+      ),
+      decisions_bundle.Added(bundle.Run("smoke")),
+      decisions_bundle.Removed(bundle.Run("deploy")),
+    ]
+  assert deployed == "migrate,build,smoke"
+  assert tally.modified == 1
+  assert tally.kept == 1
+  assert tally.added == 1
 }
