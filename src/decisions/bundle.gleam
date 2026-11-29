@@ -12,7 +12,7 @@
 //// `decisions/learning.bundle_tally` measure what changed.
 ////
 //// Every item is named by a `vocabulary.Item`, and no name appears twice;
-//// the list may be empty. Nothing here reads a store or a clock.
+//// the list is never empty. Nothing here reads a store or a clock.
 ////
 //// ```gleam
 //// import decisions/bundle
@@ -42,15 +42,24 @@ pub opaque type Bundle(o) {
 
 /// Why `new` refuses a list.
 pub type Fault {
+  /// The list holds no item. Abstaining is a command of its own, such as
+  /// `NoReply(reason)`, and a wrong approach is a rejection, so no list,
+  /// recommended or final, is empty.
+  Empty
   /// The item with this name is given more than once.
   RepeatedItem(item: String)
 }
 
-/// The bundle of these items, in this order; refused when a name repeats.
+/// The bundle of these items, in this order; refused when the list is
+/// empty or a name repeats.
 pub fn new(items: List(#(Item, o))) -> Result(Bundle(o), Fault) {
-  case repeated(list.map(items, fn(item) { vocabulary.item_name(item.0) })) {
-    Ok(name) -> Error(RepeatedItem(name))
-    Error(Nil) -> Ok(Bundle(items:))
+  case
+    items,
+    repeated(list.map(items, fn(item) { vocabulary.item_name(item.0) }))
+  {
+    [], _ -> Error(Empty)
+    _, Ok(name) -> Error(RepeatedItem(name))
+    _, Error(Nil) -> Ok(Bundle(items:))
   }
 }
 
@@ -103,8 +112,10 @@ pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
     decode: fn(items) {
       new(items)
       |> result.map_error(fn(fault) {
-        let RepeatedItem(item:) = fault
-        "the item " <> item <> " is given twice"
+        case fault {
+          Empty -> "a bundle holds at least one item"
+          RepeatedItem(item:) -> "the item " <> item <> " is given twice"
+        }
       })
     },
     encode: fn(bundle) { Ok(bundle.items) },
@@ -112,22 +123,37 @@ pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
   ))
 }
 
-/// What became of one item between the recommended list and the final one.
+/// What became of one item between the recommended list and the final
+/// one, matched by name. `moved` says a kept or corrected item does not
+/// keep its place relative to the other items both lists hold; an added or
+/// removed item has no place in one of the lists, so it carries none.
+///
+/// Items are matched by name only: renaming an item reads as the old name
+/// removed and the new one added, and reusing a name for another command
+/// reads as that item corrected.
 pub type Change(o) {
   /// In both lists with the same command.
-  Kept(command: o)
+  Kept(command: o, moved: Bool)
   /// In both lists, with the command changed from `from` to `to`.
-  Corrected(from: o, to: o)
+  Corrected(from: o, to: o, moved: Bool)
   /// Only in the recommended list.
   Removed(command: o)
   /// Only in the final list.
   Added(command: o)
 }
 
-/// One item of a `diff`. `moved` says the item, kept or corrected, does not
-/// keep its place relative to the other items both lists hold.
+/// One item of a `diff`.
 pub type ItemDiff(o) {
-  ItemDiff(item: Item, change: Change(o), moved: Bool)
+  ItemDiff(item: Item, change: Change(o))
+}
+
+/// Whether the change moved the item: true only for a kept or corrected
+/// item that changed place.
+pub fn is_moved(change: Change(o)) -> Bool {
+  case change {
+    Kept(moved:, ..) | Corrected(moved:, ..) -> moved
+    Removed(_) | Added(_) -> False
+  }
 }
 
 /// What changed between `recommended` and `final`, item by item, matched
@@ -136,7 +162,7 @@ pub type ItemDiff(o) {
 ///
 /// `moved` is True for a kept or corrected item outside the longest common
 /// subsequence of the names both lists hold, so the fewest items read as
-/// moved; it is always False for an added or a removed item. When several
+/// moved; added and removed items carry no `moved`. When several
 /// subsequences are equally long, the one that keeps the recommended list's
 /// items placed earliest is chosen: of two swapped items, the one the
 /// recommendation put second reads as moved.
@@ -158,23 +184,28 @@ pub fn diff(recommended: Bundle(o), final: Bundle(o)) -> List(ItemDiff(o)) {
         Ok(#(_, was)) if was == command ->
           ItemDiff(
             name,
-            Kept(command),
-            moved: !set.contains(staying, vocabulary.item_name(name)),
+            Kept(
+              command,
+              moved: !set.contains(staying, vocabulary.item_name(name)),
+            ),
           )
         Ok(#(_, was)) ->
           ItemDiff(
             name,
-            Corrected(from: was, to: command),
-            moved: !set.contains(staying, vocabulary.item_name(name)),
+            Corrected(
+              from: was,
+              to: command,
+              moved: !set.contains(staying, vocabulary.item_name(name)),
+            ),
           )
-        Error(Nil) -> ItemDiff(name, Added(command), moved: False)
+        Error(Nil) -> ItemDiff(name, Added(command))
       }
     })
   let removed =
     list.filter_map(proposed, fn(item) {
       case set.contains(in_final, vocabulary.item_name(item.0)) {
         True -> Error(Nil)
-        False -> Ok(ItemDiff(item.0, Removed(item.1), moved: False))
+        False -> Ok(ItemDiff(item.0, Removed(item.1)))
       }
     })
   list.append(ahead, removed)

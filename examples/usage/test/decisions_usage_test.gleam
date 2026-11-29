@@ -105,10 +105,11 @@ pub fn one_operator_judges_a_list_of_commands_test() {
   let #(diff, deployed, tally) = bundle.run()
   assert list.map(diff, fn(item) { item.change })
     == [
-      decisions_bundle.Kept(bundle.Migrate(2)),
+      decisions_bundle.Kept(bundle.Migrate(2), moved: False),
       decisions_bundle.Corrected(
         from: bundle.Run("build"),
         to: bundle.Run("build --release"),
+        moved: False,
       ),
       decisions_bundle.Added(bundle.Run("smoke")),
       decisions_bundle.Removed(bundle.Run("deploy")),

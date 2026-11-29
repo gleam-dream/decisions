@@ -446,6 +446,35 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
           policy.Consult(point:) -> Recommended(consulting: Some(point))
         },
       )
+    // The policy asked again on a bundle's corrected list
+    // (`decisions.bundle_point`), in the verb whose correction met the
+    // eligibility that stood before. Only that verb appends a policy
+    // answer while the occurrence is accepted, before its hold or release.
+    // The new answer decides: the acceptance stands, by the same decider,
+    // when the new answer proceeds or its eligibility is met by the
+    // approvals of the corrected list; otherwise the occurrence waits for
+    // whoever the new eligibility admits.
+    entry.PolicyApplied(version:, outcome:, sampled:, later:), Accepted(by:, ..)
+    ->
+      Occurrence(
+        ..occurrence,
+        policy_version: Some(version),
+        later:,
+        sampled: sampled || occurrence.sampled,
+        status: case outcome {
+          policy.Proceed(..) -> Accepted(standing(occurrence).0, by)
+          policy.Ask(eligible:) ->
+            case
+              is_met(occurrence, eligible),
+              list.last(approvals(occurrence))
+            {
+              True, Ok(#(last, _)) ->
+                Accepted(standing(occurrence).0, ByValidator(last))
+              _, _ -> Awaiting(eligible:)
+            }
+          policy.Consult(..) -> occurrence.status
+        },
+      )
     entry.Decided(by:, verdict:, ..), Awaiting(eligible:) ->
       Occurrence(..occurrence, status: case verdict {
         Reject(reason:) -> Rejected(reason:)
@@ -745,38 +774,32 @@ pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
   )
 }
 
-/// The reasons given per item of a bundle (`decisions.decide_bundle`) for
-/// the output that stands: those of the last verdict that corrected the
-/// output, or, when none did, of the last verdict. Empty when no verdict
-/// carried item reasons, as for every occurrence that is not a bundle's.
-pub fn item_reasons(occurrence: Occurrence(o)) -> List(#(Item, Reason)) {
-  let decided =
-    list.filter_map(events(occurrence), fn(event) {
-      case event {
-        entry.Decided(verdict:, reasons:, ..) -> Ok(#(verdict, reasons))
-        _ -> Error(Nil)
-      }
+/// A reason one validator gave for one item of a bundle.
+pub type ItemReason {
+  ItemReason(by: String, item: Item, reason: Reason)
+}
+
+/// Every reason given per item of a bundle, with who gave it, in the order
+/// of the record: from each `decided` entry (`decisions.decide_bundle`,
+/// `decisions.reject_bundle`) and then each `reviewed` entry
+/// (`decisions.review_bundle`) as they were appended. So the reasons of a
+/// correction that a later verdict corrected again stay visible beside the
+/// later ones. Empty for an occurrence whose verdicts carried none, as for
+/// every occurrence that is not a bundle's.
+pub fn item_reasons(occurrence: Occurrence(o)) -> List(ItemReason) {
+  list.flat_map(events(occurrence), fn(event) {
+    let given = case event {
+      entry.Decided(by:, reasons:, ..) | entry.Reviewed(by:, reasons:, ..) ->
+        list.map(reasons, fn(pair) { #(by, pair) })
+      _ -> []
+    }
+    list.filter_map(given, fn(one) {
+      let #(by, #(name, reason)) = one
+      vocabulary.item(name:)
+      |> result.map(fn(item) { ItemReason(by:, item:, reason:) })
+      |> result.replace_error(Nil)
     })
-  let corrections =
-    list.filter(decided, fn(pair) {
-      case pair.0 {
-        Correct(..) -> True
-        Approve | Reject(_) -> False
-      }
-    })
-  let from = case list.last(corrections) {
-    Ok(found) -> Ok(found)
-    Error(Nil) -> list.last(decided)
-  }
-  case from {
-    Ok(#(_, reasons)) ->
-      list.filter_map(reasons, fn(pair) {
-        vocabulary.item(name: pair.0)
-        |> result.map(fn(item) { #(item, pair.1) })
-        |> result.replace_error(Nil)
-      })
-    Error(Nil) -> []
-  }
+  })
 }
 
 /// The first verdict the occurrence waited for, when a validator gave one.
@@ -810,7 +833,7 @@ pub fn seen(occurrence: Occurrence(o)) -> List(#(String, Int)) {
 pub fn reviews(occurrence: Occurrence(o)) -> List(#(String, Verdict(o))) {
   list.filter_map(events(occurrence), fn(event) {
     case event {
-      entry.Reviewed(by:, verdict:) -> Ok(#(by, verdict))
+      entry.Reviewed(by:, verdict:, ..) -> Ok(#(by, verdict))
       _ -> Error(Nil)
     }
   })

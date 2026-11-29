@@ -117,6 +117,9 @@ pub opaque type Point(output) {
     superseded_by: List(String),
     reviewers: Option(String),
     withdrawers: Option(String),
+    /// A bundle point (`bundle_point`): a verdict that changes the standing
+    /// list asks the policy again on the facts of the new list.
+    reask: Bool,
   )
 }
 
@@ -134,6 +137,7 @@ pub fn point(name: String, output: Codec(output)) -> Point(output) {
     superseded_by: [],
     reviewers: None,
     withdrawers: None,
+    reask: False,
   )
 }
 
@@ -145,10 +149,22 @@ pub fn allowing(point: Point(o), verdicts: Verdicts) -> Point(o) {
 /// A point whose output is a bundle (`decisions/bundle`): an ordered list
 /// of named commands of the application's type, written with `codec`. It
 /// allows approve, reject and correct, so one operator judges the whole
-/// list in one verdict (`decide_bundle`); otherwise it is an ordinary
-/// point, and the facts, hold, validity and policy of any point apply.
+/// list in one verdict (`decide_bundle`); the facts, hold, validity and
+/// policy of any point apply.
+///
+/// One thing differs from an ordinary point: a verdict that changes the
+/// standing list (`decide_bundle` giving a correction, or `decide` with
+/// `Correct`) asks the policy again on the facts of the new list, in the
+/// same verb, and records the answer as a `policy_applied` entry. The
+/// output facts are computed from the new list; the signals stay the
+/// recommendation's and the informed facts stay. The corrected list is
+/// released only when that answer proceeds or its eligibility is met by
+/// the approvals of the corrected list (the correction counts as its
+/// author's); otherwise it waits for whoever the new eligibility admits.
+/// An answer that would consult another point asks the policy's default
+/// instead.
 pub fn bundle_point(name: String, of codec: Codec(o)) -> Point(Bundle(o)) {
-  point(name, bundle.codec(codec))
+  Point(..point(name, bundle.codec(codec)), reask: True)
   |> allowing(ApproveRejectOrCorrect)
 }
 
@@ -639,6 +655,9 @@ pub type Refusal {
   UnknownItem(item: String)
   /// `decide_bundle` was given two reasons for this item.
   ReasonGivenTwice(item: String)
+  /// `decide_bundle` or `review_bundle` changed this item (corrected,
+  /// removed or added it) without a reason for it.
+  ReasonMissing(item: String)
   /// A recommendation's signals, or a consulted point's answer, hold facts
   /// the point does not declare from that source, or of the wrong type: a
   /// signal must be declared with `signal`, an answer with `answer` from
@@ -804,6 +823,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | NotConsulting
     | UnknownItem(_)
     | ReasonGivenTwice(_)
+    | ReasonMissing(_)
     | SupersededBefore(_)
     | DeadlinePassedBefore(_)
     | ToolRefused(..) -> Final
@@ -857,6 +877,7 @@ pub fn describe(refusal: Refusal) -> String {
     UnknownItem(item:) ->
       "the item " <> item <> " is in neither the list shown nor the final list"
     ReasonGivenTwice(item:) -> "the item " <> item <> " is given two reasons"
+    ReasonMissing(item:) -> "the item " <> item <> " changed without a reason"
     InvalidFacts(faults:) ->
       "the facts are not declared from their source: "
       <> string.join(list.map(faults, policy.describe), "; ")
@@ -1710,7 +1731,7 @@ pub fn decide(
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
-  decide_with(desk, tx, card, verdict, [])
+  decide_with(desk, tx, card, verdict, fn(_) { Ok([]) })
 }
 
 /// The verdict of one operator on a bundle, in one atomic act: `final` is
@@ -1719,14 +1740,23 @@ pub fn decide(
 /// changed. It is `Approve` when `final` equals the list the card showed,
 /// and otherwise `Correct(output: final, reason: Reason("revised", None))`,
 /// given through `decide` with all its checks and refusals; the item
-/// reasons are kept on the `decided` entry (`occurrence.item_reasons`).
+/// reasons are kept on the `decided` entry (`occurrence.item_reasons`). A
+/// correction asks the policy again on the final list (`bundle_point`).
 ///
-/// It refuses, before anything is written, a reason for an item in neither
-/// the list shown nor `final` (`UnknownItem`), two reasons for one item
-/// (`ReasonGivenTwice`), and an item reason with no category
+/// Every item that `bundle.diff(shown, final)` reads as corrected, removed
+/// or added needs a reason (`ReasonMissing`); a move alone needs none, and
+/// a reason for an unchanged item is kept. It also refuses a reason for an
+/// item in neither the list shown nor `final` (`UnknownItem`), two reasons
+/// for one item (`ReasonGivenTwice`), and an item reason with no category
 /// (`ReasonRequired`) or on missing context without a note
-/// (`NoteRequired`). A reason for an item that did not change is kept. To
-/// reject the list outright, call `decide` with `Reject(reason)`.
+/// (`NoteRequired`). The reasons are checked in the verdict's transaction,
+/// against the record loaded under its lock, after the card's own checks;
+/// a refusal writes nothing.
+///
+/// `decide` with `Correct` stays available on a bundle point, but records
+/// no item reasons: `decide_bundle` is the path that records why each item
+/// changed. To reject the list outright, call `reject_bundle` (or `decide`
+/// with `Reject(reason)`).
 pub fn decide_bundle(
   desk: Desk(Bundle(o), tx),
   tx: tx,
@@ -1735,36 +1765,127 @@ pub fn decide_bundle(
   reasons reasons: List(#(Item, Reason)),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
   let shown = occurrence.standing(card.occurrence).0
-  let named = fn(items) {
-    list.map(bundle.items(items), fn(item) { vocabulary.item_name(item.0) })
-  }
-  let known = list.append(named(shown), named(final))
-  let noted =
-    list.any(occurrence.notes(card.occurrence), fn(note) {
-      note.0 == card.validator.subject
-    })
-  use given <- result.try(
-    list.try_fold(reasons, [], fn(given, pair) {
-      let #(item, reason) = pair
-      let name = vocabulary.item_name(item)
-      use Nil <- result.try(check(list.contains(known, name), UnknownItem(name)))
-      use Nil <- result.try(check(
-        result.is_error(list.key_find(given, name)),
-        ReasonGivenTwice(name),
-      ))
-      use Nil <- result.try(case string.trim(reason.category) {
-        "" -> Error(ReasonRequired)
-        category if category == missing_context && !noted -> Error(NoteRequired)
-        _ -> Ok(Nil)
-      })
-      Ok(list.append(given, [#(name, reason)]))
-    }),
-  )
   let verdict = case final == shown {
     True -> Approve
     False -> Correct(output: final, reason: vocabulary.Reason("revised", None))
   }
-  decide_with(desk, tx, card, verdict, given)
+  decide_with(
+    desk,
+    tx,
+    card,
+    verdict,
+    bundle_reasons(shown, final, reasons, card.validator, required: True),
+  )
+}
+
+/// The rejection outright of a bundle, with a reason per item when the
+/// operator gives some: `Reject(reason)` through `decide`, the item
+/// reasons kept on the `decided` entry. Each reason must name an item of
+/// the list shown (`UnknownItem`), once (`ReasonGivenTwice`), with the
+/// category and note rules of `decide_bundle`. No item reason is required.
+pub fn reject_bundle(
+  desk: Desk(Bundle(o), tx),
+  tx: tx,
+  card: Card(Bundle(o)),
+  reason reason: Reason,
+  reasons reasons: List(#(Item, Reason)),
+) -> Result(Occurrence(Bundle(o)), Refusal) {
+  let shown = occurrence.standing(card.occurrence).0
+  decide_with(
+    desk,
+    tx,
+    card,
+    Reject(reason),
+    bundle_reasons(shown, shown, reasons, card.validator, required: False),
+  )
+}
+
+/// The review counterpart of `decide_bundle`, on a sampled and released
+/// bundle: `Approve` when `final` equals the released list, otherwise a
+/// correction to `final` with the category `"revised"`, through `review`.
+/// The same reasons are required and refused as for `decide_bundle`, and
+/// they are kept on the `reviewed` entry. A review releases nothing; it is
+/// what `learning.bundle_tally` reads as the final list.
+pub fn review_bundle(
+  desk: Desk(Bundle(o), tx),
+  tx: tx,
+  card: Card(Bundle(o)),
+  final final: Bundle(o),
+  reasons reasons: List(#(Item, Reason)),
+) -> Result(Occurrence(Bundle(o)), Refusal) {
+  let shown = occurrence.standing(card.occurrence).0
+  let verdict = case final == shown {
+    True -> Approve
+    False -> Correct(output: final, reason: vocabulary.Reason("revised", None))
+  }
+  review_with(
+    desk,
+    tx,
+    card,
+    verdict,
+    bundle_reasons(shown, final, reasons, card.validator, required: True),
+  )
+}
+
+/// The check of a bundle verdict's item reasons, run on the record loaded
+/// under the verdict's lock: each names an item of `shown` or `final`,
+/// once, with a category, and a note of the validator's on missing
+/// context; when `required`, every item corrected, removed or added has
+/// one. It returns the reasons as the entry keeps them.
+fn bundle_reasons(
+  shown: Bundle(o),
+  final: Bundle(o),
+  reasons: List(#(Item, Reason)),
+  validator: Validator,
+  required required: Bool,
+) -> fn(Occurrence(Bundle(o))) -> Result(List(#(String, Reason)), Refusal) {
+  fn(current) {
+    let named = fn(items) {
+      list.map(bundle.items(items), fn(item) { vocabulary.item_name(item.0) })
+    }
+    let known = list.append(named(shown), named(final))
+    let noted =
+      list.any(occurrence.notes(current), fn(note) {
+        note.0 == validator.subject
+      })
+    use given <- result.try(
+      list.try_fold(reasons, [], fn(given, pair) {
+        let #(item, reason) = pair
+        let name = vocabulary.item_name(item)
+        use Nil <- result.try(check(
+          list.contains(known, name),
+          UnknownItem(name),
+        ))
+        use Nil <- result.try(check(
+          result.is_error(list.key_find(given, name)),
+          ReasonGivenTwice(name),
+        ))
+        use Nil <- result.try(case string.trim(reason.category) {
+          "" -> Error(ReasonRequired)
+          category if category == missing_context && !noted ->
+            Error(NoteRequired)
+          _ -> Ok(Nil)
+        })
+        Ok(list.append(given, [#(name, reason)]))
+      }),
+    )
+    let changed =
+      list.filter_map(bundle.diff(shown, final), fn(one) {
+        case one.change {
+          bundle.Corrected(..) | bundle.Removed(_) | bundle.Added(_) ->
+            Ok(vocabulary.item_name(one.item))
+          bundle.Kept(..) -> Error(Nil)
+        }
+      })
+    let missing =
+      list.find(changed, fn(name) {
+        result.is_error(list.key_find(given, name))
+      })
+    case required, missing {
+      True, Ok(name) -> Error(ReasonMissing(name))
+      _, _ -> Ok(given)
+    }
+  }
 }
 
 fn decide_with(
@@ -1772,7 +1893,7 @@ fn decide_with(
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
-  reasons: List(#(String, Reason)),
+  item_reasons: fn(Occurrence(o)) -> Result(List(#(String, Reason)), Refusal),
 ) -> Result(Occurrence(o), Refusal) {
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   let validator = card.validator
@@ -1815,6 +1936,7 @@ fn decide_with(
         validator,
         verdict,
       ))
+      use reasons <- result.try(item_reasons(waiting))
       let draft =
         add(
           draft,
@@ -1826,6 +1948,12 @@ fn decide_with(
             reasons:,
           ),
         )
+      // On a bundle point, a correction asks the policy again on the new
+      // list before anything is accepted.
+      use draft <- result.try(case desk.point.reask, verdict {
+        True, Correct(..) -> reask(desk, tx, draft)
+        _, _ -> Ok(draft)
+      })
       case draft.occurrence.status {
         occurrence.Accepted(..) ->
           accept(desk, tx, draft, None, Some(#(validator, card.seen, verdict)))
@@ -1840,6 +1968,57 @@ fn decide_with(
         Error(Nil) -> NotAwaiting
       })
   }
+}
+
+/// Ask the policy again on the standing output, after a correction on a
+/// bundle point: the output facts from the corrected list, the signals of
+/// the recommendation, the informed facts as they stand. The answer is
+/// appended as a `policy_applied` entry, and the fold decides from it
+/// whether the acceptance stands or the occurrence waits. A consult asks
+/// the policy's default instead: the occurrence is past its consultation.
+fn reask(
+  desk: Desk(o, tx),
+  tx: tx,
+  draft: Draft(o),
+) -> Result(Draft(o), Refusal) {
+  let current = draft.occurrence
+  use published <- result.try(desk.policy(tx) |> result.map_error(NoPolicy))
+  use Nil <- result.try(
+    publishable(desk.point, published) |> result.map_error(Unpublishable),
+  )
+  let facts =
+    policy_facts(
+      desk.point,
+      vocabulary.Recommendation(
+        ..current.recommendation,
+        output: occurrence.standing(current).0,
+      ),
+      informed: current.informed,
+    )
+  let #(outcome, later) =
+    policy.timeline(
+      published,
+      current.recommendation.by,
+      facts,
+      waited: waited_minutes(current, draft.now),
+    )
+  let #(outcome, later) = case outcome {
+    policy.Consult(..) -> #(policy.Ask(policy.otherwise(published)), [])
+    _ -> #(outcome, later)
+  }
+  let sampled = case outcome {
+    policy.Proceed(sample:, ..) -> is_sampled(sample, current.id)
+    policy.Ask(_) | policy.Consult(..) -> False
+  }
+  Ok(add(
+    draft,
+    entry.PolicyApplied(
+      version: policy.version(published),
+      outcome:,
+      sampled:,
+      later:,
+    ),
+  ))
 }
 
 /// Keep on the record a verdict whose release was refused. Call it in a
@@ -1891,6 +2070,16 @@ pub fn review(
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
+  review_with(desk, tx, card, verdict, fn(_) { Ok([]) })
+}
+
+fn review_with(
+  desk: Desk(o, tx),
+  tx: tx,
+  card: Card(o),
+  verdict: Verdict(o),
+  item_reasons: fn(Occurrence(o)) -> Result(List(#(String, Reason)), Refusal),
+) -> Result(Occurrence(o), Refusal) {
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   case draft.occurrence.sampled, draft.occurrence.status {
     True, occurrence.Released(..) -> {
@@ -1909,7 +2098,8 @@ pub fn review(
         card.validator,
         verdict,
       ))
-      add(draft, entry.Reviewed(by: card.validator.subject, verdict:))
+      use reasons <- result.try(item_reasons(current))
+      add(draft, entry.Reviewed(by: card.validator.subject, verdict:, reasons:))
       |> save(desk, tx, _)
     }
     _, _ -> Error(NotSampled)

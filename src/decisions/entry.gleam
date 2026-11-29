@@ -128,7 +128,14 @@ pub type Event(output) {
     reason: String,
   )
   /// A verdict after the fact, on a sampled and released occurrence.
-  Reviewed(by: String, verdict: Verdict(output))
+  /// `reasons`, as on `Decided`, names the reason given for each item of a
+  /// bundle the reviewer changed (`decisions.review_bundle`); empty
+  /// otherwise.
+  Reviewed(
+    by: String,
+    verdict: Verdict(output),
+    reasons: List(#(String, Reason)),
+  )
   /// The accepted output waits until `until` before release, and its
   /// decider may withdraw it meanwhile.
   Held(until: Timestamp)
@@ -385,12 +392,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
             #("seen", json.int(seen)),
             #("holds", json.array(holds, json.string)),
           ],
-          // Written only when there are some, so every other verdict is
-          // stored as before item reasons existed.
-          case reasons {
-            [] -> []
-            _ -> [#("reasons", json.array(reasons, item_reason))]
-          },
+          item_reasons(reasons),
         ),
       )
     }
@@ -401,9 +403,13 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
         #("reason", json.string(reason)),
       ])
     }
-    Reviewed(by:, verdict:) -> {
+    Reviewed(by:, verdict:, reasons:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
-      exact_object([#("by", json.string(by))], #("verdict", verdict), [])
+      exact_object(
+        [#("by", json.string(by))],
+        #("verdict", verdict),
+        item_reasons(reasons),
+      )
     }
     Held(until:) -> Ok(Plain(json.object([#("until", wire.time(until))])))
     Withdrawn(by:) -> Ok(Plain(json.object([#("by", json.string(by))])))
@@ -557,6 +563,15 @@ fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   decode.success(Decided(by:, verdict:, seen:, holds:, reasons:))
 }
 
+/// The `reasons` member, written only when there are some, so every other
+/// verdict is stored as before item reasons existed.
+fn item_reasons(reasons: List(#(String, Reason))) -> List(#(String, Json)) {
+  case reasons {
+    [] -> []
+    _ -> [#("reasons", json.array(reasons, item_reason))]
+  }
+}
+
 fn item_reason(pair: #(String, Reason)) -> Json {
   json.object([
     #("item", json.string(pair.0)),
@@ -579,7 +594,12 @@ fn verdict_refused_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
 
 fn reviewed_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   use by <- decode.field("by", decode.string)
-  decode.success(Reviewed(by:, verdict:))
+  use reasons <- decode.optional_field(
+    "reasons",
+    [],
+    decode.list(item_reason_decoder()),
+  )
+  decode.success(Reviewed(by:, verdict:, reasons:))
 }
 
 /// The point a stored record belongs to, read from its first entry

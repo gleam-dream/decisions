@@ -9,19 +9,22 @@
 
 import decisions.{type Desk, type Point, Gated}
 import decisions/bundle.{
-  type Bundle, Added, Corrected, ItemDiff, Kept, Removed, RepeatedItem,
+  type Bundle, Added, Corrected, Empty, ItemDiff, Kept, Removed, RepeatedItem,
 }
 import decisions/entry
 import decisions/fact.{type Key}
 import decisions/learning.{BundleTally}
 import decisions/memory.{type Tx}
-import decisions/occurrence.{type Occurrence}
-import decisions/policy.{Always, AnyoneHolding, Ask, Never, Proceed, When}
+import decisions/occurrence.{type Occurrence, ItemReason}
+import decisions/policy.{
+  type Policy, Always, AnyoneHolding, Ask, Never, PerCent, Proceed, Several,
+  When,
+}
 import decisions/store
 import decisions/testing
 import decisions/vocabulary.{
-  type Item, Approve, Correct, Manifest, Reason, Recommendation, Reject,
-  RuleFired, Rules, Trigger,
+  type Item, type Validator, Approve, Correct, Manifest, Reason, Recommendation,
+  Reject, RuleFired, Rules, Trigger, Validator,
 }
 import decisions/wire
 import gleam/float
@@ -89,11 +92,35 @@ fn point() -> Point(Bundle(Command)) {
   })
 }
 
-/// Any invoice of 1000 or more asks finance; every other plan asks the
-/// operators.
-fn desk() -> Desk(Bundle(Command), Tx) {
+const oscar = Validator(subject: "oscar", holds: ["operators"])
+
+const otto = Validator(subject: "otto", holds: ["operators"])
+
+const fiona = Validator(subject: "fiona", holds: ["finance"])
+
+const rhea = Validator(subject: "rhea", holds: ["auditors"])
+
+/// Any invoice of 1000 or more asks finance; every other plan asks
+/// `otherwise`.
+fn policy_of(otherwise) -> Policy {
+  policies.checked(
+    version: 1,
+    rules: [
+      When(
+        policy.at_least(largest_invoice(), 1000.0),
+        Ask(AnyoneHolding("finance")),
+      ),
+    ],
+    otherwise:,
+  )
+}
+
+fn desk_over(
+  point: Point(Bundle(Command)),
+  policy: Policy,
+) -> Desk(Bundle(Command), Tx) {
   decisions.desk(
-    point(),
+    point,
     drives: fn(_) {
       Gated(name: "deployer", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
         Ok(world.push(
@@ -108,39 +135,44 @@ fn desk() -> Desk(Bundle(Command), Tx) {
         ))
       })
     },
-    under: fn(_) {
-      Ok(policies.checked(
-        version: 1,
-        rules: [
-          When(
-            policy.at_least(largest_invoice(), 1000.0),
-            Ask(AnyoneHolding("finance")),
-          ),
-        ],
-        otherwise: AnyoneHolding("operators"),
-      ))
-    },
+    under: fn(_) { Ok(policy) },
     over: memory.port(),
   )
 }
 
+/// Any invoice of 1000 or more asks finance; every other plan asks the
+/// operators.
+fn desk() -> Desk(Bundle(Command), Tx) {
+  desk_over(point(), policy_of(AnyoneHolding("operators")))
+}
+
+/// Two operators approve a plan without a large invoice.
+fn two_operators() -> Desk(Bundle(Command), Tx) {
+  desk_over(point(), policy_of(Several(2, AnyoneHolding("operators"))))
+}
+
 /// The same point, with a policy that proceeds without a person.
 fn proceeding_desk() -> Desk(Bundle(Command), Tx) {
-  decisions.desk(
+  desk_over(
     point(),
-    drives: fn(_) {
-      Gated(name: "deployer", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-        Ok(Nil)
-      })
-    },
-    under: fn(_) {
-      Ok(policies.checked(
-        version: 1,
-        rules: [When(Always, Proceed(Never, None))],
-        otherwise: AnyoneHolding("nobody"),
-      ))
-    },
-    over: memory.port(),
+    policies.checked(
+      version: 1,
+      rules: [When(Always, Proceed(Never, None))],
+      otherwise: AnyoneHolding("nobody"),
+    ),
+  )
+}
+
+/// A point the policy releases on its own, every release sampled for a
+/// review by the auditors.
+fn sampled_desk() -> Desk(Bundle(Command), Tx) {
+  desk_over(
+    point() |> decisions.reviewed_by("auditors"),
+    policies.checked(
+      version: 1,
+      rules: [When(Always, Proceed(PerCent(100), None))],
+      otherwise: AnyoneHolding("nobody"),
+    ),
   )
 }
 
@@ -215,32 +247,53 @@ fn recommend(w: World, d, key: String, output) -> Occurrence(Bundle(Command)) {
   known
 }
 
+fn card(
+  w: World,
+  d: Desk(Bundle(Command), Tx),
+  key: String,
+  by: Validator,
+) -> decisions.Card(Bundle(Command)) {
+  let assert Ok(card) =
+    world.in_tx(
+      w,
+      decisions.open(d, _, occurrence: key, by:, latest: fn(ref) {
+        ref.revision
+      }),
+    )
+  card
+}
+
+fn reasons_of(
+  reasons: List(#(String, String)),
+) -> List(#(Item, vocabulary.Reason)) {
+  list.map(reasons, fn(pair) {
+    #(named(pair.0), Reason(category: pair.1, note: None))
+  })
+}
+
+fn decide_on(
+  w: World,
+  d: Desk(Bundle(Command), Tx),
+  card: decisions.Card(Bundle(Command)),
+  final: Bundle(Command),
+  reasons: List(#(String, String)),
+) -> Result(Occurrence(Bundle(Command)), decisions.Refusal) {
+  world.in_tx(w, decisions.decide_bundle(
+    d,
+    _,
+    card,
+    final:,
+    reasons: reasons_of(reasons),
+  ))
+}
+
 fn judge(
   w: World,
   key: String,
   final: Bundle(Command),
   reasons: List(#(String, String)),
 ) -> Result(Occurrence(Bundle(Command)), decisions.Refusal) {
-  world.in_tx(w, fn(tx) {
-    use card <- result.try(
-      decisions.open(
-        desk(),
-        tx,
-        occurrence: key,
-        by: world.felipe,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
-    decisions.decide_bundle(
-      desk(),
-      tx,
-      card,
-      final:,
-      reasons: list.map(reasons, fn(pair) {
-        #(named(pair.0), Reason(category: pair.1, note: None))
-      }),
-    )
-  })
+  decide_on(w, desk(), card(w, desk(), key, world.felipe), final, reasons)
 }
 
 fn reject(w: World, key: String) -> Occurrence(Bundle(Command)) {
@@ -303,22 +356,29 @@ pub fn the_worked_example_test() {
   // The item reasons are readable from the occurrence.
   assert occurrence.item_reasons(judged)
     == [
-      #(named("build"), Reason("needs the release flag", None)),
-      #(named("deploy"), Reason("deploys tomorrow", None)),
-      #(named("smoke"), Reason("missed the smoke test", None)),
+      ItemReason(
+        "felipe",
+        named("build"),
+        Reason("needs the release flag", None),
+      ),
+      ItemReason("felipe", named("deploy"), Reason("deploys tomorrow", None)),
+      ItemReason(
+        "felipe",
+        named("smoke"),
+        Reason("missed the smoke test", None),
+      ),
     ]
   // The diff reads migrate kept, build corrected, deploy removed, smoke
   // added; nothing moved.
   assert bundle.diff(deploy_9(), final)
     == [
-      ItemDiff(named("migrate"), Kept(Run("migrate")), moved: False),
+      ItemDiff(named("migrate"), Kept(Run("migrate"), moved: False)),
       ItemDiff(
         named("build"),
-        Corrected(from: Run("build"), to: Run("build --release")),
-        moved: False,
+        Corrected(from: Run("build"), to: Run("build --release"), moved: False),
       ),
-      ItemDiff(named("smoke"), Added(Run("smoke")), moved: False),
-      ItemDiff(named("deploy"), Removed(Run("deploy")), moved: False),
+      ItemDiff(named("smoke"), Added(Run("smoke"))),
+      ItemDiff(named("deploy"), Removed(Run("deploy"))),
     ]
   world.invariants_hold(w, [testing.audit_record(desk())])
 }
@@ -377,15 +437,16 @@ pub fn a_move_marks_only_the_minimal_moved_item_test() {
     ])
   assert bundle.diff(recommended, final)
     == [
-      ItemDiff(named("d"), Kept(Run("d")), moved: True),
-      ItemDiff(named("a"), Kept(Run("a")), moved: False),
-      ItemDiff(named("b"), Kept(Run("b")), moved: False),
-      ItemDiff(named("c"), Kept(Run("c")), moved: False),
+      ItemDiff(named("d"), Kept(Run("d"), moved: True)),
+      ItemDiff(named("a"), Kept(Run("a"), moved: False)),
+      ItemDiff(named("b"), Kept(Run("b"), moved: False)),
+      ItemDiff(named("c"), Kept(Run("c"), moved: False)),
     ]
-  // A move alone is a modification, judged as a correction.
+  // A move alone is a modification, judged as a correction; it needs no
+  // reason.
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-12", recommended)
-  let assert Ok(judged) = judge(w, "deploy-12", final, [#("d", "first")])
+  let assert Ok(judged) = judge(w, "deploy-12", final, [])
   let assert [#(_, tally)] = learning.bundle_tally([judged])
   assert tally.modified == 1
   assert tally.kept == 4
@@ -462,8 +523,7 @@ pub fn a_raw_correction_is_still_allowed_test() {
 pub fn new_refuses_a_repeated_name_test() {
   assert bundle.new([#(named("a"), Run("a")), #(named("a"), Run("b"))])
     == Error(RepeatedItem("a"))
-  let assert Ok(empty) = bundle.new([])
-  assert bundle.items(empty) == []
+  assert bundle.new([]) == Error(Empty)
 }
 
 pub fn the_codec_keeps_order_and_exact_numbers_test() {
@@ -496,6 +556,7 @@ pub fn the_codec_refuses_a_repeated_or_invalid_name_test() {
     read("[{\"item\":\"a/b\",\"command\":{\"tag\":\"run\",\"value\":\"x\"}}]")
   let assert Error(_) =
     read("[{\"item\":\"\",\"command\":{\"tag\":\"run\",\"value\":\"x\"}}]")
+  let assert Error(_) = read("[]")
 }
 
 /// A `recommended` entry written by 0.3 carried a `bundle` member. It still
@@ -588,4 +649,239 @@ pub fn the_tally_over_three_proposals_test() {
       BundleTally(..tally, items_proposed: 0, kept: 0),
     )
     == Error(Nil)
+}
+
+// -- Round two: the policy asked again, reasons, reviews ---------------------------
+
+fn reply_only() -> Bundle(Command) {
+  plan([#("reply", Run("reply"))])
+}
+
+fn reply_and_bill() -> Bundle(Command) {
+  plan([
+    #("reply", Run("reply")),
+    #("bill", IssueInvoice("clinica-x", amount("50000"))),
+  ])
+}
+
+fn kinds(known: Occurrence(Bundle(Command))) -> List(String) {
+  list.map(known.entries, fn(e) { entry.kind(e.event) })
+}
+
+pub fn an_added_large_invoice_waits_for_finance_test() {
+  let w = world.new()
+  let first = recommend(w, desk(), "reply-1", reply_only())
+  assert first.status == occurrence.Awaiting(AnyoneHolding("operators"))
+  // An operator adds a 50 000 invoice: the policy, asked again on the
+  // final list, demands finance, which the operator does not hold.
+  let shown = card(w, desk(), "reply-1", oscar)
+  let assert Ok(corrected) =
+    decide_on(w, desk(), shown, reply_and_bill(), [#("bill", "owed")])
+  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  assert world.all(w.db, "deployed") == []
+  let assert [_, _, "opened", "decided", "policy_applied"] = kinds(corrected)
+  let assert Ok(entry.Entry(event: entry.PolicyApplied(version: 1, ..), ..)) =
+    list.last(corrected.entries)
+  // Sending the same verdict on the same card again writes nothing more.
+  let assert Ok(again) =
+    decide_on(w, desk(), shown, reply_and_bill(), [#("bill", "owed")])
+  assert list.length(again.entries) == list.length(corrected.entries)
+  // A finance holder approves the corrected list, and it is released.
+  let assert Ok(released) =
+    decide_on(
+      w,
+      desk(),
+      card(w, desk(), "reply-1", fiona),
+      reply_and_bill(),
+      [],
+    )
+  let assert occurrence.Released(final:, ..) = released.status
+  assert final == reply_and_bill()
+  assert world.all(w.db, "deployed")
+    == [
+      "reply=reply,bill=invoice clinica-x " <> number.to_string(amount("50000")),
+    ]
+  world.invariants_hold(w, [testing.audit_record(desk())])
+}
+
+pub fn a_change_that_keeps_the_policys_answer_releases_at_once_test() {
+  let w = world.new()
+  let _ = recommend(w, desk(), "deploy-20", deploy_9())
+  let assert Ok(judged) =
+    decide_on(w, desk(), card(w, desk(), "deploy-20", oscar), deploy_9_final(), [
+      #("build", "needs the release flag"),
+      #("deploy", "deploys tomorrow"),
+      #("smoke", "missed the smoke test"),
+    ])
+  let assert occurrence.Released(..) = judged.status
+  let assert [_, _, "opened", "decided", "policy_applied", "released"] =
+    kinds(judged)
+  world.invariants_hold(w, [testing.audit_record(desk())])
+}
+
+pub fn a_stale_card_is_refused_test() {
+  let w = world.new()
+  let _ = recommend(w, two_operators(), "deploy-21", deploy_9())
+  let old = card(w, two_operators(), "deploy-21", oscar)
+  // Otto corrects the list after Oscar's card was shown.
+  let assert Ok(waiting) =
+    decide_on(
+      w,
+      two_operators(),
+      card(w, two_operators(), "deploy-21", otto),
+      plan([#("migrate", Run("migrate")), #("build", Run("build"))]),
+      [#("deploy", "not today")],
+    )
+  let assert occurrence.Awaiting(..) = waiting.status
+  assert decide_on(w, two_operators(), old, deploy_9(), [])
+    == Error(decisions.OutputChanged)
+}
+
+pub fn two_operators_approve_a_corrected_list_test() {
+  let w = world.new()
+  let _ = recommend(w, two_operators(), "deploy-22", deploy_9())
+  let assert Ok(one) =
+    decide_on(
+      w,
+      two_operators(),
+      card(w, two_operators(), "deploy-22", otto),
+      deploy_9_final(),
+      [
+        #("build", "needs the release flag"),
+        #("deploy", "deploys tomorrow"),
+        #("smoke", "missed the smoke test"),
+      ],
+    )
+  // The correction counts as Otto's approval; one more is needed.
+  assert one.status
+    == occurrence.Awaiting(Several(2, AnyoneHolding("operators")))
+  let assert Ok(two) =
+    decide_on(
+      w,
+      two_operators(),
+      card(w, two_operators(), "deploy-22", oscar),
+      deploy_9_final(),
+      [],
+    )
+  let assert occurrence.Released(final:, ..) = two.status
+  assert final == deploy_9_final()
+  assert list.map(occurrence.item_reasons(two), fn(r) { r.by })
+    == ["otto", "otto", "otto"]
+  world.invariants_hold(w, [testing.audit_record(two_operators())])
+}
+
+pub fn a_reason_is_required_for_every_change_test() {
+  let w = world.new()
+  let _ = recommend(w, desk(), "deploy-23", deploy_9())
+  assert judge(w, "deploy-23", deploy_9_final(), [
+      #("build", "needs the release flag"),
+      #("smoke", "missed the smoke test"),
+    ])
+    == Error(decisions.ReasonMissing("deploy"))
+  // A reason for an unchanged item is kept.
+  let assert Ok(_) =
+    judge(w, "deploy-23", deploy_9_final(), [
+      #("migrate", "fine as is"),
+      #("build", "needs the release flag"),
+      #("deploy", "deploys tomorrow"),
+      #("smoke", "missed the smoke test"),
+    ])
+}
+
+pub fn a_rejection_may_carry_item_reasons_test() {
+  let w = world.new()
+  let _ = recommend(w, desk(), "deploy-24", deploy_9())
+  let reject_with = fn(reasons) {
+    world.in_tx(w, decisions.reject_bundle(
+      desk(),
+      _,
+      card(w, desk(), "deploy-24", felipe_card()),
+      reason: Reason("wrong_approach", None),
+      reasons: reasons_of(reasons),
+    ))
+  }
+  assert reject_with([#("smoke", "not in the list")])
+    == Error(decisions.UnknownItem("smoke"))
+  let assert Ok(rejected) = reject_with([#("deploy", "the freeze is on")])
+  let assert occurrence.Rejected(..) = rejected.status
+  assert occurrence.item_reasons(rejected)
+    == [ItemReason("felipe", named("deploy"), Reason("the freeze is on", None))]
+  assert world.all(w.db, "deployed") == []
+}
+
+fn felipe_card() -> Validator {
+  world.felipe
+}
+
+pub fn a_reviewer_correction_reaches_the_tally_test() {
+  let w = world.new()
+  let released = recommend(w, sampled_desk(), "deploy-25", deploy_9())
+  let assert occurrence.Released(..) = released.status
+  let assert [#(_, before)] = learning.bundle_tally([released])
+  assert before.as_proposed == 1
+  let reviewed_list =
+    plan([#("migrate", Run("migrate")), #("build", Run("build"))])
+  let assert Ok(reviewed) =
+    world.in_tx(w, decisions.review_bundle(
+      sampled_desk(),
+      _,
+      card(w, sampled_desk(), "deploy-25", rhea),
+      final: reviewed_list,
+      reasons: reasons_of([#("deploy", "should not have run")]),
+    ))
+  let assert [#("rhea", Correct(..))] = occurrence.reviews(reviewed)
+  let assert Ok(entry.Entry(event: entry.Reviewed(reasons:, ..), ..)) =
+    list.last(reviewed.entries)
+  assert reasons == [#("deploy", Reason("should not have run", None))]
+  let assert [#(_, after)] = learning.bundle_tally([reviewed])
+  assert after.as_proposed == 0
+  assert after.modified == 1
+  assert after.kept == 2
+  assert after.removed == 1
+  assert learning.bundle_precision(after) == Ok(2.0 /. 3.0)
+  // A review needs a reason for every change too.
+  assert world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled_desk(),
+        _,
+        card(w, sampled_desk(), "deploy-25", Validator("ruth", ["auditors"])),
+        final: reviewed_list,
+        reasons: [],
+      ),
+    )
+    == Error(decisions.ReasonMissing("deploy"))
+}
+
+pub fn a_rename_reads_as_removed_and_added_test() {
+  let recommended = plan([#("a", Run("x")), #("keep", Run("k"))])
+  assert bundle.diff(recommended, plan([#("b", Run("x")), #("keep", Run("k"))]))
+    == [
+      ItemDiff(named("b"), Added(Run("x"))),
+      ItemDiff(named("keep"), Kept(Run("k"), moved: False)),
+      ItemDiff(named("a"), Removed(Run("x"))),
+    ]
+  // A reused name with another command reads as corrected.
+  assert bundle.diff(recommended, plan([#("a", Run("y")), #("keep", Run("k"))]))
+    == [
+      ItemDiff(
+        named("a"),
+        Corrected(from: Run("x"), to: Run("y"), moved: False),
+      ),
+      ItemDiff(named("keep"), Kept(Run("k"), moved: False)),
+    ]
+}
+
+pub fn a_plain_correction_asks_the_policy_again_too_test() {
+  let w = world.new()
+  let _ = recommend(w, desk(), "reply-2", reply_only())
+  let assert Ok(corrected) =
+    world.in_tx(w, decisions.decide(
+      desk(),
+      _,
+      card(w, desk(), "reply-2", oscar),
+      Correct(reply_and_bill(), Reason("revised", None)),
+    ))
+  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  assert occurrence.item_reasons(corrected) == []
 }

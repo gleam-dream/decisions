@@ -161,9 +161,21 @@ pub fn a_bundle_round_trips_through_the_store_test() {
   assert known.recommendation.output == recommended
   assert occurrence.item_reasons(known)
     == [
-      #(named("build"), Reason("needs the release flag", None)),
-      #(named("deploy"), Reason("deploys tomorrow", None)),
-      #(named("smoke"), Reason("missed the smoke test", None)),
+      occurrence.ItemReason(
+        "bia",
+        named("build"),
+        Reason("needs the release flag", None),
+      ),
+      occurrence.ItemReason(
+        "bia",
+        named("deploy"),
+        Reason("deploys tomorrow", None),
+      ),
+      occurrence.ItemReason(
+        "bia",
+        named("smoke"),
+        Reason("missed the smoke test", None),
+      ),
     ]
   let assert [entry.Decided(reasons:, ..)] =
     list.filter_map(known.entries, fn(e) {
