@@ -13,7 +13,7 @@
   #invariant(title: "A policy reads only declared facts", enforcement: "mechanism")[The desk refuses to apply a policy that fails `publishable`. A policy written in Gleam with typed fact keys does not compile with a misspelt fact or a number rule on a text fact.]
   #invariant(title: "What is unknown never proceeds", enforcement: "mechanism")[A policy's default is an eligibility, so a policy proceeds only through a rule whose condition holds. `policy.evaluate` reads each condition as true, false or unknown and answers `Ask(otherwise)` at the first unknown one (#adr(59)).]
   #invariant(title: "A policy is well formed", enforcement: "mechanism")[`Policy` is opaque and `policy.new` refuses a count below one, a nested `Several`, an empty `Either`, a sample outside 0 to 100 and a hold of zero or less. The fixture `build_a_policy` fails to compile.]
-  #invariant(title: "A bundle's members agree on its size and never exceed it", enforcement: "mechanism")[The desk refuses a member whose size differs from a recorded member's, or one beyond the size (#adr(58)). It counts the members while it holds the bundle's lock, so members admitted concurrently are counted one transaction after the other (#adr(62)). `Bundle` is opaque and `vocabulary.bundle` refuses an empty key and a size below one; the fixture `build_a_bundle` fails to compile.]
+  #invariant(title: "A bundle names each command once and is released once as a whole", enforcement: "mechanism")[`bundle.Bundle` is opaque: `bundle.new` and its codec refuse an item name given twice, and `vocabulary.item` refuses an empty name or a slash (#adr(72)), so no list can name an item twice. A bundle is the output of one occurrence, so the one release (I1) hands the whole final list to the gated tool, and nothing of it runs before the verdict (#adr(77)). The fixture `build_a_bundle` fails to compile.]
   #principle(title: "Keep everything on the record, including what failed")[A failed model attempt and a verdict whose release was refused and rolled back are each appended in a transaction of their own, so the record shows them although the transaction they happened in left nothing.]
   #principle(title: "Refuse with a type, never with text")[Every refusal is a variant of `decisions.Refusal`, every model failure a variant of `model.Failure`. A caller decides on a retry or a message from the variant.]
 ])
@@ -130,24 +130,29 @@
   ]
 ])
 
-#section(title: "Bundles", lead: "Several occurrences proposed together stay ordinary occurrences, and whoever follows them starts what comes after once.", body: [
+#section(title: "Bundles", lead: "Several commands proposed together are one occurrence whose output is the ordered list, judged by one operator in one verdict.", body: [
   #points(
-    [One recommendation that proposes several separable items, such as the lines of an expense report or a reply and a process to start, is admitted as one occurrence per item. `vocabulary.bundle(key:, size:)` names the bundle and how many occurrences it holds, and refuses an empty key (`NoBundleKey`) or a size below one (`EmptyBundle`), so a `Bundle` value is always well formed. `recommend_member(desk, tx, of: bundle, item:, proposal:)` admits one member, and `recommend_bundle(desk, tx, bundle:, items:)` admits every item of one point, with the size the number of items. An item is a `vocabulary.Item`, built by `vocabulary.item(name:)`, which refuses an empty name (`NoItemName`) or one holding a slash (`SlashInItem`). A member's key is `member_key(bundle, item)`, the bundle's key, a slash and the item, so a member delivered again is found by it whichever transaction admits it, and two members of different bundles never share a key: the key's last slash ends the bundle's key (#adr(72)); `recommend` and `recommend_once` admit no member (#adr(62)). Bundle keys share the occurrence-key namespace, so the application begins them with something it owns. A bundle may span points. Each member is judged, held, released, reported and assessed on its own, under its point's policy and its own release key, and the record carries the bundle on the `recommended` entry and on the head (#adr(58)).],
-    [The desk refuses a member with `BadBundle(bundle, fault)`, disposition `Poisoned`, when `recommend_bundle` was given an empty key or no items (`Malformed`), a member already recorded another size (`SizeDiffers(recorded)`), the bundle already holds as many members as its size (`BundleFull`), `recommend_bundle` was given one item twice (`RepeatedItem(item)`), the key already holds an occurrence outside the bundle (`KeyOutsideBundle(key)`), or the key's record ended before it was recommended (`EndedBefore(key)`): its one settlement notice went out before it belonged to the bundle, so it could complete the bundle with no follower told. Before it counts the members, the desk loads `bundle_lock(bundle)` through the port, which locks that id for the rest of the transaction, as the subject lock does; two transactions that admit members of one bundle run one after the other, and the second sees the first's members. Locks are taken in one order: the bundle lock, then the member's key. A member delivered again is found by its key, as any trigger is.],
-    [`members(desk, tx, bundle:)` reads the bundle's members of every point, in ascending id order, as their heads stand, without a lock. `is_complete(members)` holds when the bundle has as many members as every member says it holds and every one has settled.],
-    [What follows a bundle is the follower's: on each settlement notice it reads the members and, once the bundle is complete, recommends the follow-on with `recommend_once` under a key derived from the bundle. A follower runs after the settlement it is told of committed, so the follower of the member that committed last sees the bundle complete; `recommend_once` turns every other follower that sees it complete into nothing. The library keeps no "ended" fact for a bundle, and the follower takes no bundle lock.],
-    [Rejecting the whole proposal is a verdict on each member by a validator each member admits; all or nothing across members is the caller's transaction, as for any group of occurrences.],
+    [A command is data: a value of the application's union type with its parameters, describing an action to run later. `decisions/bundle` holds `Bundle(o)`, an opaque ordered list of `#(Item, o)` in which no item name appears twice; `bundle.new(items)` refuses a repeated name with `RepeatedItem(item)`, and the list may be empty. `bundle.codec(of:)` writes a JSON array of `{"item": name, "command": ...}` in order, each command exactly through the item codec, and refuses on decoding an invalid or a repeated name (#adr(77)).],
+    [`decisions.bundle_point(name, of: codec)` is an ordinary point whose output is a `Bundle(o)` and which allows approve, reject and correct. Everything an occurrence has applies unchanged: one card, one verdict, the point's policy over facts of the whole list (`decisions.fact` with a function of the bundle), deadlines, holds, one release, assessments and replay. Nothing runs while the list is judged; the release hands the approved list, as proposed or as modified, to the gated tool once.],
+    [`decisions.decide_bundle(desk, tx, card, final:, reasons:)` is one operator's atomic verdict: the final list after their changes (each command kept, corrected, removed, added at a place, or moved) and a reason per changed item. It is `Approve` when `final` equals the list the card showed and otherwise `Correct(final, Reason("revised", None))`, given through `decide` with all its checks and refusals. It refuses first, writing nothing, a reason for an item in neither list (`UnknownItem(item)`), two reasons for one item (`ReasonGivenTwice(item)`), and an item reason with no category (`ReasonRequired`) or on missing context without a note (`NoteRequired`). A rejection outright is `decide` with `Reject(reason)`; `decide` and a plain `Correct` stay allowed.],
+    [The item reasons are kept on the `decided` entry as `reasons`, item name to reason, written only when there are some. `occurrence.item_reasons` reads them for the output that stands: from the last verdict that corrected it, or, when none did, from the last verdict.],
+    [`bundle.diff(recommended, final)` matches items by name: `Kept`, `Corrected(from, to)`, `Removed` or `Added`, in the final list's order and then the removed items in the recommended order. `moved` is true for a kept or corrected item outside the longest common subsequence of the names both lists hold; of equally long ones, the one that keeps the earliest recommended items. `learning.bundle_tally` counts per recommender proposals approved as proposed, approved as modified and rejected outright, and in accepted proposals the items proposed, kept, corrected, removed, added and moved; `bundle_precision` and `bundle_recall` are ratios over them. Waiting, expired and withdrawn proposals count only as proposed.],
   )
-  #behavior(title: "Each bundle starts what follows it once", area: "Bundles", level: "boundary")[
-    #given[A bundle of five members at one point, admitted in one transaction, whose point's follower recommends the follow-on under a key derived from the bundle once the bundle is complete.]
-    #when[Every member is decided at once, from its own process, some approved and some rejected.]
-    #then[Each approved member is released once; each rejected one releases nothing.]
-    #then[Exactly one follow-on is recommended for the bundle, never none and never two.]
+  #behavior(title: "One operator's changes are one correction, released once", area: "Bundles", level: "boundary")[
+    #given[A bundle point's occurrence recommending migrate, build and deploy, waiting for an operator.]
+    #when[The operator corrects build, removes deploy, adds smoke after build, with a reason for each, and approves with `decide_bundle`.]
+    #then[The record holds one `decided` entry correcting the output to migrate, build corrected, smoke, with three item reasons, and one `released` entry.]
+    #then[The gated tool receives that list once, and the diff reads migrate kept, build corrected, smoke added, deploy removed.]
   ]
-  #behavior(title: "A bundle is complete only once every member arrived", area: "Bundles", level: "boundary")[
-    #given[A bundle whose members were admitted in more than one transaction.]
-    #when[Every member admitted so far has settled, and not every member has arrived.]
-    #then[The bundle is not complete, and nothing follows it yet.]
+  #behavior(title: "A list judged unchanged is an approval", area: "Bundles", level: "boundary")[
+    #given[A bundle point's occurrence waiting for an operator.]
+    #when[The operator gives `decide_bundle` the list the card showed.]
+    #then[The verdict is `Approve`, and the tally counts the proposal as approved as proposed.]
+  ]
+  #behavior(title: "A list rejected outright releases nothing", area: "Bundles", level: "boundary")[
+    #given[A bundle point's occurrence whose list the operator finds wrong in approach.]
+    #when[The operator rejects it with `decide`.]
+    #then[Nothing is released, and the tally counts the proposal as rejected and none of its items.]
   ]
 ])
 
@@ -221,7 +226,7 @@
       [`opened`], [`open`], [A showing to a validator, with each drifted input.],
       [`expanded`], [`expand`], [What a validator opened beyond the card, as evidence.],
       [`noted`], [`note`], [What a validator brought from outside the card.],
-      [`decided`], [`decide`], [A verdict, with the showing it was given on and the decision sets its validator held.],
+      [`decided`], [`decide`, `decide_bundle`], [A verdict, with the showing it was given on and the decision sets its validator held; for a bundle, the reason given per changed item, by item name, written only when there are some.],
       [`verdict_refused`], [`record_refusal`], [A verdict whose release was refused and rolled back. It changes no status.],
       [`reviewed`], [`review`], [A verdict after release on a sampled occurrence.],
       [`held`], [the desk on acceptance], [The hold's end.],
@@ -256,6 +261,8 @@
       [`NotSampled`], [`review` on an occurrence not sampled or not released; `open` on one the policy released unsampled.], [Final], [Nothing to review.],
       [`NotSettled`], [`assess` on an occurrence that has not settled.], [Final], [Assess after it settles.],
       [`NotConsulting`], [`inform` when the occurrence does not wait for that point.], [Final], [Drop the answer.],
+      [`UnknownItem(item)`], [`decide_bundle` with a reason for an item in neither the list shown nor the final list.], [Final], [Give reasons only for items of the two lists.],
+      [`ReasonGivenTwice(item)`], [`decide_bundle` with two reasons for one item.], [Final], [Give one reason per item.],
       [`ToolRefused(reason, rollback)`], [The guard, the release check or the gated tool answered `Refuse` in the verdict's transaction.], [Final], [Roll back, then pass the rollback token to `record_refusal` in a new transaction.],
       [`ToolUnsure(reason)`], [The guard, the release check or the gated tool answered `Unsure`: it could not tell. Nothing is recorded as refused.], [Retry], [Roll back and try again later.],
       [`ConsultFailed(point, reason)`], [The consult handler failed to ask the point.], [Retry], [Roll back and try again later; a handler that is never wired is set aside when the attempts are used.],

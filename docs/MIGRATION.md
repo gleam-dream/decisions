@@ -1,3 +1,85 @@
+# Migrating to decisions 0.4
+
+decisions 0.4.0, decisions_otp 0.4.0 and decisions_postgres 0.5.0 are breaking
+releases. The 0.2 and 0.3 member-bundle API is removed, and a bundle is now one
+occurrence whose output is an ordered list of named commands (ADR-0077). The
+integrations expose the core's types, so each accepts only core 0.4; they are
+tagged once core 0.4.0 is on Hex.
+
+| Package              | From  | To    | What changes for the application                                                   |
+| -------------------- | ----- | ----- | ---------------------------------------------------------------------------------- |
+| `decisions`          | 0.3.0 | 0.4.0 | member bundles removed; `decisions/bundle`, `bundle_point`, `decide_bundle` added  |
+| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4; no bundle index and no bundle stress scenario                    |
+| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no `members`; the head's bundle columns are written NULL, unread |
+
+```toml
+[dependencies]
+decisions = ">= 0.4.0 and < 0.5.0"
+decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.4.0", path = "integrations/decisions_otp" }
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.5.0", path = "integrations/decisions_postgres" }
+```
+
+## decisions
+
+### Member bundles are removed
+
+`vocabulary.Bundle`, `vocabulary.bundle`, `bundle_key`, `bundle_size`,
+`MalformedBundle`, `decisions.recommend_bundle`, `recommend_member`,
+`member_key`, `bundle_lock`, `bundle_lock_prefix`, `Member`, `members`,
+`is_complete`, the refusal `BadBundle` with `BundleFault`, the `bundle` field
+of `entry.Recommended`, `occurrence.Occurrence` and `store.Head`, the port's
+`members` function, the two bundle checks of `decisions/conformance` and
+invariant I9 of `decisions/testing` are gone. `vocabulary.Item`, `item`,
+`item_name` and `MalformedItem` stay: a bundle names its commands with them.
+
+A `recommended` entry written by 0.3 with a `bundle` member still decodes; the
+member is not read. **Drain open 0.3 bundles before upgrading**: their members
+stay ordinary occurrences, but nothing reads their bundle any more, so a
+follower that waited for `is_complete` would never start the follow-on.
+
+### A bundle is one occurrence whose output is a list of commands
+
+Make each command data, a value of the application's union type, and declare a
+point whose output is the ordered list. One operator judges the whole list in
+one verdict; the one release hands the final list to the gated tool.
+
+```gleam
+// Before (0.3): one occurrence per line, followed by a follower.
+decisions.recommend_bundle(lines, tx, bundle: "report-7", items: [...])
+
+// After (0.4): one occurrence whose output is the list.
+let point = decisions.bundle_point("deploy.plan", of: command_codec)
+let assert Ok(plan) = bundle.new([#(migrate, Run("migrate")), #(build, Run("build"))])
+decisions.recommend_once(desk, tx, key: "deploy-9", proposal: proposal_of(plan))
+decisions.decide_bundle(desk, tx, card, final: edited, reasons: [
+  #(build, Reason("needs the release flag", None)),
+])
+```
+
+- `decide_bundle` gives `Approve` when `final` equals the list shown, and
+  otherwise `Correct(final, Reason("revised", None))`. Reject outright with
+  `decide(desk, tx, card, Reject(reason))`.
+- It refuses a reason for an item in neither list (`UnknownItem(item)`) and
+  two reasons for one item (`ReasonGivenTwice(item)`), both `Final`. A
+  `case` over `Refusal` that lists every variant needs them.
+- `entry.Decided` gains `reasons: List(#(String, Reason))`; a pattern that
+  lists every field needs it. `occurrence.item_reasons` reads them.
+- Measure with `bundle.diff(recommended, final)` and
+  `learning.bundle_tally`, `bundle_precision`, `bundle_recall`.
+
+## decisions_otp and decisions_postgres
+
+- An adapter of your own drops `members` from its `Port` and `bundle` from
+  its `Head`. The conformance suite has twenty-two checks, and the invariant
+  check I1 to I8.
+- decisions_postgres needs **no migration**. The head's `bundle_key` and
+  `bundle_size` columns of migration 2 stay; the store passes NULL for them
+  to the version 2 `decisions_append` and never reads them, so a row a 0.3
+  node wrote with them set still decodes, and its next append clears them.
+  Their partial index stays and is harmless. The version 1 append stays.
+- The shared stress suite has twenty-five scenarios: "each bundle starts
+  exactly one follow-on" is gone.
+
 # Migrating to decisions 0.3
 
 decisions 0.3.0, decisions_otp 0.3.0 and decisions_postgres 0.4.0 are

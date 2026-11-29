@@ -1,6 +1,6 @@
 # Bundles that grow, shrink and change
 
-Status: in-progress
+Status: built
 
 AI-assisted contribution.
 
@@ -38,7 +38,7 @@ list, deadlines, holds, release exactly once, assessments, the tally, replay.
 
 - `decisions.Bundle(o)` is an opaque, ordered list of `#(Item, o)`: every item
   named by a `vocabulary.Item`, no name twice. `decisions.bundle_point(name,
-  of: codec)` declares a point whose output is a `Bundle(o)`; it allows
+of: codec)` declares a point whose output is a `Bundle(o)`; it allows
   approve, reject and correct.
 - The operator's judgment is one value: per item, keep, change (with the new
   command and a reason), remove (with a reason), add (with the command, a
@@ -65,18 +65,18 @@ The diff reads migrate kept, build corrected, deploy removed, smoke added.
 
 ## Decisions
 
-| #   | Decision                                                              | State                                                                   |
-| --- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| 1   | Is the bundle's follow-on the plan's own release?                     | Settled 2026-11-29: yes; the bundle's release is the hand-off           |
+| #   | Decision                                                             | State                                                                   |
+| --- | -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 1   | Is the bundle's follow-on the plan's own release?                    | Settled 2026-11-29: yes; the bundle's release is the hand-off           |
 | 2   | Do an item's effects run when it is released, or only with the plan? | Superseded by 9: nothing runs before the verdict                        |
-| 3   | Is the bundle a declared, opaque value with its rules as data?        | Superseded by 9: it is a point whose output is a `Bundle(o)`            |
-| 4   | Edits: add at a place, move, remove; one act per meaning              | Kept, as per-item judgments in one verdict                              |
-| 5   | What does rejecting the whole do to items?                            | Superseded by 10: a rejection is the one verdict; nothing ran           |
-| 6   | Does the size leave members' heads?                                   | Superseded by 9: there are no members                                   |
-| 7   | What does the bundle tally count, and where does it live?             | Kept: `learning.bundle_tally`, from the item diff                       |
-| 8   | Do bundles admitted by 0.3 keep a completion rule?                    | Kept: no legacy path; the 0.3 member-bundle API is removed              |
-| 9   | Are commands data, judged before anything executes?                   | Settled 2026-11-29: yes; one union type, items of one point             |
-| 10  | Who judges?                                                           | Settled 2026-11-29: one operator, items and the whole in one atomic act |
+| 3   | Is the bundle a declared, opaque value with its rules as data?       | Superseded by 9: it is a point whose output is a `Bundle(o)`            |
+| 4   | Edits: add at a place, move, remove; one act per meaning             | Kept, as per-item judgments in one verdict                              |
+| 5   | What does rejecting the whole do to items?                           | Superseded by 10: a rejection is the one verdict; nothing ran           |
+| 6   | Does the size leave members' heads?                                  | Superseded by 9: there are no members                                   |
+| 7   | What does the bundle tally count, and where does it live?            | Kept: `learning.bundle_tally`, from the item diff                       |
+| 8   | Do bundles admitted by 0.3 keep a completion rule?                   | Kept: no legacy path; the 0.3 member-bundle API is removed              |
+| 9   | Are commands data, judged before anything executes?                  | Settled 2026-11-29: yes; one union type, items of one point             |
+| 10  | Who judges?                                                          | Settled 2026-11-29: one operator, items and the whole in one atomic act |
 
 ## What done looks like
 

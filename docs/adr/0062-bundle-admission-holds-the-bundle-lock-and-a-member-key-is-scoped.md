@@ -1,5 +1,7 @@
 # Bundle admission holds the bundle's lock, and a member's key is scoped by its bundle
 
+Superseded by [ADR-0077](0077-a-bundle-is-one-occurrence-whose-output-is-an-ordered-list-of-named-commands.md#adr-0077).
+
 <a id="adr-0062"></a>
 
 Recorded on 2026-11-27. Supersedes the part of ADR-0058 that takes no bundle lock and names a bundle on the proposal.
