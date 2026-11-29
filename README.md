@@ -3,13 +3,10 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions 0.4.0 makes a bundle a declared plan behind a
-> `BundleDesk`: reviewers judge its items, revise the plan (add, move, drop)
-> and approve or reject it, and the plan's own release is the bundle's one
-> follow-on. A bundle names its members by key alone, and the storage port
-> gains `entries`. The integrations need a release that accepts core 0.4. See
-> the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
+> **Breaking:** decisions 0.3.0 makes a bundle item a `vocabulary.Item`, lets a
+> tool answer `Contended`, and makes `decisions.showing` public. decisions_otp
+> 0.3.0 and decisions_postgres 0.4.0 accept only core 0.3. See the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-03).
 
 Decisions keeps the record of a **decision point** in Gleam: a place in your
 system where a model recommends an output, a policy either proceeds or asks a
@@ -797,229 +794,156 @@ pub fn take_back(
 
 ## Several actions from one recommendation
 
-A model often proposes several separable things at once: the commands of a
-plan, the lines of an expense report, a reply and a ticket to open. Declare
-them as a **bundle** with `decisions.bundle_point`, which says what reviewers
-may change (`decisions.editable([Adding, Moving, Dropping])`, every edit by
-default) and how long the plan may wait (`decisions.bundle_valid_for`). Each
-item is an occurrence of its own, judged by its own policy and measured on
-its own; the bundle's **plan**, the ordered list of its items, is judged as a
-whole. The plan is hidden behind an opaque `BundleDesk`, so only verbs that
-mean something on a plan can be called on it.
+A model often proposes several separable things at once: the lines of an
+expense report, a reply and a process to start, the entities it found in a
+document. Admit each as an occurrence of its own, at its own point, so each
+is judged by its own policy, released under its own key, and measured on
+its own. Name the bundle they belong to and how many it holds:
+`decisions.recommend_bundle` does that for the items of one point, and
+`decisions.recommend_member` admits one member of a bundle that spans
+points. A member's key is the bundle's key, a slash and its item, so a
+member delivered again is found. An item (`vocabulary.item`) holds no slash,
+so members of two bundles never share a key. Admission holds the bundle's lock, so
+members admitted by concurrent transactions never exceed its size.
 
-The bundle declares when its items take effect:
+What follows the bundle, such as one payout of the approved lines, belongs
+to the point's follower. On each settlement notice it reads the bundle with
+`decisions.members`; once `decisions.is_complete` holds, it recommends the
+follow-on with `recommend_once` under a key derived from the bundle. The
+follower of the line that committed last sees the bundle complete, and the
+key turns every other follower that sees it complete into nothing, so the
+report is paid once. A bundle admitted in pieces is not complete until every
+member has arrived, because each member records the bundle's size.
+A key that already holds an occurrence outside the bundle, or whose record
+ended before it was recommended, cannot join it: `BadBundle` says which.
 
-- `decisions.plan_desk` (`WithThePlan`): items of one point, whose approval or
-  correction is a recorded future action. An approved item ends `accepted`
-  and nothing runs; the plan's tool receives the final items, typed and in
-  order, once the plan is approved and every item is decided.
-  `decisions.propose` admits the plan and every item in one transaction, and
-  `decisions.items_of` is the item desk to open and decide items on.
-- `decisions.bundle_desk` (`Individually`): members at one or several points
-  (`decisions.member_point`), each released through its own tool when it is
-  accepted, as an expense line is paid. `decisions.propose_bundle` admits the
-  plan, and `decisions.recommend_member` each member, refused unless the plan
-  lists it.
-
-Reviewers change the plan with one act per meaning, on a `PlanCard` from
-`decisions.open_plan`. Rejecting an item, its own verdict, removes it from
-the plan's release. `decisions.revise` covers what has no item record:
-`Add(item, at:, output:)` admits an item the model missed as the reviewer's
-own act, `Move(item, at:)` reorders, and `DropItem(item)` drops one that
-never arrived. Each is a `revised` entry on the plan, so a card shown before
-someone else's revision is stale. `decisions.close` approves the plan as it
-stands (`ApprovePlan`) or rejects it outright (`RejectPlan(reason)`), which
-ends every open item `expired` with `BundleEnded`.
-
-The plan's release is the bundle's one follow-on, run by the library. An
-approved plan is released once every item is decided, at the close when that
-already holds, otherwise by `decisions.finish` from the library's follower
-(`decisions.follower`), which you wire to the settlements of the items' and
-the plan's points. Both take the plan's lock first, so the close and the last
-item meet in either order and the plan is released once.
-`decisions.read_bundle` and `decisions.diff` read the bundle without a lock,
-and `learning.bundle_tally` counts, per recommender, plans approved as
-proposed, approved as modified and rejected outright, and items kept,
-corrected, removed and added.
-
-| Then                               | What happens                                                    |
-| ---------------------------------- | --------------------------------------------------------------- |
-| An item of a plan desk is approved | It is `accepted`, a future action; nothing runs                 |
-| An item is rejected                | It is left out of the plan's release                            |
-| A reviewer adds an item            | It is the reviewer's own act, judged under its point's policy   |
-| The plan is approved               | It waits, `accepted`, until every item is decided               |
-| The last item is decided           | The follower releases the plan once, with the final items       |
-| The plan is rejected or expires    | Every open item ends `expired` with `BundleEnded`; nothing runs |
+| A line was                       | Then                                              |
+| -------------------------------- | ------------------------------------------------- |
+| Approved                         | It is released at once, under its own release key |
+| Rejected                         | Nothing of it is released                         |
+| The last of the bundle to settle | Its follower recommends the payout once           |
 
 <!-- prettier-ignore-start -->
 
 <!-- snips: examples/usage/src/decisions_usage/bundle.gleam#bundle -->
 ```gleam
 import decisions
-import decisions/learning
 import decisions/memory.{type Memory, type Tx}
-import decisions/occurrence
-import decisions/policy.{AnyoneHolding, SomeoneElseHolding}
+import decisions/policy.{AnyoneHolding, Never, Proceed}
 import decisions/vocabulary.{
-  type Item, Approve, Correct, Manifest, ModelCall, Reason, Recommendation,
-  RuleFired, Subject, Trigger,
+  Approve, Manifest, ModelCall, Reason, Recommendation, Reject, RuleFired,
+  Subject, Trigger,
 }
 import decisions/wire
 import decisions_usage/clinic
+import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
 
-/// The plan's tool receives the final commands, typed and in order.
-fn run_plan() -> decisions.Gated(List(#(Item, String)), Tx) {
+fn tool(table: String) -> decisions.Gated(String, Tx) {
   decisions.Gated(
-    name: "deploys",
+    name: table,
     guard: fn(_, _) { Ok([]) },
     execute: fn(tx, released) {
-      let ran =
-        list.map(decisions.output(released), fn(pair: #(Item, String)) {
-          pair.1
-        })
-      memory.put(tx, "ran:" <> decisions.occurrence_of(released), join(ran))
+      memory.put(
+        tx,
+        table <> ":" <> decisions.occurrence_of(released),
+        decisions.output(released),
+      )
       Ok(Nil)
     },
   )
 }
 
-fn join(commands: List(String)) -> String {
-  string.join(commands, "; ")
-}
-
-/// The plan desk: a command is judged by someone other than whoever added
-/// it, the plan by any operator, and reviewers may add, move or drop.
-pub fn plans() -> decisions.BundleDesk(List(#(Item, String)), Tx) {
-  decisions.plan_desk(
-    decisions.bundle_point("deploy.plan")
-      |> decisions.editable([decisions.Adding, decisions.Moving]),
-    items: decisions.point("deploy.command", wire.text())
-      |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
-    items_under: fn(_) {
-      Ok(clinic.well_formed(policy.new(1, [], SomeoneElseHolding("operators"))))
-    },
-    drives: fn(_) { run_plan() },
+/// Each line asks finance.
+pub fn lines() -> decisions.Desk(String, Tx) {
+  decisions.desk(
+    decisions.point("expense.line", wire.text()),
+    drives: fn(_) { tool("approved") },
     under: fn(_) {
-      Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("operators"))))
+      Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("finance"))))
     },
     over: memory.port(),
   )
 }
 
-fn command(output: String) -> decisions.Proposal(String) {
+/// The payout of a whole report proceeds on its own.
+pub fn payouts() -> decisions.Desk(String, Tx) {
+  decisions.desk(
+    decisions.point("expense.payout", wire.text()),
+    drives: fn(_) { tool("paid") },
+    under: fn(_) {
+      Ok(
+        clinic.well_formed(policy.new(
+          1,
+          [policy.When(policy.Always, Proceed(Never, None))],
+          AnyoneHolding("finance"),
+        )),
+      )
+    },
+    over: memory.port(),
+  )
+}
+
+fn proposal(report: String, output: String) -> decisions.Proposal(String) {
   decisions.proposal(
-    trigger: Trigger(kind: "change", id: "change-9"),
-    about: Subject(kind: "service", id: "billing"),
-    context: Manifest(refs: [], renderer: "plan-1"),
+    trigger: Trigger(kind: "expense_report", id: report),
+    about: Subject(kind: "employee", id: "ana"),
+    context: Manifest(refs: [], renderer: "expense-1"),
     recommending: Recommendation(
       output:,
-      by: ModelCall(configuration: "planner", version: "2"),
-      explanation: RuleFired("one step, one command"),
+      by: ModelCall(configuration: "expense-reader", version: "3"),
+      explanation: RuleFired("one line, one payment"),
       signals: [],
       reads: [],
     ),
   )
 }
 
-fn item(name: String) -> Item {
-  // An item names a member within its bundle and holds no slash.
-  let assert Ok(item) = vocabulary.item(name:)
-  item
-}
-
-/// The model's plan: its commands, admitted with the plan in one
-/// transaction.
-pub fn propose(
+/// The model's answer for a report: one occurrence per line, admitted as
+/// one bundle in one transaction.
+pub fn admit(
   store: Memory,
-  plan: String,
-  commands: List(#(String, String)),
-) -> Result(Nil, decisions.Refusal) {
-  memory.transaction(store, decisions.propose(
-    plans(),
+  report: String,
+  amounts: List(String),
+) -> Result(List(String), decisions.Refusal) {
+  memory.transaction(store, decisions.recommend_bundle(
+    lines(),
     _,
-    key: plan,
-    items: list.map(commands, fn(pair) { #(item(pair.0), command(pair.1)) }),
-  ))
-  |> result.replace(Nil)
-}
-
-/// A person adds a command the model missed, after another one. It is
-/// their own act: someone else approves it.
-pub fn add(
-  tx: Tx,
-  plan: String,
-  by validator: vocabulary.Validator,
-  command name: String,
-  after other: String,
-  output output: String,
-) -> Result(Nil, decisions.Refusal) {
-  use card <- result.try(
-    decisions.open_plan(
-      plans(),
-      tx,
-      bundle: plan,
-      by: validator,
-      latest: fn(ref) { ref.revision },
-    ),
-  )
-  decisions.revise(
-    plans(),
-    tx,
-    card,
-    decisions.Add(
-      item(name),
-      at: decisions.After(item(other)),
-      output: decisions.addition(output, signals: []),
-    ),
-  )
-  |> result.replace(Nil)
-}
-
-/// The plan's verdict: approve it as it stands, or reject it outright.
-pub fn close(
-  tx: Tx,
-  plan: String,
-  by validator: vocabulary.Validator,
-  verdict verdict: decisions.PlanVerdict,
-) -> Result(String, decisions.Refusal) {
-  use card <- result.try(
-    decisions.open_plan(
-      plans(),
-      tx,
-      bundle: plan,
-      by: validator,
-      latest: fn(ref) { ref.revision },
-    ),
-  )
-  use closed <- result.map(decisions.close(plans(), tx, card, verdict))
-  occurrence.status_name(closed.status)
-}
-
-/// What follows every settlement of the commands' point and of the plan's:
-/// the library's follower releases the plan once it is approved and every
-/// command is decided. Wire it to both points' settlements.
-pub fn settled(tx: Tx, id: String) -> Result(Nil, decisions.HandlerFailure) {
-  decisions.follower(plans())(tx, id)
-}
-
-/// What the model got right and wrong, over these plans.
-pub fn tally(
-  tx: Tx,
-  plans_: List(String),
-) -> Result(learning.BundleTally, decisions.Refusal) {
-  use read <- result.map(
-    list.try_map(plans_, fn(plan) {
-      decisions.read_bundle(plans(), tx, bundle: plan)
+    bundle: report,
+    items: list.index_map(amounts, fn(amount, n) {
+      // An item names a member within its bundle and holds no slash.
+      let assert Ok(line) =
+        vocabulary.item(name: "line-" <> int.to_string(n + 1))
+      #(line, proposal(report, amount))
     }),
-  )
-  // One recommender here; `bundle_tally` keeps one tally per recommender.
-  case learning.bundle_tally(read) {
-    [#(_, tally), ..] -> tally
-    [] -> learning.no_bundles
+  ))
+  |> result.map(list.map(_, fn(line) { line.id }))
+}
+
+/// What follows the line point, handed each settled line: once its
+/// bundle is complete, recommend the payout under a key derived from the
+/// bundle, so a second follower that sees it complete adds nothing.
+pub fn settled(tx: Tx, line: String) -> Result(Nil, decisions.Refusal) {
+  use known <- result.try(decisions.read(lines(), tx, occurrence: line))
+  case known.bundle {
+    None -> Ok(Nil)
+    Some(bundle) -> {
+      let report = vocabulary.bundle_key(bundle)
+      use members <- result.try(decisions.members(lines(), tx, bundle: report))
+      case decisions.is_complete(members) {
+        False -> Ok(Nil)
+        True ->
+          decisions.recommend_once(
+            payouts(),
+            tx,
+            key: "payout:" <> report,
+            proposal: proposal(report, "pay " <> report),
+          )
+          |> result.replace(Nil)
+      }
+    }
   }
 }
 
@@ -1141,15 +1065,15 @@ expectation's deadline and the proposal's; a deadline never moves later. One
 wake-up expires the occurrence at it, with cause `DeadlinePassed`, decided by
 the store clock whether or not the wake-up was delivered on time.
 
-| At or after the deadline                                                                                                                 | Result                                                                                                                                                                                                                                                                                                                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Once recommended: a verdict, a showing, a note                                                                                           | Refused with `NotAwaiting`, as for a point's validity                                                                                                                                                                                                                                                                                                                      |
-| The wake-up, nothing recommended yet                                                                                                     | The record expires with `DeadlinePassed`; one settlement notice; `wake` answers `LapsedBefore(pending)`                                                                                                                                                                                                                                                                    |
-| `happened` with a declared event, nothing recommended yet                                                                                | The record expires with `DeadlinePassed` rather than superseded, and is reported in `not_begun`; a later recommendation is recorded expired                                                                                                                                                                                                                                |
-| `record_failure(_with)`, `expect`, `expect_until`, `read`, `open` and the other verbs that need an occurrence, before any recommendation | Refused with `DeadlinePassedBefore(deadline)`; nothing written                                                                                                                                                                                                                                                                                                             |
-| `expect` or `expect_until` delivered again after the deadline                                                                            | `DeadlinePassedBefore`; an `expect_until` whose deadline had already passed answers `Ok(Nil)` the first time, the record written expired. Treat the refusal as done, not a failure, so the admitting transaction commits                                                                                                                                                   |
-| `recommend_once`                                                                                                                         | Recorded and expired at once; no policy runs, nothing is shown. A bundle member (`recommend_member`, `propose`) is refused with `BadBundle(bundle, EndedBefore(key))` once the expiry is already recorded (its one settlement notice went out before it belonged to the bundle); before that, the member is recorded expired and admits its notice in the same transaction |
-| A key expected with `expect` alone                                                                                                       | No deadline until it is recommended                                                                                                                                                                                                                                                                                                                                        |
+| At or after the deadline                                                                                                                 | Result                                                                                                                                                                                                                                                                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Once recommended: a verdict, a showing, a note                                                                                           | Refused with `NotAwaiting`, as for a point's validity                                                                                                                                                                                                                                                                                                                               |
+| The wake-up, nothing recommended yet                                                                                                     | The record expires with `DeadlinePassed`; one settlement notice; `wake` answers `LapsedBefore(pending)`                                                                                                                                                                                                                                                                             |
+| `happened` with a declared event, nothing recommended yet                                                                                | The record expires with `DeadlinePassed` rather than superseded, and is reported in `not_begun`; a later recommendation is recorded expired                                                                                                                                                                                                                                         |
+| `record_failure(_with)`, `expect`, `expect_until`, `read`, `open` and the other verbs that need an occurrence, before any recommendation | Refused with `DeadlinePassedBefore(deadline)`; nothing written                                                                                                                                                                                                                                                                                                                      |
+| `expect` or `expect_until` delivered again after the deadline                                                                            | `DeadlinePassedBefore`; an `expect_until` whose deadline had already passed answers `Ok(Nil)` the first time, the record written expired. Treat the refusal as done, not a failure, so the admitting transaction commits                                                                                                                                                            |
+| `recommend_once`                                                                                                                         | Recorded and expired at once; no policy runs, nothing is shown. A bundle member (`recommend_member`, `recommend_bundle`) is refused with `BadBundle(bundle, EndedBefore(key))` once the expiry is already recorded (its one settlement notice went out before it belonged to the bundle); before that, the member is recorded expired and admits its notice in the same transaction |
+| A key expected with `expect` alone                                                                                                       | No deadline until it is recommended                                                                                                                                                                                                                                                                                                                                                 |
 
 A deadline ends the wait for a decision, not a hold: an output accepted
 before the deadline and held is still released when its hold ends, as with a

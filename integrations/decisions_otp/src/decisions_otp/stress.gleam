@@ -27,7 +27,7 @@
 //// | B7 | a model that raises and one that hangs: a typed failure within the deadline, on the record |
 //// | own deadline | four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure and a late verdict are refused |
 //// | every notice | a record superseded before it began, one lapsed at its own deadline, two lapsed and recommended late (before and after their wake-up), and one rejected: the runtime hands each settlement notice to the point's follower exactly once, none dropped or set aside |
-//// | bundles | a quarter of A2's queue in plans of five commands at a plan desk, each proposed in one transaction, every command approved or rejected and every plan approved from its own process after a random wait, while in every other plan a validator races an added command against the close; the runtime hands every settlement to the bundle's follower: each plan is released once, never none and never twice, with the commands kept, in the plan's order |
+//// | bundles | a quarter of A2's queue in bundles of five, each admitted in one transaction, every member decided at once from its own process after a random wait: the follower that sees a bundle complete recommends its follow-on under a key derived from the bundle, so each bundle starts exactly one follow-on, never none and never two |
 ////
 //// A database adapter's test runs them like this:
 ////
@@ -39,7 +39,7 @@
 //// }
 //// ```
 
-import decisions.{type BundleDesk, type Desk, type Refusal, Gated}
+import decisions.{type Desk, type Refusal, Gated}
 import decisions/conformance.{type Adapter}
 import decisions/entry
 import decisions/fact.{type Key}
@@ -219,7 +219,7 @@ pub fn scenarios() -> List(Scenario(tx)) {
       "every settlement notice reaches the follower, begun or not",
       every_notice,
     ),
-    Scenario("each plan is released once", bundles),
+    Scenario("each bundle starts exactly one follow-on", bundles),
   ]
 }
 
@@ -2734,7 +2734,6 @@ fn handed(record: decisions.Record(String)) -> String {
     case cause {
       vocabulary.Superseded(_) -> "superseded"
       vocabulary.DeadlinePassed -> "deadline passed"
-      vocabulary.BundleEnded -> "bundle ended"
     }
   }
   case record {
@@ -3251,50 +3250,25 @@ fn monotonic_ms() -> Int {
   monotonic_us() / 1000
 }
 
-/// Plans of five commands at a plan desk, each proposed in one
-/// transaction. From processes of their own, after a random wait, every
-/// command is approved or rejected, every plan is approved, and in every
-/// other plan a validator races an added command against the close. The
-/// runtime delivers every settlement to the bundle's follower. Each plan
-/// is released exactly once, never none and never twice, with the
-/// commands that were kept, in the plan's order.
+/// Bundles of five whose members settle at once: the follower of whichever
+/// member commits last sees the bundle complete, and `recommend_once`
+/// under the bundle's follow-on key turns every other follower that sees
+/// it complete into nothing. Each bundle starts exactly one follow-on.
 fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
   let size = 5
   let count = int.max(4, load.a2_queue / 4)
-  let table = unique(target, "bundle.plan")
-  let plans =
-    decisions.plan_desk(
-      decisions.bundle_point(table),
-      items: point(unique(target, "bundle.items"), None),
-      items_under: fn(_) { Ok(asking("finance")) },
-      drives: fn(_) {
-        Gated(
-          name: table,
-          guard: fn(_, _) { Ok([]) },
-          execute: fn(tx, released) {
-            target.add(
-              tx,
-              table,
-              decisions.occurrence_of(released)
-                <> "="
-                <> payload_text(decisions.output(released)),
-            )
-            |> result.map_error(vocabulary.Refuse)
-          },
-        )
-      },
-      under: fn(_) { Ok(asking("finance")) },
-      over: target.adapter.port,
-    )
-  let items = decisions.items_of(plans)
+  let items =
+    desk(target, point(unique(target, "bundle.items"), None), asking("finance"))
+  let follow_on =
+    desk(target, point(unique(target, "bundle.follow_on"), None), proceeding())
   let bundles = list.map(numbers(1, count), fn(_) { unique(target, "bundle") })
   let member = fn(bundle, n) { bundle <> "/" <> int.to_string(n) }
   use Nil <- result.try(
     list.try_each(bundles, fn(bundle) {
-      within(target, decisions.propose(
-        plans,
+      within(target, decisions.recommend_bundle(
+        items,
         _,
-        key: bundle,
+        bundle:,
         items: list.map(numbers(1, size), fn(n) {
           #(
             item(int.to_string(n)),
@@ -3306,54 +3280,71 @@ fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
       |> result.map_error(said)
     }),
   )
+  let follow = fn(tx, record: decisions.Record(String)) {
+    case record {
+      decisions.Begun(occurrence: known) ->
+        case known.bundle {
+          Some(bundle) -> {
+            use members <- result.try(
+              decisions.members(
+                items,
+                tx,
+                bundle: vocabulary.bundle_key(bundle),
+              )
+              |> result.map_error(decisions.DeskRefused),
+            )
+            case decisions.is_complete(members) {
+              False -> Ok(Nil)
+              True ->
+                decisions.recommend_once(
+                  follow_on,
+                  tx,
+                  key: "after:" <> vocabulary.bundle_key(bundle),
+                  proposal: stress_proposal(
+                    "after:" <> vocabulary.bundle_key(bundle),
+                    vocabulary.bundle_key(bundle),
+                  ),
+                )
+                |> result.replace(Nil)
+                |> result.map_error(decisions.DeskRefused)
+            }
+          }
+          None -> Ok(Nil)
+        }
+      decisions.NotBegun(_) -> Ok(Nil)
+    }
+  }
   let config =
     runtime.config(
       target.backlog,
-      points: [runtime.member(items, of: plans), runtime.plan(plans)],
+      points: [
+        runtime.point(items, settled: follow),
+        runtime.point(follow_on, settled: runtime.nothing_follows),
+      ],
       work: nothing,
     )
     |> quick
   use supervisor <- result.try(start_runtime(config))
-  let bia = Validator(subject: "bia", holds: ["finance"])
-  let decisions_of =
+  let ids =
     list.flat_map(bundles, fn(bundle) {
-      list.map(numbers(1, size), fn(n) {
-        fn() {
-          process.sleep(int.random(100))
-          let verdict = case int.random(3) {
-            0 -> Reject(Reason("no", None))
-            _ -> Approve
-          }
-          until_decided(target, items, member(bundle, n), bia, verdict, 50)
-        }
-      })
+      list.map(numbers(1, size), member(bundle, _))
     })
-  let closes =
-    list.map(bundles, fn(bundle) {
-      fn() {
-        process.sleep(int.random(100))
-        until_closed(target, plans, bundle, bia, 50)
-      }
-    })
-  let additions =
-    list.index_map(bundles, fn(bundle, index) { #(bundle, index) })
-    |> list.filter(fn(pair) { pair.1 % 2 == 0 })
-    |> list.map(fn(pair) {
-      fn() {
-        process.sleep(int.random(100))
-        until_added(target, plans, pair.0, bia, 50)
-      }
-    })
+  let bia = Validator(subject: "bia", holds: ["finance"])
   let decided =
-    race(list.flatten([decisions_of, closes, additions]), fn(run) { run() })
-  let released = fn() {
-    transaction(target, target.rows(_, table))
-    |> result.map(list.length)
-    |> result.unwrap(0)
+    race(ids, fn(id) {
+      process.sleep(int.random(100))
+      let verdict = case int.random(3) {
+        0 -> Reject(Reason("no", None))
+        _ -> Approve
+      }
+      until_decided(target, items, id, bia, verdict, 50)
+    })
+  let started = fn() {
+    effects(target, follow_on) |> result.map(list.length) |> result.unwrap(0)
   }
   let settled =
     wait_until(
-      fn() { released() >= count && target.backlog.undelivered(100) == Ok([]) },
+      fn() { started() >= count && target.backlog.undelivered(100) == Ok([]) },
       within: 30_000,
     )
   // Let a delivery in flight finish before counting.
@@ -3363,8 +3354,8 @@ fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
   use Nil <- result.try(list.try_each(decided, fn(outcome) { outcome }))
   use Nil <- result.try(expect(
     settled,
-    "the plans were not all released: "
-      <> int.to_string(released())
+    "the follow-ons did not all start: "
+      <> int.to_string(started())
       <> " of "
       <> int.to_string(count),
   ))
@@ -3372,127 +3363,19 @@ fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
     aside == [],
     "jobs were set aside: " <> string.inspect(aside),
   ))
-  use ran <- result.try(transaction(target, target.rows(_, table)))
-  // Each plan released once, with the commands kept, in its order.
-  use expected <- result.try(
-    transaction(target, fn(tx) {
-      list.try_map(bundles, fn(bundle) {
-        use read <- result.try(decisions.read_bundle(plans, tx, bundle:))
-        use kept <- result.map(
-          list.try_map(occurrence.standing(read.plan).0, fn(one) {
-            use known <- result.map(decisions.read(
-              items,
-              tx,
-              occurrence: bundle <> "/" <> vocabulary.item_name(one),
-            ))
-            case known.status {
-              occurrence.Released(final:, ..) -> [#(one, final)]
-              _ -> []
-            }
-          }),
-        )
-        decisions.plan_key(bundle:) <> "=" <> payload_text(list.flatten(kept))
-      })
-      |> result.map_error(decisions.describe)
-    }),
-  )
+  use started_for <- result.try(effects(target, follow_on))
   use Nil <- result.try(expect(
-    list.sort(ran, string.compare) == list.sort(expected, string.compare),
-    "the plans released were "
-      <> string.inspect(ran)
-      <> " where their records imply "
-      <> string.inspect(expected),
+    list.length(started_for) == count
+      && list.sort(started_for, string.compare)
+      == list.sort(
+      list.map(bundles, fn(bundle) {
+        "release:after:" <> bundle <> "=" <> bundle
+      }),
+      string.compare,
+    ),
+    "the follow-ons started were " <> string.inspect(started_for),
   ))
-  // Every record's invariants, the plans' included.
-  use tx <- transaction(target)
-  testing.check(tx, target.adapter.inspect, [
-    testing.audit_plan(plans),
-    testing.audit_record(items),
-  ])
-  |> result.replace(Nil)
-  |> result.map_error(fn(violations) {
-    "invariants broken: " <> string.inspect(violations)
-  })
-}
-
-fn payload_text(payload: List(#(vocabulary.Item, String))) -> String {
-  list.map(payload, fn(pair) { vocabulary.item_name(pair.0) <> ":" <> pair.1 })
-  |> string.join(",")
-}
-
-/// Approve the plan of `bundle`, trying again while the store is
-/// contended.
-fn until_closed(
-  target: Target(tx),
-  plans: BundleDesk(payload, tx),
-  bundle: String,
-  validator: vocabulary.Validator,
-  tries: Int,
-) -> Result(Nil, String) {
-  let close = fn(tx) {
-    use card <- result.try(
-      decisions.open_plan(plans, tx, bundle:, by: validator, latest: fn(ref) {
-        ref.revision
-      }),
-    )
-    decisions.close(plans, tx, card, decisions.ApprovePlan)
-  }
-  case within(target, close) {
-    Ok(_) -> Ok(Nil)
-    Error(_) if tries > 0 -> {
-      process.sleep(int.random(10))
-      until_closed(target, plans, bundle, validator, tries - 1)
-    }
-    Error(said_) -> Error("closing " <> bundle <> ": " <> said(said_))
-  }
-}
-
-/// Add the command `extra` to the plan of `bundle` and decide it, or find
-/// the plan closed first, trying again while the store is contended.
-fn until_added(
-  target: Target(tx),
-  plans: BundleDesk(List(#(vocabulary.Item, String)), tx),
-  bundle: String,
-  validator: vocabulary.Validator,
-  tries: Int,
-) -> Result(Nil, String) {
-  let add = fn(tx) {
-    use card <- result.try(
-      decisions.open_plan(plans, tx, bundle:, by: validator, latest: fn(ref) {
-        ref.revision
-      }),
-    )
-    decisions.revise(
-      plans,
-      tx,
-      card,
-      decisions.Add(
-        item("extra"),
-        at: decisions.AtEnd,
-        output: decisions.addition("extra line", signals: []),
-      ),
-    )
-  }
-  case within(target, add) {
-    Ok(_) ->
-      until_decided(
-        target,
-        decisions.items_of(plans),
-        bundle <> "/extra",
-        validator,
-        Approve,
-        50,
-      )
-    // Closed first: either refused as closed, or the card no longer opens.
-    Error(Refused(decisions.BadBundle(fault: decisions.Closed, ..)))
-    | Error(Refused(decisions.NotAwaiting))
-    | Error(Refused(decisions.AlreadyDecided(_))) -> Ok(Nil)
-    Error(_) if tries > 0 -> {
-      process.sleep(int.random(10))
-      until_added(target, plans, bundle, validator, tries - 1)
-    }
-    Error(said_) -> Error("adding to " <> bundle <> ": " <> said(said_))
-  }
+  invariants(target, [items, follow_on])
 }
 
 /// Decide `id`, trying again while the store is contended.

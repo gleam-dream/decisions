@@ -643,7 +643,6 @@ pub fn port() -> Port(Tx) {
     now: fn(tx: Tx) { Ok(now(tx.store)) },
     new_id: fn(_) { new_id() },
     members: members,
-    entries: committed_entries,
   )
 }
 
@@ -675,14 +674,6 @@ fn members(
     })
   })
   |> Ok
-}
-
-/// The entries of a record, committed and this transaction's own, taking
-/// no lock: a transaction holding the record's lock does not block it.
-/// The scan is `stable`, so it sees a commit whole or not at all.
-fn committed_entries(tx: Tx, id: String) -> Result(List(Stored), StoreError) {
-  use store, open <- within(tx)
-  Ok(stable(store, fn() { entries_in(store, open, id) }))
 }
 
 fn load(tx: Tx, id: String) -> Result(List(Stored), StoreError) {

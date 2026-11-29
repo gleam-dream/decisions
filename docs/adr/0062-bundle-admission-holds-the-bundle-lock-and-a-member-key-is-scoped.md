@@ -4,8 +4,6 @@
 
 Recorded on 2026-11-27. Supersedes the part of ADR-0058 that takes no bundle lock and names a bundle on the proposal.
 
-Note: refined by [ADR-0077](0077-a-bundle-is-a-declared-plan-whose-release-is-its-one-follow-on.md#adr-0077): the bundle lock is gone, since every admission now loads the bundle's plan first, and a bundle has no size.
-
 ## Decision
 
 - `recommend_member(desk, tx, of: bundle, item:, proposal:)` and `recommend_bundle` load `bundle_lock(bundle)` through the port before they count a bundle's members. The id is `bundle_lock_prefix` and the hex SHA-256 of the bundle's key, a reserved prefix as for the subject lock; nothing is stored under it. The port's `load` locks an id that holds no entries (ADR-0005), so two transactions that admit members of one bundle run one after the other. Locks are taken in one order: the bundle lock, then the member's key.

@@ -6,7 +6,6 @@ import decisions/conformance.{type Adapter}
 import decisions/memory.{type Memory, type Tx}
 import decisions/store.{Conflict, Stored}
 import decisions/vocabulary
-import gleam/int
 import gleam/list
 import gleam/option
 import gleam/result
@@ -276,26 +275,7 @@ pub fn each_check_catches_its_broken_adapter_test() {
       }),
     ),
     #(
-      "entries reads a record as committed, without its lock",
-      port(fn(p) {
-        // An adapter whose lock-free read sees nothing.
-        store.Port(..p, entries: fn(_, _) { Ok([]) })
-      }),
-    ),
-    #(
-      "a plan desk proposes, revises and closes a plan that releases once",
-      port(fn(p) {
-        // An adapter that misses the last member of a bundle in id order.
-        store.Port(..p, members: fn(tx, bundle) {
-          p.members(tx, bundle)
-          |> result.map(fn(found) {
-            list.take(found, int.max(0, list.length(found) - 1))
-          })
-        })
-      }),
-    ),
-    #(
-      "a bundle desk releases its plan once every member settled",
+      "a desk admits a bundle and tells when it is complete",
       port(fn(p) {
         // An adapter that sees only the first member of a bundle.
         store.Port(..p, members: fn(tx, bundle) {

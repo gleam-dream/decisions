@@ -11,10 +11,10 @@
 //// | I3 | Nothing changes an outcome after it settles. After settlement only these entries are appended: `assessed`, `effected` and `verdict_refused` on any occurrence, and `reviewed`, `opened`, `noted` and `expanded` on a sampled one. A recorded refusal names a showing to its validator made before the occurrence settled. One exception: a `recommended` entry may follow the `expired` entry of a record not begun whose own deadline passed, and the occurrence stays expired |
 //// | I4 | One deciding verdict per validator per output that stands |
 //// | I5 | Every wake-up the occurrence needs as it stands (`occurrence.wake_times`: the end of a hold, the deadline, each later policy answer; for a record not begun, `occurrence.pending_wake_times`: its own deadline) is pending; a settled occurrence has none |
-//// | I6 | A settled occurrence has exactly one settlement notice, an unsettled one none; an item of a plan desk has its one notice from the moment it is decided (`decisions.notified`) |
+//// | I6 | A settled occurrence has exactly one settlement notice, an unsettled one none |
 //// | I7 | Entries are numbered 1, 2, 3 and so on, and their times never decrease, so the record as known earlier is a prefix of the record now |
 //// | I8 | The head equals the head the record implies (`occurrence.head`), field by field |
-//// | I9 | Every member of a bundle among the audited points is an item its plan lists as it stands, at most one member per item, and no item the plan dropped has a member. Checked when a plan point is audited (`audit_plan`); a bundle with members and no plan, or a plan that cannot be read, is a violation |
+//// | I9 | The members of a bundle among the audited points agree on its size, and are no more than it |
 ////
 //// I4 differs from STRESS.md's "one deciding verdict per validator per
 //// occurrence" on purpose. A correction replaces the output that stands,
@@ -41,12 +41,11 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
-import decisions.{type BundleDesk, type Desk}
+import decisions.{type Desk}
 import decisions/entry.{type Entry}
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{type Head, type Inspection, type Notice, type Wake}
-import decisions/vocabulary.{type Item, Correct}
-import gleam/bit_array
+import decisions/vocabulary.{Correct}
 import gleam/bool
 import gleam/dict
 import gleam/int
@@ -64,10 +63,6 @@ pub opaque type Audit(tx) {
     point: String,
     read: fn(tx, String) -> Result(Option(Seen), String),
     effects: fn(tx) -> Result(Option(Int), String),
-    /// For a bundle's plan point: the plan under a plan's key, for I9.
-    plan: Option(
-      fn(tx, String) -> Result(Option(Occurrence(List(Item))), String),
-    ),
   )
 }
 
@@ -77,8 +72,6 @@ type Seen {
     id: String,
     status: String,
     settled: Bool,
-    /// Its one settlement notice has been admitted.
-    noticed: Bool,
     released: Bool,
     head: Head,
     must_wake: List(Timestamp),
@@ -115,44 +108,13 @@ fn build(
   effects: fn(tx) -> Result(Option(Int), String),
 ) -> Audit(tx) {
   let point = decisions.name(decisions.point_of(desk))
-  Audit(point:, effects:, plan: None, read: fn(tx, id) {
+  Audit(point:, effects:, read: fn(tx, id) {
     case decisions.read_record(desk, tx, key: id) {
-      Ok(decisions.Begun(known)) ->
-        Ok(Some(see(known, decisions.notified(desk, known.status))))
+      Ok(decisions.Begun(known)) -> Ok(Some(see(known)))
       Ok(decisions.NotBegun(pending)) -> Ok(Some(see_pending(pending)))
       Error(refusal) -> Error(decisions.describe(refusal))
     }
   })
-}
-
-/// Audit the plans of a bundle desk, with I1 to I8 as for any point, and
-/// I9 over the members of every audited point.
-pub fn audit_plan(desk: BundleDesk(payload, tx)) -> Audit(tx) {
-  let point = decisions.bundle_name(decisions.bundle_point_of(desk))
-  let record = fn(tx, id) {
-    decisions.plan_record(desk, tx, key: id)
-    |> result.map_error(decisions.describe)
-  }
-  Audit(
-    point:,
-    effects: fn(_) { Ok(None) },
-    read: fn(tx, id) {
-      case record(tx, id) {
-        Ok(decisions.Begun(known)) ->
-          Ok(Some(see(known, occurrence.is_settled(known.status))))
-        Ok(decisions.NotBegun(pending)) -> Ok(Some(see_pending(pending)))
-        Error(reason) -> Error(reason)
-      }
-    },
-    plan: Some(fn(tx, id) {
-      case decisions.plan_record(desk, tx, key: id) {
-        Ok(decisions.Begun(plan)) -> Ok(Some(plan))
-        Ok(decisions.NotBegun(_)) | Error(decisions.UnknownOccurrence) ->
-          Ok(None)
-        Error(refusal) -> Error(decisions.describe(refusal))
-      }
-    }),
-  )
 }
 
 /// Check every invariant over the audited points, in `tx`.
@@ -178,16 +140,12 @@ pub fn check(
   }
 }
 
-/// I9: group the audited records by the bundle their heads name, and hold
-/// each member against its plan.
+/// I9: group the audited records by the bundle their heads name.
 fn bundles(
   tx: tx,
   inspect: Inspection(tx),
   audits: List(Audit(tx)),
 ) -> List(Violation) {
-  let plans =
-    list.filter_map(audits, fn(audit) { option.to_result(audit.plan, Nil) })
-  use <- bool.guard(plans == [], [])
   let read =
     list.flat_map(audits, fn(audit) {
       case inspect.occurrences(tx, audit.point) {
@@ -195,7 +153,10 @@ fn bundles(
           list.map(ids, fn(id) {
             case inspect.head(tx, id) {
               Ok(Some(store.Head(bundle: Some(bundle), ..))) ->
-                Ok(#(vocabulary.bundle_key(bundle), id))
+                Ok(#(
+                  vocabulary.bundle_key(bundle),
+                  #(id, vocabulary.bundle_size(bundle)),
+                ))
               Ok(_) -> Error(None)
               Error(error) ->
                 Error(
@@ -229,7 +190,6 @@ fn bundles(
     })
   let members =
     list.filter_map(read, fn(one) { result.map_error(one, fn(_) { Nil }) })
-    |> list.unique
   use <- bool.guard(unread != [], unread)
   members
   |> list.group(fn(pair) { pair.0 })
@@ -237,104 +197,37 @@ fn bundles(
   |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
   |> list.flat_map(fn(group) {
     let #(key, pairs) = group
-    let plan_key = decisions.plan_key(bundle: key)
-    let ids =
-      list.map(pairs, fn(pair) { pair.1 })
-      |> list.filter(fn(id) { id != plan_key })
-      |> list.sort(string.compare)
-    let violation = fn(id, detail) {
-      Violation(invariant: "I9", occurrence: id, detail:)
-    }
     let found =
-      list.fold_until(plans, Ok(None), fn(_, reader) {
-        case reader(tx, plan_key) {
-          Ok(None) -> list.Continue(Ok(None))
-          done -> list.Stop(done)
+      list.map(pairs, fn(pair) { pair.1 })
+      |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+    let sizes = list.unique(list.map(found, fn(member) { member.1 }))
+    let violation = fn(detail) {
+      let assert [#(first, _), ..] = found
+      [Violation(invariant: "I9", occurrence: first, detail:)]
+    }
+    case sizes {
+      [size] ->
+        case list.length(found) > size {
+          True ->
+            violation(
+              "bundle "
+              <> key
+              <> " holds "
+              <> int.to_string(list.length(found))
+              <> " members but its size is "
+              <> int.to_string(size),
+            )
+          False -> []
         }
-      })
-    case ids, found {
-      [], _ -> []
-      _, Error(reason) -> [
-        violation(plan_key, "the plan could not be read: " <> reason),
-      ]
-      [first, ..], Ok(None) -> [
-        violation(first, "bundle " <> key <> " has members and no plan"),
-      ]
-      _, Ok(Some(plan)) -> {
-        let listed = occurrence.standing(plan).0
-        let ever =
-          list.flat_map(revisions(plan), fn(items) { items })
-          |> list.unique
-        let items = list.map(ids, fn(id) { #(id, member_item(key, id)) })
-        let unnamed =
-          list.filter_map(items, fn(pair) {
-            case pair.1 {
-              Error(Nil) ->
-                Ok(violation(pair.0, "its key names no item of " <> key))
-              Ok(_) -> Error(Nil)
-            }
-          })
-        let named =
-          list.filter_map(items, fn(pair) {
-            result.map(pair.1, fn(item) { #(pair.0, item) })
-          })
-        let outside =
-          list.filter_map(named, fn(pair) {
-            let #(id, item) = pair
-            case list.contains(listed, item), list.contains(ever, item) {
-              True, _ -> Error(Nil)
-              False, True ->
-                Ok(violation(id, "an item the plan dropped has a member"))
-              False, False ->
-                Ok(violation(
-                  id,
-                  "its item is not listed by the plan of " <> key,
-                ))
-            }
-          })
-        let twice = case
-          list.length(list.unique(list.map(named, fn(pair) { pair.1 })))
-          == list.length(named)
-        {
-          True -> []
-          False -> [violation(plan_key, "an item has two members")]
-        }
-        list.flatten([unnamed, outside, twice])
-      }
+      _ ->
+        violation(
+          "the members of bundle "
+          <> key
+          <> " record different sizes: "
+          <> string.inspect(found),
+        )
     }
   })
-}
-
-/// Every list a plan stood at: the proposed one, then each revision's.
-fn revisions(plan: Occurrence(List(Item))) -> List(List(Item)) {
-  [
-    plan.recommendation.output,
-    ..list.filter_map(plan.entries, fn(e) {
-      case e.event {
-        entry.Revised(output:, ..) -> Ok(output)
-        _ -> Error(Nil)
-      }
-    })
-  ]
-}
-
-/// The item a member's id names within the bundle `key`, by bytes.
-fn member_item(key: String, id: String) -> Result(Item, Nil) {
-  let prefix = bit_array.from_string(key <> "/")
-  let whole = bit_array.from_string(id)
-  let size = bit_array.byte_size(prefix)
-  use start <- result.try(bit_array.slice(whole, 0, size))
-  use Nil <- result.try(case start == prefix {
-    True -> Ok(Nil)
-    False -> Error(Nil)
-  })
-  use rest <- result.try(bit_array.slice(
-    whole,
-    size,
-    bit_array.byte_size(whole) - size,
-  ))
-  use name <- result.try(bit_array.to_string(rest))
-  vocabulary.item(name:) |> result.replace_error(Nil)
 }
 
 fn check_point(
@@ -427,7 +320,7 @@ fn stored(
     list.count(notices, fn(notice) {
       notice.point == point && notice.occurrence == seen.id
     })
-  let i6 = case seen.noticed, notified {
+  let i6 = case seen.settled, notified {
     True, 1 | False, 0 -> []
     _, _ -> [
       violation(
@@ -463,7 +356,6 @@ fn see_pending(pending: occurrence.Pending) -> Seen {
     id: pending.id,
     status: store.status_name(head.status),
     settled: pending.ended != None,
-    noticed: pending.ended != None,
     released: False,
     head:,
     must_wake: occurrence.pending_wake_times(pending),
@@ -472,7 +364,7 @@ fn see_pending(pending: occurrence.Pending) -> Seen {
 }
 
 /// I1, I2, I3, I4 and I7, from the record alone.
-fn see(known: Occurrence(o), noticed: Bool) -> Seen {
+fn see(known: Occurrence(o)) -> Seen {
   let violation = fn(invariant, detail) {
     Violation(invariant:, occurrence: known.id, detail:)
   }
@@ -529,7 +421,6 @@ fn see(known: Occurrence(o), noticed: Bool) -> Seen {
     id: known.id,
     status: occurrence.status_name(known.status),
     settled: occurrence.is_settled(known.status),
-    noticed:,
     released: releases == 1,
     head: occurrence.head(known),
     must_wake:,
@@ -617,9 +508,6 @@ fn one_verdict_each(
           set.from_list([by]),
           found,
         )
-        // A plan's revision replaces its list too, and its author has not
-        // approved the revised list.
-        entry.Revised(..) -> #(round + 1, set.new(), found)
         entry.Decided(by:, ..) ->
           case set.contains(deciders, by) {
             True -> #(round, deciders, [

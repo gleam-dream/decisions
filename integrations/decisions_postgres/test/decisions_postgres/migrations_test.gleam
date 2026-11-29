@@ -44,28 +44,12 @@ pub fn the_shipped_sql_is_the_statements_migrate_runs_test() {
 }
 
 pub fn the_schema_accepts_exactly_the_core_entry_kinds_test() {
-  let quoted = fn(kinds) {
-    list.map(kinds, fn(kind) { "'" <> kind <> "'" })
-    |> string.join(", ")
-  }
-  // The latest step accepts every kind of the core.
-  assert migrations.kinds_v3 == entry.kinds
-  let assert Ok(last) = list.last(migrations.all())
-  assert list.any(last.up, string.contains(
-    _,
-    "kind IN (" <> quoted(entry.kinds) <> ")",
-  ))
-  // Version 1 accepted the kinds before `revised`, and version 3 adds only
-  // it.
+  assert migrations.kinds_v1 == entry.kinds
   let assert [first, ..] = migrations.all()
-  assert list.any(first.up, string.contains(
-    _,
-    "kind IN (" <> quoted(migrations.kinds_v1) <> ")",
-  ))
-  assert list.filter(entry.kinds, fn(kind) {
-      !list.contains(migrations.kinds_v1, kind)
-    })
-    == ["revised"]
+  let quoted =
+    list.map(entry.kinds, fn(kind) { "'" <> kind <> "'" })
+    |> string.join(", ")
+  assert list.any(first.up, string.contains(_, "kind IN (" <> quoted <> ")"))
 }
 
 pub fn the_schema_accepts_exactly_the_core_statuses_test() {
@@ -99,5 +83,5 @@ pub fn migrate_again_and_at_once_applies_each_step_once_test() {
       [],
       decode.list(decode.int),
     )
-  assert versions == [1, 2, 3]
+  assert versions == [1, 2]
 }

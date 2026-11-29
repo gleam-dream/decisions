@@ -100,26 +100,5 @@ pub fn a_card_is_served_and_read_back_typed_test() {
 }
 
 pub fn a_report_is_paid_once_after_its_last_line_settles_test() {
-  assert bundle.run()
-    == #(
-      "accepted then migrate db; build app --release; smoke test",
-      "migrate db; build app --release; smoke test",
-      [
-        #("migrate", decisions.Proposed, decisions.Kept),
-        #("build", decisions.Proposed, decisions.Corrected),
-        #("smoke", decisions.Added("bia"), decisions.Kept),
-        #("deploy", decisions.Proposed, decisions.Removed),
-      ],
-      learning.BundleTally(
-        plans: 1,
-        as_proposed: 0,
-        as_modified: 1,
-        rejected: 0,
-        proposed: 3,
-        kept: 1,
-        corrected: 1,
-        removed: 1,
-        added: 1,
-      ),
-    )
+  assert bundle.run() == #(False, True, ["30.00", "80.00"])
 }

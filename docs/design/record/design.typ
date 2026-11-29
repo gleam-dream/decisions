@@ -13,8 +13,7 @@
   #invariant(title: "A policy reads only declared facts", enforcement: "mechanism")[The desk refuses to apply a policy that fails `publishable`. A policy written in Gleam with typed fact keys does not compile with a misspelt fact or a number rule on a text fact.]
   #invariant(title: "What is unknown never proceeds", enforcement: "mechanism")[A policy's default is an eligibility, so a policy proceeds only through a rule whose condition holds. `policy.evaluate` reads each condition as true, false or unknown and answers `Ask(otherwise)` at the first unknown one (#adr(59)).]
   #invariant(title: "A policy is well formed", enforcement: "mechanism")[`Policy` is opaque and `policy.new` refuses a count below one, a nested `Several`, an empty `Either`, a sample outside 0 to 100 and a hold of zero or less. The fixture `build_a_policy` fails to compile.]
-  #invariant(title: "A bundle holds only the items its plan lists", enforcement: "mechanism")[The plan's record is the one truth about membership: a member names its bundle by key alone, and the desk refuses a member whose item the plan, as it stands, does not list (#adr(58), #adr(77)). Every admission loads the plan's key first, which locks it, so members admitted concurrently are checked one transaction after the other, and a revision and an admission meet in one order (#adr(62)). `DropItem` is refused for an item that has a member, so no dropped item has one. `Bundle` is opaque and `vocabulary.bundle` refuses an empty key; the fixture `build_a_bundle` fails to compile. I9 of `decisions/testing` checks this.]
-  #invariant(title: "A plan is no ordinary occurrence and is released once", enforcement: "mechanism")[A bundle's plan is behind the opaque `BundleDesk`: no `Desk` of it exists, `PlanCard` and `BundlePoint` are opaque, and `decide` does not take a plan card; the fixtures `build_a_plan_card`, `build_a_bundle_point` and `decide_with_a_plan_card` fail to compile. The plan's release is the bundle's one follow-on: `close` and `finish` both run under the plan's lock and re-check that every listed item is decided, so the plan is released exactly once, and a rejected or expired plan never (#adr(77)).]
+  #invariant(title: "A bundle's members agree on its size and never exceed it", enforcement: "mechanism")[The desk refuses a member whose size differs from a recorded member's, or one beyond the size (#adr(58)). It counts the members while it holds the bundle's lock, so members admitted concurrently are counted one transaction after the other (#adr(62)). `Bundle` is opaque and `vocabulary.bundle` refuses an empty key and a size below one; the fixture `build_a_bundle` fails to compile.]
   #principle(title: "Keep everything on the record, including what failed")[A failed model attempt and a verdict whose release was refused and rolled back are each appended in a transaction of their own, so the record shows them although the transaction they happened in left nothing.]
   #principle(title: "Refuse with a type, never with text")[Every refusal is a variant of `decisions.Refusal`, every model failure a variant of `model.Failure`. A caller decides on a retry or a message from the variant.]
 ])
@@ -74,7 +73,7 @@
     (id: "policy", label: "Policy", sub: "versioned data", kind: "value-object", tint: "violet"),
     (id: "desk", label: "Desk", sub: "point + tool + policy + port", kind: "component", tint: "violet"),
     (id: "occ", label: "Occurrence", sub: "folded from its record", kind: "aggregate", tint: "violet"),
-    (id: "entry", label: "Entry", sub: "nineteen kinds", kind: "event", tint: "violet"),
+    (id: "entry", label: "Entry", sub: "eighteen kinds", kind: "event", tint: "violet"),
     (id: "card", label: "Card", sub: "one showing", kind: "value-object", tint: "violet"),
     (id: "tool", label: "Gated tool", sub: "guard + executor", kind: "component", tint: "violet"),
   ), edges: (
@@ -131,59 +130,32 @@
   ]
 ])
 
-#section(title: "Bundles", lead: "Several items proposed together keep their own lifecycle, a declared plan lists them, and the plan's own release is what follows them, once.", body: [
+#section(title: "Bundles", lead: "Several occurrences proposed together stay ordinary occurrences, and whoever follows them starts what comes after once.", body: [
   #points(
-    [One recommendation that proposes several separable items, such as the lines of an expense report or the commands of a plan, is a bundle: one occurrence per item and one #term("term-plan"), the ordered list of items. The bundle is declared, as a point is: `bundle_point(name)` names it and its plan's point, `editable(edits)` says which edits reviewers may make (`Adding`, `Moving`, `Dropping`; all by default), and `bundle_valid_for(duration)` gives the plan a validity. The plan's verdicts are approve and reject. `vocabulary.bundle(key:)` names a bundle by its key alone and refuses an empty key (`NoBundleKey`); no head records a size (#adr(77)). An item is a `vocabulary.Item`, built by `vocabulary.item(name:)`, which refuses an empty name or one holding a slash. A member's key is `member_key(bundle, item)`, the bundle's key, a slash and the item, and the plan's key is `plan_key(bundle)`, the bundle's key and a slash, which no member's key can be (#adr(72)). Bundle keys share the occurrence-key namespace.],
-    [The declaration is bound by one of two desks, which say when the items take effect (`Runs`). `plan_desk(point, items:, items_under:, drives:, under:, over:)` is `WithThePlan`: the items are of one point, an item's approval or correction ends it `accepted`, a recorded future action, a hold on the item point does not apply, and the plan's tool receives the kept items with their final outputs, `List(#(Item, o))`, in order; `items_of(plans)` is the items' `Desk(o, tx)`. `bundle_desk(point, members:, drives:, under:, over:)` is `Individually`: each member, at any of its `member_point(desk)` points, is released through its own point's tool when accepted, and the plan's tool receives the released items, `List(Item)`. `under` is the plan's policy, `drives` picks the plan's gated tool. The plan's occurrence is behind the opaque `BundleDesk`, so no verb that makes no sense on a plan can be called on one.],
-    [`propose(plans, tx, key:, items:)` admits a plan desk's plan, recommended by the first item's recommender with its trigger, subject, context and deadline, and then every item, in one transaction. `propose_bundle(reports, tx, key:, proposal:)` admits a bundle desk's plan, and `recommend_member(desk, tx, of: bundle, item:, proposal:)` each member at its point. Each refuses an empty key or no items (`Malformed`), an item given twice (`RepeatedItem`) and a bundle with members and no plan, admitted under 0.3 (`PredatesPlans`). `recommend_member` also refuses a bundle with no plan yet (`NoPlan`, disposition `Retry`), an item the plan does not list (`NotListed`), a plan rejected or expired before the member arrived (`Closed`), a key holding an occurrence outside the bundle (`KeyOutsideBundle`) and a record that ended before it was recommended (`EndedBefore`). The items desk of a plan desk admits nothing itself: `recommend`, `recommend_once` and `recommend_member` refuse it with `ItemsOfAPlan`. A delivery again finds what it admitted and writes nothing.],
-    [`open_plan` and `resume_plan` give a `PlanCard`, a showing of the plan to one validator. `revise(desk, tx, card, revision)` is a #term("term-revision"): `Add(item, at:, output:)` admits an #term("term-added-item") as the validator's own act (`Person(subject)`, `OwnAct`), with `addition(output, signals:)` for a plan desk and `member_addition(at: desk, output:, signals:)` for a bundle desk; `Move(item, at:)` moves a listed item; `DropItem(item)` drops one that never arrived, and is refused with `Arrived` for one that did. A place is `Before(item)`, `After(item)` or `AtEnd`. Rejecting an item, its own verdict, is how it leaves the plan's release: one act per meaning. A revision appends `revised`, holding the list that stands after it and who made it; that list stands, approvals of the earlier one stop counting, and a card shown before someone else's revision is refused with `OutputChanged`. It is refused on a plan already decided (`Closed`), for an edit the declaration forbids (`NotEditable`), and for an item already listed (`Listed`) or a place naming one not listed (`NotListed`).],
-    [`close(desk, tx, card, ApprovePlan | RejectPlan(reason))` is the plan's verdict. An approved plan, by the close or by its policy, including a policy that proceeds later, is `accepted` until every listed item is decided (a plan desk: accepted, rejected or expired; a bundle desk: settled), then released once with the payload as it stands, and each kept item of a plan desk is marked `released` under the plan's release key. Rejecting the plan, or its expiry, ends every open item in the same act, `expired` with `BundleEnded`, and for a plan desk every accepted item too; items already decided keep their verdicts and items already released stand. A refusal by the plan's tool ends the plan `refused` and its items as a rejection does.],
-    [`finish(desk, tx, bundle:)` releases an accepted plan once every item is decided, and does nothing otherwise; `follower(desk)` calls it from the settlement notice of any item or of the plan, and `plan_waker(desk)` delivers the plan's wake-ups. Both `close` and `finish` load the plan's key first and then the items in ascending id order, and deciding an item takes only the item's lock, so the close and the last item's verdict meet in either order and the plan is released once. An item of a plan desk admits its one settlement notice when it is decided (`notified`); the plan's release, which marks it released, admits none.],
-    [`read_bundle(desk, tx, bundle:)` returns `Bundled(plan:, members:, changes:)`, read as committed through the port's `entries` and `members`, without a lock; `diff` returns the changes: one `Change(item, origin, outcome)` per item, in the plan's final order, then removed and dropped ones, with origin `Proposed` or `Added(by)` and outcome `NotArrived`, `Open`, `Kept`, `Corrected`, `Removed`, `Ended` or `Dropped`. `learning.bundle_tally` counts, per recommender, plans proposed, approved as proposed, approved as modified and rejected outright, and in released plans the items proposed, kept, corrected, removed and added; `bundle_precision` and `bundle_recall` are functions of the counts.],
+    [One recommendation that proposes several separable items, such as the lines of an expense report or a reply and a process to start, is admitted as one occurrence per item. `vocabulary.bundle(key:, size:)` names the bundle and how many occurrences it holds, and refuses an empty key (`NoBundleKey`) or a size below one (`EmptyBundle`), so a `Bundle` value is always well formed. `recommend_member(desk, tx, of: bundle, item:, proposal:)` admits one member, and `recommend_bundle(desk, tx, bundle:, items:)` admits every item of one point, with the size the number of items. An item is a `vocabulary.Item`, built by `vocabulary.item(name:)`, which refuses an empty name (`NoItemName`) or one holding a slash (`SlashInItem`). A member's key is `member_key(bundle, item)`, the bundle's key, a slash and the item, so a member delivered again is found by it whichever transaction admits it, and two members of different bundles never share a key: the key's last slash ends the bundle's key (#adr(72)); `recommend` and `recommend_once` admit no member (#adr(62)). Bundle keys share the occurrence-key namespace, so the application begins them with something it owns. A bundle may span points. Each member is judged, held, released, reported and assessed on its own, under its point's policy and its own release key, and the record carries the bundle on the `recommended` entry and on the head (#adr(58)).],
+    [The desk refuses a member with `BadBundle(bundle, fault)`, disposition `Poisoned`, when `recommend_bundle` was given an empty key or no items (`Malformed`), a member already recorded another size (`SizeDiffers(recorded)`), the bundle already holds as many members as its size (`BundleFull`), `recommend_bundle` was given one item twice (`RepeatedItem(item)`), the key already holds an occurrence outside the bundle (`KeyOutsideBundle(key)`), or the key's record ended before it was recommended (`EndedBefore(key)`): its one settlement notice went out before it belonged to the bundle, so it could complete the bundle with no follower told. Before it counts the members, the desk loads `bundle_lock(bundle)` through the port, which locks that id for the rest of the transaction, as the subject lock does; two transactions that admit members of one bundle run one after the other, and the second sees the first's members. Locks are taken in one order: the bundle lock, then the member's key. A member delivered again is found by its key, as any trigger is.],
+    [`members(desk, tx, bundle:)` reads the bundle's members of every point, in ascending id order, as their heads stand, without a lock. `is_complete(members)` holds when the bundle has as many members as every member says it holds and every one has settled.],
+    [What follows a bundle is the follower's: on each settlement notice it reads the members and, once the bundle is complete, recommends the follow-on with `recommend_once` under a key derived from the bundle. A follower runs after the settlement it is told of committed, so the follower of the member that committed last sees the bundle complete; `recommend_once` turns every other follower that sees it complete into nothing. The library keeps no "ended" fact for a bundle, and the follower takes no bundle lock.],
+    [Rejecting the whole proposal is a verdict on each member by a validator each member admits; all or nothing across members is the caller's transaction, as for any group of occurrences.],
   )
-  #behavior(title: "Each plan is released once", area: "Bundles", level: "boundary")[
-    #given[Plans whose items are decided, whose plans are closed and to which validators add items, each from its own process.]
-    #when[Every race has run.]
-    #then[Each approved plan is released exactly once, with its final items in order, never none and never two.]
-    #then[An addition either is refused as closed or is listed by the plan that is released.]
+  #behavior(title: "Each bundle starts what follows it once", area: "Bundles", level: "boundary")[
+    #given[A bundle of five members at one point, admitted in one transaction, whose point's follower recommends the follow-on under a key derived from the bundle once the bundle is complete.]
+    #when[Every member is decided at once, from its own process, some approved and some rejected.]
+    #then[Each approved member is released once; each rejected one releases nothing.]
+    #then[Exactly one follow-on is recommended for the bundle, never none and never two.]
   ]
-  #behavior(title: "An approval of an item runs nothing by itself", area: "Bundles", level: "boundary")[
-    #given[A plan desk's item.]
-    #when[A validator approves or corrects it.]
-    #then[It ends `accepted`, its tool runs nothing, and it is released only with the plan.]
-  ]
-  #behavior(title: "A plan waits for its items", area: "Bundles", level: "boundary")[
-    #given[A plan approved before its last item is decided.]
-    #when[The last item is decided and its notice reaches the follower.]
-    #then[The plan is released once, with the final items.]
-  ]
-  #behavior(title: "A revised plan is approved as revised", area: "Bundles", level: "boundary")[
-    #given[A plan to which a validator added an item, whose policy proceeds after it asked.]
-    #when[The policy proceeds and every item is decided.]
-    #then[The plan is released with the revised list.]
-  ]
-  #behavior(title: "A rejected plan ends what is open", area: "Bundles", level: "boundary")[
-    #given[A plan with an open item, an accepted item and a rejected item.]
-    #when[A validator rejects the plan outright.]
-    #then[The open and the accepted items end `expired` with `BundleEnded`, the rejected one keeps its verdict, and nothing runs.]
-  ]
-  #behavior(title: "An item that never arrives is dropped", area: "Bundles", level: "boundary")[
-    #given[A bundle desk's plan with an item whose worker failed for good.]
-    #when[A validator drops the item and approves the plan.]
-    #then[The plan is released with the other items, and the dropped one is refused if it arrives later.]
-  ]
-  #behavior(title: "The diff tells what the bundle became", area: "Bundles", level: "boundary")[
-    #given[A plan of three proposed items, one approved, one corrected and one rejected, and an item a validator added.]
-    #when[The diff is read, without a lock.]
-    #then[It lists the kept, corrected and added items in the plan's order, then the removed one.]
+  #behavior(title: "A bundle is complete only once every member arrived", area: "Bundles", level: "boundary")[
+    #given[A bundle whose members were admitted in more than one transaction.]
+    #when[Every member admitted so far has settled, and not every member has arrived.]
+    #then[The bundle is not complete, and nothing follows it yet.]
   ]
 ])
 
-#section(title: "The lifecycle", lead: "Nine statuses, nineteen entry kinds, and one fold that applies them.", body: [
+#section(title: "The lifecycle", lead: "Nine statuses, eighteen entry kinds, and one fold that applies them.", body: [
   #state-type(id: "status", title: "Status", variants: (
     (id: "recommended", description: [Recorded and waiting for the policy, or for a consulted point when the status names one.]),
     (id: "awaiting", description: [Waiting for verdicts from whoever an eligibility admits.]),
-    (id: "accepted", description: [Accepted and not yet held or released. No verb ends here, except for a plan waiting for its items and a plan desk's item waiting for the plan's release.]),
+    (id: "accepted", description: [Accepted and not yet held or released. No verb ends here.]),
     (id: "held", description: [Accepted and waiting until the hold ends before release.]),
     (id: "released", description: [The final output reached its gated tool under the release key. Settled.]),
     (id: "rejected", description: [A validator rejected it with a reason. Settled.]),
@@ -204,13 +176,12 @@
     ("accepted", "held", "a hold applies"),
     ("accepted", "released", "guard and tool allow"),
     ("accepted", "refused", "refusal, nobody waiting"),
-    ("accepted", "expired", "the plan ends (bundle ended)"),
     ("held", "released", "hold ends; guard and tool allow"),
     ("held", "refused", "hold ends; refusal"),
     ("held", "withdrawn", "decider or withdrawer, before the end"),
     ("held", "expired", "superseded"),
     ("released", "released", "review / effect report"),
-  ), caption: [Accepted lasts only inside a verb: the same transaction holds or releases the output, except for a bundle's plan, which waits accepted for its items, and a plan desk's item, which waits accepted for the plan's release, or ends expired with `BundleEnded` when the plan is rejected or expires. When a verdict completes the acceptance and the guard or the tool refuses, the verb fails with `ToolRefused` and its transaction rolls back, so the occurrence still awaits; no transition happens. An assessment can be appended to every settled status and changes none.])
+  ), caption: [Accepted lasts only inside a verb: the same transaction holds or releases the output. When a verdict completes the acceptance and the guard or the tool refuses, the verb fails with `ToolRefused` and its transaction rolls back, so the occurrence still awaits; no transition happens. An assessment can be appended to every settled status and changes none.])
   #subsection(title: "Transitions")[
     #md-table(4, (
       [*From*], [*Trigger and guard*], [*To*], [*Entries appended*],
@@ -251,7 +222,6 @@
       [`expanded`], [`expand`], [What a validator opened beyond the card, as evidence.],
       [`noted`], [`note`], [What a validator brought from outside the card.],
       [`decided`], [`decide`], [A verdict, with the showing it was given on and the decision sets its validator held.],
-      [`revised`], [`revise`], [A plan's list after an added, moved or dropped item, and who revised it: that list stands, and approvals of the earlier one stop counting. Nobody's approval; only a plan's record holds one.],
       [`verdict_refused`], [`record_refusal`], [A verdict whose release was refused and rolled back. It changes no status.],
       [`reviewed`], [`review`], [A verdict after release on a sampled occurrence.],
       [`held`], [the desk on acceptance], [The hold's end.],
@@ -259,10 +229,10 @@
       [`released`], [the desk on release], [The release key, the gated tool's name and the evidence its guard and release check relied on.],
       [`effected`], [`report`], [What the release did outside the database.],
       [`refused`], [the desk on release], [A refusal by the guard, the release check or the tool with nobody waiting.],
-      [`expired`], [`wake`, `happened`, a plan's end], [Deadline passed, superseded by a named event, or the bundle ended (`BundleEnded`, also from accepted); also on a held occurrence or a record not yet begun, which a wake-up expires at its own deadline.],
+      [`expired`], [`wake`, `happened`], [Deadline passed, or superseded by a named event; also on a held occurrence or a record not yet begun, which a wake-up expires at its own deadline.],
       [`assessed`], [`assess`], [What proved true later.],
     ))
-    #points([`decisions/entry.kinds` lists the nineteen kind names in this order, for a store's column constraint. `Event`, `Status`, `Refusal`, `Outcome` and `Eligible` may gain variants in a minor release, so code that matches them keeps a catch-all branch.])
+    #points([`decisions/entry.kinds` lists the eighteen kind names in this order, for a store's column constraint. `Event`, `Status`, `Refusal`, `Outcome` and `Eligible` may gain variants in a minor release, so code that matches them keeps a catch-all branch.])
   ]
   #subsection(title: "Refusals and their dispositions")[
     #points([`decisions.disposition(refusal)` classifies every refusal by one of four meanings, so a caller or a runtime decides what to do without reading text (#adr(21), #adr(39)). `Transient` is contention or a store whose outcome is unknown: deliver again soon, uncounted. `Retry` may pass on another try or may never pass: deliver again after a backoff, counted, and set aside when the attempts are used. `Poisoned` needs an operator while the occurrence still waits for what the job was delivering: set the job aside, never drop it. `Final` means the occurrence moved on or the job can never apply to it: the job is done. Every variant is named in the classification, so a new one cannot be classified by accident.])

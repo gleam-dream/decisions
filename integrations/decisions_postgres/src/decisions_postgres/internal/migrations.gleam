@@ -17,10 +17,6 @@
 //// | --- | --- |
 //// | 1 | The record, the queues, wake-ups, notices, `decisions_load` and `decisions_append` |
 //// | 2 | The bundle columns of a head, their check and index, and a `decisions_append` that writes them |
-//// | 3 | The `revised` entry kind, which a bundle's plan records when a validator revises it, and a head bundle check that lets a new row name its bundle by key alone |
-
-import gleam/list
-import gleam/string
 
 pub type Migration {
   Migration(version: Int, file: String, up: List(String), down: List(String))
@@ -46,33 +42,11 @@ pub const kinds_v1 = [
   "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
 ]
 
-/// Every entry kind the version 3 schema accepts: version 1's and
-/// `revised`. `migrations_test` checks it against `decisions/entry.kinds`.
-pub const kinds_v3 = [
-  "attempt_failed", "expected", "recommended", "informed", "policy_applied",
-  "opened", "expanded", "noted", "decided", "revised", "verdict_refused",
-  "reviewed", "held", "withdrawn", "released", "effected", "refused", "expired",
-  "assessed",
-]
-
-fn kinds_check(kinds: List(String)) -> String {
-  "ALTER TABLE decisions_entries ADD CONSTRAINT decisions_entries_kind CHECK (kind IN ("
-  <> string.join(list.map(kinds, fn(kind) { "'" <> kind <> "'" }), ", ")
-  <> ")) NOT VALID"
-}
-
 /// The bundle columns version 2 adds, checked by
 /// `decisions_occurrences_bundle`: both or neither, a size of at least
 /// one, and a key no longer than an id.
 pub const bundle_check =
   "ALTER TABLE decisions_occurrences ADD CONSTRAINT decisions_occurrences_bundle CHECK ((bundle_key IS NULL) = (bundle_size IS NULL) AND (bundle_size IS NULL OR bundle_size >= 1) AND (bundle_key IS NULL OR octet_length(bundle_key) <= 255)) NOT VALID"
-
-/// The bundle check version 3 puts in its place: a size only beside a key,
-/// a size of at least one, and a key no longer than an id. A row written
-/// from 0.4 names its bundle by key alone; one written by 0.3 keeps its
-/// size.
-pub const bundle_check_v3 =
-  "ALTER TABLE decisions_occurrences ADD CONSTRAINT decisions_occurrences_bundle CHECK ((bundle_size IS NULL OR bundle_key IS NOT NULL) AND (bundle_size IS NULL OR bundle_size >= 1) AND (bundle_key IS NULL OR octet_length(bundle_key) <= 255)) NOT VALID"
 
 pub fn all() -> List(Migration) {
   [
@@ -148,36 +122,6 @@ pub fn all() -> List(Migration) {
         "ALTER TABLE decisions_occurrences DROP CONSTRAINT decisions_occurrences_bundle",
         "ALTER TABLE decisions_occurrences DROP COLUMN bundle_size, DROP COLUMN bundle_key",
         "DELETE FROM decisions_schema_migrations WHERE version = 2",
-      ],
-    ),
-    // Version 3: a bundle's plan records `revised` when a validator
-    // revises it, and the plan is the one truth about membership, so a
-    // head names its bundle by key alone. The kinds check is replaced by
-    // one that also accepts `revised`, and the bundle check by one that
-    // lets a key stand without a size, both `NOT VALID`: every row before
-    // holds a version 1 kind and both bundle columns or neither. No column
-    // is dropped and the version 2 append stays, so a node still on the
-    // previous release keeps writing during a rolling deploy; it cannot
-    // read a plan's record, so upgrade every node before the first plan is
-    // proposed.
-    Migration(
-      version: 3,
-      file: "20261129000000-decisions_postgres_v3.sql",
-      up: [
-        lock,
-        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
-        kinds_check(kinds_v3),
-        "ALTER TABLE decisions_occurrences DROP CONSTRAINT decisions_occurrences_bundle",
-        bundle_check_v3,
-        "INSERT INTO decisions_schema_migrations (version) VALUES (3)",
-      ],
-      down: [
-        lock,
-        "ALTER TABLE decisions_occurrences DROP CONSTRAINT decisions_occurrences_bundle",
-        bundle_check,
-        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
-        kinds_check(kinds_v1),
-        "DELETE FROM decisions_schema_migrations WHERE version = 3",
       ],
     ),
   ]
