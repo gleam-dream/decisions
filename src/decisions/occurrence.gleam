@@ -39,9 +39,9 @@ import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
 import decisions/vocabulary.{
-  type Assessment, type Effect, type ExpiryCause, type Facts, type Manifest,
-  type Parent, type Reason, type Recommendation, type Ref, type Subject,
-  type Trigger, type Verdict, Approve, Correct, Reject,
+  type Assessment, type Effect, type ExpiryCause, type Facts, type Item,
+  type Manifest, type Parent, type Reason, type Recommendation, type Ref,
+  type Subject, type Trigger, type Verdict, Approve, Correct, Reject,
 }
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -743,6 +743,40 @@ pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
       }
     },
   )
+}
+
+/// The reasons given per item of a bundle (`decisions.decide_bundle`) for
+/// the output that stands: those of the last verdict that corrected the
+/// output, or, when none did, of the last verdict. Empty when no verdict
+/// carried item reasons, as for every occurrence that is not a bundle's.
+pub fn item_reasons(occurrence: Occurrence(o)) -> List(#(Item, Reason)) {
+  let decided =
+    list.filter_map(events(occurrence), fn(event) {
+      case event {
+        entry.Decided(verdict:, reasons:, ..) -> Ok(#(verdict, reasons))
+        _ -> Error(Nil)
+      }
+    })
+  let corrections =
+    list.filter(decided, fn(pair) {
+      case pair.0 {
+        Correct(..) -> True
+        Approve | Reject(_) -> False
+      }
+    })
+  let from = case list.last(corrections) {
+    Ok(found) -> Ok(found)
+    Error(Nil) -> list.last(decided)
+  }
+  case from {
+    Ok(#(_, reasons)) ->
+      list.filter_map(reasons, fn(pair) {
+        vocabulary.item(name: pair.0)
+        |> result.map(fn(item) { #(item, pair.1) })
+        |> result.replace_error(Nil)
+      })
+    Error(Nil) -> []
+  }
 }
 
 /// The first verdict the occurrence waited for, when a validator gave one.

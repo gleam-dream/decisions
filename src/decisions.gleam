@@ -74,6 +74,7 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import decisions/bundle.{type Bundle}
 import decisions/entry.{type Entry, type Event}
 import decisions/fact.{type Key, type Kind}
 import decisions/model.{type Failure}
@@ -81,10 +82,11 @@ import decisions/occurrence.{type Attempt, type Decider, type Occurrence}
 import decisions/policy.{type Eligible, type Fault, type Policy, type Sample}
 import decisions/store.{type Port, type StoreError}
 import decisions/vocabulary.{
-  type Assessment, type Effect, type Fact, type Facts, type Manifest,
-  type Parent, type Recommendation, type Ref, type Stop, type Subject,
-  type Trigger, type Validator, type Verdict, type Verdicts, Approve,
-  ApproveOrReject, Correct, Person, Ref, Refuse, Reject, Superseded, Unsure,
+  type Assessment, type Effect, type Fact, type Facts, type Item, type Manifest,
+  type Parent, type Reason, type Recommendation, type Ref, type Stop,
+  type Subject, type Trigger, type Validator, type Verdict, type Verdicts,
+  Approve, ApproveOrReject, ApproveRejectOrCorrect, Correct, Person, Ref, Refuse,
+  Reject, Superseded, Unsure,
 }
 import decisions/wire.{type Codec}
 import gleam/bit_array
@@ -138,6 +140,16 @@ pub fn point(name: String, output: Codec(output)) -> Point(output) {
 /// The verdicts a validator may give.
 pub fn allowing(point: Point(o), verdicts: Verdicts) -> Point(o) {
   Point(..point, verdicts:)
+}
+
+/// A point whose output is a bundle (`decisions/bundle`): an ordered list
+/// of named commands of the application's type, written with `codec`. It
+/// allows approve, reject and correct, so one operator judges the whole
+/// list in one verdict (`decide_bundle`); otherwise it is an ordinary
+/// point, and the facts, hold, validity and policy of any point apply.
+pub fn bundle_point(name: String, of codec: Codec(o)) -> Point(Bundle(o)) {
+  point(name, bundle.codec(codec))
+  |> allowing(ApproveRejectOrCorrect)
 }
 
 /// Where a declared fact comes from. Each name a point declares has one
@@ -622,6 +634,11 @@ pub type Refusal {
   NotSettled
   /// The occurrence is not waiting for an answer from this point.
   NotConsulting
+  /// `decide_bundle` was given a reason for this item, which is in neither
+  /// the list the card showed nor the final list.
+  UnknownItem(item: String)
+  /// `decide_bundle` was given two reasons for this item.
+  ReasonGivenTwice(item: String)
   /// A recommendation's signals, or a consulted point's answer, hold facts
   /// the point does not declare from that source, or of the wrong type: a
   /// signal must be declared with `signal`, an answer with `answer` from
@@ -785,6 +802,8 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | NotSampled
     | NotSettled
     | NotConsulting
+    | UnknownItem(_)
+    | ReasonGivenTwice(_)
     | SupersededBefore(_)
     | DeadlinePassedBefore(_)
     | ToolRefused(..) -> Final
@@ -835,6 +854,9 @@ pub fn describe(refusal: Refusal) -> String {
     NotSampled -> "the occurrence was not sampled for review"
     NotSettled -> "the occurrence has not settled yet"
     NotConsulting -> "the occurrence is not waiting for an answer from there"
+    UnknownItem(item:) ->
+      "the item " <> item <> " is in neither the list shown nor the final list"
+    ReasonGivenTwice(item:) -> "the item " <> item <> " is given two reasons"
     InvalidFacts(faults:) ->
       "the facts are not declared from their source: "
       <> string.join(list.map(faults, policy.describe), "; ")
@@ -1688,6 +1710,70 @@ pub fn decide(
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
+  decide_with(desk, tx, card, verdict, [])
+}
+
+/// The verdict of one operator on a bundle, in one atomic act: `final` is
+/// the list as it stands after their changes (commands kept, corrected,
+/// removed, added or moved), and `reasons` a reason for each item they
+/// changed. It is `Approve` when `final` equals the list the card showed,
+/// and otherwise `Correct(output: final, reason: Reason("revised", None))`,
+/// given through `decide` with all its checks and refusals; the item
+/// reasons are kept on the `decided` entry (`occurrence.item_reasons`).
+///
+/// It refuses, before anything is written, a reason for an item in neither
+/// the list shown nor `final` (`UnknownItem`), two reasons for one item
+/// (`ReasonGivenTwice`), and an item reason with no category
+/// (`ReasonRequired`) or on missing context without a note
+/// (`NoteRequired`). A reason for an item that did not change is kept. To
+/// reject the list outright, call `decide` with `Reject(reason)`.
+pub fn decide_bundle(
+  desk: Desk(Bundle(o), tx),
+  tx: tx,
+  card: Card(Bundle(o)),
+  final final: Bundle(o),
+  reasons reasons: List(#(Item, Reason)),
+) -> Result(Occurrence(Bundle(o)), Refusal) {
+  let shown = occurrence.standing(card.occurrence).0
+  let named = fn(items) {
+    list.map(bundle.items(items), fn(item) { vocabulary.item_name(item.0) })
+  }
+  let known = list.append(named(shown), named(final))
+  let noted =
+    list.any(occurrence.notes(card.occurrence), fn(note) {
+      note.0 == card.validator.subject
+    })
+  use given <- result.try(
+    list.try_fold(reasons, [], fn(given, pair) {
+      let #(item, reason) = pair
+      let name = vocabulary.item_name(item)
+      use Nil <- result.try(check(list.contains(known, name), UnknownItem(name)))
+      use Nil <- result.try(check(
+        result.is_error(list.key_find(given, name)),
+        ReasonGivenTwice(name),
+      ))
+      use Nil <- result.try(case string.trim(reason.category) {
+        "" -> Error(ReasonRequired)
+        category if category == missing_context && !noted -> Error(NoteRequired)
+        _ -> Ok(Nil)
+      })
+      Ok(list.append(given, [#(name, reason)]))
+    }),
+  )
+  let verdict = case final == shown {
+    True -> Approve
+    False -> Correct(output: final, reason: vocabulary.Reason("revised", None))
+  }
+  decide_with(desk, tx, card, verdict, given)
+}
+
+fn decide_with(
+  desk: Desk(o, tx),
+  tx: tx,
+  card: Card(o),
+  verdict: Verdict(o),
+  reasons: List(#(String, Reason)),
+) -> Result(Occurrence(o), Refusal) {
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   let validator = card.validator
   let waiting = draft.occurrence
@@ -1737,6 +1823,7 @@ pub fn decide(
             verdict:,
             seen: card.seen,
             holds: validator.holds,
+            reasons:,
           ),
         )
       case draft.occurrence.status {

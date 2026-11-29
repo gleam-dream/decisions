@@ -26,8 +26,8 @@ import decisions/policy.{type Outcome, type Step}
 import decisions/store.{type Stored, Stored}
 import decisions/vocabulary.{
   type Assessment, type Effect, type ExpiryCause, type Facts, type Manifest,
-  type Parent, type Recommendation, type Ref, type Subject, type Trigger,
-  type Verdict,
+  type Parent, type Reason, type Recommendation, type Ref, type Subject,
+  type Trigger, type Verdict,
 }
 import decisions/wire.{type Codec}
 import gleam/dynamic/decode.{type Decoder}
@@ -106,8 +106,17 @@ pub type Event(output) {
   /// A verdict the occurrence waited for. `seen` is the entry that showed
   /// the card the verdict was given on; `holds` the decision sets the
   /// validator held then, which decide which alternative of an `Either`
-  /// their approval counts toward.
-  Decided(by: String, verdict: Verdict(output), seen: Int, holds: List(String))
+  /// their approval counts toward. `reasons` names, for a bundle
+  /// (`decisions.decide_bundle`), the reason the validator gave for each
+  /// item they changed, by the item's name; it is empty for every other
+  /// verdict.
+  Decided(
+    by: String,
+    verdict: Verdict(output),
+    seen: Int,
+    holds: List(String),
+    reasons: List(#(String, Reason)),
+  )
   /// A verdict whose release the guard or the gated tool refused, so the
   /// verdict's transaction rolled back. Appended afterwards by
   /// `decisions.record_refusal`, in a transaction of its own. It changes
@@ -366,12 +375,24 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           json.object([#("by", json.string(by)), #("note", json.string(note))]),
         ),
       )
-    Decided(by:, verdict:, seen:, holds:) -> {
+    Decided(by:, verdict:, seen:, holds:, reasons:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
-      exact_object([#("by", json.string(by))], #("verdict", verdict), [
-        #("seen", json.int(seen)),
-        #("holds", json.array(holds, json.string)),
-      ])
+      exact_object(
+        [#("by", json.string(by))],
+        #("verdict", verdict),
+        list.append(
+          [
+            #("seen", json.int(seen)),
+            #("holds", json.array(holds, json.string)),
+          ],
+          // Written only when there are some, so every other verdict is
+          // stored as before item reasons existed.
+          case reasons {
+            [] -> []
+            _ -> [#("reasons", json.array(reasons, item_reason))]
+          },
+        ),
+      )
     }
     VerdictRefused(by:, verdict:, seen:, reason:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
@@ -528,7 +549,25 @@ fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   use by <- decode.field("by", decode.string)
   use seen <- decode.field("seen", decode.int)
   use holds <- decode.optional_field("holds", [], decode.list(decode.string))
-  decode.success(Decided(by:, verdict:, seen:, holds:))
+  use reasons <- decode.optional_field(
+    "reasons",
+    [],
+    decode.list(item_reason_decoder()),
+  )
+  decode.success(Decided(by:, verdict:, seen:, holds:, reasons:))
+}
+
+fn item_reason(pair: #(String, Reason)) -> Json {
+  json.object([
+    #("item", json.string(pair.0)),
+    #("reason", wire.reason(pair.1)),
+  ])
+}
+
+fn item_reason_decoder() -> Decoder(#(String, Reason)) {
+  use item <- decode.field("item", decode.string)
+  use reason <- decode.field("reason", wire.reason_decoder())
+  decode.success(#(item, reason))
 }
 
 fn verdict_refused_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
