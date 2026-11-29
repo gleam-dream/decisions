@@ -175,6 +175,27 @@ pub fn close(
   |> list.map(vocabulary.item_name)
 }
 
+/// What the report became against what the model proposed: one change
+/// per line, saying whether the model proposed it or a person added it,
+/// and whether it was kept, corrected, removed or is still open.
+pub fn changes(
+  tx: Tx,
+  report: String,
+) -> Result(
+  List(#(String, decisions.Origin, decisions.Outcome)),
+  decisions.Refusal,
+) {
+  use changes <- result.map(decisions.diff(
+    lines(),
+    tx,
+    bundle: report,
+    composed_at: reports(),
+  ))
+  list.map(changes, fn(change) {
+    #(vocabulary.item_name(change.item), change.origin, change.outcome)
+  })
+}
+
 /// What follows the line point and the report point, handed each settled
 /// line or report: once the bundle is complete, recommend the payout
 /// under a key derived from the bundle, so a second follower that sees it
@@ -200,7 +221,13 @@ pub fn settled(tx: Tx, report: String) -> Result(Nil, decisions.Refusal) {
 /// model missed, added by Bia and approved by Caio. Every line settles
 /// before the report is closed, so it is paid only once Bia closes it,
 /// with the fourth line listed after the model's three.
-pub fn run() -> #(Bool, Bool, List(String), List(String)) {
+pub fn run() -> #(
+  Bool,
+  Bool,
+  List(String),
+  List(String),
+  List(#(String, decisions.Origin, decisions.Outcome)),
+) {
   let store = memory.new()
   let bia = vocabulary.Validator(subject: "bia", holds: ["finance"])
   let caio = vocabulary.Validator(subject: "caio", holds: ["finance"])
@@ -249,5 +276,6 @@ pub fn run() -> #(Bool, Bool, List(String), List(String)) {
     list.filter_map(list.append(ids, [fourth]), fn(id) {
       memory.transaction(store, memory.get(_, "approved:" <> id))
     })
-  #(paid_before, paid_after, approved, listed)
+  let assert Ok(changed) = memory.transaction(store, changes(_, "report-7"))
+  #(paid_before, paid_after, approved, listed, changed)
 }

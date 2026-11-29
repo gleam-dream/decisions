@@ -101,7 +101,16 @@ pub fn a_card_is_served_and_read_back_typed_test() {
 
 pub fn a_report_is_paid_once_after_its_last_line_settles_test() {
   assert bundle.run()
-    == #(False, True, ["30.00", "80.00", "12.50"], [
-      "line-1", "line-2", "line-3", "line-4",
-    ])
+    == #(
+      False,
+      True,
+      ["30.00", "80.00", "12.50"],
+      ["line-1", "line-2", "line-3", "line-4"],
+      [
+        #("line-1", decisions.Proposed, decisions.Kept),
+        #("line-2", decisions.Proposed, decisions.Removed),
+        #("line-3", decisions.Proposed, decisions.Kept),
+        #("line-4", decisions.Added("bia"), decisions.Kept),
+      ],
+    )
 }

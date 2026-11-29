@@ -26,7 +26,8 @@ import support/world.{type World}
 
 fn command_desk() -> Desk(String, Tx) {
   decisions.desk(
-    decisions.point("deploy.command", wire.text()),
+    decisions.point("deploy.command", wire.text())
+      |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
     drives: fn(_) { tool("commands_run") },
     under: fn(_) {
       Ok(policies.checked(
@@ -531,4 +532,88 @@ pub fn a_composition_needs_a_composition_point_test() {
     ))
     |> result.map(fn(known) { known.id })
     == Error(decisions.BadBundle("deploy-12", decisions.NoComposition))
+}
+
+fn diff(w: World) -> List(#(String, decisions.Origin, decisions.Outcome)) {
+  let assert Ok(changes) =
+    world.in_tx(w, decisions.diff(
+      command_desk(),
+      _,
+      bundle: "deploy-9",
+      composed_at: plan_desk(),
+    ))
+  list.map(changes, fn(change) {
+    #(vocabulary.item_name(change.item), change.origin, change.outcome)
+  })
+}
+
+/// The diff tells a plan approved as proposed from one that grew, though
+/// every command of both was approved.
+pub fn the_diff_shows_what_the_plan_became_test() {
+  let w = world.new()
+  admit_plan(w)
+  assert diff(w)
+    == [
+      #("migrate", decisions.Proposed, decisions.Open),
+      #("build", decisions.Proposed, decisions.Open),
+      #("deploy", decisions.Proposed, decisions.Open),
+    ]
+  decide(w, "deploy-9/migrate", world.bia, Approve)
+  decide(
+    w,
+    "deploy-9/build",
+    world.bia,
+    Correct("build app --release", Reason("flags", None)),
+  )
+  decide(w, "deploy-9/deploy", world.bia, Reject(Reason("not_now", None)))
+  let assert Ok(_) = add(w, world.bia, "smoke", "smoke test")
+  // Added and not yet listed: it comes after the plan, still open.
+  assert diff(w)
+    == [
+      #("migrate", decisions.Proposed, decisions.Kept),
+      #("build", decisions.Proposed, decisions.Corrected),
+      #("deploy", decisions.Proposed, decisions.Removed),
+      #("smoke", decisions.Added("bia"), decisions.Open),
+    ]
+  decide(w, "deploy-9/smoke", world.caio, Approve)
+  let assert Ok(_) = close(w, world.bia)
+  assert list.map(diff(w), fn(change) { change.2 })
+    == [decisions.Kept, decisions.Corrected, decisions.Removed, decisions.Kept]
+}
+
+pub fn the_diff_shows_an_item_still_to_arrive_test() {
+  let w = world.new()
+  let assert Ok(composed) = decisions.compose([named("a"), named("b")])
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_composition(
+      plan_desk(),
+      _,
+      bundle: "deploy-9",
+      proposal: decisions.proposal(
+        trigger: Trigger(kind: "change", id: "change-9"),
+        about: world.clinica,
+        context: Manifest(refs: [], renderer: "plan-1"),
+        recommending: Recommendation(
+          output: composed,
+          by: Rules("planner", "1"),
+          explanation: RuleFired("plan"),
+          signals: [],
+          reads: [],
+        ),
+      ),
+    ))
+  let assert Ok(two) = vocabulary.bundle(key: "deploy-9", size: 2)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_member(
+      command_desk(),
+      _,
+      of: two,
+      item: named("a"),
+      proposal: proposal("a"),
+    ))
+  assert diff(w)
+    == [
+      #("a", decisions.Proposed, decisions.Open),
+      #("b", decisions.Proposed, decisions.NotArrived),
+    ]
 }

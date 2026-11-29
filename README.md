@@ -821,6 +821,10 @@ library derives it from the members: an approval when nothing was added, a
 correction to the grown list when something was. `learning.tally` counts a
 corrected composition as a disagreement, so "the model missed an item" is
 measured where agreement is. A closed bundle takes no more members.
+`decisions.diff` says what the bundle became against what the model
+proposed: per item, whether it was `Proposed` or `Added(by)`, and whether it
+was `Kept`, `Corrected`, `Removed`, `Ended`, is still `Open` or has
+`NotArrived`.
 
 What follows the bundle, such as one payout of the approved lines, belongs
 to the follower of its points, the composition's point included. On each
@@ -1009,6 +1013,27 @@ pub fn close(
   occurrence.standing(closed).0
   |> decisions.composition_items
   |> list.map(vocabulary.item_name)
+}
+
+/// What the report became against what the model proposed: one change
+/// per line, saying whether the model proposed it or a person added it,
+/// and whether it was kept, corrected, removed or is still open.
+pub fn changes(
+  tx: Tx,
+  report: String,
+) -> Result(
+  List(#(String, decisions.Origin, decisions.Outcome)),
+  decisions.Refusal,
+) {
+  use changes <- result.map(decisions.diff(
+    lines(),
+    tx,
+    bundle: report,
+    composed_at: reports(),
+  ))
+  list.map(changes, fn(change) {
+    #(vocabulary.item_name(change.item), change.origin, change.outcome)
+  })
 }
 
 /// What follows the line point and the report point, handed each settled

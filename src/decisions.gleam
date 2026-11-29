@@ -1377,16 +1377,11 @@ pub fn close_bundle(
       }
     })
   let standing = occurrence.standing(draft.occurrence).0.items
-  let prefix = key <> "/"
   let missing =
     found.members
     |> list.filter(fn(member) { member.added })
     |> list.sort(fn(a, b) { int.compare(a.size, b.size) })
-    |> list.filter_map(fn(member) {
-      string.drop_start(member.occurrence, string.length(prefix))
-      |> fn(name) { vocabulary.item(name:) }
-      |> result.replace_error(Nil)
-    })
+    |> list.filter_map(fn(member) { item_of(key, member.occurrence) })
     |> list.filter(fn(item) { !list.contains(standing, item) })
   let verdict = case given, missing {
     Ok(given), _ -> given
@@ -1589,6 +1584,126 @@ pub fn is_complete(found: Members) -> Bool {
       && list.all(found.members, fn(member) { member.size == count })
     }
   }
+}
+
+/// Where an item of a bundle came from.
+pub type Origin {
+  /// The bundle's recommender proposed it.
+  Proposed
+  /// The validator `by` added it with `add_member`: the recommender
+  /// missed it.
+  Added(by: String)
+}
+
+/// What became of an item of a bundle.
+pub type Outcome {
+  /// The composition lists it, and no member was admitted for it yet.
+  NotArrived
+  /// Its member has not settled yet.
+  Open
+  /// Released with the output that was recommended for it.
+  Kept
+  /// Released with another output: a validator corrected it.
+  Corrected
+  /// A validator rejected it: it was removed from the bundle.
+  Removed
+  /// It expired, was withdrawn, or its tool refused it, so nothing of it
+  /// was released, and nobody rejected it.
+  Ended
+}
+
+/// One item of a bundle: where it came from and what became of it.
+pub type Change {
+  Change(item: Item, origin: Origin, outcome: Outcome)
+}
+
+/// What a bundle became, against what its recommender proposed: one
+/// `Change` per item, in the order of the composition's standing list,
+/// then the added items it does not list yet, in the order they were
+/// added. It writes nothing. It reads the composition at `composed_at`
+/// and each member at this desk's point, loading each, so it locks the
+/// composition and then the members, in that order. A member of another
+/// point is refused with `KeyTaken(point)`: for a bundle that spans
+/// points, read each member with its own desk and call `change`.
+///
+/// The bundle was right as proposed when every change is
+/// `Change(_, Proposed, Kept)`; the recommender missed every `Added`
+/// item, and was wrong about every `Corrected` and `Removed` one.
+pub fn diff(
+  desk: Desk(o, tx),
+  tx: tx,
+  bundle key: String,
+  composed_at composition: Desk(Composition, tx),
+) -> Result(List(Change), Refusal) {
+  use composed <- result.try(read(composition, tx, composition_key(key)))
+  use Nil <- result.try(composes(composition, key))
+  use found <- result.try(members(desk, tx, bundle: key))
+  let listed = occurrence.standing(composed).0.items
+  let added =
+    found.members
+    |> list.filter(fn(member) { member.added })
+    |> list.sort(fn(a, b) { int.compare(a.size, b.size) })
+    |> list.filter_map(fn(member) { item_of(key, member.occurrence) })
+    |> list.filter(fn(item) { !list.contains(listed, item) })
+  list.try_map(list.append(listed, added), fn(item) {
+    let id = member_key_of(key, item)
+    case list.any(found.members, fn(member) { member.occurrence == id }) {
+      False -> Ok(Change(item:, origin: Proposed, outcome: NotArrived))
+      True -> {
+        use #(entries, _) <- result.try(fetch(desk, tx, id))
+        case occurrence.fold(id, entries) {
+          Ok(member) -> Ok(change(composed, item, member))
+          Error(_) -> Error(not_a_record())
+        }
+      }
+    }
+  })
+}
+
+/// What became of `member`, the member `item` of the bundle whose
+/// composition is `composed`: the change `diff` reports for it.
+pub fn change(
+  composed: Occurrence(Composition),
+  item: Item,
+  member: Occurrence(o),
+) -> Change {
+  let size = fn(known: Option(Bundle)) {
+    option.map(known, vocabulary.bundle_size) |> option.unwrap(0)
+  }
+  let origin = case
+    size(member.bundle) > size(composed.bundle),
+    member.recommendation.by
+  {
+    True, Person(subject:) -> Added(by: subject)
+    _, _ -> Proposed
+  }
+  let outcome = case member.status {
+    occurrence.Released(final:, ..) ->
+      case final == member.recommendation.output {
+        True -> Kept
+        False -> Corrected
+      }
+    occurrence.Rejected(_) -> Removed
+    occurrence.Expired(_) | occurrence.Withdrawn(_) | occurrence.Refused(_) ->
+      Ended
+    occurrence.Recommended(_)
+    | occurrence.Awaiting(_)
+    | occurrence.Accepted(..)
+    | occurrence.Held(..) -> Open
+  }
+  Change(item:, origin:, outcome:)
+}
+
+/// The item a member's key names within the bundle `key`.
+fn item_of(key: String, id: String) -> Result(Item, Nil) {
+  string.drop_start(id, string.length(key <> "/"))
+  |> fn(name) { vocabulary.item(name:) }
+  |> result.replace_error(Nil)
+}
+
+/// `member_key` from a bundle's key.
+fn member_key_of(key: String, item: Item) -> String {
+  key <> "/" <> vocabulary.item_name(item)
 }
 
 /// Whether `bundle` lists `item`: it has a composition, of the bundle's

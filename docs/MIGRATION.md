@@ -8,11 +8,11 @@ decisions_postgres 0.5.0, tagged once core 0.4.0 is on Hex). They change
 nothing else, and decisions_postgres adds no migration: a database at
 migration 2 is current.
 
-| Package              | From  | To    | What changes for the application                                                         |
-| -------------------- | ----- | ----- | ---------------------------------------------------------------------------------------- |
-| `decisions`          | 0.3.0 | 0.4.0 | a bundle has a composition; `add_member` and `close_bundle`; `members` returns `Members` |
-| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4                                                                         |
-| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no migration                                                           |
+| Package              | From  | To    | What changes for the application                                                                 |
+| -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------ |
+| `decisions`          | 0.3.0 | 0.4.0 | a bundle has a composition; `add_member`, `close_bundle` and `diff`; `members` returns `Members` |
+| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4                                                                                 |
+| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no migration                                                                   |
 
 ```toml
 [dependencies]
@@ -71,6 +71,14 @@ composition lists (`Listed`) and a closed bundle (`Closed`, disposition
 `decisions.close_bundle(reports, tx, card)` is the composition's only verdict:
 an approval when nothing was added, a correction to the grown list when
 something was. `decide` on a composition is refused with `BundleComposition`.
+
+### `diff` says what a bundle became
+
+`decisions.diff(lines, tx, bundle:, composed_at: reports)` returns one
+`Change(item, origin, outcome)` per item: `Proposed` or `Added(by)`, and
+`NotArrived`, `Open`, `Kept`, `Corrected`, `Removed` or `Ended`. For a bundle
+whose members span points, read each member with its own desk and call
+`decisions.change(composition, item, member)`.
 
 ### `members` returns the composition too
 
