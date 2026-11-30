@@ -1,5 +1,5 @@
 //// A bundle: an ordered list of named commands that one recommendation
-//// proposes together, judged by one operator in one verdict.
+//// proposes together, judged by one operator in one atomic verdict.
 ////
 //// A command is data, a value of the application's own type (a union such
 //// as `Run(script)` or `IssueInvoice(to, amount)`); it describes an action

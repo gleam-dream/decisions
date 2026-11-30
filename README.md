@@ -69,7 +69,7 @@ application code.
   supersedes it before the model's late recommendation arrives.
 - Tell anyone what really happened with `occurrence.account`, and who decided
   with `occurrence.decided_by`.
-- Judge several commands proposed together as one list in one verdict, release
+- Judge several commands proposed together as one list in one atomic verdict, release
   the final list once, and measure what changed item by item.
 - Keep failed model attempts and refused releases on the record.
 - Tally agreement, rejections and accuracy per recommender version, page
@@ -811,7 +811,7 @@ occurrence, so everything an occurrence has applies unchanged: one card, the
 point's policy over facts of the whole list (`decisions.fact` reads the
 bundle), deadlines, holds, one release, assessments and replay.
 
-One operator judges the whole list in one verdict with
+One operator judges the whole list in one atomic verdict with
 `decisions.decide_bundle(desk, tx, card, final:, reasons:)`: `final` is the
 list after their changes (a command kept, corrected, removed, added at a
 place, or moved) and `reasons` a reason for each item they changed; every

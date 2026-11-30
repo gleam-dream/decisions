@@ -130,7 +130,7 @@
   ]
 ])
 
-#section(title: "Bundles", lead: "Several commands proposed together are one occurrence whose output is the ordered list, judged by one operator in one verdict.", body: [
+#section(title: "Bundles", lead: "Several commands proposed together are one occurrence whose output is the ordered list, judged by one operator in one atomic verdict, which a re-ask may leave waiting for another approval.", body: [
   #points(
     [A command is data: a value of the application's union type with its parameters, describing an action to run later. `decisions/bundle` holds `Bundle(o)`, an opaque ordered list of `#(Item, o)` in which no item name appears twice and which is never empty; `bundle.new(items)` refuses an empty list with `Empty` and a repeated name with `RepeatedItem(item)`. Abstaining is a command of its own, and a wrong approach is a rejection. `bundle.codec(of:)` writes a JSON array of `{"item": name, "command": ...}` in order, each command exactly through the item codec, and refuses on decoding an empty list or an invalid or repeated name (#adr(77)).],
     [`decisions.bundle_point(name, of: codec)` is an ordinary point whose output is a `Bundle(o)` and which allows approve, reject and correct. Everything an occurrence has applies unchanged: cards and verdicts (one operator's judgment of the whole list is one atomic verdict, which a re-ask may leave waiting for another approval), the point's policy over facts of the whole list (`decisions.fact` with a function of the bundle), deadlines, holds, one release, assessments and replay. Nothing runs while the list is judged; the release hands the approved list, as proposed or as modified, to the gated tool once.],

@@ -149,7 +149,7 @@ pub fn allowing(point: Point(o), verdicts: Verdicts) -> Point(o) {
 /// A point whose output is a bundle (`decisions/bundle`): an ordered list
 /// of named commands of the application's type, written with `codec`. It
 /// allows approve, reject and correct, so one operator judges the whole
-/// list in one verdict (`decide_bundle`); the facts, hold, validity and
+/// list in one atomic verdict (`decide_bundle`); the facts, hold, validity and
 /// policy of any point apply.
 ///
 /// One thing differs from an ordinary point: a verdict that changes the
