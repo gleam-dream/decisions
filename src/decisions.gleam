@@ -1931,9 +1931,15 @@ fn decide_with(
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   let validator = card.validator
   let waiting = draft.occurrence
+  // A card shown before someone else's correction is refused below, and
+  // its verdict is never a retry, so its item reasons are not checked.
+  let stale = is_stale(waiting, validator, card.seen)
   // The item reasons, checked against the record loaded under the lock.
   // A refusal is returned below, after the card's own checks.
-  let checked = item_reasons(waiting)
+  let checked = case stale {
+    True -> Error(OutputChanged)
+    False -> item_reasons(waiting)
+  }
   let given_here =
     list.any(waiting.entries, fn(entry) {
       case entry.event {
@@ -1961,10 +1967,7 @@ fn decide_with(
         NeverShown,
       ))
       use Nil <- result.try(live(draft))
-      use Nil <- result.try(check(
-        !is_stale(waiting, validator, card.seen),
-        OutputChanged,
-      ))
+      use Nil <- result.try(check(!stale, OutputChanged))
       use Nil <- result.try(check(
         is_eligible(eligible, validator, waiting),
         NotEligible,
@@ -2014,7 +2017,8 @@ fn decide_with(
 /// the recommendation, the informed facts as they stand. The answer is
 /// appended as a `policy_applied` entry, and the fold decides from it
 /// whether the acceptance stands or the occurrence waits. A consult asks
-/// the policy's default instead: the occurrence is past its consultation.
+/// the policy's default instead, keeping the answer's later steps: the
+/// occurrence is past its consultation.
 /// It returns the hold of a proceeding answer, which takes the place of
 /// the point's hold for this acceptance, as the first answer's would.
 fn reask(
@@ -2036,9 +2040,10 @@ fn reask(
       facts,
       waited: waited_minutes(current, draft.now),
     )
-  let #(outcome, later) = case outcome {
-    policy.Consult(..) -> #(policy.Ask(policy.otherwise(published)), [])
-    _ -> #(outcome, later)
+  // The later steps stay: only the immediate consult falls back.
+  let outcome = case outcome {
+    policy.Consult(..) -> policy.Ask(policy.otherwise(published))
+    _ -> outcome
   }
   let #(sampled, hold) = case outcome {
     policy.Proceed(sample:, hold:) -> #(is_sampled(sample, current.id), hold)

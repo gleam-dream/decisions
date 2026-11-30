@@ -28,7 +28,6 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import gleam/float
-import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -949,18 +948,17 @@ pub fn a_corrector_waiting_for_another_set_may_resume_test() {
   let assert Ok(again) =
     decide_on(w, desk(), resumed, reply_and_bill(), [#("bill", "owed")])
   assert again.entries == waiting.entries
-  // Someone with no recorded verdict there is still refused.
-  let assert Error(decisions.NotEligible) =
-    world.in_tx(
-      w,
-      decisions.open(
-        desk(),
-        _,
-        occurrence: "reply-30",
-        by: otto,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+  // A holder with a showing but no verdict there is still held to the
+  // eligibility when they resume: Fay opens it as a finance holder, then
+  // resumes the ticket in a session that holds no finance set.
+  let fays = card(w, desk(), "reply-30", Validator("fay", ["finance"]))
+  assert world.in_tx(w, decisions.resume(
+      desk(),
+      _,
+      decisions.ticket(fays),
+      by: Validator("fay", []),
+    ))
+    == Error(decisions.NotEligible)
 }
 
 /// Finance approves plans with a large invoice; any other plan proceeds
@@ -1000,7 +998,18 @@ pub fn a_reask_that_proceeds_with_a_hold_holds_test() {
 
 /// The plan is checked by another point once it has waited an hour; until
 /// then a large invoice asks finance and any other plan two operators.
-fn consulting_desk(consulted: fn(Bundle(Command)) -> Nil) {
+fn check_desk() -> Desk(Bundle(Command), Tx) {
+  desk_over(
+    decisions.bundle_point("deploy.check", of: command_codec()),
+    policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: AnyoneHolding("checkers"),
+    ),
+  )
+}
+
+fn consulting_desk() {
   desk_over(
     point(),
     policies.checked(
@@ -1015,24 +1024,23 @@ fn consulting_desk(consulted: fn(Bundle(Command)) -> Nil) {
       otherwise: Several(2, AnyoneHolding("operators")),
     ),
   )
-  |> decisions.consulting(fn(_, consultation: decisions.Consultation(_)) {
-    consulted(consultation.recommendation.output)
-    Ok(Nil)
+  // The consulted point is handed the list to check, as its own
+  // recommendation.
+  |> decisions.consulting(fn(tx, consultation: decisions.Consultation(_)) {
+    decisions.recommend_once(
+      check_desk(),
+      tx,
+      key: "check:" <> consultation.occurrence,
+      proposal: proposal("check", consultation.recommendation.output),
+    )
+    |> result.replace(Nil)
+    |> result.map_error(decisions.describe)
   })
 }
 
 pub fn a_later_consultation_sends_the_corrected_list_test() {
   let w = world.new()
-  let seen = fn(list: Bundle(Command)) {
-    world.commit(w.outside, fn(tx) {
-      world.push(
-        tx,
-        "consulted",
-        int.to_string(list.length(bundle.items(list))),
-      )
-    })
-  }
-  let d = consulting_desk(seen)
+  let d = consulting_desk()
   let _ = recommend(w, d, "deploy-32", reply_only())
   let assert Ok(corrected) =
     decide_on(w, d, card(w, d, "deploy-32", otto), reply_and_bill(), [
@@ -1041,8 +1049,10 @@ pub fn a_later_consultation_sends_the_corrected_list_test() {
   assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
   world.at(w, duration.minutes(61))
   let _ = world.deliver_due(w, [decisions.waker(d)])
-  // The consulted point is shown the corrected list of two items.
-  assert world.all(w.outside, "consulted") == ["2"]
+  // The consulted point is handed the corrected list, exactly.
+  let assert Ok(checking) =
+    world.in_tx(w, decisions.read(check_desk(), _, "check:deploy-32"))
+  assert checking.recommendation.output == reply_and_bill()
 }
 
 pub fn a_review_on_a_showing_before_a_correction_is_refused_test() {
@@ -1085,4 +1095,64 @@ pub fn a_review_on_a_showing_before_a_correction_is_refused_test() {
       decisions.review_bundle(d, _, fresh, final: reply_and_bill(), reasons: []),
     )
     == Error(decisions.ReasonMissing("bill"))
+}
+
+// -- Round four ------------------------------------------------------------------
+
+pub fn a_retry_on_a_superseded_showing_is_refused_test() {
+  let d = desk_over(point(), policy_of(Several(3, AnyoneHolding("operators"))))
+  let w = world.new()
+  let _ = recommend(w, d, "deploy-40", deploy_9())
+  let first = card(w, d, "deploy-40", otto)
+  let assert Ok(_) = decide_on(w, d, first, deploy_9(), [])
+  // Bia corrects the list; Otto approves the corrected list on a fresh card.
+  let assert Ok(_) =
+    decide_on(w, d, card(w, d, "deploy-40", world.bia), deploy_9_final(), [
+      #("build", "needs the release flag"),
+      #("deploy", "deploys tomorrow"),
+      #("smoke", "missed the smoke test"),
+    ])
+  let fresh = card(w, d, "deploy-40", otto)
+  let assert Ok(two) = decide_on(w, d, fresh, deploy_9_final(), [])
+  let assert occurrence.Awaiting(..) = two.status
+  // His approval from the first card no longer counts toward anything.
+  assert decide_on(w, d, first, deploy_9(), [])
+    == Error(decisions.OutputChanged)
+  // The same approval on the current card is still a retry.
+  let assert Ok(again) = decide_on(w, d, fresh, deploy_9_final(), [])
+  assert again.entries == two.entries
+}
+
+pub fn a_reask_that_falls_back_from_a_consult_keeps_its_later_steps_test() {
+  let d =
+    desk_over(
+      point(),
+      policies.checked(
+        version: 1,
+        rules: [
+          When(policy.waited(60), Proceed(Never, None)),
+          When(
+            policy.at_least(largest_invoice(), 1000.0),
+            policy.Consult("deploy.check"),
+          ),
+        ],
+        otherwise: Several(2, AnyoneHolding("finance")),
+      ),
+    )
+  let w = world.new()
+  let _ = recommend(w, d, "reply-40", reply_only())
+  let assert Ok(corrected) =
+    decide_on(w, d, card(w, d, "reply-40", fiona), reply_and_bill(), [
+      #("bill", "owed"),
+    ])
+  // The consult asks the default instead; the hour's step stays.
+  assert corrected.status
+    == occurrence.Awaiting(Several(2, AnyoneHolding("finance")))
+  assert corrected.later
+    == [policy.Step(after: 60, outcome: Proceed(Never, None))]
+  world.at(w, duration.minutes(61))
+  let _ = world.deliver_due(w, [decisions.waker(d)])
+  let assert Ok(after) = world.in_tx(w, decisions.read(d, _, "reply-40"))
+  let assert occurrence.Released(final:, ..) = after.status
+  assert final == reply_and_bill()
 }
