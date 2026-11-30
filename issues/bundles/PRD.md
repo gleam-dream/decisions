@@ -44,11 +44,12 @@ of: codec)` declares a point whose output is a `Bundle(o)`; it allows
 - The operator's judgment is one value: per item, keep, change (with the new
   command and a reason), remove (with a reason), add (with the command, a
   place and a reason) or move (to a place), and a verdict on the whole:
-  approve or reject (with a reason). `decide_bundle` turns it into one
-  ordinary verdict on the occurrence (`Approve` when nothing changed, `Correct`
-  to the final list otherwise, `Reject` for a rejection) and records the
-  per-item reasons with it.
-- Measurement: `bundle_diff(recommended, final)` says per item kept,
+  approve or reject (with a reason). `decide_bundle` turns an approval into
+  one ordinary verdict on the occurrence (`Approve` when nothing changed,
+  `Correct` to the final list otherwise) and records the per-item reasons
+  with it; `reject_bundle` gives `Reject` with optional item reasons, and
+  `decide` with `Reject` stays available.
+- Measurement: `bundle.diff(recommended, final)` says per item kept,
   corrected, removed, added or moved; `learning.bundle_tally` counts, per
   recommender, proposals approved as proposed, approved as modified and
   rejected outright, and, in approved proposals, items proposed, kept,
