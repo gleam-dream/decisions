@@ -63,8 +63,9 @@ the delegate judged it.
   settles without a verdict returns "unjudged (cause)": the item needs the
   operator again. A bundle that settles first withdraws its open delegate
   occurrence.
-- **While an item is out** the bundle waits for every return and nobody
-  judges it. A bundle with an unjudged item never proceeds, and a list
+- **While an item is out** the operators judge the other items in
+  parallel; an item that is out is judged only by its delegate. The bundle
+  is released only after every return. A bundle with an unjudged item never proceeds, and a list
   every item of which was denied is rejected by the policy. No approval
   given before a return counts after it.
 - **Record shape.** The hand-over is a `handed_over` entry and the return a
