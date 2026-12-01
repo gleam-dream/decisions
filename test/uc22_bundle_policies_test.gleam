@@ -10,6 +10,7 @@ import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/fact.{type Key}
 import decisions/item_policy
+import decisions/learning
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{
@@ -943,4 +944,110 @@ pub fn a_bundle_that_settles_first_recalls_its_delegate_test() {
       ),
     ))
     == Error(decisions.NotHandedOver("invoice"))
+}
+
+// -- Measurement ---------------------------------------------------------------------
+
+pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test() {
+  let w = world.new()
+  // Automated: every item pre-approved, released with no person.
+  let routine =
+    recommend(
+      w,
+      itemised_desk(bundle_rules()),
+      "order-100",
+      order([#("reply", Reply("thanks")), #("followup", ScheduleFollowup(7))]),
+    )
+  // A policy error: the operator keeps a refund the item policy denied.
+  let always_ask =
+    policies.checked(version: 1, rules: [], otherwise: AnyoneHolding("ops"))
+  let asks = itemised_desk(always_ask)
+  let _ =
+    recommend(
+      w,
+      asks,
+      "order-101",
+      order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
+    )
+  let c = card(w, asks, "order-101", ana)
+  let assert Ok(kept) =
+    world.in_tx(w, decisions.decide_bundle(
+      asks,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("refund"), reason: Some(Reason("ticket", None))),
+    ))
+  // An escalation: finance corrects the handed-over invoice.
+  let d = order_desk(False)
+  let _ = recommend(w, d, "order-102", order_77())
+  let c = card(w, d, "order-102", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  let review = open_review(w, False, "order-102/invoice")
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide(
+      review_desk(False),
+      _,
+      review,
+      Correct(IssueInvoice(1150), Reason("contract discount", None)),
+    ))
+  let escalated = world.read(w, d, "order-102")
+  // A denial at admission.
+  let denied =
+    recommend(
+      w,
+      desk_under(deny_policy()),
+      "order-103",
+      order([#("invoice", IssueInvoice(10)), #("refund", Refund(80))]),
+    )
+  let all = [routine, kept, escalated, denied]
+  let assert [#(_, tally)] = learning.bundle_tally(all)
+  // Automation: the routine bundle's two items, and the reply of
+  // order-101 and order-102, no person judged.
+  assert tally.unverified == 4
+  assert tally.denied == 1
+  assert tally.rejected == 0
+  // The model: of the items a person judged, the refund (kept), the
+  // follow-up (kept) and the invoice (corrected by finance).
+  assert tally.items_proposed == 3
+  assert tally.kept == 2
+  assert tally.corrected == 1
+  // The policies: the refund's pre-denial was too strict.
+  assert learning.policy_tally(all)
+    == [
+      #(
+        7,
+        learning.PolicyTally(
+          pre_approved: 3,
+          pre_denied: 1,
+          upheld: 0,
+          too_permissive: 0,
+          too_strict: 1,
+          unchecked: 3,
+        ),
+      ),
+      #(
+        8,
+        learning.PolicyTally(
+          pre_approved: 1,
+          pre_denied: 0,
+          upheld: 0,
+          too_permissive: 0,
+          too_strict: 0,
+          unchecked: 1,
+        ),
+      ),
+    ]
+  assert learning.deny_tally(all) == [#(1, learning.DenyTally(1, 0))]
+  // The escalations: one item to invoice-review, corrected there.
+  assert learning.escalations(all)
+    == [#("invoice-review", learning.Escalations(1, 0, 1, 0, 0, 0))]
 }

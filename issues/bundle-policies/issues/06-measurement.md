@@ -1,6 +1,6 @@
 # Measurement: unverified items, policy errors, escalations
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 
 AI-assisted contribution.
