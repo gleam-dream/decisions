@@ -1,6 +1,6 @@
 # Design: ADR 0078 and the record design
 
-Status: in-progress
+Status: done
 Category: enhancement
 
 AI-assisted contribution.

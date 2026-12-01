@@ -671,6 +671,12 @@ pub type Refusal {
   /// `record_refusal` in a transaction of its own to keep the attempt on
   /// the record.
   ToolRefused(reason: String, rollback: Rollback)
+  /// The policy, asked again on the list this verdict would leave, denies
+  /// it (`policy.Deny`); nothing was written. A deny is never passed: change
+  /// the list or reject it. Roll the transaction back, then pass `rollback`
+  /// to `record_refusal` in a transaction of its own to keep the attempt on
+  /// the record.
+  PolicyDenies(reason: Reason, rollback: Rollback)
   /// The guard, the release check or the tool could not tell (`Unsure`).
   /// Nothing was recorded; roll back and try again later.
   ToolUnsure(reason: String)
@@ -829,7 +835,8 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | ReasonMissing(_)
     | SupersededBefore(_)
     | DeadlinePassedBefore(_)
-    | ToolRefused(..) -> Final
+    | ToolRefused(..)
+    | PolicyDenies(..) -> Final
   }
 }
 
@@ -885,6 +892,7 @@ pub fn describe(refusal: Refusal) -> String {
       "the facts are not declared from their source: "
       <> string.join(list.map(faults, policy.describe), "; ")
     ToolRefused(reason:, ..) -> reason
+    PolicyDenies(reason:, ..) -> denial_text(reason)
     ToolUnsure(reason:) -> "the tool could not tell: " <> reason
     ConsultFailed(point:, reason:) ->
       "consulting " <> point <> " failed: " <> reason
@@ -1631,9 +1639,7 @@ fn settled_by_verdict(current: Occurrence(o)) -> Result(String, Nil) {
     | occurrence.Held(by: occurrence.ByValidator(subject:), ..)
     | occurrence.Released(by: occurrence.ByValidator(subject:), ..) ->
       Ok(subject)
-    occurrence.Rejected(_) ->
-      list.last(occurrence.verdicts(current))
-      |> result.map(fn(given) { given.0 })
+    occurrence.Rejected(by: occurrence.ByValidator(subject:), ..) -> Ok(subject)
     _ -> Error(Nil)
   }
 }
@@ -1993,7 +1999,13 @@ fn decide_with(
       // On a bundle point, a correction asks the policy again on the new
       // list before anything is accepted.
       use #(draft, hold) <- result.try(case desk.point.reask, verdict {
-        True, Correct(..) -> reask(desk, tx, draft)
+        True, Correct(..) ->
+          reask(desk, tx, draft, fn(reason) {
+            rollback(desk, waiting.id, validator, card.seen, verdict, reason)
+            |> result.try(fn(rollback) {
+              Error(PolicyDenies(reason:, rollback:))
+            })
+          })
         _, _ -> Ok(#(draft, None))
       })
       case draft.occurrence.status {
@@ -2025,6 +2037,7 @@ fn reask(
   desk: Desk(o, tx),
   tx: tx,
   draft: Draft(o),
+  denied: fn(Reason) -> Result(#(Draft(o), Option(Duration)), Refusal),
 ) -> Result(#(Draft(o), Option(Duration)), Refusal) {
   let current = draft.occurrence
   use published <- result.try(desk.policy(tx) |> result.map_error(NoPolicy))
@@ -2047,19 +2060,56 @@ fn reask(
   }
   let #(sampled, hold) = case outcome {
     policy.Proceed(sample:, hold:) -> #(is_sampled(sample, current.id), hold)
-    policy.Ask(_) | policy.Consult(..) -> #(False, None)
+    policy.Ask(_) | policy.Consult(..) | policy.Deny(..) -> #(False, None)
   }
-  Ok(#(
-    add(
-      draft,
-      entry.PolicyApplied(
-        version: policy.version(published),
-        outcome:,
-        sampled:,
-        later:,
-      ),
-    ),
-    hold,
+  case outcome {
+    policy.Deny(reason:) -> denied(reason)
+    _ ->
+      Ok(#(
+        add(
+          draft,
+          entry.PolicyApplied(
+            version: policy.version(published),
+            outcome:,
+            sampled:,
+            later:,
+          ),
+        ),
+        hold,
+      ))
+  }
+}
+
+/// Why the policy denies, as the text a refusal and a `verdict_refused`
+/// entry keep.
+fn denial_text(reason: Reason) -> String {
+  "the policy denies it: "
+  <> reason.category
+  <> case reason.note {
+    Some(note) -> " (" <> note <> ")"
+    None -> ""
+  }
+}
+
+/// The token `record_refusal` takes for a verdict the policy denied.
+fn rollback(
+  desk: Desk(o, tx),
+  occurrence: String,
+  validator: Validator,
+  seen: Int,
+  verdict: Verdict(o),
+  reason: Reason,
+) -> Result(Rollback, Refusal) {
+  use encoded <- result.try(
+    wire.verdict(verdict, desk.point.output) |> result.map_error(Unencodable),
+  )
+  Ok(Rollback(
+    point: desk.point.name,
+    occurrence:,
+    by: validator.subject,
+    seen:,
+    verdict: value.to_string(encoded),
+    reason: denial_text(reason),
   ))
 }
 
@@ -2596,7 +2646,7 @@ fn first_decisive(
 ) -> Result(policy.Step, Nil) {
   list.find(passed, fn(step) {
     case step.outcome {
-      policy.Proceed(..) -> True
+      policy.Proceed(..) | policy.Deny(..) -> True
       policy.Consult(point:) -> !was_consulted(waiting, point)
       policy.Ask(eligible) -> occurrence.is_met(waiting, eligible)
     }
@@ -2940,6 +2990,8 @@ fn act_on(
         _ -> save(desk, tx, draft)
       }
     }
+    // The fold rejects it by the policy; nothing is released.
+    policy.Deny(..) -> save(desk, tx, applied(False, []))
     policy.Consult(point:) -> {
       // The consulted point may inform this occurrence in this same
       // transaction, so the entries are appended before it is asked.

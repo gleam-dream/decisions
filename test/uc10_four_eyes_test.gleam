@@ -101,7 +101,7 @@ pub fn a_rejection_by_either_ends_it_test() {
   let assert Ok(_) = decide(world.bia, Approve)
   let assert Ok(rejected) =
     decide(world.dora, Reject(Reason("duplicate", None)))
-  let assert occurrence.Rejected(_) = rejected.status
+  let assert occurrence.Rejected(..) = rejected.status
   assert payout.payouts(w) == []
   assert decide(world.caio, Approve) == Error(decisions.AlreadyDecided("dora"))
 }

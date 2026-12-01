@@ -56,7 +56,7 @@
 
 import decisions/fact.{type Key, type Kind}
 import decisions/vocabulary.{
-  type Fact, type Facts, type Recommender, Number, Person,
+  type Fact, type Facts, type Reason, type Recommender, Number, Person, Reason,
 }
 import decisions/wire
 import gleam/bit_array
@@ -67,6 +67,7 @@ import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 import gleam/time/duration.{type Duration}
 
 /// One version of a point's policy: its rules, read in order, and who is
@@ -101,6 +102,12 @@ pub type Outcome {
   /// consults asks the point the same way; consulting drops the remaining
   /// steps.
   Consult(point: String)
+  /// Reject without a person, and let no person pass it: a first answer
+  /// rejects the occurrence by the policy, and a verdict that would leave
+  /// an output the policy denies is refused `decisions.PolicyDenies`. Only
+  /// a new policy version lifts it. Stored as `"deny"` with the reason's
+  /// category and note.
+  Deny(reason: Reason)
 }
 
 /// Which proceeding occurrences are reviewed after the fact. Sampling is a
@@ -188,6 +195,9 @@ pub type Malformed {
   EmptyEither
   /// A `Proceed` holds for zero or a negative number of milliseconds.
   NonPositiveHold(milliseconds: Int)
+  /// A `Deny` whose reason has an empty category: the record would say
+  /// nothing about why.
+  DenyWithoutReason
 }
 
 // -- Building a policy ----------------------------------------------------------
@@ -375,12 +385,22 @@ pub fn check(
   policy: Policy,
   declared declared: List(#(String, Kind)),
 ) -> Result(Nil, List(Fault)) {
-  let declared = [
+  check_conditions(conditions(policy), declared: [
     #(fact.name(fact.waited_minutes()), fact.NumberFact),
     ..declared
-  ]
+  ])
+}
+
+/// Refuse conditions that read a fact not in `declared` or compare a fact
+/// as the wrong type, every fault listed: the check `check` makes, for a
+/// value that shares the condition language, such as an item policy
+/// (`decisions/item_policy`).
+pub fn check_conditions(
+  conditions: List(Condition),
+  declared declared: List(#(String, Kind)),
+) -> Result(Nil, List(Fault)) {
   let fact_faults =
-    conditions(policy)
+    conditions
     |> list.flat_map(uses)
     |> list.unique
     |> list.filter_map(fn(used) {
@@ -425,6 +445,7 @@ pub fn describe_malformed(malformed: Malformed) -> String {
     EmptyEither -> "asks an Either with no alternative"
     NonPositiveHold(milliseconds:) ->
       "holds a proceed for " <> int.to_string(milliseconds) <> " ms"
+    DenyWithoutReason -> "denies with no reason category"
   }
 }
 
@@ -456,6 +477,11 @@ fn outcome_faults(outcome: Outcome) -> List(Malformed) {
         },
       ])
     Consult(_) -> []
+    Deny(reason:) ->
+      case string.trim(reason.category) {
+        "" -> [DenyWithoutReason]
+        _ -> []
+      }
     Ask(eligible) -> eligible_faults(eligible)
   }
 }
@@ -522,6 +548,27 @@ fn limits(condition: Condition) -> List(Int) {
     Not(inner) -> limits(inner)
     OwnAct | Always | Below(..) | AtLeast(..) | Is(..) | Known(..) -> []
   }
+}
+
+/// Whether a condition holds (`Some(True)`), fails (`Some(False)`), or
+/// cannot be told because a fact it reads is absent or of another type
+/// (`None`): the reading `evaluate` makes, for a value that shares the
+/// condition language.
+pub fn condition_holds(
+  condition: Condition,
+  by: Recommender,
+  facts: Facts,
+) -> Option(Bool) {
+  case holds(condition, by, facts) {
+    Holds -> Some(True)
+    Fails -> Some(False)
+    Unknown -> None
+  }
+}
+
+/// Every fact a condition reads, each once.
+pub fn condition_reads(condition: Condition) -> List(String) {
+  uses(condition) |> list.map(fn(used) { used.0 }) |> list.unique
 }
 
 /// Whether a condition holds, fails, or cannot be told.
@@ -655,6 +702,11 @@ pub fn outcome_to_json(outcome: Outcome) -> Json {
     Ask(eligible:) ->
       wire.tagged("ask", [#("eligible", eligible_to_json(eligible))])
     Consult(point:) -> wire.tagged("consult", [#("point", json.string(point))])
+    Deny(reason:) ->
+      wire.tagged("deny", [
+        #("category", json.string(reason.category)),
+        #("note", json.nullable(reason.note, json.string)),
+      ])
   }
 }
 
@@ -682,6 +734,15 @@ pub fn outcome_decoder() -> Decoder(Outcome) {
     "consult" -> {
       use point <- decode.field("point", decode.string)
       decode.success(Consult(point:))
+    }
+    "deny" -> {
+      use category <- decode.field("category", decode.string)
+      use note <- decode.optional_field(
+        "note",
+        None,
+        decode.optional(decode.string),
+      )
+      decode.success(Deny(Reason(category:, note:)))
     }
     _ -> decode.failure(Proceed(Never, None), "Outcome")
   }
@@ -744,7 +805,8 @@ pub fn step_decoder() -> Decoder(Step) {
   decode.success(Step(after:, outcome:))
 }
 
-fn condition_to_json(condition: Condition) -> Json {
+/// A condition as JSON.
+pub fn condition_to_json(condition: Condition) -> Json {
   case condition {
     OwnAct -> wire.tagged("own_act", [])
     Always -> wire.tagged("always", [])
@@ -771,7 +833,8 @@ fn condition_to_json(condition: Condition) -> Json {
   }
 }
 
-fn condition_decoder() -> Decoder(Condition) {
+/// Decodes a condition written by `condition_to_json`.
+pub fn condition_decoder() -> Decoder(Condition) {
   use <- decode.recursive
   use tag <- decode.field("t", decode.string)
   case tag {

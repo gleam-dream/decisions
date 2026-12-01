@@ -188,7 +188,7 @@ pub fn bundle_tally(
     let so_far = BundleTally(..so_far, proposed: so_far.proposed + 1)
     let recommended = known.recommendation.output
     let counted = case known.status, reviewed_final(known) {
-      occurrence.Rejected(_), _ ->
+      occurrence.Rejected(..), _ ->
         BundleTally(..so_far, rejected: so_far.rejected + 1)
       occurrence.Accepted(..), None
       | occurrence.Held(..), None
@@ -657,7 +657,7 @@ pub fn widened(example: Example(o)) -> Example(o) {
 /// as a review, ended their judgment.
 fn is_rejected(known: Occurrence(o)) -> Bool {
   case known.status {
-    occurrence.Rejected(_) -> True
+    occurrence.Rejected(..) -> True
     occurrence.Released(..) ->
       passed(known) == None
       && list.any(occurrence.reviews(known), fn(review) {
@@ -679,7 +679,7 @@ fn passed(known: Occurrence(o)) -> Option(o) {
     | occurrence.Refused(_) -> let_through(known)
     occurrence.Recommended(_)
     | occurrence.Awaiting(_)
-    | occurrence.Rejected(_)
+    | occurrence.Rejected(..)
     | occurrence.Expired(_)
     | occurrence.Withdrawn(_) -> None
   }

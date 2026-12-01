@@ -1,6 +1,6 @@
 # Deny: an absolute policy answer
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 
 AI-assisted contribution.

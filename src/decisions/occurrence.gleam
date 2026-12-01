@@ -72,7 +72,7 @@ pub type Status(output) {
   /// The final output reached the gated tool under `key`.
   Released(final: output, key: String, by: Decider)
   /// A validator rejected it, for `reason`. Nothing is released.
-  Rejected(reason: Reason)
+  Rejected(reason: Reason, by: Decider)
   /// It can no longer be decided or released: its validity passed while it
   /// waited, or an event superseded it, while it waited or was held.
   Expired(cause: ExpiryCause)
@@ -444,6 +444,7 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
               _, _ -> Awaiting(eligible:)
             }
           policy.Consult(point:) -> Recommended(consulting: Some(point))
+          policy.Deny(reason:) -> Rejected(reason:, by: ByPolicy(version))
         },
       )
     // The policy asked again on a bundle's corrected list
@@ -472,12 +473,14 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
                 Accepted(standing(occurrence).0, ByValidator(last))
               _, _ -> Awaiting(eligible:)
             }
-          policy.Consult(..) -> occurrence.status
+          // The verb refuses a verdict a deny forbids before it appends
+          // anything, so no deny is recorded on an acceptance.
+          policy.Consult(..) | policy.Deny(..) -> occurrence.status
         },
       )
     entry.Decided(by:, verdict:, ..), Awaiting(eligible:) ->
       Occurrence(..occurrence, status: case verdict {
-        Reject(reason:) -> Rejected(reason:)
+        Reject(reason:) -> Rejected(reason:, by: ByValidator(by))
         Approve | Correct(..) ->
           case is_met(occurrence, eligible) {
             True -> Accepted(standing(occurrence).0, ByValidator(by))
@@ -662,7 +665,7 @@ pub fn head_status(status: Status(o)) -> store.Status {
     Accepted(..) -> store.Accepted
     Held(..) -> store.Held
     Released(..) -> store.Released
-    Rejected(_) -> store.Rejected
+    Rejected(..) -> store.Rejected
     Expired(_) -> store.Expired
     Withdrawn(_) -> store.Withdrawn
     Refused(_) -> store.Refused
@@ -673,7 +676,7 @@ pub fn head_status(status: Status(o)) -> store.Status {
 pub fn is_settled(status: Status(o)) -> Bool {
   case status {
     Recommended(_) | Awaiting(_) | Accepted(..) | Held(..) -> False
-    Released(..) | Rejected(_) | Expired(_) | Withdrawn(_) | Refused(_) -> True
+    Released(..) | Rejected(..) | Expired(_) | Withdrawn(_) | Refused(_) -> True
   }
 }
 
@@ -684,7 +687,7 @@ pub fn is_undecided(status: Status(o)) -> Bool {
     Accepted(..)
     | Held(..)
     | Released(..)
-    | Rejected(_)
+    | Rejected(..)
     | Expired(_)
     | Withdrawn(_)
     | Refused(_) -> False
@@ -953,6 +956,8 @@ pub type Account(output) {
   Done(final: output, key: String, effect: Option(Effect))
   /// A validator rejected it.
   TurnedDown(by: String, reason: Reason)
+  /// The policy denied it, under the version named (`policy.Deny`).
+  Denied(version: Int, reason: Reason)
   /// It can no longer be decided: the validity passed or an event
   /// superseded it.
   Lapsed(cause: ExpiryCause)
@@ -971,13 +976,9 @@ pub fn account(occurrence: Occurrence(o)) -> Account(o) {
         Some(vocabulary.Uncertain(_)) | None -> None
         Some(known) -> Some(known)
       })
-    Rejected(reason:) ->
-      TurnedDown(
-        by: list.last(verdicts(occurrence))
-          |> result.map(fn(given) { given.0 })
-          |> result.unwrap(""),
-        reason:,
-      )
+    Rejected(reason:, by: ByValidator(subject:)) ->
+      TurnedDown(by: subject, reason:)
+    Rejected(reason:, by: ByPolicy(version:)) -> Denied(version:, reason:)
     Expired(cause:) -> Lapsed(cause:)
     Withdrawn(by:) -> TakenBack(by:)
     Refused(reason:) -> Blocked(reason:)
@@ -1008,10 +1009,7 @@ pub fn decided_by(occurrence: Occurrence(o)) -> Option(Responsible) {
   }
   case occurrence.status {
     Accepted(by:, ..) | Held(by:, ..) | Released(by:, ..) -> from_decider(by)
-    Rejected(_) ->
-      list.last(verdicts(occurrence))
-      |> result.map(fn(given) { APerson(given.0) })
-      |> option.from_result
+    Rejected(by:, ..) -> from_decider(by)
     Withdrawn(by:) -> Some(APerson(by))
     Refused(_) ->
       // Who accepted the output the tool then refused.
