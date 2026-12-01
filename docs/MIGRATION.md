@@ -66,7 +66,10 @@ delegate desk, whose handlers fail with `HandlerFailure` (wrap a verb's
 refusal in `DeskRefused`), and a delegate desk that drives
 `decisions.returns_only()`. `Return` and `Recall` are opaque: pass them to
 `returned` and `recall` as the handlers receive them. Plain `decide` on a
-pre-judged bundle is refused `ItemUnjudged` while an item needs a person.
+pre-judged bundle is refused `ItemUnjudged` while an item needs a person,
+and `ReasonMissing` when it changes a pre-judged item. A list a delegate's
+return lets through is released at the bundle's next wake-up: deliver
+wake-ups.
 
 ### The record
 

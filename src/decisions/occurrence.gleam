@@ -673,6 +673,11 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
           False -> list.append(given, [#(by, holds)])
         }
       entry.Decided(by:, verdict: Correct(..), holds:, ..) -> [#(by, holds)]
+      // The list or its judgments changed: no earlier approval counts, as
+      // `standing` says (ADR 0078).
+      entry.HandedOver(..)
+      | entry.Returned(..)
+      | entry.PolicyApplied(standing: Some(_), ..) -> []
       _ -> given
     }
   })
@@ -936,6 +941,18 @@ fn upsert(
       })
     Error(Nil) -> list.append(pairs, [#(name, state)])
   }
+}
+
+/// Whether an item policy pre-judged this bundle: its first answer kept
+/// the pre-judgments (ADR 0078). A bundle without them is judged whole by
+/// any person's verdict, hand-overs or not.
+pub fn is_prejudged(occurrence: Occurrence(o)) -> Bool {
+  list.any(events(occurrence), fn(event) {
+    case event {
+      entry.PolicyApplied(item_version: Some(_), ..) -> True
+      _ -> False
+    }
+  })
 }
 
 /// Whether an item of a pre-judged bundle still needs a person: the fold

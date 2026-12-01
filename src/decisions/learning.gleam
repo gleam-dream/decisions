@@ -291,17 +291,22 @@ pub fn bundle_tally(
 fn verified_items(known: Occurrence(o)) -> fn(String) -> Bool {
   let reviewed = occurrence.reviews(known) != []
   let states = occurrence.item_states(known)
+  let prejudged = occurrence.is_prejudged(known)
   let by_person = occurrence.verdicts(known) != []
   fn(name) {
     reviewed
-    || case states, list.key_find(states, name) {
-      [], _ -> by_person
+    || case prejudged, list.key_find(states, name) {
+      // Without an item policy a person's verdict judged every item, and a
+      // delegate's judgment its own item.
+      False, Ok(occurrence.ByDelegate(by: Some(_), ..)) -> True
+      False, Ok(occurrence.ByDelegate(by: None, ..)) -> False
+      False, _ -> by_person
       // Judged by a person on the bundle, or by a person at the delegate
       // point; one the delegate point's own policy judged is automated.
-      _, Ok(occurrence.JudgedByPerson(..))
-      | _, Ok(occurrence.ByDelegate(by: Some(_), ..))
+      True, Ok(occurrence.JudgedByPerson(..))
+      | True, Ok(occurrence.ByDelegate(by: Some(_), ..))
       -> True
-      _, _ -> False
+      True, _ -> False
     }
   }
 }

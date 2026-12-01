@@ -112,6 +112,7 @@ ADR 0078 records the model in full.
 | 13  | New entry kinds with a migration, or reuse existing?  | Settled 2026-11-30: `handed_over` and `returned`, with PostgreSQL migration 3 widening the kind constraint                       |
 | 14  | May the operator judge the rest while an item is out? | Settled 2026-12-01: yes, in parallel; an out item is refused `ItemHandedOver`; after the last return the policy is asked again   |
 | 15  | What does a deny after a return record?               | Settled 2026-12-01 (review round 1): the deny itself, with the default set it sends the bundle to; not an `Ask`                  |
+| 16  | Where is a list a return lets through released?       | Settled 2026-12-01 (review round 2): at the bundle's next wake-up, outside the delegate's transaction                            |
 
 ## What done looks like
 

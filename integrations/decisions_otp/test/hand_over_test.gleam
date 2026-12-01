@@ -160,6 +160,9 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
         vocabulary.Reject(Reason("billed already", None)),
       )
     })
+  // The return accepted the list; its next wake-up releases it.
+  let assert Ok(_) =
+    store.transaction(s, decisions.wake(orders(), _, occurrence: "order-1"))
   let known = read(s, orders(), "order-1")
   let assert occurrence.Released(final:, ..) = known.status
   assert final == order([#("reply", "reply thanks")])
@@ -169,6 +172,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
       "policy_applied",
       "returned",
       "policy_applied",
+      "held",
       "released",
     ]
   assert occurrence.item_states(known)

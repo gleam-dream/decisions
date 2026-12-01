@@ -307,7 +307,8 @@ pub opaque type Judgment(o) {
 
 /// A mistake in a judgment.
 pub type JudgmentFault {
-  /// The judgment names an item the list neither holds nor set aside.
+  /// The judgment names an item the list does not hold. Only `keep` puts
+  /// back an item the item policy set aside.
   NotInList(item: String)
   /// The judgment adds an item whose name the list already holds.
   AlreadyInList(item: String)

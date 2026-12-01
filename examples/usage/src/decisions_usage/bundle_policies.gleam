@@ -225,6 +225,14 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
         Correct(IssueInvoice(1150), Reason("contract discount", None)),
       )
     })
+  // The return accepted the order; its next wake-up releases it, outside
+  // finance's transaction.
+  let assert Ok(_) =
+    memory.transaction(store, decisions.wake(
+      orders(),
+      _,
+      occurrence: "order-77",
+    ))
   let assert Ok(order) =
     memory.transaction(store, decisions.read(orders(), _, "order-77"))
   let assert Ok(sent) =
