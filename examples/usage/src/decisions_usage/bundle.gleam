@@ -163,11 +163,16 @@ pub fn run() -> #(List(bundle.ItemDiff(Command)), String, learning.BundleTally) 
         ),
       )
       // One atomic verdict: the final list and a reason per changed item.
-      decisions.decide_bundle(plans(), tx, card, final:, reasons: [
-        #(named("build"), Reason("needs the release flag", None)),
-        #(named("deploy"), Reason("deploys tomorrow", None)),
-        #(named("smoke"), Reason("missed the smoke test", None)),
-      ])
+      decisions.decide_bundle(
+        plans(),
+        tx,
+        card,
+        bundle.whole(decisions.judging(card), final:, reasons: [
+          #(named("build"), Reason("needs the release flag", None)),
+          #(named("deploy"), Reason("deploys tomorrow", None)),
+          #(named("smoke"), Reason("missed the smoke test", None)),
+        ]),
+      )
     })
   let assert occurrence.Released(final: released, ..) = judged.status
   let assert Ok(deployed) =

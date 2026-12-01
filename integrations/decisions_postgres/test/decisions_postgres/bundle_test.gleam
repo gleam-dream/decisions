@@ -105,10 +105,13 @@ fn judge(
       desk,
       tx,
       card,
-      final:,
-      reasons: list.map(reasons, fn(pair) {
-        #(named(pair.0), Reason(pair.1, None))
-      }),
+      bundle.whole(
+        decisions.judging(card),
+        final:,
+        reasons: list.map(reasons, fn(pair) {
+          #(named(pair.0), Reason(pair.1, None))
+        }),
+      ),
     )
   })
 }

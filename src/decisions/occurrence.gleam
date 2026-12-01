@@ -35,6 +35,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/entry.{type Entry, type Event}
+import decisions/item_policy
 import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
@@ -421,8 +422,9 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
       )
     // The policy answers a fresh recommendation, and answers again when
     // waiting changes what it says.
-    entry.PolicyApplied(version:, outcome:, sampled:, later:), Recommended(_)
-    | entry.PolicyApplied(version:, outcome:, sampled:, later:), Awaiting(_)
+    entry.PolicyApplied(version:, outcome:, sampled:, later:, ..),
+      Recommended(_)
+    | entry.PolicyApplied(version:, outcome:, sampled:, later:, ..), Awaiting(_)
     ->
       Occurrence(
         ..occurrence,
@@ -455,7 +457,8 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
     // when the new answer proceeds or its eligibility is met by the
     // approvals of the corrected list; otherwise the occurrence waits for
     // whoever the new eligibility admits.
-    entry.PolicyApplied(version:, outcome:, sampled:, later:), Accepted(by:, ..)
+    entry.PolicyApplied(version:, outcome:, sampled:, later:, ..),
+      Accepted(by:, ..)
     ->
       Occurrence(
         ..occurrence,
@@ -771,11 +774,135 @@ pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
             False -> #(standing.0, list.append(standing.1, [by]))
           }
         entry.Decided(by:, verdict: Correct(output:, ..), ..) -> #(output, [by])
+        // The item policy left out the items it pre-denied.
+        entry.PolicyApplied(standing: Some(output), ..) -> #(output, [])
         _ -> standing
       }
     },
   )
 }
+
+/// Where one item of a bundle stands, as the record says.
+pub type ItemState {
+  /// The item policy's pre-judgment stands: no person has judged the
+  /// item.
+  PreJudged(answer: item_policy.Answer)
+  /// A person on the bundle judged it explicitly; `kept` when it is in
+  /// the list they left standing.
+  /// `pre` is the item policy's pre-judgment, `NeedsOperator` for an item
+  /// a person added.
+  JudgedByPerson(by: String, kept: Bool, pre: item_policy.Answer)
+}
+
+/// Each item of a bundle with an item policy, by name, and where it
+/// stands: its pre-judgment, or the latest explicit judgment of a person,
+/// in the order the item policy pre-judged them and then the items people
+/// added. Empty when no item policy pre-judged the bundle.
+pub fn item_states(occurrence: Occurrence(o)) -> List(#(String, ItemState)) {
+  let pre =
+    list.find_map(events(occurrence), fn(event) {
+      case event {
+        entry.PolicyApplied(items:, item_version: Some(_), ..) -> Ok(items)
+        _ -> Error(Nil)
+      }
+    })
+    |> result.unwrap([])
+  let initial = list.map(pre, fn(pair) { #(pair.0, PreJudged(pair.1)) })
+  list.fold(events(occurrence), initial, fn(states, event) {
+    case event {
+      entry.Decided(by:, judged:, ..) ->
+        list.fold(judged, states, fn(states, one) {
+          let pre = case list.key_find(states, one.item) {
+            Ok(PreJudged(answer)) -> answer
+            Ok(JudgedByPerson(pre:, ..)) -> pre
+            // An item a person added was never pre-judged.
+            Error(Nil) -> item_policy.NeedsOperator
+          }
+          upsert(states, one.item, JudgedByPerson(by:, kept: one.kept, pre:))
+        })
+      _ -> states
+    }
+  })
+}
+
+fn upsert(
+  pairs: List(#(String, ItemState)),
+  name: String,
+  state: ItemState,
+) -> List(#(String, ItemState)) {
+  case list.key_find(pairs, name) {
+    Ok(_) ->
+      list.map(pairs, fn(pair) {
+        case pair.0 == name {
+          True -> #(name, state)
+          False -> pair
+        }
+      })
+    Error(Nil) -> list.append(pairs, [#(name, state)])
+  }
+}
+
+/// The judgment counts a bundle policy reads (ADR 0078), from the item
+/// states: items still needing a person, pre-approved, approved by a
+/// person, pre-denied, denied by a person, handed over, and the person
+/// judgments that differ from the pre-judgment. All zero without an item
+/// policy.
+pub fn judgment_counts(occurrence: Occurrence(o)) -> JudgmentCounts {
+  counts_of(item_states(occurrence))
+}
+
+/// The judgment counts of these item states.
+pub fn counts_of(states: List(#(String, ItemState))) -> JudgmentCounts {
+  list.fold(states, no_counts, fn(counts, pair) {
+    case pair.1 {
+      PreJudged(item_policy.NeedsOperator) ->
+        JudgmentCounts(..counts, pending: counts.pending + 1)
+      PreJudged(item_policy.PreApprove) ->
+        JudgmentCounts(..counts, pre_approved: counts.pre_approved + 1)
+      PreJudged(item_policy.PreDeny(_)) ->
+        JudgmentCounts(..counts, pre_denied: counts.pre_denied + 1)
+      PreJudged(item_policy.HandTo(_)) ->
+        JudgmentCounts(..counts, handed_over: counts.handed_over + 1)
+      JudgedByPerson(kept:, pre:, ..) -> {
+        let counts = case kept {
+          True ->
+            JudgmentCounts(
+              ..counts,
+              approved_by_person: counts.approved_by_person + 1,
+            )
+          False ->
+            JudgmentCounts(
+              ..counts,
+              denied_by_person: counts.denied_by_person + 1,
+            )
+        }
+        let overrides = case pre, kept {
+          item_policy.PreApprove, False | item_policy.PreDeny(_), True -> True
+          _, _ -> False
+        }
+        case overrides {
+          True -> JudgmentCounts(..counts, overridden: counts.overridden + 1)
+          False -> counts
+        }
+      }
+    }
+  })
+}
+
+/// See `judgment_counts`.
+pub type JudgmentCounts {
+  JudgmentCounts(
+    pending: Int,
+    pre_approved: Int,
+    approved_by_person: Int,
+    pre_denied: Int,
+    denied_by_person: Int,
+    handed_over: Int,
+    overridden: Int,
+  )
+}
+
+const no_counts = JudgmentCounts(0, 0, 0, 0, 0, 0, 0)
 
 /// A reason one validator gave for one item of a bundle.
 pub type ItemReason {

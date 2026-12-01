@@ -21,6 +21,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/internal/exact
+import decisions/item_policy.{type Answer}
 import decisions/model.{type Failure}
 import decisions/policy.{type Outcome, type Step}
 import decisions/store.{type Stored, Stored}
@@ -88,11 +89,20 @@ pub type Event(output) {
   Informed(from: String, facts: Facts)
   /// What the policy said, and what it will say as the occurrence waits.
   /// Appended again each time waiting changes the answer.
+  ///
+  /// On a bundle point whose desk reads an item policy, the first answer
+  /// also keeps each item's pre-judgment (`items`, by item name) and the
+  /// item policy's version (`item_version`), and `standing` is the list as
+  /// it would be released: the recommended list without the items the item
+  /// policy pre-denied. Every other answer has none of them.
   PolicyApplied(
     version: Int,
     outcome: Outcome,
     sampled: Bool,
     later: List(Step),
+    items: List(#(String, Answer)),
+    item_version: Option(Int),
+    standing: Option(output),
   )
   /// The card was shown to a validator. `drifted` holds the newer revision
   /// of each input, in the context or among the model's reads, that changed
@@ -112,12 +122,18 @@ pub type Event(output) {
   /// correction changed, which `decide_bundle` requires, and any others
   /// they gave, for unchanged items or, on a rejection, for items of the
   /// list shown. It is empty for every other verdict.
+  ///
+  /// `judged` holds the items of a bundle the validator judged explicitly
+  /// (`decisions.decide_bundle`): kept, changed, added or moved items are
+  /// kept, removed ones are not. An item they leave out stands as the item
+  /// policy pre-judged it. It is empty for every other verdict.
   Decided(
     by: String,
     verdict: Verdict(output),
     seen: Int,
     holds: List(String),
     reasons: List(#(String, Reason)),
+    judged: List(JudgedItem),
   )
   /// A verdict whose release the guard or the gated tool refused, so the
   /// verdict's transaction rolled back. Appended afterwards by
@@ -153,6 +169,12 @@ pub type Event(output) {
   Refused(reason: String)
   Expired(cause: ExpiryCause)
   Assessed(assessment: Assessment(output))
+}
+
+/// One item a person judged explicitly on a bundle, by name: `kept` when
+/// it is in the list they left standing.
+pub type JudgedItem {
+  JudgedItem(item: String, kept: Bool)
 }
 
 /// The stable name of an entry's kind, as a store keeps it.
@@ -260,6 +282,25 @@ pub fn from_stored(
       rest(others, recommended_decoder(recommendation))
     }
     "decided" -> with_verdict(decided_decoder)
+    // The list as it would be released is kept exactly, and only on the
+    // first answer of a bundle with an item policy.
+    "policy_applied" ->
+      case
+        value.parse(stored.event, value.unlimited())
+        |> result.replace_error(Nil)
+        |> result.try(fn(raw) {
+          exact.members(raw) |> result.replace_error(Nil)
+        })
+        |> result.try(list.key_find(_, "standing"))
+      {
+        Ok(_) -> {
+          use #(standing, others) <- result.try(
+            split("standing", wire.decode(output, _)),
+          )
+          rest(others, policy_applied_decoder(Some(standing)))
+        }
+        _ -> rest(stored.event, policy_applied_decoder(None))
+      }
     "verdict_refused" -> with_verdict(verdict_refused_decoder)
     "reviewed" -> with_verdict(reviewed_decoder)
     "assessed" ->
@@ -349,17 +390,49 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           ]),
         ),
       )
-    PolicyApplied(version:, outcome:, sampled:, later:) ->
-      Ok(
-        Plain(
-          json.object([
+    PolicyApplied(
+      version:,
+      outcome:,
+      sampled:,
+      later:,
+      items:,
+      item_version:,
+      standing:,
+    ) -> {
+      let members =
+        list.flatten([
+          [
             #("version", json.int(version)),
             #("outcome", policy.outcome_to_json(outcome)),
             #("sampled", json.bool(sampled)),
             #("later", json.array(later, policy.step_to_json)),
-          ]),
-        ),
-      )
+          ],
+          // Written only on the first answer of a bundle with an item
+          // policy, so every other answer is stored as before.
+          case item_version {
+            Some(item_version) -> [
+              #("item_version", json.int(item_version)),
+              #(
+                "items",
+                json.array(items, fn(pair) {
+                  json.object([
+                    #("item", json.string(pair.0)),
+                    #("answer", item_policy.answer_to_json(pair.1)),
+                  ])
+                }),
+              ),
+            ]
+            None -> []
+          },
+        ])
+      case standing {
+        None -> Ok(Plain(json.object(members)))
+        Some(standing) -> {
+          use standing <- result.map(wire.encode(output, standing))
+          exact_object(members, #("standing", standing), [])
+        }
+      }
+    }
     Opened(by:, drifted:) ->
       Ok(
         Plain(
@@ -385,18 +458,32 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           json.object([#("by", json.string(by)), #("note", json.string(note))]),
         ),
       )
-    Decided(by:, verdict:, seen:, holds:, reasons:) -> {
+    Decided(by:, verdict:, seen:, holds:, reasons:, judged:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
       exact_object(
         [#("by", json.string(by))],
         #("verdict", verdict),
-        list.append(
+        list.flatten([
           [
             #("seen", json.int(seen)),
             #("holds", json.array(holds, json.string)),
           ],
           item_reasons(reasons),
-        ),
+          case judged {
+            [] -> []
+            _ -> [
+              #(
+                "judged",
+                json.array(judged, fn(one) {
+                  json.object([
+                    #("item", json.string(one.item)),
+                    #("kept", json.bool(one.kept)),
+                  ])
+                }),
+              ),
+            ]
+          },
+        ]),
       )
     }
     VerdictRefused(by:, verdict:, seen:, reason:) -> {
@@ -475,13 +562,7 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
       use facts <- decode.field("facts", wire.facts_decoder())
       decode.success(Informed(from:, facts:))
     }
-    "policy_applied" -> {
-      use version <- decode.field("version", decode.int)
-      use outcome <- decode.field("outcome", policy.outcome_decoder())
-      use sampled <- decode.field("sampled", decode.bool)
-      use later <- decode.field("later", decode.list(policy.step_decoder()))
-      decode.success(PolicyApplied(version:, outcome:, sampled:, later:))
-    }
+    "policy_applied" -> policy_applied_decoder(None)
     "opened" -> {
       use by <- decode.field("by", decode.string)
       use drifted <- decode.field("drifted", decode.list(wire.ref_decoder()))
@@ -554,6 +635,36 @@ fn recommended_decoder(recommendation: Recommendation(o)) -> Decoder(Event(o)) {
   ))
 }
 
+fn policy_applied_decoder(standing: Option(o)) -> Decoder(Event(o)) {
+  use version <- decode.field("version", decode.int)
+  use outcome <- decode.field("outcome", policy.outcome_decoder())
+  use sampled <- decode.field("sampled", decode.bool)
+  use later <- decode.field("later", decode.list(policy.step_decoder()))
+  use item_version <- decode.optional_field(
+    "item_version",
+    None,
+    decode.optional(decode.int),
+  )
+  use items <- decode.optional_field(
+    "items",
+    [],
+    decode.list({
+      use item <- decode.field("item", decode.string)
+      use answer <- decode.field("answer", item_policy.answer_decoder())
+      decode.success(#(item, answer))
+    }),
+  )
+  decode.success(PolicyApplied(
+    version:,
+    outcome:,
+    sampled:,
+    later:,
+    items:,
+    item_version:,
+    standing:,
+  ))
+}
+
 fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   use by <- decode.field("by", decode.string)
   use seen <- decode.field("seen", decode.int)
@@ -563,7 +674,16 @@ fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
     [],
     decode.list(item_reason_decoder()),
   )
-  decode.success(Decided(by:, verdict:, seen:, holds:, reasons:))
+  use judged <- decode.optional_field(
+    "judged",
+    [],
+    decode.list({
+      use item <- decode.field("item", decode.string)
+      use kept <- decode.field("kept", decode.bool)
+      decode.success(JudgedItem(item:, kept:))
+    }),
+  )
+  decode.success(Decided(by:, verdict:, seen:, holds:, reasons:, judged:))
 }
 
 /// The `reasons` member, written only when there are some, so every other

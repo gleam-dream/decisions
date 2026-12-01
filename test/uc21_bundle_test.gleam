@@ -283,8 +283,7 @@ fn decide_on(
     d,
     _,
     card,
-    final:,
-    reasons: reasons_of(reasons),
+    bundle.whole(decisions.judging(card), final:, reasons: reasons_of(reasons)),
   ))
 }
 

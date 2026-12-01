@@ -178,6 +178,9 @@ pub type Fault {
   /// The policy compares a fact as one type and the point declares
   /// another.
   WrongKind(fact: String, declared: Kind, used: Kind)
+  /// On a bundle point, the application declares a fact under a name the
+  /// library keeps for a judgment count (`fact.judgment_counts`).
+  ReservedFact(fact: String)
 }
 
 /// Why `new` refuses a policy, whatever the point.
@@ -431,6 +434,8 @@ pub fn describe(fault: Fault) -> String {
       <> kind_name(used)
       <> " but the point declares it as "
       <> kind_name(declared)
+    ReservedFact(fact:) ->
+      "declares \"" <> fact <> "\", a name kept for a bundle's judgment count"
   }
 }
 

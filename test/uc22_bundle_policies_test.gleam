@@ -9,10 +9,14 @@ import decisions.{type Desk, type Point, Gated}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/fact.{type Key}
+import decisions/item_policy
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
-import decisions/policy.{type Policy, Always, AnyoneHolding, Deny, When}
+import decisions/policy.{
+  type Policy, Always, AnyoneHolding, Deny, Never, Proceed, When,
+}
 import decisions/testing
+import decisions/view
 import decisions/vocabulary.{
   type Item, type Validator, Correct, Manifest, Reason, Recommendation,
   RuleFired, Rules, Trigger, Validator,
@@ -248,12 +252,14 @@ pub fn a_verdict_the_policy_denies_is_refused_and_kept_test() {
       #("refund", Refund(80)),
     ])
   let assert Error(decisions.PolicyDenies(reason:, rollback:)) =
-    world.in_tx(
-      w,
-      decisions.decide_bundle(d, _, c, final: with_refund, reasons: [
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      bundle.whole(decisions.judging(c), final: with_refund, reasons: [
         #(named("refund"), Reason("customer overpaid", None)),
       ]),
-    )
+    ))
   assert reason == denial
   // Nothing was written by the refused verdict.
   let before = world.read(w, d, "order-82")
@@ -276,7 +282,12 @@ pub fn a_verdict_the_policy_denies_is_refused_and_kept_test() {
   assert world.all(w.db, "sent") == []
   // A list the policy allows still passes.
   let assert Ok(released) =
-    world.in_tx(w, decisions.decide_bundle(d, _, c, final: shown, reasons: []))
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      bundle.whole(decisions.judging(c), final: shown, reasons: []),
+    ))
   let assert occurrence.Released(..) = released.status
 }
 
@@ -318,4 +329,280 @@ pub fn a_deny_round_trips_and_needs_a_category_test() {
       otherwise: AnyoneHolding("ops"),
     )
     == Error([policy.DenyWithoutReason])
+}
+
+// -- Item policies -------------------------------------------------------------------
+
+fn kind() -> Key(String) {
+  fact.text("kind")
+}
+
+fn amount() -> Key(Float) {
+  fact.number("amount")
+}
+
+fn kind_of(command: Command) -> String {
+  case command {
+    Reply(_) -> "reply"
+    IssueInvoice(_) -> "invoice"
+    Refund(_) -> "refund"
+    ScheduleFollowup(_) -> "followup"
+  }
+}
+
+fn itemised() -> Point(Bundle(Command)) {
+  point()
+  |> decisions.item_fact(kind(), kind_of)
+  |> decisions.item_fact(amount(), fn(command) {
+    case command {
+      IssueInvoice(amount) | Refund(amount) -> int.to_float(amount)
+      _ -> 0.0
+    }
+  })
+}
+
+const refund_rule = Reason(category: "refunds need a ticket", note: None)
+
+/// Replies and follow-ups are pre-approved, refunds pre-denied, and
+/// everything else is left to the operators.
+fn item_rules() -> item_policy.ItemPolicy {
+  let assert Ok(made) =
+    item_policy.new(
+      version: 7,
+      rules: [
+        item_policy.When(policy.is(kind(), "reply"), item_policy.PreApprove),
+        item_policy.When(policy.is(kind(), "followup"), item_policy.PreApprove),
+        item_policy.When(
+          policy.is(kind(), "refund"),
+          item_policy.PreDeny(refund_rule),
+        ),
+      ],
+      otherwise: item_policy.NeedsOperator,
+    )
+  made
+}
+
+/// Proceed when nothing needs a person and the total is under 2000;
+/// otherwise ask the operators.
+fn bundle_rules() -> Policy {
+  policies.checked(
+    version: 1,
+    rules: [
+      When(
+        policy.All([
+          policy.below(fact.pending(), 1.0),
+          policy.below(total(), 2000.0),
+        ]),
+        Proceed(Never, None),
+      ),
+    ],
+    otherwise: AnyoneHolding("ops"),
+  )
+}
+
+fn itemised_desk(bundle_policy: Policy) -> Desk(Bundle(Command), Tx) {
+  decisions.desk(
+    itemised(),
+    drives: fn(_) {
+      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
+        Ok(world.push(
+          tx,
+          "sent",
+          string.join(
+            list.map(bundle.items(decisions.output(out)), fn(item) {
+              vocabulary.item_name(item.0)
+            }),
+            ",",
+          ),
+        ))
+      })
+    },
+    under: fn(_) { Ok(bundle_policy) },
+    over: memory.port(),
+  )
+  |> decisions.item_policy(under: fn(_) { Ok(item_rules()) })
+}
+
+fn pre_judgments(
+  known: Occurrence(o),
+) -> #(List(#(String, item_policy.Answer)), option.Option(Int)) {
+  let assert Ok(found) =
+    list.find_map(known.entries, fn(e) {
+      case e.event {
+        entry.PolicyApplied(items:, item_version: Some(version), ..) ->
+          Ok(#(items, Some(version)))
+        _ -> Error(Nil)
+      }
+    })
+  found
+}
+
+pub fn a_routine_bundle_runs_with_no_person_test() {
+  let w = world.new()
+  let d = itemised_desk(bundle_rules())
+  let known =
+    recommend(
+      w,
+      d,
+      "order-90",
+      order([#("reply", Reply("thanks")), #("followup", ScheduleFollowup(7))]),
+    )
+  let assert occurrence.Released(by: occurrence.ByPolicy(1), ..) = known.status
+  assert pre_judgments(known)
+    == #(
+      [
+        #("reply", item_policy.PreApprove),
+        #("followup", item_policy.PreApprove),
+      ],
+      Some(7),
+    )
+  assert world.all(w.db, "sent") == ["reply,followup"]
+  world.invariants_hold(w, [testing.audit_record(d)])
+}
+
+pub fn approving_the_last_item_that_needs_a_person_releases_test() {
+  let w = world.new()
+  let d = itemised_desk(bundle_rules())
+  let known =
+    recommend(
+      w,
+      d,
+      "order-91",
+      order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(400))]),
+    )
+  let assert occurrence.Awaiting(_) = known.status
+  assert occurrence.judgment_counts(known)
+    == occurrence.JudgmentCounts(
+      pending: 1,
+      pre_approved: 1,
+      approved_by_person: 0,
+      pre_denied: 0,
+      denied_by_person: 0,
+      handed_over: 0,
+      overridden: 0,
+    )
+  let c = card(w, d, "order-91", ana)
+  // The card marks each item.
+  assert view.marks(decisions.shown(c))
+    == [
+      view.ItemMark("reply", "pre_approved", None, None, None),
+      view.ItemMark("invoice", "needs_you", None, None, None),
+    ]
+  // The preview names the item still to judge, and then says it releases.
+  assert world.in_tx(w, decisions.preview(d, _, c, decisions.judging(c)))
+    == Error(decisions.ItemUnjudged("invoice"))
+  let kept = decisions.judging(c) |> bundle.keep(named("invoice"), reason: None)
+  let assert Ok(decisions.WouldRelease(_)) =
+    world.in_tx(w, decisions.preview(d, _, c, kept))
+  // The preview wrote nothing.
+  assert kinds(world.read(w, d, "order-91"))
+    == ["recommended", "policy_applied", "opened"]
+  // Approving without judging the invoice is refused.
+  assert world.in_tx(w, decisions.decide_bundle(d, _, c, decisions.judging(c)))
+    == Error(decisions.ItemUnjudged("invoice"))
+  let assert Ok(released) =
+    world.in_tx(w, decisions.decide_bundle(d, _, c, kept))
+  let assert occurrence.Released(..) = released.status
+  assert kinds(released)
+    == [
+      "recommended", "policy_applied", "opened", "decided", "policy_applied",
+      "released",
+    ]
+  let assert [judged] =
+    list.filter_map(released.entries, fn(e) {
+      case e.event {
+        entry.Decided(judged:, ..) -> Ok(judged)
+        _ -> Error(Nil)
+      }
+    })
+  assert judged == [entry.JudgedItem("invoice", True)]
+  assert occurrence.judgment_counts(released).approved_by_person == 1
+  assert world.all(w.db, "sent") == ["reply,invoice"]
+}
+
+pub fn a_pre_denied_item_is_left_out_unless_kept_with_a_reason_test() {
+  let w = world.new()
+  // The operators judge every bundle, so the refund can be kept.
+  let always_ask =
+    policies.checked(version: 1, rules: [], otherwise: AnyoneHolding("ops"))
+  let d = itemised_desk(always_ask)
+  let _ =
+    recommend(
+      w,
+      d,
+      "order-92",
+      order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
+    )
+  let c = card(w, d, "order-92", ana)
+  // The card's list leaves the refund out: approving it as shown would
+  // release the reply alone, the operator's approval meeting the re-ask.
+  assert world.in_tx(w, decisions.preview(d, _, c, decisions.judging(c)))
+    == Ok(decisions.WouldRelease(order([#("reply", Reply("thanks"))])))
+  let no_reason =
+    decisions.judging(c) |> bundle.keep(named("refund"), reason: None)
+  assert world.in_tx(w, decisions.decide_bundle(d, _, c, no_reason))
+    == Error(decisions.ReasonMissing("refund"))
+  let with_reason =
+    decisions.judging(c)
+    |> bundle.keep(
+      named("refund"),
+      reason: Some(Reason("ticket 5512 in the old tracker", None)),
+    )
+  let assert Ok(kept) =
+    world.in_tx(w, decisions.decide_bundle(d, _, c, with_reason))
+  // The policy asked again on the corrected list asks the operators, and
+  // the corrector's own approval meets it: the refund is back, in place.
+  let assert occurrence.Released(final:, ..) = kept.status
+  assert final == order([#("reply", Reply("thanks")), #("refund", Refund(80))])
+  assert occurrence.judgment_counts(kept).overridden == 1
+}
+
+pub fn a_routine_list_without_its_denied_items_is_released_test() {
+  let w = world.new()
+  let d = itemised_desk(bundle_rules())
+  let known =
+    recommend(
+      w,
+      d,
+      "order-93",
+      order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
+    )
+  let assert occurrence.Released(final:, ..) = known.status
+  assert final == order([#("reply", Reply("thanks"))])
+  assert world.all(w.db, "sent") == ["reply"]
+}
+
+pub fn a_list_every_item_of_which_is_denied_is_rejected_test() {
+  let w = world.new()
+  let d = itemised_desk(bundle_rules())
+  let known = recommend(w, d, "order-94", order([#("refund", Refund(80))]))
+  assert known.status
+    == occurrence.Rejected(
+      reason: Reason("every_item_denied", None),
+      by: occurrence.ByPolicy(1),
+    )
+}
+
+pub fn no_unjudged_item_proceeds_test() {
+  let w = world.new()
+  let always_proceed =
+    policies.checked(
+      version: 1,
+      rules: [When(Always, Proceed(Never, None))],
+      otherwise: AnyoneHolding("ops"),
+    )
+  let d = itemised_desk(always_proceed)
+  let known =
+    recommend(w, d, "order-95", order([#("invoice", IssueInvoice(400))]))
+  assert known.status == occurrence.Awaiting(AnyoneHolding("ops"))
+}
+
+pub fn a_bundle_point_keeps_the_judgment_count_names_test() {
+  let clashing = point() |> decisions.fact(fact.pending(), fn(_) { 0.0 })
+  assert decisions.publishable(clashing, bundle_rules())
+    == Error([policy.ReservedFact("pending")])
+  assert decisions.publishable(point(), bundle_rules()) == Ok(Nil)
+  assert decisions.item_publishable(point(), item_rules())
+    == Error([policy.UndeclaredFact("kind")])
+  assert decisions.item_publishable(itemised(), item_rules()) == Ok(Nil)
 }

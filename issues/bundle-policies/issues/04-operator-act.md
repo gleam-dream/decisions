@@ -1,6 +1,6 @@
 # The operator's act: judgments and the preview
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 
 AI-assisted contribution.

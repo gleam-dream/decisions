@@ -7,7 +7,8 @@
 # release, the card document with its schema, a model that raises, a read
 # made after the model returned, replay, the invariant checker, the whole
 # conformance suite (which includes a savepoint whose body raises), and a
-# bundle: bundle.new, its codec, decide_bundle with item reasons and diff.
+# bundle: bundle.new, its codec, decide_bundle with item reasons and diff,
+# and an item policy.
 #
 # Every public module of decisions is target-independent; `decisions/model`
 # and `decisions/memory` carry a small .mjs beside their .erl.
@@ -35,6 +36,7 @@ TOML
 cat >"$CHECK/src/decisions_javascript_check.gleam" <<'GLEAM'
 import decisions
 import decisions/bundle
+import decisions/item_policy
 import decisions/conformance
 import decisions/entry
 import decisions/fact
@@ -177,12 +179,16 @@ pub fn main() -> Nil {
   let assert Ok(deployed) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(decisions.open(plan_desk, tx, occurrence: planned.id, by: vocabulary.Validator("bia", ["ops"]), latest: fn(r) { r.revision }))
-      decisions.decide_bundle(plan_desk, tx, card, final:, reasons: [
+      decisions.decide_bundle(plan_desk, tx, card, bundle.whole(decisions.judging(card), final:, reasons: [
         #(build, vocabulary.Reason("release flag", option.None)),
         #(smoke, vocabulary.Reason("missed", option.None)),
-      ])
+      ]))
     })
   let assert occurrence.Released(..) = deployed.status
+  let assert Ok(items) =
+    item_policy.new(version: 1, rules: [], otherwise: item_policy.NeedsOperator)
+  let assert item_policy.NeedsOperator =
+    item_policy.evaluate(items, vocabulary.Rules("planner", "1"), [])
   let assert [_, _] = bundle.diff(proposed, final)
   let assert Ok("build=build --release,smoke=smoke") = memory.transaction(store, memory.get(_, "deployed"))
   let _ = entry.kinds

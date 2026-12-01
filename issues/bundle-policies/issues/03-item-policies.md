@@ -1,6 +1,6 @@
 # Item policies and the bundle policy's judgment facts
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 
 AI-assisted contribution.
