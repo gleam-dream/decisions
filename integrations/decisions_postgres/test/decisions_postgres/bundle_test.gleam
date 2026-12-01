@@ -277,7 +277,7 @@ fn review(
   |> decisions.returning(with: fn(tx, sent) {
     decisions.returned(orders(env, bundle_point, point), tx, sent)
     |> result.map(fn(_) { Nil })
-    |> result.map_error(decisions.describe)
+    |> result.map_error(decisions.DeskRefused)
   })
 }
 
@@ -293,6 +293,10 @@ fn orders(
       version: 1,
       rules: [
         item_policy.When(policy.is(kind(), "reply"), item_policy.PreApprove),
+        item_policy.When(
+          policy.is(kind(), "refund"),
+          item_policy.HandTo(review_point),
+        ),
       ],
       otherwise: item_policy.NeedsOperator,
     )
@@ -331,11 +335,11 @@ fn orders(
         proposal: decisions.delegated(h),
       )
       |> result.map(fn(_) { Nil })
-      |> result.map_error(decisions.describe)
+      |> result.map_error(decisions.DeskRefused)
     },
     recall: fn(tx, r) {
-      decisions.recall(review(env, review_point, point), tx, occurrence: r.key)
-      |> result.map_error(decisions.describe)
+      decisions.recall(review(env, review_point, point), tx, r)
+      |> result.map_error(decisions.DeskRefused)
     },
   )
 }
@@ -386,7 +390,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
         decisions.open(
           review(env, review_point, point),
           tx,
-          occurrence: id <> "/invoice",
+          occurrence: id <> "/invoice/1",
           by: kit.finance("bia"),
           latest: fn(ref) { ref.revision },
         ),
@@ -416,5 +420,54 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
         occurrence.ByDelegate(point: review_point, by: Some("bia"), kept: True),
       ),
     ]
+  invariants(env, desk)
+}
+
+pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let point = kit.tag("orders")
+  let review_point = kit.tag("refund_review")
+  let desk = orders(env, point, review_point)
+  let id = kit.tag("order")
+  // The refund goes to its delegate point at admission; the invoice needs
+  // the operators.
+  let assert Ok(_) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key: id,
+      proposal: proposal(
+        plan([#("refund", "refund 80"), #("invoice", "invoice 1200")]),
+      ),
+    ))
+  let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, id))
+  assert occurrence.outstanding(waiting) == [#("refund", review_point)]
+  let assert Ok(_) =
+    kit.tx(env, fn(tx) {
+      use card <- result.try(
+        decisions.open(
+          desk,
+          tx,
+          occurrence: id,
+          by: vocabulary.Validator("oscar", ["ops"]),
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.decide(
+        desk,
+        tx,
+        card,
+        vocabulary.Reject(Reason("wrong customer", None)),
+      )
+    })
+  let assert Ok(recalled) =
+    kit.tx(env, decisions.read(
+      review(env, review_point, point),
+      _,
+      id <> "/refund/1",
+    ))
+  assert recalled.status == occurrence.Expired(vocabulary.Recalled)
+  assert decisions.return_of(recalled) == None
   invariants(env, desk)
 }

@@ -648,6 +648,11 @@ fn review_point() -> Point(Command) {
 /// The delegate point: finance judges one command, and the result returns
 /// to its bundle in the same transaction.
 fn review_desk(hand_large: Bool) -> Desk(Command, Tx) {
+  review_desk_with(hand_large, False)
+}
+
+/// A strict order desk also denies any list whose total is under 500.
+fn review_desk_with(hand_large: Bool, strict: Bool) -> Desk(Command, Tx) {
   decisions.desk(
     review_point(),
     drives: fn(_) {
@@ -665,14 +670,21 @@ fn review_desk(hand_large: Bool) -> Desk(Command, Tx) {
     over: memory.port(),
   )
   |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(order_desk(hand_large), tx, sent)
+    decisions.returned(order_desk_with(hand_large, strict), tx, sent)
     |> result.map(fn(_) { Nil })
-    |> result.map_error(decisions.describe)
+    |> result.map_error(decisions.DeskRefused)
   })
 }
 
 /// The bundle point, handing items to `invoice-review`.
 fn order_desk(hand_large: Bool) -> Desk(Bundle(Command), Tx) {
+  order_desk_with(hand_large, False)
+}
+
+fn order_desk_with(
+  hand_large: Bool,
+  strict: Bool,
+) -> Desk(Bundle(Command), Tx) {
   decisions.desk(
     itemised() |> decisions.valid_for(duration.hours(72)),
     drives: fn(_) {
@@ -689,24 +701,40 @@ fn order_desk(hand_large: Bool) -> Desk(Bundle(Command), Tx) {
         ))
       })
     },
-    under: fn(_) { Ok(bundle_rules()) },
+    under: fn(_) {
+      Ok(case strict {
+        True ->
+          policies.checked(
+            version: 2,
+            rules: [
+              When(
+                policy.below(total(), 500.0),
+                Deny(Reason("too small", None)),
+              ),
+              ..policy.rules(bundle_rules())
+            ],
+            otherwise: AnyoneHolding("ops"),
+          )
+        False -> bundle_rules()
+      })
+    },
     over: memory.port(),
   )
   |> decisions.item_policy(under: fn(_) { Ok(handing_rules(hand_large)) })
   |> decisions.handing_over(
     hand: fn(tx, h) {
       decisions.recommend_once(
-        review_desk(hand_large),
+        review_desk_with(hand_large, strict),
         tx,
         key: h.key,
         proposal: decisions.delegated(h),
       )
       |> result.map(fn(_) { Nil })
-      |> result.map_error(decisions.describe)
+      |> result.map_error(decisions.DeskRefused)
     },
     recall: fn(tx, r) {
-      decisions.recall(review_desk(hand_large), tx, occurrence: r.key)
-      |> result.map_error(decisions.describe)
+      decisions.recall(review_desk_with(hand_large, strict), tx, r)
+      |> result.map_error(decisions.DeskRefused)
     },
   )
 }
@@ -768,7 +796,7 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
     == Error(decisions.NotAwaiting)
   // Finance sees the invoice, the bundle's context and a reference to the
   // bundle's record, with the other commands as recommended.
-  let review = open_review(w, False, "order-77/invoice")
+  let review = open_review(w, False, "order-77/invoice/1")
   let shown = decisions.shown(review)
   assert shown.recommendation.output == IssueInvoice(1200)
   assert list.contains(
@@ -808,18 +836,10 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
       Some("bo"),
       entry.DelegateCorrected(Reason("contract discount", None)),
     )
-  // A second return is refused.
-  assert world.in_tx(w, decisions.returned(
-      d,
-      _,
-      decisions.Return(
-        bundle: "order-77",
-        item: named("invoice"),
-        from: "invoice-review",
-        by: None,
-        outcome: decisions.ReturnApproved,
-      ),
-    ))
+  // The same return sent again is refused.
+  let assert Some(again) =
+    decisions.return_of(world.read(w, review_desk(False), "order-77/invoice/1"))
+  assert world.in_tx(w, decisions.returned(d, _, again))
     == Error(decisions.NotHandedOver("invoice"))
   world.invariants_hold(w, [
     testing.audit_record(d),
@@ -868,7 +888,7 @@ pub fn the_operator_judges_the_rest_while_an_item_is_out_test() {
   assert judged.status == occurrence.Recommended(consulting: None)
   assert world.all(w.db, "sent") == []
   // Finance approves; the policy, asked again, releases the list.
-  let review = open_review(w, True, "order-78/invoice")
+  let review = open_review(w, True, "order-78/invoice/1")
   let assert Ok(_) =
     world.in_tx(w, decisions.decide(
       review_desk(True),
@@ -890,7 +910,7 @@ pub fn a_hand_over_nobody_judged_comes_back_test() {
     world.in_tx(w, decisions.wake(
       review_desk(True),
       _,
-      occurrence: "order-79/invoice",
+      occurrence: "order-79/invoice/1",
     ))
   let back = world.read(w, d, "order-79")
   assert occurrence.outstanding(back) == []
@@ -930,20 +950,10 @@ pub fn a_bundle_that_settles_first_recalls_its_delegate_test() {
       vocabulary.Reject(Reason("wrong customer", None)),
     ))
   let assert occurrence.Rejected(..) = rejected.status
-  let recalled = world.read(w, review_desk(True), "order-80/invoice")
+  let recalled = world.read(w, review_desk(True), "order-80/invoice/1")
   assert recalled.status == occurrence.Expired(vocabulary.Recalled)
-  assert world.in_tx(w, decisions.returned(
-      d,
-      _,
-      decisions.Return(
-        bundle: "order-80",
-        item: named("invoice"),
-        from: "invoice-review",
-        by: Some("bo"),
-        outcome: decisions.ReturnApproved,
-      ),
-    ))
-    == Error(decisions.NotHandedOver("invoice"))
+  // A recalled delegate returns nothing.
+  assert decisions.return_of(recalled) == None
 }
 
 // -- Measurement ---------------------------------------------------------------------
@@ -991,7 +1001,7 @@ pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test()
         |> bundle.keep(named("followup"), reason: None)
         |> bundle.hand_over(named("invoice"), to: "invoice-review"),
     ))
-  let review = open_review(w, False, "order-102/invoice")
+  let review = open_review(w, False, "order-102/invoice/1")
   let assert Ok(_) =
     world.in_tx(w, decisions.decide(
       review_desk(False),
@@ -1046,8 +1056,253 @@ pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test()
         ),
       ),
     ]
-  assert learning.deny_tally(all) == [#(1, learning.DenyTally(1, 0))]
+  assert learning.deny_tally(all) == [#(1, learning.DenyTally(1, 0, 0))]
   // The escalations: one item to invoice-review, corrected there.
   assert learning.escalations(all)
-    == [#("invoice-review", learning.Escalations(1, 0, 1, 0, 0, 0))]
+    == [#("invoice-review", learning.Escalations(1, 0, 1, 0, 0, 0, 0))]
+}
+
+// -- Review round 1: regressions ------------------------------------------------------
+
+fn review_by_bo(w: World, desk: Desk(Command, Tx), key: String, verdict) {
+  let assert Ok(c) =
+    world.in_tx(
+      w,
+      decisions.open(desk, _, occurrence: key, by: bo, latest: fn(ref) {
+        ref.revision
+      }),
+    )
+  world.in_tx(w, decisions.decide(desk, _, c, verdict))
+}
+
+pub fn a_card_shown_before_a_return_is_stale_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  let _ = recommend(w, d, "order-110", order_77())
+  // The operator opens the card while the invoice is out.
+  let c = card(w, d, "order-110", ana)
+  // Finance rejects the invoice; the follow-up still needs the operator.
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk(True),
+      "order-110/invoice/1",
+      vocabulary.Reject(Reason("billed already", None)),
+    )
+  let back = world.read(w, d, "order-110")
+  let assert occurrence.Awaiting(_) = back.status
+  // The old card would put the rejected invoice back: refused.
+  assert world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c) |> bundle.keep(named("followup"), reason: None),
+    ))
+    == Error(decisions.OutputChanged)
+  // A fresh card judges the list as it stands, and releases it.
+  let fresh = card(w, d, "order-110", ana)
+  let assert Ok(released) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      fresh,
+      decisions.judging(fresh) |> bundle.keep(named("followup"), reason: None),
+    ))
+  let assert occurrence.Released(final:, ..) = released.status
+  assert final
+    == order([#("reply", Reply("thanks")), #("followup", ScheduleFollowup(7))])
+  world.invariants_hold(w, [testing.audit_record(d)])
+}
+
+pub fn a_plain_verdict_keeps_the_item_rules_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  let _ = recommend(w, d, "order-111", order_77())
+  let c = card(w, d, "order-111", ana)
+  // `decide` cannot wave the follow-up through.
+  assert world.in_tx(w, decisions.decide(d, _, c, vocabulary.Approve))
+    == Error(decisions.ItemUnjudged("followup"))
+  let d2 = itemised_desk(bundle_rules())
+  let _ =
+    recommend(
+      w,
+      d2,
+      "order-112",
+      order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(400))]),
+    )
+  let c2 = card(w, d2, "order-112", ana)
+  assert world.in_tx(w, decisions.decide(d2, _, c2, vocabulary.Approve))
+    == Error(decisions.ItemUnjudged("invoice"))
+}
+
+pub fn an_item_handed_over_again_gets_a_new_delegate_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  let _ = recommend(w, d, "order-113", order_77())
+  world.at(w, duration.hours(25))
+  let assert Ok(_) =
+    world.in_tx(w, decisions.wake(
+      review_desk(True),
+      _,
+      occurrence: "order-113/invoice/1",
+    ))
+  let c = card(w, d, "order-113", ana)
+  let assert Ok(handed) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  assert occurrence.outstanding(handed) == [#("invoice", "invoice-review")]
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk(True),
+      "order-113/invoice/2",
+      vocabulary.Approve,
+    )
+  let assert occurrence.Released(..) = world.read(w, d, "order-113").status
+}
+
+pub fn a_return_after_the_bundle_lapsed_expires_it_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  let _ = recommend(w, d, "order-114", order_77())
+  // Past both deadlines, only the delegate's wake-up runs.
+  world.at(w, duration.hours(73))
+  let assert Ok(_) =
+    world.in_tx(w, decisions.wake(
+      review_desk(True),
+      _,
+      occurrence: "order-114/invoice/1",
+    ))
+  assert world.read(w, d, "order-114").status
+    == occurrence.Expired(vocabulary.DeadlinePassed)
+  assert world.all(w.db, "sent") == []
+}
+
+pub fn a_hand_over_sent_again_differently_is_not_swallowed_test() {
+  let w = world.new()
+  let d = order_desk(False)
+  let _ = recommend(w, d, "order-115", order_77())
+  let c = card(w, d, "order-115", ana)
+  let first =
+    decisions.judging(c)
+    |> bundle.keep(named("followup"), reason: None)
+    |> bundle.hand_over(named("invoice"), to: "invoice-review")
+  let assert Ok(_) = world.in_tx(w, decisions.decide_bundle(d, _, c, first))
+  // The same act again stands.
+  let assert Ok(_) = world.in_tx(w, decisions.decide_bundle(d, _, c, first))
+  // Another act on the same card is not the same act.
+  let other =
+    decisions.judging(c)
+    |> bundle.change(
+      named("followup"),
+      to: ScheduleFollowup(3),
+      reason: Reason("sooner", None),
+    )
+    |> bundle.hand_over(named("invoice"), to: "invoice-review")
+  assert world.in_tx(w, decisions.decide_bundle(d, _, c, other))
+    == Error(decisions.NotAwaiting)
+}
+
+pub fn a_judgment_cannot_hand_over_and_judge_one_item_test() {
+  let w = world.new()
+  let d = order_desk(False)
+  let _ = recommend(w, d, "order-116", order_77())
+  let c = card(w, d, "order-116", ana)
+  assert world.in_tx(w, decisions.preview(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review")
+        |> bundle.remove(named("invoice"), reason: Reason("gone", None)),
+    ))
+    == Error(decisions.BadJudgment(bundle.HandedAndJudged("invoice")))
+}
+
+pub fn a_whole_list_judgment_leaves_out_items_alone_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  let _ = recommend(w, d, "order-117", order_77())
+  let c = card(w, d, "order-117", ana)
+  let assert Ok(judged) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      bundle.whole(decisions.judging(c), final: order_77(), reasons: []),
+    ))
+  assert judged.status == occurrence.Recommended(consulting: None)
+  // Changing the invoice in the whole list is the delegate's to do.
+  let w2 = world.new()
+  let _ = recommend(w2, d, "order-118", order_77())
+  let c2 = card(w2, d, "order-118", ana)
+  assert world.in_tx(w2, decisions.decide_bundle(
+      d,
+      _,
+      c2,
+      bundle.whole(
+        decisions.judging(c2),
+        final: order([
+          #("reply", Reply("thanks")),
+          #("invoice", IssueInvoice(1)),
+          #("followup", ScheduleFollowup(7)),
+        ]),
+        reasons: [#(named("invoice"), Reason("cheaper", None))],
+      ),
+    ))
+    == Error(decisions.ItemHandedOver("invoice"))
+}
+
+pub fn a_deny_after_a_return_is_recorded_and_sends_the_bundle_back_test() {
+  let w = world.new()
+  let d = order_desk_with(False, True)
+  let _ = recommend(w, d, "order-119", order_77())
+  let c = card(w, d, "order-119", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  // Finance cuts the invoice to 100: the list's total falls under 500.
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk_with(False, True),
+      "order-119/invoice/1",
+      Correct(IssueInvoice(100), Reason("goodwill", None)),
+    )
+  let back = world.read(w, d, "order-119")
+  assert back.status == occurrence.Awaiting(AnyoneHolding("ops"))
+  let assert Ok(last) = list.last(back.entries)
+  let assert entry.PolicyApplied(
+    outcome: Deny(Reason("too small", None)),
+    deny_asks: Some(AnyoneHolding("ops")),
+    ..,
+  ) = last.event
+  assert learning.deny_tally([back]) == [#(2, learning.DenyTally(0, 0, 1))]
+  // The delegate's reason is on the bundle, by who gave it.
+  assert list.contains(
+    occurrence.item_reasons(back),
+    occurrence.ItemReason("bo", named("invoice"), Reason("goodwill", None)),
+  )
+}
+
+pub fn an_item_only_a_policy_approved_is_automated_test() {
+  let counts =
+    occurrence.counts_of([
+      #("a", occurrence.ByDelegate(point: "p", by: None, kept: True)),
+      #("b", occurrence.ByDelegate(point: "p", by: Some("bo"), kept: True)),
+    ])
+  assert counts.pre_approved == 1
+  assert counts.approved_by_person == 1
 }

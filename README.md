@@ -1179,11 +1179,11 @@ pub fn orders() -> decisions.Desk(Bundle(Command), Tx) {
         proposal: decisions.delegated(hand_over),
       )
       |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
+      |> result.map_error(decisions.DeskRefused)
     },
     recall: fn(tx, recall) {
-      decisions.recall(invoice_review(), tx, occurrence: recall.key)
-      |> result.map_error(decisions.describe)
+      decisions.recall(invoice_review(), tx, recall)
+      |> result.map_error(decisions.DeskRefused)
     },
   )
 }
@@ -1194,13 +1194,8 @@ pub fn invoice_review() -> decisions.Desk(Command, Tx) {
   decisions.desk(
     decisions.point("invoice-review", command())
       |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
-    drives: fn(_) {
-      decisions.Gated(
-        name: "return",
-        guard: fn(_, _) { Ok([]) },
-        execute: fn(_, _) { Ok(Nil) },
-      )
-    },
+    // Its release is the return to the order: it runs nothing itself.
+    drives: decisions.returns_only(),
     under: fn(_) {
       Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("finance"))))
     },
@@ -1209,7 +1204,7 @@ pub fn invoice_review() -> decisions.Desk(Command, Tx) {
   |> decisions.returning(with: fn(tx, sent) {
     decisions.returned(orders(), tx, sent)
     |> result.replace(Nil)
-    |> result.map_error(decisions.describe)
+    |> result.map_error(decisions.DeskRefused)
   })
 }
 
@@ -1279,7 +1274,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       use card <- result.try(decisions.open(
         invoice_review(),
         tx,
-        occurrence: "order-77/invoice",
+        occurrence: "order-77/invoice/1",
         by: Validator("bo", ["finance"]),
         latest:,
       ))

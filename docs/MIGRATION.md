@@ -62,14 +62,19 @@ never proceeds. Every bundle point declares seven judgment counts
 (`fact.pending()` and the others): an application fact of one of those names
 on a bundle point is refused by `publishable`. Hand-over needs
 `decisions.handing_over` on the bundle desk and `decisions.returning` on the
-delegate desk.
+delegate desk, whose handlers fail with `HandlerFailure` (wrap a verb's
+refusal in `DeskRefused`), and a delegate desk that drives
+`decisions.returns_only()`. `Return` and `Recall` are opaque: pass them to
+`returned` and `recall` as the handlers receive them. Plain `decide` on a
+pre-judged bundle is refused `ItemUnjudged` while an item needs a person.
 
 ### The record
 
 - `entry.Event` gains `HandedOver` and `Returned`; `entry.kinds` lists twenty
   kinds.
-- `entry.PolicyApplied` gains `items`, `item_version` and `standing`, and
-  `entry.Decided` gains `judged`; patterns that list every field need them.
+- `entry.PolicyApplied` gains `items`, `item_version`, `standing` and
+  `deny_asks`, `entry.Decided` gains `judged`, and `entry.VerdictRefused`
+  gains `denied_by`; patterns that list every field need them.
   Records written by 0.4 decode with them empty.
 - `vocabulary.ExpiryCause` gains `Recalled`.
 - `Refusal` gains `PolicyDenies`, `ItemUnjudged`, `BadJudgment`, `NothingLeft`,

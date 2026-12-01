@@ -404,7 +404,8 @@ fn one_verdict_each(
   violation: fn(String, String) -> Violation,
 ) -> List(Violation) {
   // A correction replaces the output that stands and starts a new round
-  // of approvals, which its author belongs to.
+  // of approvals, which its author belongs to; a hand-over or a return
+  // starts one with nobody in it.
   let #(_, _, found) =
     list.fold(entries, #(0, set.new(), []), fn(state, e) {
       let #(round, deciders, found) = state
@@ -412,6 +413,13 @@ fn one_verdict_each(
         entry.Decided(by:, verdict: Correct(..), ..) -> #(
           round + 1,
           set.from_list([by]),
+          found,
+        )
+        // A hand-over or a delegate's return changes the list or its
+        // judgments: no approval given before counts after (ADR 0078).
+        entry.HandedOver(..) | entry.Returned(..) -> #(
+          round + 1,
+          set.new(),
           found,
         )
         entry.Decided(by:, ..) ->

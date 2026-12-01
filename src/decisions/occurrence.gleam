@@ -422,9 +422,10 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
       )
     // The policy answers a fresh recommendation, and answers again when
     // waiting changes what it says.
-    entry.PolicyApplied(version:, outcome:, sampled:, later:, ..),
+    entry.PolicyApplied(version:, outcome:, sampled:, later:, deny_asks:, ..),
       Recommended(_)
-    | entry.PolicyApplied(version:, outcome:, sampled:, later:, ..), Awaiting(_)
+    | entry.PolicyApplied(version:, outcome:, sampled:, later:, deny_asks:, ..),
+      Awaiting(_)
     ->
       Occurrence(
         ..occurrence,
@@ -434,15 +435,17 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
         status: case outcome {
           // While an item is out the bundle waits for its return.
           policy.Proceed(..) ->
-            case outstanding(occurrence) {
-              [] -> Accepted(standing(occurrence).0, ByPolicy(version))
-              _ -> Recommended(consulting: None)
+            case outstanding(occurrence), has_unjudged(occurrence) {
+              [], False -> Accepted(standing(occurrence).0, ByPolicy(version))
+              [], True -> occurrence.status
+              _, _ -> Recommended(consulting: None)
             }
           // A later answer that asks may already be met by the approvals
-          // given under the earlier one.
+          // given under the earlier one, unless an item still needs a
+          // person.
           policy.Ask(eligible:) ->
             case
-              is_met(occurrence, eligible),
+              is_met(occurrence, eligible) && !has_unjudged(occurrence),
               list.last(approvals(occurrence))
             {
               True, Ok(#(last, _)) ->
@@ -450,7 +453,13 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
               _, _ -> Awaiting(eligible:)
             }
           policy.Consult(point:) -> Recommended(consulting: Some(point))
-          policy.Deny(reason:) -> Rejected(reason:, by: ByPolicy(version))
+          // A deny that answered a delegate's return can refuse nobody's
+          // act: the bundle waits for the eligibility it names instead.
+          policy.Deny(reason:) ->
+            case deny_asks {
+              Some(eligible) -> Awaiting(eligible:)
+              None -> Rejected(reason:, by: ByPolicy(version))
+            }
         },
       )
     // The policy asked again on a bundle's corrected list
@@ -473,7 +482,7 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
           policy.Proceed(..) -> Accepted(standing(occurrence).0, by)
           policy.Ask(eligible:) ->
             case
-              is_met(occurrence, eligible),
+              is_met(occurrence, eligible) && !has_unjudged(occurrence),
               list.last(approvals(occurrence))
             {
               True, Ok(#(last, _)) ->
@@ -492,7 +501,7 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
         // waits for the returns (ADR 0078).
         Approve, [_, ..] | Correct(..), [_, ..] -> Recommended(consulting: None)
         Approve, [] | Correct(..), [] ->
-          case is_met(occurrence, eligible) {
+          case is_met(occurrence, eligible) && !has_unjudged(occurrence) {
             True -> Accepted(standing(occurrence).0, ByValidator(by))
             False -> Awaiting(eligible:)
           }
@@ -881,6 +890,26 @@ fn pre_of(
   }
 }
 
+/// How many times the item named was handed to a delegate point, this
+/// time included: the hand-overs of one item get keys of their own.
+pub fn hand_overs(occurrence: Occurrence(o), item: String) -> Int {
+  list.fold(events(occurrence), 0, fn(count, event) {
+    case event {
+      entry.PolicyApplied(items:, item_version: Some(_), ..) ->
+        case list.key_find(items, item) {
+          Ok(item_policy.HandTo(_)) -> count + 1
+          _ -> count
+        }
+      entry.HandedOver(to:, ..) ->
+        case list.key_find(to, item) {
+          Ok(_) -> count + 1
+          Error(Nil) -> count
+        }
+      _ -> count
+    }
+  })
+}
+
 /// The items of a bundle that are out with a delegate point, each with
 /// its point, in item order.
 pub fn outstanding(occurrence: Occurrence(o)) -> List(#(String, String)) {
@@ -909,6 +938,12 @@ fn upsert(
   }
 }
 
+/// Whether an item of a pre-judged bundle still needs a person: the fold
+/// never accepts such a bundle, whatever approved it (ADR 0078).
+pub fn has_unjudged(occurrence: Occurrence(o)) -> Bool {
+  judgment_counts(occurrence).pending > 0
+}
+
 /// The judgment counts a bundle policy reads (ADR 0078), from the item
 /// states: items still needing a person, pre-approved, approved by a
 /// person, pre-denied, denied by a person, handed over, and the person
@@ -932,17 +967,31 @@ pub fn counts_of(states: List(#(String, ItemState))) -> JudgmentCounts {
       // stands.
       PreJudged(item_policy.HandTo(_)) | Out(_) ->
         JudgmentCounts(..counts, handed_over: counts.handed_over + 1)
-      ByDelegate(kept: True, ..) ->
+      // A delegate point's own policy judged it when no person did: that
+      // is automation, not a person's judgment.
+      ByDelegate(kept: True, by: Some(_), ..) ->
         JudgmentCounts(
           ..counts,
           handed_over: counts.handed_over + 1,
           approved_by_person: counts.approved_by_person + 1,
         )
-      ByDelegate(kept: False, ..) ->
+      ByDelegate(kept: False, by: Some(_), ..) ->
         JudgmentCounts(
           ..counts,
           handed_over: counts.handed_over + 1,
           denied_by_person: counts.denied_by_person + 1,
+        )
+      ByDelegate(kept: True, by: None, ..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          pre_approved: counts.pre_approved + 1,
+        )
+      ByDelegate(kept: False, by: None, ..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          pre_denied: counts.pre_denied + 1,
         )
       ReturnedUnjudged(..) ->
         JudgmentCounts(
@@ -1006,8 +1055,19 @@ pub type ItemReason {
 pub fn item_reasons(occurrence: Occurrence(o)) -> List(ItemReason) {
   list.flat_map(events(occurrence), fn(event) {
     let given = case event {
-      entry.Decided(by:, reasons:, ..) | entry.Reviewed(by:, reasons:, ..) ->
+      entry.Decided(by:, reasons:, ..)
+      | entry.Reviewed(by:, reasons:, ..)
+      | entry.HandedOver(by:, reasons:, ..) ->
         list.map(reasons, fn(pair) { #(by, pair) })
+      // A delegate's reason, by the person who gave it, or by the delegate
+      // point when its policy did.
+      entry.Returned(from:, item:, by:, result:, ..) ->
+        case result {
+          entry.DelegateCorrected(reason:) | entry.DelegateRejected(reason:) -> [
+            #(option.unwrap(by, from), #(item, reason)),
+          ]
+          entry.DelegateApproved | entry.DelegateUnjudged(_) -> []
+        }
       _ -> []
     }
     list.filter_map(given, fn(one) {

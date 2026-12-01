@@ -41,7 +41,6 @@ import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 import gleam/time/timestamp.{type Timestamp}
 import json/blueprint/value
 
@@ -292,13 +291,16 @@ pub fn bundle_tally(
 fn verified_items(known: Occurrence(o)) -> fn(String) -> Bool {
   let reviewed = occurrence.reviews(known) != []
   let states = occurrence.item_states(known)
-  let by_person = list.any(occurrence.verdicts(known), fn(_) { True })
+  let by_person = occurrence.verdicts(known) != []
   fn(name) {
     reviewed
     || case states, list.key_find(states, name) {
       [], _ -> by_person
-      _, Ok(occurrence.JudgedByPerson(..)) | _, Ok(occurrence.ByDelegate(..)) ->
-        True
+      // Judged by a person on the bundle, or by a person at the delegate
+      // point; one the delegate point's own policy judged is automated.
+      _, Ok(occurrence.JudgedByPerson(..))
+      | _, Ok(occurrence.ByDelegate(by: Some(_), ..))
+      -> True
       _, _ -> False
     }
   }
@@ -393,34 +395,42 @@ pub fn policy_tally(
   })
 }
 
-/// What a bundle policy's denials came to (ADR 0078): proposals it
-/// rejected (`at_admission`, or after a delegate's return) and acts it
-/// refused, kept with `record_refusal` (`refused_acts`). Counted per the
-/// version that gave the answer.
+/// What a bundle policy's denials came to (ADR 0078), per the version
+/// that gave each: proposals it `rejected`, acts it refused and
+/// `record_refusal` kept (`refused_acts`), and bundles it sent back to its
+/// default set after a delegate's return (`sent_back`). A bundle rejected
+/// because the item policy or the delegates denied every item is not the
+/// bundle policy's deny and is not counted.
 pub type DenyTally {
-  DenyTally(rejected: Int, refused_acts: Int)
+  DenyTally(rejected: Int, refused_acts: Int, sent_back: Int)
 }
 
 /// The deny tally per bundle policy version.
 pub fn deny_tally(occurrences: List(Occurrence(o))) -> List(#(Int, DenyTally)) {
   list.fold(occurrences, [], fn(tallies, known) {
-    let tallies = case known.status {
-      occurrence.Rejected(by: occurrence.ByPolicy(version), ..) ->
-        bump_deny(tallies, version, fn(t) {
-          DenyTally(..t, rejected: t.rejected + 1)
-        })
-      _ -> tallies
-    }
     list.fold(known.entries, tallies, fn(tallies, e) {
       case e.event {
-        entry.VerdictRefused(reason:, ..) ->
-          case string.starts_with(reason, "the policy denies it") {
-            True ->
-              bump_deny(tallies, option.unwrap(known.policy_version, 0), fn(t) {
-                DenyTally(..t, refused_acts: t.refused_acts + 1)
+        entry.PolicyApplied(
+          version:,
+          outcome: policy.Deny(reason:),
+          deny_asks:,
+          ..,
+        ) ->
+          case reason.category == decisions.every_item_denied, deny_asks {
+            True, _ -> tallies
+            False, Some(_) ->
+              bump_deny(tallies, version, fn(t) {
+                DenyTally(..t, sent_back: t.sent_back + 1)
               })
-            False -> tallies
+            False, None ->
+              bump_deny(tallies, version, fn(t) {
+                DenyTally(..t, rejected: t.rejected + 1)
+              })
           }
+        entry.VerdictRefused(denied_by: Some(version), ..) ->
+          bump_deny(tallies, version, fn(t) {
+            DenyTally(..t, refused_acts: t.refused_acts + 1)
+          })
         _ -> tallies
       }
     })
@@ -432,13 +442,15 @@ fn bump_deny(
   version: Int,
   change: fn(DenyTally) -> DenyTally,
 ) -> List(#(Int, DenyTally)) {
-  let so_far = list.key_find(tallies, version) |> result.unwrap(DenyTally(0, 0))
+  let so_far =
+    list.key_find(tallies, version) |> result.unwrap(DenyTally(0, 0, 0))
   list.key_set(tallies, version, change(so_far))
 }
 
 /// What one delegate point did with the items handed to it (ADR 0078):
 /// `handed` items, of which the delegate `approved`, `corrected` or
-/// `rejected` some, some came back `unjudged`, and some are still `out`.
+/// `rejected` some, some came back `unjudged`, some are still `out`, and
+/// some were `recalled` when their bundle settled first.
 pub type Escalations {
   Escalations(
     handed: Int,
@@ -447,6 +459,9 @@ pub type Escalations {
     rejected: Int,
     unjudged: Int,
     out: Int,
+    /// Out when the bundle settled: recalled, or never created because
+    /// the bundle was rejected at admission.
+    recalled: Int,
   )
 }
 
@@ -458,7 +473,7 @@ pub fn escalations(
     let bump = fn(tallies, point, change) {
       let so_far =
         list.key_find(tallies, point)
-        |> result.unwrap(Escalations(0, 0, 0, 0, 0, 0))
+        |> result.unwrap(Escalations(0, 0, 0, 0, 0, 0, 0))
       list.key_set(tallies, point, change(so_far))
     }
     let tallies =
@@ -496,9 +511,13 @@ pub fn escalations(
           _ -> tallies
         }
       })
+    let settled = occurrence.is_settled(known.status)
     list.fold(occurrence.outstanding(known), tallies, fn(tallies, pair) {
       bump(tallies, pair.1, fn(t: Escalations) {
-        Escalations(..t, out: t.out + 1)
+        case settled {
+          True -> Escalations(..t, recalled: t.recalled + 1)
+          False -> Escalations(..t, out: t.out + 1)
+        }
       })
     })
   })

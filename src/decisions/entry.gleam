@@ -23,7 +23,7 @@
 import decisions/internal/exact
 import decisions/item_policy.{type Answer}
 import decisions/model.{type Failure}
-import decisions/policy.{type Outcome, type Step}
+import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store.{type Stored, Stored}
 import decisions/vocabulary.{
   type Assessment, type Effect, type ExpiryCause, type Facts, type Manifest,
@@ -103,6 +103,11 @@ pub type Event(output) {
     items: List(#(String, Answer)),
     item_version: Option(Int),
     standing: Option(output),
+    /// On a bundle, a deny that can refuse nobody's act, because it
+    /// answered a delegate's return, sends the bundle to this eligibility
+    /// (the policy's default) instead of rejecting it (ADR 0078). `None`
+    /// for every other answer.
+    deny_asks: Option(Eligible),
   )
   /// The card was shown to a validator. `drifted` holds the newer revision
   /// of each input, in the context or among the model's reads, that changed
@@ -144,6 +149,9 @@ pub type Event(output) {
     verdict: Verdict(output),
     seen: Int,
     reason: String,
+    /// The policy version whose deny refused the verdict
+    /// (`decisions.PolicyDenies`); `None` for a refusal at release.
+    denied_by: Option(Int),
   )
   /// A verdict after the fact, on a sampled and released occurrence.
   /// `reasons`, as on `Decided`, holds the item reasons the reviewer
@@ -452,9 +460,16 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
       items:,
       item_version:,
       standing:,
+      deny_asks:,
     ) -> {
       let members =
         list.flatten([
+          case deny_asks {
+            Some(eligible) -> [
+              #("deny_asks", policy.eligible_to_json(eligible)),
+            ]
+            None -> []
+          },
           [
             #("version", json.int(version)),
             #("outcome", policy.outcome_to_json(outcome)),
@@ -530,12 +545,19 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
         ]),
       )
     }
-    VerdictRefused(by:, verdict:, seen:, reason:) -> {
+    VerdictRefused(by:, verdict:, seen:, reason:, denied_by:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
-      exact_object([#("by", json.string(by))], #("verdict", verdict), [
-        #("seen", json.int(seen)),
-        #("reason", json.string(reason)),
-      ])
+      exact_object(
+        [#("by", json.string(by))],
+        #("verdict", verdict),
+        list.flatten([
+          [#("seen", json.int(seen)), #("reason", json.string(reason))],
+          case denied_by {
+            Some(version) -> [#("denied_by", json.int(version))]
+            None -> []
+          },
+        ]),
+      )
     }
     Reviewed(by:, verdict:, reasons:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
@@ -723,6 +745,11 @@ fn policy_applied_decoder(standing: Option(o)) -> Decoder(Event(o)) {
   use outcome <- decode.field("outcome", policy.outcome_decoder())
   use sampled <- decode.field("sampled", decode.bool)
   use later <- decode.field("later", decode.list(policy.step_decoder()))
+  use deny_asks <- decode.optional_field(
+    "deny_asks",
+    None,
+    decode.optional(policy.eligible_decoder()),
+  )
   use item_version <- decode.optional_field(
     "item_version",
     None,
@@ -745,6 +772,7 @@ fn policy_applied_decoder(standing: Option(o)) -> Decoder(Event(o)) {
     items:,
     item_version:,
     standing:,
+    deny_asks:,
   ))
 }
 
@@ -870,7 +898,12 @@ fn verdict_refused_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   use by <- decode.field("by", decode.string)
   use seen <- decode.field("seen", decode.int)
   use reason <- decode.field("reason", decode.string)
-  decode.success(VerdictRefused(by:, verdict:, seen:, reason:))
+  use denied_by <- decode.optional_field(
+    "denied_by",
+    None,
+    decode.optional(decode.int),
+  )
+  decode.success(VerdictRefused(by:, verdict:, seen:, reason:, denied_by:))
 }
 
 fn reviewed_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {

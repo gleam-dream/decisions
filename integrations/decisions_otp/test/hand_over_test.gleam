@@ -52,7 +52,7 @@ fn review() -> Desk(String, Tx) {
   |> decisions.returning(with: fn(tx, sent) {
     decisions.returned(orders(), tx, sent)
     |> result.map(fn(_) { Nil })
-    |> result.map_error(decisions.describe)
+    |> result.map_error(decisions.DeskRefused)
   })
 }
 
@@ -100,11 +100,11 @@ fn orders() -> Desk(Bundle(String), Tx) {
         proposal: decisions.delegated(h),
       )
       |> result.map(fn(_) { Nil })
-      |> result.map_error(decisions.describe)
+      |> result.map_error(decisions.DeskRefused)
     },
     recall: fn(tx, r) {
-      decisions.recall(review(), tx, occurrence: r.key)
-      |> result.map_error(decisions.describe)
+      decisions.recall(review(), tx, r)
+      |> result.map_error(decisions.DeskRefused)
     },
   )
 }
@@ -148,7 +148,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
         decisions.open(
           review(),
           tx,
-          occurrence: "order-1/invoice",
+          occurrence: "order-1/invoice/1",
           by: Validator("bia", ["finance"]),
           latest: fn(ref) { ref.revision },
         ),

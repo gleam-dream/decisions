@@ -299,6 +299,8 @@ pub opaque type Judgment(o) {
     judged: List(String),
     reasons: List(#(Item, Reason)),
     hand_over: List(#(Item, String)),
+    /// Items out with a delegate point: only their delegate judges them.
+    out: List(String),
     faults: List(JudgmentFault),
   )
 }
@@ -309,16 +311,22 @@ pub type JudgmentFault {
   NotInList(item: String)
   /// The judgment adds an item whose name the list already holds.
   AlreadyInList(item: String)
+  /// The judgment names an item that is out with a delegate point.
+  ItemIsOut(item: String)
+  /// The judgment both hands an item over and judges it.
+  HandedAndJudged(item: String)
 }
 
 /// A judgment of `shown`, the list a card showed, naming nothing yet.
 /// `set_aside` holds the items the item policy pre-denied, each with the
 /// names of the recommended items before it, so keeping one puts it back
-/// where it was recommended. `decisions.judging(card)` builds it from the
-/// card.
+/// where it was recommended; `out` names the items out with a delegate
+/// point, which the judgment may not name. `decisions.judging(card)` builds
+/// it from the card.
 pub fn judging(
   shown shown: Bundle(o),
   set_aside set_aside: List(#(#(Item, o), List(String))),
+  out out: List(String),
 ) -> Judgment(o) {
   Judgment(
     shown:,
@@ -327,6 +335,7 @@ pub fn judging(
     judged: [],
     reasons: [],
     hand_over: [],
+    out:,
     faults: [],
   )
 }
@@ -478,8 +487,14 @@ pub fn hand_over(
   to point: String,
 ) -> Judgment(o) {
   let name = vocabulary.item_name(item)
-  case holds(judgment.items, name) {
-    True ->
+  case
+    holds(judgment.items, name),
+    list.contains(judgment.out, name),
+    list.contains(judgment.judged, name)
+  {
+    True, True, _ -> fault(judgment, ItemIsOut(name))
+    True, False, True -> fault(judgment, HandedAndJudged(name))
+    True, False, False ->
       Judgment(
         ..judgment,
         hand_over: list.append(
@@ -489,7 +504,7 @@ pub fn hand_over(
           [#(item, point)],
         ),
       )
-    False -> fault(judgment, NotInList(name))
+    False, _, _ -> fault(judgment, NotInList(name))
   }
 }
 
@@ -530,9 +545,18 @@ fn holds(items: List(#(Item, o)), name: String) -> Bool {
 }
 
 fn judged(judgment: Judgment(o), name: String) -> Judgment(o) {
-  case list.contains(judgment.judged, name) {
-    True -> judgment
-    False -> Judgment(..judgment, judged: list.append(judgment.judged, [name]))
+  let handed =
+    list.any(judgment.hand_over, fn(one) { vocabulary.item_name(one.0) == name })
+  case
+    list.contains(judgment.out, name),
+    handed,
+    list.contains(judgment.judged, name)
+  {
+    True, _, _ -> fault(judgment, ItemIsOut(name))
+    _, True, _ -> fault(judgment, HandedAndJudged(name))
+    False, False, True -> judgment
+    False, False, False ->
+      Judgment(..judgment, judged: list.append(judgment.judged, [name]))
   }
 }
 
@@ -586,8 +610,25 @@ pub fn whole(
     list.append(judgment.items, final.items)
     |> list.map(fn(one) { vocabulary.item_name(one.0) })
     |> list.unique
+  let find = fn(items: List(#(Item, o)), name) {
+    list.find(items, fn(one) { vocabulary.item_name(one.0) == name })
+    |> result.map(fn(one) { one.1 })
+  }
+  // An item out with a delegate point is left unjudged, and must stand
+  // in `final` as it is.
+  let judgment =
+    list.fold(names, judgment, fn(judgment, name) {
+      case list.contains(judgment.out, name) {
+        True ->
+          case find(judgment.items, name) == find(final.items, name) {
+            True -> judgment
+            False -> fault(judgment, ItemIsOut(name))
+          }
+        False -> judged(judgment, name)
+      }
+    })
   Judgment(
-    ..list.fold(names, judgment, judged),
+    ..judgment,
     items: final.items,
     reasons: list.append(judgment.reasons, reasons),
   )

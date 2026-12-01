@@ -110,6 +110,8 @@ ADR 0078 records the model in full.
 | 11  | What if the delegate never judges?                    | Settled 2026-11-29: the item returns unjudged to the operator; a bundle that settles first withdraws its delegate                |
 | 12  | How does it ship?                                     | Settled 2026-11-29: one PR stacked on #42's branch and merged with it; core 0.5.0, decisions_otp 0.5.0, decisions_postgres 0.6.0 |
 | 13  | New entry kinds with a migration, or reuse existing?  | Settled 2026-11-30: `handed_over` and `returned`, with PostgreSQL migration 3 widening the kind constraint                       |
+| 14  | May the operator judge the rest while an item is out? | Settled 2026-12-01: yes, in parallel; an out item is refused `ItemHandedOver`; after the last return the policy is asked again   |
+| 15  | What does a deny after a return record?               | Settled 2026-12-01 (review round 1): the deny itself, with the default set it sends the bundle to; not an `Ask`                  |
 
 ## What done looks like
 
