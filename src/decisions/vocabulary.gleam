@@ -187,6 +187,9 @@ pub type Finding(output) {
 pub type ExpiryCause {
   DeadlinePassed
   Superseded(event: String)
+  /// A delegate occurrence whose bundle settled first (`decisions.recall`):
+  /// nobody needs its judgment any more, and it returns nothing.
+  Recalled
 }
 
 /// A person, or another system, giving verdicts, with the decision sets

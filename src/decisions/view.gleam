@@ -103,8 +103,10 @@ pub type View(output) {
 
 /// Where one item of a bundle stands on a card. `state` is
 /// `"pre_approved"`, `"pre_denied"` (with the item policy's `reason`),
-/// `"needs_you"`, `"handed_over"` (with the delegate `point`), `"kept"` or
-/// `"removed"` (with who judged it, `by`).
+/// `"needs_you"` (with the delegate `point` and the `reason` it came back
+/// unjudged, when it did), `"handed_over"` (with the delegate `point`),
+/// `"kept"` or `"removed"` (with who judged it, `by`, and the delegate
+/// `point` when it was judged there).
 pub type ItemMark {
   ItemMark(
     item: String,
@@ -132,6 +134,14 @@ pub fn marks(shown: occurrence.Occurrence(o)) -> List(ItemMark) {
         ItemMark(item, "kept", Some(by), None, None)
       occurrence.JudgedByPerson(by:, kept: False, ..) ->
         ItemMark(item, "removed", Some(by), None, None)
+      occurrence.Out(point:) ->
+        ItemMark(item, "handed_over", None, None, Some(point))
+      occurrence.ByDelegate(point:, by:, kept: True) ->
+        ItemMark(item, "kept", by, None, Some(point))
+      occurrence.ByDelegate(point:, by:, kept: False) ->
+        ItemMark(item, "removed", by, None, Some(point))
+      occurrence.ReturnedUnjudged(point:, cause:) ->
+        ItemMark(item, "needs_you", None, Some(cause), Some(point))
     }
   })
 }

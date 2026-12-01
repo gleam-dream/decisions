@@ -17,12 +17,16 @@
 //// | --- | --- |
 //// | 1 | The record, the queues, wake-ups, notices, `decisions_load` and `decisions_append` |
 //// | 2 | The bundle columns of a head, their check and index, and a `decisions_append` that writes them |
+//// | 3 | The entry kinds of core 0.5: `decisions_entries_kind` admits `handed_over` and `returned` |
 ////
 //// Since core 0.4 the 0.3 member bundles are gone: the store passes NULL
 //// for the two bundle columns of version 2's `decisions_append` and never
 //// reads them, and their partial index, which only rows with a bundle key
 //// enter, stays empty for new rows. No migration removes them; a row a 0.3
 //// node wrote with the columns set still decodes.
+
+import gleam/list
+import gleam/string
 
 pub type Migration {
   Migration(version: Int, file: String, up: List(String), down: List(String))
@@ -47,6 +51,25 @@ pub const kinds_v1 = [
   "opened", "expanded", "noted", "decided", "verdict_refused", "reviewed",
   "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
 ]
+
+/// Every entry kind the version 3 schema accepts: version 1's and the
+/// bundle's hand-over and return (ADR 0078). `migrations_test` checks it
+/// against `decisions/entry.kinds`.
+pub const kinds_v3 = [
+  "attempt_failed", "expected", "recommended", "informed", "policy_applied",
+  "opened", "expanded", "noted", "decided", "verdict_refused", "reviewed",
+  "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
+  "handed_over", "returned",
+]
+
+/// The entry-kind check over `kinds`, added `NOT VALID`: every row already
+/// written holds a kind the narrower check admitted, so nothing is read or
+/// rewritten, and every new row is checked.
+fn kind_check(kinds: List(String)) -> String {
+  "ALTER TABLE decisions_entries ADD CONSTRAINT decisions_entries_kind CHECK (kind IN ("
+  <> string.join(list.map(kinds, fn(kind) { "'" <> kind <> "'" }), ", ")
+  <> ")) NOT VALID"
+}
 
 /// The bundle columns version 2 adds, checked by
 /// `decisions_occurrences_bundle`: both or neither, a size of at least
@@ -128,6 +151,22 @@ pub fn all() -> List(Migration) {
         "ALTER TABLE decisions_occurrences DROP CONSTRAINT decisions_occurrences_bundle",
         "ALTER TABLE decisions_occurrences DROP COLUMN bundle_size, DROP COLUMN bundle_key",
         "DELETE FROM decisions_schema_migrations WHERE version = 2",
+      ],
+    ),
+    Migration(
+      version: 3,
+      file: "20261130000000-decisions_postgres_v3.sql",
+      up: [
+        lock,
+        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
+        kind_check(kinds_v3),
+        "INSERT INTO decisions_schema_migrations (version) VALUES (3)",
+      ],
+      down: [
+        lock,
+        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
+        kind_check(kinds_v1),
+        "DELETE FROM decisions_schema_migrations WHERE version = 3",
       ],
     ),
   ]

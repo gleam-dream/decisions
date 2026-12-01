@@ -169,6 +169,45 @@ pub type Event(output) {
   Refused(reason: String)
   Expired(cause: ExpiryCause)
   Assessed(assessment: Assessment(output))
+  /// An operator's act on a bundle that hands at least one item to a
+  /// delegate point (`decisions.decide_bundle` with `bundle.hand_over`):
+  /// the showing it was given on, the sets they held, the reasons and the
+  /// items judged, as on `Decided`, where each handed-over item went
+  /// (`to`, item name to point), and the list as it stands after their
+  /// judgments, the handed-over items as they were. It is not a verdict.
+  HandedOver(
+    by: String,
+    seen: Int,
+    holds: List(String),
+    reasons: List(#(String, Reason)),
+    judged: List(JudgedItem),
+    to: List(#(String, String)),
+    standing: output,
+  )
+  /// A delegate point's result for one handed-over item
+  /// (`decisions.returned`): the point, the item, who judged it there when
+  /// a person did, the result, and the list as it then stands.
+  Returned(
+    from: String,
+    item: String,
+    by: Option(String),
+    result: DelegateResult,
+    standing: output,
+  )
+}
+
+/// How a handed-over item came back from its delegate point.
+pub type DelegateResult {
+  /// Approved as handed over: the item is kept.
+  DelegateApproved
+  /// Corrected, for `reason`: the item now holds the corrected command.
+  DelegateCorrected(reason: Reason)
+  /// Rejected, for `reason`: the item is out of the list.
+  DelegateRejected(reason: Reason)
+  /// The delegate occurrence settled without a verdict (`cause` names
+  /// how: an expiry, a withdrawal or a refusal), so the item needs a
+  /// person on the bundle again.
+  DelegateUnjudged(cause: String)
 }
 
 /// One item a person judged explicitly on a bundle, by name: `kept` when
@@ -198,6 +237,8 @@ pub fn kind(event: Event(output)) -> String {
     Refused(..) -> "refused"
     Expired(..) -> "expired"
     Assessed(..) -> "assessed"
+    HandedOver(..) -> "handed_over"
+    Returned(..) -> "returned"
   }
 }
 
@@ -206,6 +247,7 @@ pub const kinds = [
   "attempt_failed", "expected", "recommended", "informed", "policy_applied",
   "opened", "expanded", "noted", "decided", "verdict_refused", "reviewed",
   "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
+  "handed_over", "returned",
 ]
 
 /// The entry as a store keeps it. An error means the point's codec cannot
@@ -301,6 +343,18 @@ pub fn from_stored(
         }
         _ -> rest(stored.event, policy_applied_decoder(None))
       }
+    "handed_over" -> {
+      use #(standing, others) <- result.try(
+        split("standing", wire.decode(output, _)),
+      )
+      rest(others, handed_over_decoder(standing))
+    }
+    "returned" -> {
+      use #(standing, others) <- result.try(
+        split("standing", wire.decode(output, _)),
+      )
+      rest(others, returned_decoder(standing))
+    }
     "verdict_refused" -> with_verdict(verdict_refused_decoder)
     "reviewed" -> with_verdict(reviewed_decoder)
     "assessed" ->
@@ -471,17 +525,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           item_reasons(reasons),
           case judged {
             [] -> []
-            _ -> [
-              #(
-                "judged",
-                json.array(judged, fn(one) {
-                  json.object([
-                    #("item", json.string(one.item)),
-                    #("kept", json.bool(one.kept)),
-                  ])
-                }),
-              ),
-            ]
+            _ -> [#("judged", json.array(judged, judged_item))]
           },
         ]),
       )
@@ -499,6 +543,45 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
         [#("by", json.string(by))],
         #("verdict", verdict),
         item_reasons(reasons),
+      )
+    }
+    HandedOver(by:, seen:, holds:, reasons:, judged:, to:, standing:) -> {
+      use standing <- result.map(wire.encode(output, standing))
+      exact_object(
+        [
+          #("by", json.string(by)),
+          #("seen", json.int(seen)),
+          #("holds", json.array(holds, json.string)),
+        ],
+        #("standing", standing),
+        list.flatten([
+          item_reasons(reasons),
+          [
+            #("judged", json.array(judged, judged_item)),
+            #(
+              "to",
+              json.array(to, fn(pair) {
+                json.object([
+                  #("item", json.string(pair.0)),
+                  #("point", json.string(pair.1)),
+                ])
+              }),
+            ),
+          ],
+        ]),
+      )
+    }
+    Returned(from:, item:, by:, result:, standing:) -> {
+      use standing <- result.map(wire.encode(output, standing))
+      exact_object(
+        [
+          #("from", json.string(from)),
+          #("item", json.string(item)),
+          #("by", json.nullable(by, json.string)),
+          #("result", delegate_result(result)),
+        ],
+        #("standing", standing),
+        [],
       )
     }
     Held(until:) -> Ok(Plain(json.object([#("until", wire.time(until))])))
@@ -677,13 +760,88 @@ fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   use judged <- decode.optional_field(
     "judged",
     [],
-    decode.list({
-      use item <- decode.field("item", decode.string)
-      use kept <- decode.field("kept", decode.bool)
-      decode.success(JudgedItem(item:, kept:))
-    }),
+    decode.list(judged_item_decoder()),
   )
   decode.success(Decided(by:, verdict:, seen:, holds:, reasons:, judged:))
+}
+
+fn judged_item(one: JudgedItem) -> Json {
+  json.object([#("item", json.string(one.item)), #("kept", json.bool(one.kept))])
+}
+
+fn judged_item_decoder() -> Decoder(JudgedItem) {
+  use item <- decode.field("item", decode.string)
+  use kept <- decode.field("kept", decode.bool)
+  decode.success(JudgedItem(item:, kept:))
+}
+
+fn delegate_result(result: DelegateResult) -> Json {
+  case result {
+    DelegateApproved -> wire.tagged("approved", [])
+    DelegateCorrected(reason:) ->
+      wire.tagged("corrected", [#("reason", wire.reason(reason))])
+    DelegateRejected(reason:) ->
+      wire.tagged("rejected", [#("reason", wire.reason(reason))])
+    DelegateUnjudged(cause:) ->
+      wire.tagged("unjudged", [#("cause", json.string(cause))])
+  }
+}
+
+fn delegate_result_decoder() -> Decoder(DelegateResult) {
+  use tag <- decode.field("t", decode.string)
+  case tag {
+    "approved" -> decode.success(DelegateApproved)
+    "corrected" -> {
+      use reason <- decode.field("reason", wire.reason_decoder())
+      decode.success(DelegateCorrected(reason:))
+    }
+    "rejected" -> {
+      use reason <- decode.field("reason", wire.reason_decoder())
+      decode.success(DelegateRejected(reason:))
+    }
+    "unjudged" -> {
+      use cause <- decode.field("cause", decode.string)
+      decode.success(DelegateUnjudged(cause:))
+    }
+    _ -> decode.failure(DelegateApproved, "DelegateResult")
+  }
+}
+
+fn handed_over_decoder(standing: o) -> Decoder(Event(o)) {
+  use by <- decode.field("by", decode.string)
+  use seen <- decode.field("seen", decode.int)
+  use holds <- decode.field("holds", decode.list(decode.string))
+  use reasons <- decode.optional_field(
+    "reasons",
+    [],
+    decode.list(item_reason_decoder()),
+  )
+  use judged <- decode.field("judged", decode.list(judged_item_decoder()))
+  use to <- decode.field(
+    "to",
+    decode.list({
+      use item <- decode.field("item", decode.string)
+      use point <- decode.field("point", decode.string)
+      decode.success(#(item, point))
+    }),
+  )
+  decode.success(HandedOver(
+    by:,
+    seen:,
+    holds:,
+    reasons:,
+    judged:,
+    to:,
+    standing:,
+  ))
+}
+
+fn returned_decoder(standing: o) -> Decoder(Event(o)) {
+  use from <- decode.field("from", decode.string)
+  use item <- decode.field("item", decode.string)
+  use by <- decode.field("by", decode.optional(decode.string))
+  use result <- decode.field("result", delegate_result_decoder())
+  decode.success(Returned(from:, item:, by:, result:, standing:))
 }
 
 /// The `reasons` member, written only when there are some, so every other

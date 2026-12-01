@@ -8,7 +8,10 @@
 import decisions.{type Desk, Gated}
 import decisions/bundle.{type Bundle}
 import decisions/entry
+import decisions/fact
+import decisions/item_policy
 import decisions/occurrence
+import decisions/policy
 import decisions/testing
 import decisions/vocabulary.{
   Manifest, Reason, Recommendation, RuleFired, Rules, Trigger,
@@ -244,5 +247,174 @@ pub fn a_head_with_bundle_columns_set_still_decodes_test() {
       decode.int,
     )
     == 1
+  invariants(env, desk)
+}
+
+// -- Hand-over over PostgreSQL ---------------------------------------------------------
+
+fn kind() -> fact.Key(String) {
+  fact.text("kind")
+}
+
+/// The delegate point: finance judges one command; its result returns to
+/// the bundle in the same transaction.
+fn review(
+  env: kit.Env,
+  point: String,
+  bundle_point: String,
+) -> Desk(String, Tx) {
+  decisions.desk(
+    decisions.point(point, wire.text())
+      |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
+    drives: fn(_) {
+      Gated(name: "return", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) { Ok(kit.ask()) },
+    over: decisions_postgres.port(env.store),
+  )
+  |> decisions.returning(with: fn(tx, sent) {
+    decisions.returned(orders(env, bundle_point, point), tx, sent)
+    |> result.map(fn(_) { Nil })
+    |> result.map_error(decisions.describe)
+  })
+}
+
+/// A bundle point whose replies are pre-approved and whose other commands
+/// are the operators'; the operators may hand one to `review_point`.
+fn orders(
+  env: kit.Env,
+  point: String,
+  review_point: String,
+) -> Desk(Bundle(String), Tx) {
+  let assert Ok(items) =
+    item_policy.new(
+      version: 1,
+      rules: [
+        item_policy.When(policy.is(kind(), "reply"), item_policy.PreApprove),
+      ],
+      otherwise: item_policy.NeedsOperator,
+    )
+  decisions.desk(
+    decisions.bundle_point(point, of: wire.text())
+      |> decisions.item_fact(kind(), fn(command) {
+        string.split(command, " ") |> list.first |> result.unwrap("")
+      }),
+    drives: fn(_) {
+      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) {
+      policy.new(
+        version: 1,
+        rules: [
+          policy.When(
+            policy.below(fact.pending(), 1.0),
+            policy.Proceed(policy.Never, None),
+          ),
+        ],
+        otherwise: policy.AnyoneHolding("ops"),
+      )
+      |> result.replace_error("malformed")
+    },
+    over: decisions_postgres.port(env.store),
+  )
+  |> decisions.item_policy(under: fn(_) { Ok(items) })
+  |> decisions.handing_over(
+    hand: fn(tx, h) {
+      decisions.recommend_once(
+        review(env, review_point, point),
+        tx,
+        key: h.key,
+        proposal: decisions.delegated(h),
+      )
+      |> result.map(fn(_) { Nil })
+      |> result.map_error(decisions.describe)
+    },
+    recall: fn(tx, r) {
+      decisions.recall(review(env, review_point, point), tx, occurrence: r.key)
+      |> result.map_error(decisions.describe)
+    },
+  )
+}
+
+pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let point = kit.tag("orders")
+  let review_point = kit.tag("invoice_review")
+  let desk = orders(env, point, review_point)
+  let id = kit.tag("order")
+  let assert Ok(_) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key: id,
+      proposal: proposal(
+        plan([#("reply", "reply thanks"), #("invoice", "invoice 1200")]),
+      ),
+    ))
+  // The operator hands the invoice to finance.
+  let assert Ok(_) =
+    kit.tx(env, fn(tx) {
+      use card <- result.try(
+        decisions.open(
+          desk,
+          tx,
+          occurrence: id,
+          by: vocabulary.Validator("oscar", ["ops"]),
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.decide_bundle(
+        desk,
+        tx,
+        card,
+        decisions.judging(card)
+          |> bundle.hand_over(named("invoice"), to: review_point),
+      )
+    })
+  let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, id))
+  assert waiting.status == occurrence.Recommended(consulting: None)
+  // Finance corrects the invoice; the bundle is released in the same
+  // transaction.
+  let assert Ok(_) =
+    kit.tx(env, fn(tx) {
+      use card <- result.try(
+        decisions.open(
+          review(env, review_point, point),
+          tx,
+          occurrence: id <> "/invoice",
+          by: kit.finance("bia"),
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.decide(
+        review(env, review_point, point),
+        tx,
+        card,
+        vocabulary.Correct("invoice 1150", Reason("contract discount", None)),
+      )
+    })
+  // Read back from the database in a transaction of its own.
+  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, id))
+  let assert occurrence.Released(final:, ..) = known.status
+  assert final
+    == plan([#("reply", "reply thanks"), #("invoice", "invoice 1150")])
+  assert list.map(known.entries, fn(e) { entry.kind(e.event) })
+    == [
+      "recommended", "policy_applied", "opened", "handed_over", "returned",
+      "policy_applied", "released",
+    ]
+  assert occurrence.item_states(known)
+    == [
+      #("reply", occurrence.PreJudged(item_policy.PreApprove)),
+      #(
+        "invoice",
+        occurrence.ByDelegate(point: review_point, by: Some("bia"), kept: True),
+      ),
+    ]
   invariants(env, desk)
 }

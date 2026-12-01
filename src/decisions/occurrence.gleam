@@ -432,8 +432,12 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
         later:,
         sampled: sampled || occurrence.sampled,
         status: case outcome {
+          // While an item is out the bundle waits for its return.
           policy.Proceed(..) ->
-            Accepted(standing(occurrence).0, ByPolicy(version))
+            case outstanding(occurrence) {
+              [] -> Accepted(standing(occurrence).0, ByPolicy(version))
+              _ -> Recommended(consulting: None)
+            }
           // A later answer that asks may already be met by the approvals
           // given under the earlier one.
           policy.Ask(eligible:) ->
@@ -482,14 +486,19 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
         },
       )
     entry.Decided(by:, verdict:, ..), Awaiting(eligible:) ->
-      Occurrence(..occurrence, status: case verdict {
-        Reject(reason:) -> Rejected(reason:, by: ByValidator(by))
-        Approve | Correct(..) ->
+      Occurrence(..occurrence, status: case verdict, outstanding(occurrence) {
+        Reject(reason:), _ -> Rejected(reason:, by: ByValidator(by))
+        // The operator judged the rest while an item is out: the bundle
+        // waits for the returns (ADR 0078).
+        Approve, [_, ..] | Correct(..), [_, ..] -> Recommended(consulting: None)
+        Approve, [] | Correct(..), [] ->
           case is_met(occurrence, eligible) {
             True -> Accepted(standing(occurrence).0, ByValidator(by))
             False -> Awaiting(eligible:)
           }
       })
+    entry.HandedOver(..), Awaiting(_) ->
+      Occurrence(..occurrence, status: Recommended(consulting: None))
     entry.Held(until:), Accepted(final:, by:) ->
       Occurrence(..occurrence, status: Held(final:, until:, by:))
     entry.Withdrawn(by:), Held(..) ->
@@ -776,6 +785,10 @@ pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
         entry.Decided(by:, verdict: Correct(output:, ..), ..) -> #(output, [by])
         // The item policy left out the items it pre-denied.
         entry.PolicyApplied(standing: Some(output), ..) -> #(output, [])
+        // A hand-over and a return change the list or its judgments: no
+        // approval given before counts after (ADR 0078).
+        entry.HandedOver(standing: output, ..)
+        | entry.Returned(standing: output, ..) -> #(output, [])
         _ -> standing
       }
     },
@@ -792,6 +805,14 @@ pub type ItemState {
   /// `pre` is the item policy's pre-judgment, `NeedsOperator` for an item
   /// a person added.
   JudgedByPerson(by: String, kept: Bool, pre: item_policy.Answer)
+  /// With the delegate point named, not yet returned.
+  Out(point: String)
+  /// Returned from the delegate point named: judged there, by a person
+  /// when `by` names one; `kept` unless it was rejected.
+  ByDelegate(point: String, by: Option(String), kept: Bool)
+  /// Returned from the delegate point named without a verdict, for
+  /// `cause`: it needs a person on the bundle again.
+  ReturnedUnjudged(point: String, cause: String)
 }
 
 /// Each item of a bundle with an item policy, by name, and where it
@@ -807,20 +828,66 @@ pub fn item_states(occurrence: Occurrence(o)) -> List(#(String, ItemState)) {
       }
     })
     |> result.unwrap([])
-  let initial = list.map(pre, fn(pair) { #(pair.0, PreJudged(pair.1)) })
+  let initial =
+    list.map(pre, fn(pair) {
+      case pair.1 {
+        item_policy.HandTo(point:) -> #(pair.0, Out(point))
+        answer -> #(pair.0, PreJudged(answer))
+      }
+    })
   list.fold(events(occurrence), initial, fn(states, event) {
     case event {
       entry.Decided(by:, judged:, ..) ->
         list.fold(judged, states, fn(states, one) {
-          let pre = case list.key_find(states, one.item) {
-            Ok(PreJudged(answer)) -> answer
-            Ok(JudgedByPerson(pre:, ..)) -> pre
-            // An item a person added was never pre-judged.
-            Error(Nil) -> item_policy.NeedsOperator
-          }
+          let pre = pre_of(states, one.item)
           upsert(states, one.item, JudgedByPerson(by:, kept: one.kept, pre:))
         })
+      entry.HandedOver(by:, judged:, to:, ..) -> {
+        let states =
+          list.fold(judged, states, fn(states, one) {
+            upsert(
+              states,
+              one.item,
+              JudgedByPerson(by:, kept: one.kept, pre: pre_of(states, one.item)),
+            )
+          })
+        list.fold(to, states, fn(states, pair) {
+          upsert(states, pair.0, Out(pair.1))
+        })
+      }
+      entry.Returned(from:, item:, by:, result:, ..) ->
+        upsert(states, item, case result {
+          entry.DelegateApproved | entry.DelegateCorrected(_) ->
+            ByDelegate(point: from, by:, kept: True)
+          entry.DelegateRejected(_) -> ByDelegate(point: from, by:, kept: False)
+          entry.DelegateUnjudged(cause:) ->
+            ReturnedUnjudged(point: from, cause:)
+        })
       _ -> states
+    }
+  })
+}
+
+/// The pre-judgment an item had, `NeedsOperator` for one a person added or
+/// one handed over.
+fn pre_of(
+  states: List(#(String, ItemState)),
+  item: String,
+) -> item_policy.Answer {
+  case list.key_find(states, item) {
+    Ok(PreJudged(answer)) -> answer
+    Ok(JudgedByPerson(pre:, ..)) -> pre
+    _ -> item_policy.NeedsOperator
+  }
+}
+
+/// The items of a bundle that are out with a delegate point, each with
+/// its point, in item order.
+pub fn outstanding(occurrence: Occurrence(o)) -> List(#(String, String)) {
+  list.filter_map(item_states(occurrence), fn(pair) {
+    case pair.1 {
+      Out(point:) -> Ok(#(pair.0, point))
+      _ -> Error(Nil)
     }
   })
 }
@@ -861,8 +928,28 @@ pub fn counts_of(states: List(#(String, ItemState))) -> JudgmentCounts {
         JudgmentCounts(..counts, pre_approved: counts.pre_approved + 1)
       PreJudged(item_policy.PreDeny(_)) ->
         JudgmentCounts(..counts, pre_denied: counts.pre_denied + 1)
-      PreJudged(item_policy.HandTo(_)) ->
+      // An item is out only through `Out`; a `HandTo` pre-judgment never
+      // stands.
+      PreJudged(item_policy.HandTo(_)) | Out(_) ->
         JudgmentCounts(..counts, handed_over: counts.handed_over + 1)
+      ByDelegate(kept: True, ..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          approved_by_person: counts.approved_by_person + 1,
+        )
+      ByDelegate(kept: False, ..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          denied_by_person: counts.denied_by_person + 1,
+        )
+      ReturnedUnjudged(..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          pending: counts.pending + 1,
+        )
       JudgedByPerson(kept:, pre:, ..) -> {
         let counts = case kept {
           True ->

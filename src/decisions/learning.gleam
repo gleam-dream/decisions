@@ -602,7 +602,7 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
         case pending.ended, pending.expected {
           Some(vocabulary.Superseded(_)), _ ->
             Coverage(..sum, superseded_before: sum.superseded_before + 1)
-          Some(vocabulary.DeadlinePassed), _ ->
+          Some(vocabulary.DeadlinePassed), _ | Some(vocabulary.Recalled), _ ->
             Coverage(..sum, lapsed_before: sum.lapsed_before + 1)
           None, True -> Coverage(..sum, still_expected: sum.still_expected + 1)
           None, False -> sum

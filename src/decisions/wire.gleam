@@ -55,9 +55,9 @@ import decisions/vocabulary.{
   type Validator, type Verdict, type Verdicts, Agent, Approve, ApproveOrReject,
   ApproveRejectOrCorrect, Assessment, Classifier, Correct, DeadlinePassed, Flag,
   Manifest, ModelCall, NotPerformed, Number, OwnAct, ParentOccurrence, ParentRun,
-  Performed, Person, Reason, Receipt, Recommendation, Ref, Reject, Right,
-  RuleFired, Rules, RunAction, RunAnswer, Subject, Superseded, Text, Trigger,
-  Uncertain, Validator, Wrong,
+  Performed, Person, Reason, Recalled, Receipt, Recommendation, Ref, Reject,
+  Right, RuleFired, Rules, RunAction, RunAnswer, Subject, Superseded, Text,
+  Trigger, Uncertain, Validator, Wrong,
 }
 import gleam/dynamic/decode.{type Decoder}
 import gleam/int
@@ -620,6 +620,7 @@ pub fn expiry_cause(cause: ExpiryCause) -> Json {
   case cause {
     DeadlinePassed -> tagged("deadline", [])
     Superseded(event:) -> tagged("superseded", [#("event", json.string(event))])
+    Recalled -> tagged("recalled", [])
   }
 }
 
@@ -628,6 +629,7 @@ pub fn expiry_cause_decoder() -> Decoder(ExpiryCause) {
   use tag <- decode.field("t", decode.string)
   case tag {
     "deadline" -> decode.success(DeadlinePassed)
+    "recalled" -> decode.success(Recalled)
     "superseded" -> {
       use event <- decode.field("event", decode.string)
       decode.success(Superseded(event:))

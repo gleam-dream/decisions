@@ -44,12 +44,27 @@ pub fn the_shipped_sql_is_the_statements_migrate_runs_test() {
 }
 
 pub fn the_schema_accepts_exactly_the_core_entry_kinds_test() {
-  assert migrations.kinds_v1 == entry.kinds
-  let assert [first, ..] = migrations.all()
-  let quoted =
-    list.map(entry.kinds, fn(kind) { "'" <> kind <> "'" })
+  assert migrations.kinds_v3 == entry.kinds
+  let assert Ok(last) = list.last(migrations.all())
+  let quoted = fn(kinds) {
+    list.map(kinds, fn(kind) { "'" <> kind <> "'" })
     |> string.join(", ")
-  assert list.any(first.up, string.contains(_, "kind IN (" <> quoted <> ")"))
+  }
+  assert list.any(last.up, string.contains(
+    _,
+    "kind IN (" <> quoted(entry.kinds) <> ")",
+  ))
+  // Version 1 created the narrower check, and version 3 restores it on the
+  // way down.
+  let assert [first, ..] = migrations.all()
+  assert list.any(first.up, string.contains(
+    _,
+    "kind IN (" <> quoted(migrations.kinds_v1) <> ")",
+  ))
+  assert list.any(last.down, string.contains(
+    _,
+    "kind IN (" <> quoted(migrations.kinds_v1) <> ")",
+  ))
 }
 
 pub fn the_schema_accepts_exactly_the_core_statuses_test() {
@@ -83,5 +98,5 @@ pub fn migrate_again_and_at_once_applies_each_step_once_test() {
       [],
       decode.list(decode.int),
     )
-  assert versions == [1, 2]
+  assert versions == [1, 2, 3]
 }
