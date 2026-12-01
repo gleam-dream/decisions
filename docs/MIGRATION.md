@@ -1,3 +1,100 @@
+# Migrating to decisions 0.5
+
+decisions 0.5.0, decisions_otp 0.5.0 and decisions_postgres 0.6.0 are breaking
+releases. A bundle's commands are pre-judged by an item policy, judged item by
+item, and may be handed one at a time to a delegate point; a policy may deny
+(ADR-0078). The integrations expose the core's types, so each accepts only core
+0.5; they are tagged once core 0.5.0 is on Hex.
+
+| Package              | From  | To    | What changes for the application                                                    |
+| -------------------- | ----- | ----- | ----------------------------------------------------------------------------------- |
+| `decisions`          | 0.4.0 | 0.5.0 | `Deny`; item policies; `decide_bundle` takes a judgment; hand-over; new entry kinds |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5                                                                    |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5; migration 3 admits the `handed_over` and `returned` entry kinds   |
+
+```toml
+[dependencies]
+decisions = ">= 0.5.0 and < 0.6.0"
+decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.5.0", path = "integrations/decisions_otp" }
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.6.0", path = "integrations/decisions_postgres" }
+```
+
+## decisions
+
+### `decide_bundle` takes a judgment
+
+`decide_bundle(desk, tx, card, final:, reasons:)` becomes
+`decide_bundle(desk, tx, card, judgment)`. To keep the old meaning, judge the
+whole list at once:
+
+```gleam
+decisions.decide_bundle(
+  desk,
+  tx,
+  card,
+  bundle.whole(decisions.judging(card), final:, reasons:),
+)
+```
+
+Or name each item with `bundle.keep`, `change`, `remove`, `add`, `move` and
+`hand_over`. A judgment refuses `BadJudgment` for an item the list does not
+hold, and `NothingLeft` when it removes every item. `reject_bundle` and
+`review_bundle` are unchanged.
+
+### A policy may deny
+
+`policy.Outcome` gains `Deny(reason)`: add a branch where you match every
+outcome. A first answer that denies rejects the occurrence by the policy, and
+`occurrence.Rejected` now names its decider: `Rejected(reason:, by:)`, with
+`by` `ByPolicy(version)` or `ByValidator(subject)`. Patterns that list its
+field change to `Rejected(..)` or name `by`. `occurrence.account` answers
+`Denied(version, reason)` for a policy's rejection. A verdict a deny forbids is
+refused `PolicyDenies(reason, rollback)`; keep it with `record_refusal`.
+`policy.Malformed` gains `DenyWithoutReason` and `policy.Fault` gains
+`ReservedFact`.
+
+### Item policies, judgment counts and hand-over are new
+
+A desk without an item policy behaves as before. With one
+(`decisions.item_policy(desk, under:)`, facts from `decisions.item_fact`),
+each command is pre-judged and a bundle with an item still needing a person
+never proceeds. Every bundle point declares seven judgment counts
+(`fact.pending()` and the others): an application fact of one of those names
+on a bundle point is refused by `publishable`. Hand-over needs
+`decisions.handing_over` on the bundle desk and `decisions.returning` on the
+delegate desk.
+
+### The record
+
+- `entry.Event` gains `HandedOver` and `Returned`; `entry.kinds` lists twenty
+  kinds.
+- `entry.PolicyApplied` gains `items`, `item_version` and `standing`, and
+  `entry.Decided` gains `judged`; patterns that list every field need them.
+  Records written by 0.4 decode with them empty.
+- `vocabulary.ExpiryCause` gains `Recalled`.
+- `Refusal` gains `PolicyDenies`, `ItemUnjudged`, `BadJudgment`, `NothingLeft`,
+  `ItemHandedOver`, `NotHandedOver`, `HandOverFailed`, `ReturnFailed` and
+  `RecallFailed`; `disposition` classifies each.
+- `occurrence.Status` and `ItemState` are as ADR-0078 describes; the card
+  document gains `items`.
+
+### Measurement
+
+`learning.bundle_tally` counts an item no person judged as `unverified`, not
+kept, and takes precision and recall over person-judged items; a list the
+policy released with nobody's verdict or review now has every item
+unverified, so precision and recall over such lists change. A proposal the
+policy denied counts in `denied`, not `rejected`. `learning.policy_tally`,
+`learning.deny_tally` and `learning.escalations` are new.
+
+## decisions_postgres
+
+Run migration 3 (`migrate`, or `priv/migrations/20261130000000-decisions_postgres_v3.sql`)
+before a node on core 0.5 writes a hand-over. It replaces
+`decisions_entries_kind` with a check over the twenty kinds, added `NOT
+VALID`: it reads and rewrites no row, and every new row is checked. A node on
+core 0.4 never writes either new kind, so the migration may run first.
+
 # Migrating to decisions 0.4
 
 decisions 0.4.0, decisions_otp 0.4.0 and decisions_postgres 0.5.0 are breaking

@@ -5,6 +5,7 @@ import decisions/view.{Item}
 import decisions/vocabulary.{Ref}
 import decisions_usage/autonomy_ladder
 import decisions_usage/bundle
+import decisions_usage/bundle_policies
 import decisions_usage/card_document
 import decisions_usage/deadline_per_occurrence
 import decisions_usage/expect_then_recommend
@@ -118,4 +119,17 @@ pub fn one_operator_judges_a_list_of_commands_test() {
   assert tally.modified == 1
   assert tally.kept == 1
   assert tally.added == 1
+}
+
+pub fn an_item_is_handed_to_finance_and_returns_test() {
+  let #(sent, tally, finance) = bundle_policies.run()
+  assert sent == "reply,invoice,followup"
+  // The reply was pre-approved and nobody judged it: automated.
+  assert tally.unverified == 1
+  // The follow-up was kept by the operator, the invoice corrected by
+  // finance.
+  assert tally.kept == 1
+  assert tally.corrected == 1
+  assert finance.handed == 1
+  assert finance.corrected == 1
 }

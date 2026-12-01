@@ -3,13 +3,13 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions 0.4.0 removes the 0.3 member bundles
-> (`recommend_bundle`, `recommend_member`, `members`, `vocabulary.Bundle`) and
-> the port's `members` function. A bundle is now one occurrence whose output is
-> an ordered list of named commands (`decisions/bundle`, `bundle_point`,
-> `decide_bundle`). decisions_otp 0.4.0 and decisions_postgres 0.5.0 accept only
-> core 0.4. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
+> **Breaking:** decisions 0.5.0 pre-judges a bundle's commands with an item
+> policy, takes a judgment in `decide_bundle`, hands an item to a delegate
+> point, and adds `Deny` to the policy. decisions 0.4.0 removed the 0.3 member
+> bundles: a bundle is one occurrence whose output is an ordered list of named
+> commands. decisions_otp 0.5.0 and decisions_postgres 0.6.0 accept only core
+> 0.5; decisions_postgres 0.6.0 brings migration 3. See the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-05).
 
 Decisions keeps the record of a **decision point** in Gleam: a place in your
 system where a model recommends an output, a policy either proceeds or asks a
@@ -812,11 +812,13 @@ point's policy over facts of the whole list (`decisions.fact` reads the
 bundle), deadlines, holds, one release, assessments and replay.
 
 One operator judges the whole list in one atomic verdict with
-`decisions.decide_bundle(desk, tx, card, final:, reasons:)`: `final` is the
-list after their changes (a command kept, corrected, removed, added at a
-place, or moved) and `reasons` a reason for each item they changed; every
-corrected, removed or added item needs one (`ReasonMissing`), a move alone
-does not. A list equal to the one shown is an `Approve`; any other is a
+`decisions.decide_bundle(desk, tx, card, judgment)`. The judgment starts from
+the card with `decisions.judging(card)` and names what the operator did with
+each item (`bundle.keep`, `change`, `remove`, `add` at a place, `move`), or,
+for an interface that edits the whole list, `bundle.whole(judging(card),
+final:, reasons:)` with the list after their changes and a reason for each
+item they changed; every corrected, removed or added item needs one
+(`ReasonMissing`), a move alone does not. A list equal to the one shown is an `Approve`; any other is a
 `Correct` to `final`, with the category `"revised"`, and the item reasons
 are kept on the `decided` entry (`occurrence.item_reasons`, with who gave
 each). A correction asks the policy again on the facts of the final list:
@@ -831,10 +833,11 @@ removed or added, and which kept or corrected items moved; items match by
 name, so a rename reads as removed and added. `learning.bundle_tally`
 counts, per recommender, proposals approved as proposed, approved as
 modified and rejected outright (a review's correction or rejection
-included), and the items kept, corrected, removed, added and moved.
-`bundle_precision` is the share of proposed items kept unchanged;
-`bundle_recall` the share of final items whose slot the recommender
-proposed.
+included), and the items a person judged kept, corrected, removed, added
+and moved; an item no person judged is counted `unverified`.
+`bundle_precision` is the share of person-judged proposed items kept
+unchanged; `bundle_recall` the share of final person-judged items whose slot
+the recommender proposed.
 
 | The operator                          | The verdict                                         | The tool receives                                   |
 | ------------------------------------- | --------------------------------------------------- | --------------------------------------------------- |
@@ -1003,11 +1006,16 @@ pub fn run() -> #(List(bundle.ItemDiff(Command)), String, learning.BundleTally) 
         ),
       )
       // One atomic verdict: the final list and a reason per changed item.
-      decisions.decide_bundle(plans(), tx, card, final:, reasons: [
-        #(named("build"), Reason("needs the release flag", None)),
-        #(named("deploy"), Reason("deploys tomorrow", None)),
-        #(named("smoke"), Reason("missed the smoke test", None)),
-      ])
+      decisions.decide_bundle(
+        plans(),
+        tx,
+        card,
+        bundle.whole(decisions.judging(card), final:, reasons: [
+          #(named("build"), Reason("needs the release flag", None)),
+          #(named("deploy"), Reason("deploys tomorrow", None)),
+          #(named("smoke"), Reason("missed the smoke test", None)),
+        ]),
+      )
     })
   let assert occurrence.Released(final: released, ..) = judged.status
   let assert Ok(deployed) =
@@ -1018,6 +1026,277 @@ pub fn run() -> #(List(bundle.ItemDiff(Command)), String, learning.BundleTally) 
     result.unwrap(deployed, ""),
     tally,
   )
+}
+```
+
+<!-- prettier-ignore-end -->
+
+## Policies per item, and handing one item over
+
+On a bundle point, an item policy can pre-judge every command before anyone
+looks (ADR-0078). Declare facts of one command with `decisions.item_fact`,
+build a `decisions/item_policy.ItemPolicy` whose rules answer `PreApprove`,
+`PreDeny(reason)`, `NeedsOperator` or `HandTo(point)`, and give the desk its
+reader with `decisions.item_policy(desk, under:)`. The pre-judgments are kept
+on the first `policy_applied` entry, and the card marks each item.
+
+The point's ordinary policy, the bundle policy, answers over the whole list
+as it would be released (pre-denied items left out) and reads seven counts
+the library declares on every bundle point: `fact.pending()`,
+`pre_approved`, `approved_by_person`, `pre_denied`, `denied_by_person`,
+`handed_over` and `overridden`. A bundle with an item still needing a person
+never proceeds, so "approving the last item that needs a person releases the
+bundle" is a rule over `pending`. A policy may answer `Deny(reason)` on any
+point, and nobody passes it: at admission it rejects, and an act that would
+leave a denied list is refused `PolicyDenies`.
+
+The operator judges every item that needs them, explicitly
+(`ItemUnjudged` otherwise), and every override of a pre-judgment needs a
+reason. `decisions.preview(desk, tx, card, judgment)` says what submitting
+would do without writing anything. An item can be handed to a delegate
+point with `bundle.hand_over`, or by the item policy's `HandTo`: the desk's
+`handing_over` handler recommends an ordinary occurrence there whose output
+is the one command and whose context is the order's, the operators judge the
+other items meanwhile, and when the delegate occurrence settles its desk's
+`returning` handler calls `decisions.returned` on the bundle in the same
+transaction. After the last return the policy is asked again; a bundle that
+settles first recalls its delegates. `learning.policy_tally`,
+`learning.deny_tally` and `learning.escalations` measure the policies and the
+delegates, apart from the model.
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: examples/usage/src/decisions_usage/bundle_policies.gleam#bundle-policies -->
+```gleam
+import decisions
+import decisions/bundle.{type Bundle}
+import decisions/fact
+import decisions/item_policy.{NeedsOperator, PreApprove}
+import decisions/learning
+import decisions/memory.{type Tx}
+import decisions/policy.{AnyoneHolding, Never, Proceed, When}
+import decisions/vocabulary.{
+  Correct, Manifest, Reason, Recommendation, RuleFired, Rules, Subject, Trigger,
+  Validator,
+}
+import decisions/wire
+import decisions_usage/clinic
+import gleam/list
+import gleam/option.{None}
+import gleam/result
+import gleam/string
+import json/blueprint/codec
+
+/// What the order desk can be told to do.
+pub type Command {
+  Reply(text: String)
+  IssueInvoice(amount: Int)
+  ScheduleFollowup(days: Int)
+}
+
+fn command() -> wire.Codec(Command) {
+  wire.codec(
+    codec.union({
+      use reply <- codec.variant("reply", of: codec.string(), construct: Reply)
+      use invoice <- codec.variant(
+        "invoice",
+        of: codec.int(),
+        construct: IssueInvoice,
+      )
+      use followup <- codec.variant(
+        "followup",
+        of: codec.int(),
+        construct: ScheduleFollowup,
+      )
+      codec.match(fn(command) {
+        case command {
+          Reply(text) -> reply(text)
+          IssueInvoice(amount) -> invoice(amount)
+          ScheduleFollowup(days) -> followup(days)
+        }
+      })
+    }),
+  )
+}
+
+/// A fact of one command, which the item policy reads.
+fn kind() -> fact.Key(String) {
+  fact.text("kind")
+}
+
+/// The order point: replies are pre-approved, everything else is the
+/// operators'; the list proceeds once nothing needs a person, and an
+/// operator may hand an item to `invoice-review`.
+pub fn orders() -> decisions.Desk(Bundle(Command), Tx) {
+  decisions.desk(
+    decisions.bundle_point("order.reply", of: command())
+      |> decisions.item_fact(kind(), fn(command) {
+        case command {
+          Reply(_) -> "reply"
+          IssueInvoice(_) -> "invoice"
+          ScheduleFollowup(_) -> "followup"
+        }
+      }),
+    drives: fn(_) {
+      decisions.Gated(
+        name: "sender",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(tx, released) {
+          let sent =
+            list.map(bundle.items(decisions.output(released)), fn(item) {
+              vocabulary.item_name(item.0)
+            })
+          memory.put(tx, "sent", string.join(sent, ","))
+          Ok(Nil)
+        },
+      )
+    },
+    under: fn(_) {
+      Ok(
+        clinic.well_formed(policy.new(
+          1,
+          [When(policy.below(fact.pending(), 1.0), Proceed(Never, None))],
+          AnyoneHolding("operators"),
+        )),
+      )
+    },
+    over: memory.port(),
+  )
+  |> decisions.item_policy(under: fn(_) {
+    item_policy.new(
+      version: 1,
+      rules: [item_policy.When(policy.is(kind(), "reply"), PreApprove)],
+      otherwise: NeedsOperator,
+    )
+    |> result.replace_error("malformed item policy")
+  })
+  |> decisions.handing_over(
+    hand: fn(tx, hand_over) {
+      decisions.recommend_once(
+        invoice_review(),
+        tx,
+        key: hand_over.key,
+        proposal: decisions.delegated(hand_over),
+      )
+      |> result.replace(Nil)
+      |> result.map_error(decisions.describe)
+    },
+    recall: fn(tx, recall) {
+      decisions.recall(invoice_review(), tx, occurrence: recall.key)
+      |> result.map_error(decisions.describe)
+    },
+  )
+}
+
+/// The delegate point: finance judges one command, and its result returns
+/// to the order in the same transaction.
+pub fn invoice_review() -> decisions.Desk(Command, Tx) {
+  decisions.desk(
+    decisions.point("invoice-review", command())
+      |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
+    drives: fn(_) {
+      decisions.Gated(
+        name: "return",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(_, _) { Ok(Nil) },
+      )
+    },
+    under: fn(_) {
+      Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("finance"))))
+    },
+    over: memory.port(),
+  )
+  |> decisions.returning(with: fn(tx, sent) {
+    decisions.returned(orders(), tx, sent)
+    |> result.replace(Nil)
+    |> result.map_error(decisions.describe)
+  })
+}
+
+fn named(name: String) -> vocabulary.Item {
+  let assert Ok(item) = vocabulary.item(name:)
+  item
+}
+
+/// The model proposes a reply, an invoice of 1200 and a follow-up; the
+/// operator keeps the follow-up and hands the invoice to finance, who
+/// corrects it to 1150. It returns what was sent, the bundle tally and
+/// what finance did.
+pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
+  let store = memory.new()
+  let assert Ok(proposed) =
+    bundle.new([
+      #(named("reply"), Reply("Thanks, invoice attached")),
+      #(named("invoice"), IssueInvoice(1200)),
+      #(named("followup"), ScheduleFollowup(7)),
+    ])
+  let assert Ok(_) =
+    memory.transaction(store, decisions.recommend_once(
+      orders(),
+      _,
+      key: "order-77",
+      proposal: decisions.proposal(
+        trigger: Trigger("message", "m-77"),
+        about: Subject("customer", "c-4411"),
+        context: Manifest(
+          refs: [vocabulary.Ref("message", "m-77", "1")],
+          renderer: "order-1",
+        ),
+        recommending: Recommendation(
+          output: proposed,
+          by: Rules("order-model", "1"),
+          explanation: RuleFired("order"),
+          signals: [],
+          reads: [],
+        ),
+      ),
+    ))
+  let latest = fn(ref: vocabulary.Ref) { ref.revision }
+  // The operator judges every item that needs them in one act: the reply
+  // was pre-approved, the follow-up is kept, the invoice goes to finance.
+  let assert Ok(_) =
+    memory.transaction(store, fn(tx) {
+      use card <- result.try(decisions.open(
+        orders(),
+        tx,
+        occurrence: "order-77",
+        by: Validator("ana", ["operators"]),
+        latest:,
+      ))
+      decisions.decide_bundle(
+        orders(),
+        tx,
+        card,
+        decisions.judging(card)
+          |> bundle.keep(named("followup"), reason: None)
+          |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+      )
+    })
+  // Finance judges the invoice alone; the order is released in the same
+  // transaction.
+  let assert Ok(_) =
+    memory.transaction(store, fn(tx) {
+      use card <- result.try(decisions.open(
+        invoice_review(),
+        tx,
+        occurrence: "order-77/invoice",
+        by: Validator("bo", ["finance"]),
+        latest:,
+      ))
+      decisions.decide(
+        invoice_review(),
+        tx,
+        card,
+        Correct(IssueInvoice(1150), Reason("contract discount", None)),
+      )
+    })
+  let assert Ok(order) =
+    memory.transaction(store, decisions.read(orders(), _, "order-77"))
+  let assert Ok(sent) =
+    memory.transaction(store, fn(tx) { Ok(memory.get(tx, "sent")) })
+  let assert [#(_, tally)] = learning.bundle_tally([order])
+  let assert [#(_, finance)] = learning.escalations([order])
+  #(result.unwrap(sent, ""), tally, finance)
 }
 ```
 

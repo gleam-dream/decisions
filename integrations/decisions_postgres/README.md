@@ -3,10 +3,12 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_postgres 0.5.0 (unreleased) requires decisions 0.4,
-> whose port has no `members`. It needs no migration: the head's bundle columns
-> stay, written NULL and never read. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
+> **Breaking:** decisions_postgres 0.6.0 (unreleased) requires decisions 0.5,
+> and migration 3, which admits the bundle's `handed_over` and `returned` entry
+> kinds without reading or rewriting a row. decisions_postgres 0.5.0 dropped
+> `members`; the head's bundle columns stay, written NULL and never read. See
+> the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-05).
 
 The PostgreSQL store for [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): the storage port over
 the application's own transactions, the migrations that create its tables, the
