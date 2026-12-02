@@ -171,7 +171,7 @@ here. The gated tool's executor accepts nothing but a released refund.
 
 <!-- snips: examples/usage/src/decisions_usage/clinic.gleam#refund-point -->
 ```gleam
-import decisions.{type Gated, type Point, Gated}
+import decisions.{type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
 import decisions/policy.{type Policy}
@@ -192,7 +192,7 @@ pub fn amount() -> fact.Key(Float) {
 
 /// The declaration: a name, the output's codec (which also carries its
 /// JSON Schema), and the facts a policy may read. No threshold lives here.
-pub fn refund_point() -> Point(Refund) {
+pub fn refund_point() -> Point(Refund, Ordinary) {
   decisions.point(
     "billing.fee_refund",
     wire.codec({
@@ -259,7 +259,7 @@ pub fn always_ask() -> policy.Policy {
 
 /// The desk binds the point to its gated tool, its policy and a store. It
 /// is a plain value; build it wherever it is needed.
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point(),
     drives: fn(_refund) { clinic.refund_fee() },
@@ -370,7 +370,7 @@ pub fn confidence_signal(value: Float) -> #(String, Fact) {
 }
 
 /// The point declares the signal, so a policy may read it.
-pub fn point() -> decisions.Point(Refund) {
+pub fn point() -> decisions.Point(Refund, decisions.Ordinary) {
   clinic.refund_point() |> decisions.signal(confidence())
 }
 
@@ -440,7 +440,7 @@ pub fn publish(
 
 /// The desk reads whichever version is published, in the caller's
 /// transaction.
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) { clinic.refund_fee() },
@@ -605,7 +605,7 @@ pub fn policy() -> policy.Policy {
   ))
 }
 
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point() |> decisions.valid_for(duration.hours(24)),
     drives: fn(_) { clinic.refund_fee() },
@@ -694,7 +694,7 @@ import gleam/result
 
 pub const head_of_finance = Validator(subject: "lia", holds: ["head_of_finance"])
 
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point(),
     drives: fn(_) { clinic.refund_fee() },
@@ -757,7 +757,7 @@ import decisions_usage/clinic.{type Refund, Refund}
 import gleam/option.{Some}
 import gleam/time/duration
 
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     autonomy_ladder.point() |> decisions.withdrawn_by("finance"),
     drives: fn(_) { clinic.refund_fee() },
@@ -823,7 +823,15 @@ each). A correction asks the policy again on the facts of the final list:
 an operator who adds a large invoice to a reply releases nothing until the
 holder the policy now asks for approves. Reject the list outright with
 `decisions.reject_bundle(desk, tx, card, reason:, reasons:)`, and review a
-sampled release with `decisions.review_bundle`.
+sampled release with `decisions.review_bundle` or
+`decisions.reject_reviewed_bundle`.
+
+A point has a kind in its type, and so has its desk: `Ordinary` when it is
+declared with `decisions.point`, `Bundled` with `decisions.bundle_point`.
+`decide` and `review` take an ordinary desk and the four bundle verbs a
+bundled one, so a plain `decide` on a bundle point does not compile: no
+correction of a list is recorded without its item reasons or without the
+policy asked again. Every other verb takes a desk of either kind.
 
 The record keeps the recommended list beside the released one.
 `bundle.diff(recommended, final)` says, item by item, kept, corrected,
@@ -899,7 +907,7 @@ fn migration_steps() -> fact.Key(Float) {
 }
 
 /// A point whose output is a bundle of commands.
-pub fn plans() -> decisions.Desk(Bundle(Command), Tx) {
+pub fn plans() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
   decisions.desk(
     decisions.bundle_point("deploy.plan", of: command())
       |> decisions.fact(migration_steps(), fn(plan) {
@@ -1062,7 +1070,7 @@ import decisions/vocabulary.{
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
 
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point() |> decisions.superseded_by("statement_corrected"),
     drives: fn(_) { clinic.refund_fee() },
@@ -1188,7 +1196,7 @@ import decisions_usage/clinic
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 
-pub fn desk() -> decisions.Desk(String, Tx) {
+pub fn desk() -> decisions.Desk(String, decisions.Ordinary, Tx) {
   decisions.desk(
     // No validity of its own: each draft carries its window.
     decisions.point("reply.draft", wire.text()),
@@ -1295,7 +1303,7 @@ pub fn instruct() -> Gated(Refund, Tx) {
   )
 }
 
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point(),
     drives: fn(_) { instruct() },
@@ -1644,7 +1652,7 @@ configured at every start from the store's current handle:
 <!-- snips: integrations/decisions_otp/test/wiring_example.gleam#otp-runtime -->
 ```gleam
 /// The refund point, its gated tool, and what follows a settlement.
-pub fn refund_desk() -> decisions.Desk(String, store.Tx) {
+pub fn refund_desk() -> decisions.Desk(String, decisions.Ordinary, store.Tx) {
   decisions.desk(
     decisions.point("billing.fee_refund", wire.text()),
     drives: fn(_) {
@@ -1749,7 +1757,7 @@ import decisions_postgres
 pub type Wired {
   Wired(
     db: decisions_postgres.Pool,
-    refunds: decisions.Desk(String, decisions_postgres.Tx),
+    refunds: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),
     store: decisions_postgres.Store,
   )
 }

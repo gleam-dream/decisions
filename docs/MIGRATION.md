@@ -6,11 +6,11 @@ occurrence whose output is an ordered list of named commands (ADR-0077). The
 integrations expose the core's types, so each accepts only core 0.4; they are
 tagged once core 0.4.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                                                   |
-| -------------------- | ----- | ----- | ---------------------------------------------------------------------------------- |
-| `decisions`          | 0.3.0 | 0.4.0 | member bundles removed; `decisions/bundle`, `bundle_point`, `decide_bundle` added  |
-| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4; no bundle index and no bundle stress scenario                    |
-| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no `members`; the head's bundle columns are written NULL, unread |
+| Package              | From  | To    | What changes for the application                                                                                  |
+| -------------------- | ----- | ----- | ----------------------------------------------------------------------------------------------------------------- |
+| `decisions`          | 0.3.0 | 0.4.0 | member bundles removed; `decisions/bundle`, `bundle_point`, `decide_bundle` added; `Point` and `Desk` take a kind |
+| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4; no bundle index and no bundle stress scenario                                                   |
+| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no `members`; the head's bundle columns are written NULL, unread; `decide_with`                 |
 
 ```toml
 [dependencies]
@@ -40,6 +40,29 @@ member is not read. **Drain open 0.3 bundles before upgrading**: their members
 stay ordinary occurrences, but nothing reads their bundle any more, so a
 follower that waited for `is_complete` would never start the follow-on.
 
+### A point and its desk have a kind
+
+`Point` and `Desk` take one more type parameter, the point's kind:
+`Ordinary` for a point declared with `decisions.point`, `Bundled` for one
+declared with `decisions.bundle_point`. Add it wherever the types are
+written; nothing changes at run time for an ordinary point.
+
+```gleam
+// Before (0.3)
+pub fn point() -> Point(Refund)
+pub fn desk() -> Desk(Refund, Tx)
+
+// After (0.4)
+import decisions.{type Desk, type Ordinary, type Point}
+
+pub fn point() -> Point(Refund, Ordinary)
+pub fn desk() -> Desk(Refund, Ordinary, Tx)
+```
+
+`decide` and `review` take an ordinary desk. Code that works for a desk of
+either kind (reading, recommending, opening a card, waking) takes a type
+variable: `Desk(o, kind, tx)`.
+
 ### A bundle is one occurrence whose output is a list of commands
 
 Make each command data, a value of the application's union type, and declare a
@@ -63,7 +86,13 @@ decisions.decide_bundle(desk, tx, card, final: edited, reasons: [
   otherwise `Correct(final, Reason("revised", None))`. Every corrected,
   removed or added item needs a reason; a move alone does not. Reject
   outright with `reject_bundle(desk, tx, card, reason:, reasons:)`, and
-  review a sampled release with `review_bundle`.
+  review a sampled release with `review_bundle` or
+  `reject_reviewed_bundle`. To approve the list as shown, give it back as
+  `final` with no reasons.
+- These four are the only verdict verbs of a bundle point: its desk is a
+  `Desk(Bundle(o), Bundled, tx)`, which `decide` and `review` do not
+  accept, so a list is never corrected without its item reasons. The
+  bundle's codec is the point's: read it with `decisions.codec(point)`.
 - A correction on a bundle point asks the policy again on the facts of the
   final list. The corrected list is released only when that answer proceeds
   or the corrected list's approvals meet it; otherwise it waits for whoever
@@ -90,6 +119,10 @@ Reason))`; a pattern that lists every field needs it.
   to the version 2 `decisions_append` and never reads them, so a row a 0.3
   node wrote with them set still decodes, and its next append clears them.
   Their partial index stays and is harmless. The version 1 append stays.
+- `decisions_postgres.decide` takes an ordinary point's desk.
+  `decisions_postgres.decide_with(db, desk, give)` runs any verdict verb,
+  such as `decide_bundle`, in a transaction of its own and keeps a tool's
+  refusal on the record the same way.
 - The shared stress suite has twenty-five scenarios: "each bundle starts
   exactly one follow-on" is gone.
 
