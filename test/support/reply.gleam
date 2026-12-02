@@ -1,7 +1,7 @@
 //// Test support: the `reply.draft` decision point and its gated tool
 //// `send_message`.
 
-import decisions.{type Desk, type Gated, type Point, Gated}
+import decisions.{type Desk, type Gated, type Ordinary, type Point, Gated}
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{AnyoneHolding, Never, OwnAct, Proceed, When}
@@ -21,7 +21,7 @@ import support/world.{type World}
 
 pub const draft_text = "O DAS vence dia 20."
 
-pub fn point() -> Point(String) {
+pub fn point() -> Point(String, Ordinary) {
   decisions.point("reply.draft", wire.text())
   |> decisions.allowing(ApproveRejectOrCorrect)
   |> decisions.with_hold(duration.seconds(5))
@@ -53,7 +53,7 @@ pub fn send_message() -> Gated(String, Tx) {
 
 /// The first policy of every decision point: a person's own act proceeds,
 /// anything else asks a person.
-pub fn desk() -> Desk(String, Tx) {
+pub fn desk() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) { send_message() },

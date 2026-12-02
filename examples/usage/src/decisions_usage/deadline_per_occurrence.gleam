@@ -22,7 +22,7 @@ import decisions_usage/clinic
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 
-pub fn desk() -> decisions.Desk(String, Tx) {
+pub fn desk() -> decisions.Desk(String, decisions.Ordinary, Tx) {
   decisions.desk(
     // No validity of its own: each draft carries its window.
     decisions.point("reply.draft", wire.text()),

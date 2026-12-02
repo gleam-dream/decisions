@@ -8,7 +8,8 @@
 //// one card, one verdict, the point's policy over facts of the whole list,
 //// and one release that hands the approved list, as proposed or as
 //// modified, to the gated tool. `decisions.decide_bundle` gives that
-//// verdict with a reason per changed item, and `diff` and
+//// verdict with a reason per changed item (a bundle point's desk takes no
+//// plain `decisions.decide`), and `diff` and
 //// `decisions/learning.bundle_tally` measure what changed.
 ////
 //// Every item is named by a `vocabulary.Item`, and no name appears twice;
@@ -34,8 +35,9 @@ import gleam/result
 import gleam/set
 import json/blueprint/codec as blueprint
 
-/// An ordered list of named commands, no name twice. Build it with `new`
-/// or decode it with `codec`.
+/// An ordered list of named commands, no name twice. Build it with `new`,
+/// or decode it with the codec of its point (`decisions.codec` of a
+/// `decisions.bundle_point`).
 pub opaque type Bundle(o) {
   Bundle(items: List(#(Item, o)))
 }
@@ -83,6 +85,11 @@ pub fn items(bundle: Bundle(o)) -> List(#(Item, o)) {
 /// written exactly by `of`. Decoding refuses a name that `vocabulary.item`
 /// refuses and a name given twice. The schema is an array of such objects,
 /// with the command's schema from `of`.
+///
+/// Internal: `decisions.bundle_point` is its one caller, so the only point
+/// over this codec is a bundle point. An application reads the codec back
+/// with `decisions.codec(point)`.
+@internal
 pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
   let command = wire.blueprint(command)
   let assert Ok(placeholder_item) = vocabulary.item(name: "item")

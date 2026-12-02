@@ -782,7 +782,7 @@ pub type ItemReason {
 /// Every reason given per item of a bundle, with who gave it, in the order
 /// of the record: from each `decided` entry (`decisions.decide_bundle`,
 /// `decisions.reject_bundle`) and then each `reviewed` entry
-/// (`decisions.review_bundle`) as they were appended. So the reasons of a
+/// (`decisions.review_bundle`, `decisions.reject_reviewed_bundle`) as they were appended. So the reasons of a
 /// correction that a later verdict corrected again stay visible beside the
 /// later ones. Empty for an occurrence whose verdicts carried none, as for
 /// every occurrence that is not a bundle's.

@@ -48,7 +48,7 @@ fn score() -> fact.Key(Float) {
 fn point(
   name: String,
   hold: option.Option(duration.Duration),
-) -> decisions.Point(String) {
+) -> decisions.Point(String, decisions.Ordinary) {
   let point =
     decisions.point(name, wire.text())
     |> decisions.allowing(ApproveRejectOrCorrect)
@@ -65,7 +65,7 @@ fn desk(
   name: String,
   hold: option.Option(duration.Duration),
   policy: Policy,
-) -> decisions.Desk(String, tx) {
+) -> decisions.Desk(String, decisions.Ordinary, tx) {
   decisions.desk(
     point(name, hold),
     drives: fn(_) {
@@ -116,7 +116,7 @@ fn within(
 }
 
 fn recommend(
-  desk: decisions.Desk(String, tx),
+  desk: decisions.Desk(String, decisions.Ordinary, tx),
   tx: tx,
   key: String,
   by: Recommender,
@@ -660,7 +660,7 @@ pub fn moderation(
 
 fn read_all(
   target: Target(tx),
-  desk: decisions.Desk(String, tx),
+  desk: decisions.Desk(String, decisions.Ordinary, tx),
   posts: List(Int),
 ) -> Result(List(occurrence.Occurrence(String)), String) {
   list.try_map(posts, fn(n) {

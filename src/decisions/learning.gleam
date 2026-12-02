@@ -525,7 +525,7 @@ pub fn replay_one(
 pub fn answer_under(
   example: Example(o),
   policy candidate: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Outcome {
   let known = example.known
   let facts =
@@ -547,7 +547,7 @@ pub fn candidate_under(
   example: Example(o),
   candidate candidate: Model(o),
   policy policy_version: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Result(#(Recommendation(o), Outcome), Failure) {
   let known = example.known
   use recommendation <- result.map(model.run(

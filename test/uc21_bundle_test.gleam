@@ -7,7 +7,7 @@
 //// list to the gated tool, and the system learns from the difference
 //// between the recommended and the released list.
 
-import decisions.{type Desk, type Point, Gated}
+import decisions.{type Bundled, type Desk, type Point, Gated}
 import decisions/bundle.{
   type Bundle, Added, Corrected, Empty, ItemDiff, Kept, Removed, RepeatedItem,
 }
@@ -79,7 +79,7 @@ fn largest_invoice() -> Key(Float) {
 
 /// The deployment point: its output is a bundle of commands, and the
 /// policy may read the largest invoice the list would issue.
-fn point() -> Point(Bundle(Command)) {
+fn point() -> Point(Bundle(Command), Bundled) {
   decisions.bundle_point("deploy.plan", of: command_codec())
   |> decisions.fact(largest_invoice(), fn(plan: Bundle(Command)) {
     bundle.items(plan)
@@ -117,9 +117,9 @@ fn policy_of(otherwise) -> Policy {
 }
 
 fn desk_over(
-  point: Point(Bundle(Command)),
+  point: Point(Bundle(Command), Bundled),
   policy: Policy,
-) -> Desk(Bundle(Command), Tx) {
+) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     point,
     drives: fn(_) {
@@ -143,17 +143,17 @@ fn desk_over(
 
 /// Any invoice of 1000 or more asks finance; every other plan asks the
 /// operators.
-fn desk() -> Desk(Bundle(Command), Tx) {
+fn desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(point(), policy_of(AnyoneHolding("operators")))
 }
 
 /// Two operators approve a plan without a large invoice.
-fn two_operators() -> Desk(Bundle(Command), Tx) {
+fn two_operators() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(point(), policy_of(Several(2, AnyoneHolding("operators"))))
 }
 
 /// The same point, with a policy that proceeds without a person.
-fn proceeding_desk() -> Desk(Bundle(Command), Tx) {
+fn proceeding_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(
     point(),
     policies.checked(
@@ -166,7 +166,7 @@ fn proceeding_desk() -> Desk(Bundle(Command), Tx) {
 
 /// A point the policy releases on its own, every release sampled for a
 /// review by the auditors.
-fn sampled_desk() -> Desk(Bundle(Command), Tx) {
+fn sampled_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(
     point() |> decisions.reviewed_by("auditors"),
     policies.checked(
@@ -250,7 +250,7 @@ fn recommend(w: World, d, key: String, output) -> Occurrence(Bundle(Command)) {
 
 fn card(
   w: World,
-  d: Desk(Bundle(Command), Tx),
+  d: Desk(Bundle(Command), Bundled, Tx),
   key: String,
   by: Validator,
 ) -> decisions.Card(Bundle(Command)) {
@@ -274,7 +274,7 @@ fn reasons_of(
 
 fn decide_on(
   w: World,
-  d: Desk(Bundle(Command), Tx),
+  d: Desk(Bundle(Command), Bundled, Tx),
   card: decisions.Card(Bundle(Command)),
   final: Bundle(Command),
   reasons: List(#(String, String)),
@@ -309,11 +309,12 @@ fn reject(w: World, key: String) -> Occurrence(Bundle(Command)) {
           latest: fn(ref) { ref.revision },
         ),
       )
-      decisions.decide(
+      decisions.reject_bundle(
         desk(),
         tx,
         card,
-        Reject(Reason(category: "wrong_approach", note: None)),
+        reason: Reason(category: "wrong_approach", note: None),
+        reasons: [],
       )
     })
   known
@@ -497,32 +498,6 @@ pub fn a_reason_given_twice_is_refused_test() {
     == Error(decisions.ReasonGivenTwice("build"))
 }
 
-pub fn a_raw_correction_is_still_allowed_test() {
-  let w = world.new()
-  let _ = recommend(w, desk(), "deploy-15", deploy_9())
-  let assert Ok(judged) =
-    world.in_tx(w, fn(tx) {
-      use card <- result.try(
-        decisions.open(
-          desk(),
-          tx,
-          occurrence: "deploy-15",
-          by: world.felipe,
-          latest: fn(ref) { ref.revision },
-        ),
-      )
-      decisions.decide(
-        desk(),
-        tx,
-        card,
-        Correct(deploy_9_final(), Reason("revised", None)),
-      )
-    })
-  let assert occurrence.Released(final:, ..) = judged.status
-  assert final == deploy_9_final()
-  assert occurrence.item_reasons(judged) == []
-}
-
 // -- The value -------------------------------------------------------------------
 
 pub fn new_refuses_a_repeated_name_test() {
@@ -532,7 +507,7 @@ pub fn new_refuses_a_repeated_name_test() {
 }
 
 pub fn the_codec_keeps_order_and_exact_numbers_test() {
-  let of = bundle.codec(command_codec())
+  let of = decisions.codec(point())
   let original =
     plan([
       #("zeta", Run("first")),
@@ -548,7 +523,7 @@ pub fn the_codec_keeps_order_and_exact_numbers_test() {
 }
 
 pub fn the_codec_refuses_a_repeated_or_invalid_name_test() {
-  let of = bundle.codec(command_codec())
+  let of = decisions.codec(point())
   let read = fn(text) {
     let assert Ok(raw) = value.parse(text, value.unlimited())
     wire.decode(of, raw)
@@ -881,18 +856,29 @@ pub fn a_rename_reads_as_removed_and_added_test() {
     ]
 }
 
-pub fn a_plain_correction_asks_the_policy_again_too_test() {
+pub fn a_reviewer_rejection_reaches_the_tally_test() {
   let w = world.new()
-  let _ = recommend(w, desk(), "reply-2", reply_only())
-  let assert Ok(corrected) =
-    world.in_tx(w, decisions.decide(
-      desk(),
+  let released = recommend(w, sampled_desk(), "deploy-27", deploy_9())
+  let assert occurrence.Released(..) = released.status
+  let reject_with = fn(reasons) {
+    world.in_tx(w, decisions.reject_reviewed_bundle(
+      sampled_desk(),
       _,
-      card(w, desk(), "reply-2", oscar),
-      Correct(reply_and_bill(), Reason("revised", None)),
+      card(w, sampled_desk(), "deploy-27", rhea),
+      reason: Reason("wrong_approach", None),
+      reasons: reasons_of(reasons),
     ))
-  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
-  assert occurrence.item_reasons(corrected) == []
+  }
+  assert reject_with([#("smoke", "not in the list")])
+    == Error(decisions.UnknownItem("smoke"))
+  let assert Ok(reviewed) = reject_with([#("deploy", "the freeze was on")])
+  // A review changes no outcome: the list stays released.
+  let assert occurrence.Released(..) = reviewed.status
+  let assert [#("rhea", Reject(..))] = occurrence.reviews(reviewed)
+  assert occurrence.item_reasons(reviewed)
+    == [ItemReason("rhea", named("deploy"), Reason("the freeze was on", None))]
+  let assert [#(_, tally)] = learning.bundle_tally([reviewed])
+  assert #(tally.as_proposed, tally.rejected) == #(0, 1)
 }
 
 // -- Round three: retries, holds, consults and stale reviews -----------------------
@@ -963,7 +949,7 @@ pub fn a_corrector_waiting_for_another_set_may_resume_test() {
 
 /// Finance approves plans with a large invoice; any other plan proceeds
 /// after a thirty-minute undo window.
-fn holding_desk() -> Desk(Bundle(Command), Tx) {
+fn holding_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(
     point(),
     policies.checked(
@@ -998,7 +984,7 @@ pub fn a_reask_that_proceeds_with_a_hold_holds_test() {
 
 /// The plan is checked by another point once it has waited an hour; until
 /// then a large invoice asks finance and any other plan two operators.
-fn check_desk() -> Desk(Bundle(Command), Tx) {
+fn check_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(
     decisions.bundle_point("deploy.check", of: command_codec()),
     policies.checked(

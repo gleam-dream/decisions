@@ -38,7 +38,7 @@
 //// }
 //// ```
 
-import decisions.{type Desk, type Refusal, Gated}
+import decisions.{type Desk, type Ordinary, type Refusal, Gated}
 import decisions/conformance.{type Adapter}
 import decisions/entry
 import decisions/fact.{type Key}
@@ -396,7 +396,10 @@ const ana = Subject(kind: "person", id: "ana")
 
 const clinica = Subject(kind: "company", id: "clinica-x")
 
-fn point(name: String, hold: Option(Duration)) -> decisions.Point(String) {
+fn point(
+  name: String,
+  hold: Option(Duration),
+) -> decisions.Point(String, decisions.Ordinary) {
   let point =
     decisions.point(name, wire.text())
     |> decisions.allowing(ApproveRejectOrCorrect)
@@ -424,9 +427,9 @@ fn proceeding() -> Policy {
 /// the point.
 fn desk(
   target: Target(tx),
-  point: decisions.Point(String),
+  point: decisions.Point(String, decisions.Ordinary),
   policy: Policy,
-) -> Desk(String, tx) {
+) -> Desk(String, Ordinary, tx) {
   let table = decisions.name(point)
   decisions.desk(
     point,
@@ -447,12 +450,15 @@ fn desk(
 
 fn effects(
   target: Target(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
 ) -> Result(List(String), String) {
   transaction(target, target.rows(_, decisions.name(decisions.point_of(desk))))
 }
 
-fn audit(target: Target(tx), desk: Desk(String, tx)) -> testing.Audit(tx) {
+fn audit(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+) -> testing.Audit(tx) {
   testing.audit(desk, effects: fn(tx) {
     target.rows(tx, decisions.name(decisions.point_of(desk)))
     |> result.map(list.length)
@@ -461,7 +467,7 @@ fn audit(target: Target(tx), desk: Desk(String, tx)) -> testing.Audit(tx) {
 
 fn invariants(
   target: Target(tx),
-  desks: List(Desk(String, tx)),
+  desks: List(Desk(String, Ordinary, tx)),
 ) -> Result(Nil, String) {
   use tx <- transaction(target)
   testing.check(tx, target.adapter.inspect, list.map(desks, audit(target, _)))
@@ -472,7 +478,7 @@ fn invariants(
 }
 
 fn recommend(
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   tx: tx,
   key: String,
   about about: Subject,
@@ -500,7 +506,7 @@ fn recommend(
 }
 
 fn open_and_decide(
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   tx: tx,
   id: String,
   validator: vocabulary.Validator,
@@ -516,7 +522,7 @@ fn open_and_decide(
 
 fn read(
   target: Target(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   id: String,
 ) -> Result(occurrence.Occurrence(String), String) {
   use tx <- transaction(target)
@@ -1237,7 +1243,7 @@ fn admissions(target: Target(tx), _load: Load) -> Result(Nil, String) {
 /// at most 20 times.
 fn admit(
   target: Target(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   about: Subject,
   key: String,
   barrier: Option(process.Subject(process.Subject(Nil))),
@@ -2030,7 +2036,10 @@ fn drain_strings(
 }
 
 /// The same desk over the restarted target.
-fn rebuilt(target: Target(tx), old: Desk(String, tx)) -> Desk(String, tx) {
+fn rebuilt(
+  target: Target(tx),
+  old: Desk(String, Ordinary, tx),
+) -> Desk(String, Ordinary, tx) {
   desk(target, decisions.point_of(old), proceeding())
 }
 
@@ -2760,8 +2769,8 @@ fn key_of(record: decisions.Record(o)) -> String {
 /// The same asking desk over the restarted target.
 fn rebuilt_asking(
   target: Target(tx),
-  old: Desk(String, tx),
-) -> Desk(String, tx) {
+  old: Desk(String, Ordinary, tx),
+) -> Desk(String, Ordinary, tx) {
   desk(target, decisions.point_of(old), asking("finance"))
 }
 
@@ -2978,7 +2987,7 @@ fn within_attempted(
 
 fn validate(
   target: Target(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   name: String,
   validator: vocabulary.Validator,
 ) -> Nil {

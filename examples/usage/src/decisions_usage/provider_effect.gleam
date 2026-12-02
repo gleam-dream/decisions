@@ -35,7 +35,7 @@ pub fn instruct() -> Gated(Refund, Tx) {
   )
 }
 
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point(),
     drives: fn(_) { instruct() },

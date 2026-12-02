@@ -107,7 +107,7 @@
 //// `search_path` and are named without a schema, so every connection that
 //// uses the port must resolve them through its `search_path`.
 
-import decisions.{type Card, type Desk, type Refusal}
+import decisions.{type Card, type Desk, type Ordinary, type Refusal}
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Port, type StoreError,
@@ -973,18 +973,38 @@ pub fn refusing(
 /// Resume the card from a `Ticket` (`decisions.resume`) where the card was
 /// opened in an earlier request: a card opened inside the transaction that
 /// rolled back names a showing the record no longer holds.
+///
+/// It takes an ordinary point's desk, as `decisions.decide` does. For a
+/// bundle point, give the bundle verb to `decide_with`.
 pub fn decide(
   db: Pool,
-  desk: Desk(o, Tx),
+  desk: Desk(o, Ordinary, Tx),
   card: fn(Tx) -> Result(Card(o), Refusal),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Failure) {
-  let ran =
-    in_transaction(db, fn(tx) {
-      use card <- result.try(card(tx))
-      decisions.decide(desk, tx, card, verdict)
-    })
-  case ran {
+  decide_with(db, desk, fn(tx) {
+    use card <- result.try(card(tx))
+    decisions.decide(desk, tx, card, verdict)
+  })
+}
+
+/// `decide` for any verdict verb of the desk: `give` runs in a transaction
+/// of its own, and a refusal by the gated tool or its guard is kept on the
+/// record in a second one, as `decide` keeps it. It is how a bundle's
+/// verdict is given:
+///
+/// ```gleam
+/// decisions_postgres.decide_with(db, desk, fn(tx) {
+///   use card <- result.try(decisions.resume(desk, tx, ticket, by: operator))
+///   decisions.decide_bundle(desk, tx, card, final:, reasons:)
+/// })
+/// ```
+pub fn decide_with(
+  db: Pool,
+  desk: Desk(o, k, Tx),
+  give: fn(Tx) -> Result(Occurrence(o), Refusal),
+) -> Result(Occurrence(o), Failure) {
+  case in_transaction(db, give) {
     Ok(decided) -> Ok(decided)
     Error(pog.TransactionRolledBack(
       decisions.ToolRefused(rollback:, ..) as refusal,

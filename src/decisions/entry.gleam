@@ -131,7 +131,7 @@ pub type Event(output) {
   )
   /// A verdict after the fact, on a sampled and released occurrence.
   /// `reasons`, as on `Decided`, holds the item reasons the reviewer
-  /// supplied (`decisions.review_bundle`): one for every item a correction
+  /// supplied (`decisions.review_bundle` or `decisions.reject_reviewed_bundle`): one for every item a correction
   /// changed, and any others they gave for unchanged items; empty
   /// otherwise.
   Reviewed(

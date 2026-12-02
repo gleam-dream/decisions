@@ -2,7 +2,7 @@
 //// scenario turned around, so it fails without its correction, and the
 //// reviewer's sound scenarios kept as tests.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
 import decisions/occurrence
@@ -36,7 +36,7 @@ fn tool() {
   })
 }
 
-fn desk_on(point, p) -> Desk(String, Tx) {
+fn desk_on(point, p) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point,
     drives: fn(_) { tool() },
@@ -365,7 +365,7 @@ pub fn r10_an_unsure_guard_at_a_wake_up_is_tried_again_test() {
   let assert occurrence.Released(..) = done.status
 }
 
-fn up_desk() -> Desk(String, Tx) {
+fn up_desk() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     base_point() |> decisions.with_hold(duration.minutes(5)),
     drives: fn(_) { tool() },
@@ -459,7 +459,7 @@ pub fn r12_guard_check_then_executor_test() {
 
 /// A desk on a held point whose tool's executor, or whose release check,
 /// cannot tell while `db_down` is "1".
-fn flaky_desk(in_tool: Bool) -> Desk(String, Tx) {
+fn flaky_desk(in_tool: Bool) -> Desk(String, Ordinary, Tx) {
   let down = fn(tx) { memory.get(tx, "db_down") == Ok("1") }
   let desk =
     decisions.desk(

@@ -3,7 +3,7 @@
 //// over the PostgreSQL port, a gated tool that writes an effect row, real
 //// processes and the invariant checker.
 
-import decisions.{type Desk, type Gated, type Released, Gated}
+import decisions.{type Desk, type Gated, type Ordinary, type Released, Gated}
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
 import decisions/store
 import decisions/testing
@@ -359,12 +359,15 @@ pub fn spec(prefix: String) -> Spec {
   )
 }
 
-pub fn desk(store: Store, spec: Spec) -> Desk(String, Tx) {
+pub fn desk(store: Store, spec: Spec) -> Desk(String, Ordinary, Tx) {
   desk_over(decisions_postgres.port(store), spec)
 }
 
 /// A desk over a port a test changed, such as one with a skewed clock.
-pub fn desk_over(port: store.Port(Tx), spec: Spec) -> Desk(String, Tx) {
+pub fn desk_over(
+  port: store.Port(Tx),
+  spec: Spec,
+) -> Desk(String, Ordinary, Tx) {
   let point = decisions.point(spec.name, wire.text())
   let point = case spec.hold {
     Some(hold) -> decisions.with_hold(point, hold)
@@ -482,7 +485,10 @@ pub fn effects_of(db: pog.Connection, occurrence: String) -> Int {
 }
 
 /// I1 to I8 over these desks, counting each point's effect rows.
-pub fn check(env: Env, desks: List(Desk(String, Tx))) -> testing.Summary {
+pub fn check(
+  env: Env,
+  desks: List(Desk(String, Ordinary, Tx)),
+) -> testing.Summary {
   let audits =
     list.map(desks, fn(desk) {
       let point = decisions.name(decisions.point_of(desk))
@@ -511,7 +517,7 @@ pub fn tx(
 
 /// Open and decide in one transaction.
 pub fn open_and_decide(
-  desk: Desk(String, Tx),
+  desk: Desk(String, Ordinary, Tx),
   tx: Tx,
   id: String,
   validator: Validator,

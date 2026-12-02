@@ -26,7 +26,7 @@ fn tool() {
   Gated(name: "t", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) { Ok(Nil) })
 }
 
-fn desk_over(port, p) -> decisions.Desk(String, Tx) {
+fn desk_over(port, p) -> decisions.Desk(String, decisions.Ordinary, Tx) {
   decisions.desk(
     decisions.point("feedback.point", wire.text())
       |> decisions.valid_for(duration.hours(1)),

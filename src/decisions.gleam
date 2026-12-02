@@ -50,7 +50,10 @@
 ////   two admissions about one subject run one after the other.
 //// - A recommender: `recommend`, `recommend_once`, `record_failure`.
 //// - A validator: `open`, `resume` (with a `Ticket`), `expand`, `note`,
-////   `decide`, `review`, `withdraw`, `record_refusal`.
+////   `decide`, `review`, `withdraw`, `record_refusal`. On a bundle point
+////   (`bundle_point`), `decide_bundle`, `reject_bundle`, `review_bundle`
+////   and `reject_reviewed_bundle` take the place of `decide` and `review`;
+////   the point's kind (`Ordinary` or `Bundled`) decides which compile.
 //// - The world and the system: `happened`, `inform`, `wake` (or `waker`),
 ////   `report`, `assess`, `read`, `read_record`.
 ////
@@ -103,10 +106,20 @@ import json/blueprint/value
 
 // -- The declaration ----------------------------------------------------------
 
-/// A decision point's declaration: its name, its output type, the verdicts
-/// it allows, the facts a policy may read, and its timing. It holds no
-/// condition for proceeding without a person; that is the policy's.
-pub opaque type Point(output) {
+/// A decision point's declaration: its name, its output type, its kind,
+/// the verdicts it allows, the facts a policy may read, and its timing. It
+/// holds no condition for proceeding without a person; that is the
+/// policy's.
+///
+/// `kind` says which verdict verbs apply, at compile time: `Ordinary` for a
+/// point declared with `point` (`decide`, `review`), `Bundled` for one
+/// declared with `bundle_point` (`decide_bundle`, `reject_bundle`,
+/// `review_bundle`, `reject_reviewed_bundle`). Only those two functions
+/// build a point, and nothing changes a point's kind, so a bundle verb
+/// cannot be given a point that does not ask the policy again, and
+/// `decide` cannot correct a bundle without its item reasons. Every other
+/// verb takes a point of either kind.
+pub opaque type Point(output, kind) {
   Point(
     name: String,
     output: Codec(output),
@@ -117,32 +130,53 @@ pub opaque type Point(output) {
     superseded_by: List(String),
     reviewers: Option(String),
     withdrawers: Option(String),
-    /// A bundle point (`bundle_point`): a verdict that changes the standing
-    /// list asks the policy again on the facts of the new list.
+    /// Whether a correction asks the policy again on the facts of the new
+    /// output. True exactly when `kind` is `Bundled`: `declare_point` sets
+    /// it, called by `point` with False and by `bundle_point` with True.
     reask: Bool,
   )
 }
 
+/// The kind of a point declared with `point`: its occurrences are decided
+/// with `decide` and reviewed with `review`. It has no value; it only
+/// appears in types.
+pub type Ordinary
+
+/// The kind of a point declared with `bundle_point`: its occurrences are
+/// judged with the bundle verbs, which record a reason per changed item
+/// and ask the policy again on a changed list. It has no value; it only
+/// appears in types.
+pub type Bundled
+
 /// A point with this name and output codec. It allows approve and reject,
 /// declares no facts, has no hold and no validity, and nothing supersedes
 /// it. The name is stored on every occurrence: keep it stable.
-pub fn point(name: String, output: Codec(output)) -> Point(output) {
+pub fn point(name: String, output: Codec(output)) -> Point(output, Ordinary) {
+  declare_point(name, output, ApproveOrReject, reask: False)
+}
+
+fn declare_point(
+  name: String,
+  output: Codec(output),
+  verdicts: Verdicts,
+  reask reask: Bool,
+) -> Point(output, kind) {
   Point(
     name:,
     output:,
-    verdicts: ApproveOrReject,
+    verdicts:,
     facts: [],
     hold: None,
     validity: None,
     superseded_by: [],
     reviewers: None,
     withdrawers: None,
-    reask: False,
+    reask:,
   )
 }
 
 /// The verdicts a validator may give.
-pub fn allowing(point: Point(o), verdicts: Verdicts) -> Point(o) {
+pub fn allowing(point: Point(o, k), verdicts: Verdicts) -> Point(o, k) {
   Point(..point, verdicts:)
 }
 
@@ -152,9 +186,12 @@ pub fn allowing(point: Point(o), verdicts: Verdicts) -> Point(o) {
 /// list in one atomic verdict (`decide_bundle`); the facts, hold, validity and
 /// policy of any point apply.
 ///
-/// One thing differs from an ordinary point: a verdict that changes the
-/// standing list (`decide_bundle` giving a correction, or `decide` with
-/// `Correct`) asks the policy again on the facts of the new list, in the
+/// Its kind is `Bundled`, and two things differ from an ordinary point.
+/// Its verdicts are given with the bundle verbs only (`decide_bundle`,
+/// `reject_bundle`, `review_bundle`, `reject_reviewed_bundle`), which keep
+/// a reason per changed item; `decide` and `review` do not accept its desk.
+/// And a verdict that changes the standing list (`decide_bundle` giving a
+/// correction) asks the policy again on the facts of the new list, in the
 /// same verb, and records the answer as a `policy_applied` entry. The
 /// output facts are computed from the new list; the signals stay the
 /// recommendation's and the informed facts stay. The corrected list is
@@ -166,9 +203,11 @@ pub fn allowing(point: Point(o), verdicts: Verdicts) -> Point(o) {
 /// asks the policy's default instead; a later step that consults, and the
 /// policy read on its answer, judge the standing list, which is what is
 /// released.
-pub fn bundle_point(name: String, of codec: Codec(o)) -> Point(Bundle(o)) {
-  Point(..point(name, bundle.codec(codec)), reask: True)
-  |> allowing(ApproveRejectOrCorrect)
+pub fn bundle_point(
+  name: String,
+  of codec: Codec(o),
+) -> Point(Bundle(o), Bundled) {
+  declare_point(name, bundle.codec(codec), ApproveRejectOrCorrect, reask: True)
 }
 
 /// Where a declared fact comes from. Each name a point declares has one
@@ -186,7 +225,7 @@ type Source(output) {
 /// `from` computes it from the recommended output. Declaring a name again,
 /// with this or with `signal` or `answer`, replaces its earlier
 /// declaration, so each fact has one source.
-pub fn fact(point: Point(o), key: Key(a), from: fn(o) -> a) -> Point(o) {
+pub fn fact(point: Point(o, k), key: Key(a), from: fn(o) -> a) -> Point(o, k) {
   declare(
     point,
     key,
@@ -201,7 +240,7 @@ pub fn fact(point: Point(o), key: Key(a), from: fn(o) -> a) -> Point(o) {
 /// refuses a recommendation whose signals hold a fact not declared with
 /// `signal`, or of another type, with `InvalidFacts`. Declaring a name
 /// again replaces its earlier declaration.
-pub fn signal(point: Point(o), key: Key(a)) -> Point(o) {
+pub fn signal(point: Point(o, k), key: Key(a)) -> Point(o, k) {
   declare(point, key, FromSignal(kind: fact.kind(key)))
 }
 
@@ -211,14 +250,14 @@ pub fn signal(point: Point(o), key: Key(a)) -> Point(o) {
 /// carry it as a signal. Declaring a name again replaces its earlier
 /// declaration.
 pub fn answer(
-  point: Point(o),
+  point: Point(o, k),
   key: Key(a),
   from consulted: String,
-) -> Point(o) {
+) -> Point(o, k) {
   declare(point, key, FromAnswer(kind: fact.kind(key), point: consulted))
 }
 
-fn declare(point: Point(o), key: Key(a), source: Source(o)) -> Point(o) {
+fn declare(point: Point(o, k), key: Key(a), source: Source(o)) -> Point(o, k) {
   let name = fact.name(key)
   Point(..point, facts: [
     #(name, source),
@@ -233,13 +272,13 @@ fn declare(point: Point(o), key: Key(a), source: Source(o)) -> Point(o) {
 /// put the hold in the policy's `Proceed` and not here. The guard and the tool run when it ends, at the
 /// wake-up: a refusal then ends the occurrence `Refused`, and never
 /// reaches the validator who approved, who has already been answered.
-pub fn with_hold(point: Point(o), hold: Duration) -> Point(o) {
+pub fn with_hold(point: Point(o, k), hold: Duration) -> Point(o, k) {
   Point(..point, hold: Some(hold))
 }
 
 /// How long an occurrence may wait to be decided. After it, no verdict is
 /// accepted and the occurrence expires.
-pub fn valid_for(point: Point(o), validity: Duration) -> Point(o) {
+pub fn valid_for(point: Point(o, k), validity: Duration) -> Point(o, k) {
   Point(..point, validity: Some(validity))
 }
 
@@ -248,7 +287,7 @@ pub fn valid_for(point: Point(o), validity: Duration) -> Point(o) {
 /// for an output the policy accepted from a model is nobody. Pair it with
 /// a `Proceed` that holds (an undo window the policy declares) or with
 /// `with_hold`.
-pub fn withdrawn_by(point: Point(o), set: String) -> Point(o) {
+pub fn withdrawn_by(point: Point(o, k), set: String) -> Point(o, k) {
   Point(..point, withdrawers: Some(set))
 }
 
@@ -256,34 +295,34 @@ pub fn withdrawn_by(point: Point(o), set: String) -> Point(o) {
 /// `set`. Without it anyone may, except the people `review` always
 /// excludes (whoever decided it, asked for it, or recommended it as their
 /// own act).
-pub fn reviewed_by(point: Point(o), set: String) -> Point(o) {
+pub fn reviewed_by(point: Point(o, k), set: String) -> Point(o, k) {
   Point(..point, reviewers: Some(set))
 }
 
 /// A world event that expires an occurrence about the same subject that
 /// has not been released, reported with `happened`: one still undecided,
 /// and one accepted and held, since nothing is released while it is held.
-pub fn superseded_by(point: Point(o), event: String) -> Point(o) {
+pub fn superseded_by(point: Point(o, k), event: String) -> Point(o, k) {
   Point(..point, superseded_by: [event, ..point.superseded_by])
 }
 
 /// The point's name.
-pub fn name(point: Point(o)) -> String {
+pub fn name(point: Point(o, k)) -> String {
   point.name
 }
 
 /// The point's output codec.
-pub fn codec(point: Point(o)) -> Codec(o) {
+pub fn codec(point: Point(o, k)) -> Codec(o) {
   point.output
 }
 
 /// The verdicts the point allows.
-pub fn verdicts(point: Point(o)) -> Verdicts {
+pub fn verdicts(point: Point(o, k)) -> Verdicts {
   point.verdicts
 }
 
 /// Every fact a policy for this point may read, with its type.
-pub fn declared(point: Point(o)) -> List(#(String, Kind)) {
+pub fn declared(point: Point(o, k)) -> List(#(String, Kind)) {
   list.reverse(point.facts)
   |> list.map(fn(declared) { #(declared.0, kind_of_source(declared.1)) })
 }
@@ -300,7 +339,7 @@ fn kind_of_source(source: Source(o)) -> Kind {
 /// taken only from the source its point declares, so a signal never
 /// stands for an output fact or a consulted point's answer.
 pub fn policy_facts(
-  point: Point(o),
+  point: Point(o, k),
   recommendation: Recommendation(o),
   informed informed: Facts,
 ) -> Facts {
@@ -338,7 +377,7 @@ pub fn policy_facts(
 /// The faults of facts that arrive from one source: each must be declared
 /// with that source and its declared type.
 fn fact_faults(
-  point: Point(o),
+  point: Point(o, k),
   facts: Facts,
   from source: fn(Source(o)) -> Bool,
 ) -> List(Fault) {
@@ -365,7 +404,7 @@ fn fact_faults(
 /// the point declares, each as its declared type. Call it before storing a
 /// policy version. The desk checks it again each time it reads a policy.
 pub fn publishable(
-  point: Point(o),
+  point: Point(o, k),
   policy: Policy,
 ) -> Result(Nil, List(Fault)) {
   policy.check(policy, declared: declared(point))
@@ -470,10 +509,11 @@ pub type Gated(output, tx) {
 
 /// A decision point bound to its gated tool, its current policy and a
 /// storage port. Build one per point wherever it is needed; it holds no
-/// state.
-pub opaque type Desk(output, tx) {
+/// state. It has its point's kind (`Ordinary` or `Bundled`), which picks
+/// the verdict verbs that accept it.
+pub opaque type Desk(output, kind, tx) {
   Desk(
-    point: Point(output),
+    point: Point(output, kind),
     tool: fn(output) -> Gated(output, tx),
     policy: fn(tx) -> Result(Policy, String),
     port: Port(tx),
@@ -501,11 +541,11 @@ pub type Consultation(output) {
 /// evidence is recorded) and thresholds to the policy. `under` reads the current policy in the caller's transaction,
 /// so publishing a version is a write. `over` is the storage port.
 pub fn desk(
-  point: Point(o),
+  point: Point(o, k),
   drives tool: fn(o) -> Gated(o, tx),
   under policy: fn(tx) -> Result(Policy, String),
   over port: Port(tx),
-) -> Desk(o, tx) {
+) -> Desk(o, k, tx) {
   Desk(
     point:,
     tool:,
@@ -522,9 +562,9 @@ pub fn desk(
 /// recommends at the consulted point, whose gated tool calls `inform` on
 /// this occurrence, in this transaction or a later one.
 pub fn consulting(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   with consult: fn(tx, Consultation(o)) -> Result(Nil, String),
-) -> Desk(o, tx) {
+) -> Desk(o, k, tx) {
   Desk(..desk, consult:)
 }
 
@@ -537,14 +577,14 @@ pub fn consulting(
 /// the policy; this is for a fact of the world that must be compared with
 /// the output at release.
 pub fn checking(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   with check: fn(tx, ToRelease(o)) -> Result(List(Ref), Stop),
-) -> Desk(o, tx) {
+) -> Desk(o, k, tx) {
   Desk(..desk, check:)
 }
 
 /// The desk's point.
-pub fn point_of(desk: Desk(o, tx)) -> Point(o) {
+pub fn point_of(desk: Desk(o, k, tx)) -> Point(o, k) {
   desk.point
 }
 
@@ -653,10 +693,10 @@ pub type Refusal {
   NotSettled
   /// The occurrence is not waiting for an answer from this point.
   NotConsulting
-  /// `decide_bundle` was given a reason for this item, which is in neither
+  /// A bundle verb was given a reason for this item, which is in neither
   /// the list the card showed nor the final list.
   UnknownItem(item: String)
-  /// `decide_bundle` was given two reasons for this item.
+  /// A bundle verb was given two reasons for this item.
   ReasonGivenTwice(item: String)
   /// `decide_bundle` or `review_bundle` changed this item (corrected,
   /// removed or added it) without a reason for it.
@@ -913,7 +953,7 @@ pub fn describe(refusal: Refusal) -> String {
 /// proposal's own deadline (`valid_until`) has already passed, the
 /// recommendation is recorded and expires at once, and no policy runs.
 pub fn recommend(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
@@ -951,7 +991,7 @@ pub fn recommend(
 /// receives the trigger, and the record holds it while the model works;
 /// the window stays open only for a key that was not expected first.
 pub fn recommend_once(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   proposal proposal: Proposal(o),
@@ -996,7 +1036,7 @@ pub fn recommend_once(
 /// the head status `Pending` and its arrival time, which a queue or an
 /// operator can ask for. To give it one, use `expect_until`.
 pub fn expect(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   trigger trigger: Trigger,
@@ -1028,7 +1068,7 @@ pub fn expect(
 /// the expectation is written with its expiry at once, so the transaction
 /// that received the trigger can still commit.
 pub fn expect_until(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   trigger trigger: Trigger,
@@ -1046,7 +1086,7 @@ pub fn expect_until(
 }
 
 fn expect_with(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key: String,
   trigger: Trigger,
@@ -1122,7 +1162,7 @@ fn deadline_passed_before(pending: occurrence.Pending) -> Refusal {
 /// follows its deadline, and its settlement notice is admitted when it
 /// ends now.
 fn write_pending(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key: String,
   entries: List(Entry(o)),
@@ -1210,7 +1250,7 @@ fn pending_entries(
 /// A failure that carries evidence (`model.with_evidence`) is recorded with
 /// it.
 pub fn record_failure(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   trigger trigger: Trigger,
@@ -1232,7 +1272,7 @@ pub fn record_failure(
 /// the attempt, such as a provider exchange that did not decode. The
 /// evidence a failure carries itself (`model.with_evidence`) is added.
 pub fn record_failure_with(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   trigger trigger: Trigger,
@@ -1271,7 +1311,7 @@ pub fn record_failure_with(
 /// begun that lapsed and was not yet expired is expired first, so a late
 /// recommendation always follows the expiry.
 fn begin(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
   proposal: Proposal(o),
@@ -1410,7 +1450,7 @@ pub type Ticket {
 /// change in the world from one the release itself caused (a read of
 /// "does the patient exist" differs once the release created them).
 pub fn open(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   by validator: Validator,
@@ -1507,7 +1547,7 @@ pub fn showing(
 /// this showing still counts toward the output that stands, so they can
 /// send it again.
 pub fn resume(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   ticket: Ticket,
   by validator: Validator,
@@ -1572,7 +1612,7 @@ pub fn allowed(card: Card(o)) -> Verdicts {
 /// The validator opened more than the card showed. `result` is the
 /// captured evidence of what that read returned (see `model.capture`).
 pub fn expand(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
   read read: String,
@@ -1588,7 +1628,7 @@ pub fn expand(
 
 /// The validator enters what they know from outside the card.
 pub fn note(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
   note: String,
@@ -1597,7 +1637,7 @@ pub fn note(
 }
 
 fn act(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
   event: Event(o),
@@ -1661,7 +1701,7 @@ fn drifted(current: Occurrence(o), latest: fn(Ref) -> String) -> List(Ref) {
 /// it, asked for it, recommended it as their own act or reviewed it, and,
 /// when the point names reviewers, a holder of that set.
 fn may_review(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   current: Occurrence(o),
   validator: Validator,
 ) -> Bool {
@@ -1681,7 +1721,7 @@ fn may_review(
 /// A waiting occurrence is shown only to holders of a set it waits for,
 /// and one waiting for its review only to the point's reviewers.
 fn may_look(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   current: Occurrence(o),
   validator: Validator,
 ) -> Result(Nil, Refusal) {
@@ -1743,8 +1783,12 @@ fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
 /// that stands: after approving, they may not reject or correct the same
 /// output (`NotEligible`); after someone else corrects it, they decide
 /// again on the new output.
+///
+/// It takes the desk of an ordinary point. A bundle point's desk does not
+/// type-check here: a bundle is judged with `decide_bundle` and
+/// `reject_bundle`, which keep a reason per changed item.
 pub fn decide(
-  desk: Desk(o, tx),
+  desk: Desk(o, Ordinary, tx),
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
@@ -1757,9 +1801,10 @@ pub fn decide(
 /// removed, added or moved), and `reasons` a reason for each item they
 /// changed. It is `Approve` when `final` equals the list the card showed,
 /// and otherwise `Correct(output: final, reason: Reason("revised", None))`,
-/// given through `decide` with all its checks and refusals; the item
+/// given with all the checks and refusals of `decide`; the item
 /// reasons are kept on the `decided` entry (`occurrence.item_reasons`). A
 /// correction asks the policy again on the final list (`bundle_point`).
+/// To approve the list as shown, give it back as `final` with no reasons.
 ///
 /// Every item that `bundle.diff(shown, final)` reads as corrected, removed
 /// or added needs a reason (`ReasonMissing`); a move alone needs none, and
@@ -1771,12 +1816,12 @@ pub fn decide(
 /// against the record loaded under its lock, after the card's own checks;
 /// a refusal writes nothing.
 ///
-/// `decide` with `Correct` stays available on a bundle point, but records
-/// no item reasons: `decide_bundle` is the path that records why each item
-/// changed. To reject the list outright, call `reject_bundle` (or `decide`
-/// with `Reject(reason)`).
+/// This and `reject_bundle` are the only verdicts a bundle point's desk
+/// accepts: `decide` takes an ordinary point's desk, so no correction of a
+/// bundle is recorded without its item reasons or without asking the
+/// policy again. To reject the list outright, call `reject_bundle`.
 pub fn decide_bundle(
-  desk: Desk(Bundle(o), tx),
+  desk: Desk(Bundle(o), Bundled, tx),
   tx: tx,
   card: Card(Bundle(o)),
   final final: Bundle(o),
@@ -1797,12 +1842,12 @@ pub fn decide_bundle(
 }
 
 /// The rejection outright of a bundle, with a reason per item when the
-/// operator gives some: `Reject(reason)` through `decide`, the item
-/// reasons kept on the `decided` entry. Each reason must name an item of
+/// operator gives some: `Reject(reason)` with all the checks and refusals
+/// of `decide`, the item reasons kept on the `decided` entry. Each reason must name an item of
 /// the list shown (`UnknownItem`), once (`ReasonGivenTwice`), with the
 /// category and note rules of `decide_bundle`. No item reason is required.
 pub fn reject_bundle(
-  desk: Desk(Bundle(o), tx),
+  desk: Desk(Bundle(o), Bundled, tx),
   tx: tx,
   card: Card(Bundle(o)),
   reason reason: Reason,
@@ -1820,12 +1865,14 @@ pub fn reject_bundle(
 
 /// The review counterpart of `decide_bundle`, on a sampled and released
 /// bundle: `Approve` when `final` equals the released list, otherwise a
-/// correction to `final` with the category `"revised"`, through `review`.
-/// The same reasons are required and refused as for `decide_bundle`, and
-/// they are kept on the `reviewed` entry. A review releases nothing; it is
-/// what `learning.bundle_tally` reads as the final list.
+/// correction to `final` with the category `"revised"`, with all the
+/// checks and refusals of `review`. The same reasons are required and
+/// refused as for `decide_bundle`, and they are kept on the `reviewed`
+/// entry. A review releases nothing and asks no policy; it is what
+/// `learning.bundle_tally` reads as the final list. To reject the released
+/// list on review, call `reject_reviewed_bundle`.
 pub fn review_bundle(
-  desk: Desk(Bundle(o), tx),
+  desk: Desk(Bundle(o), Bundled, tx),
   tx: tx,
   card: Card(Bundle(o)),
   final final: Bundle(o),
@@ -1842,6 +1889,28 @@ pub fn review_bundle(
     card,
     verdict,
     bundle_reasons(shown, final, reasons, card.validator, required: True),
+  )
+}
+
+/// The rejection, on review, of a sampled and released bundle: the review
+/// counterpart of `reject_bundle`, a `Reject(reason)` with all the checks
+/// and refusals of `review`, the optional item reasons kept on the
+/// `reviewed` entry under the rules of `reject_bundle`. It changes no
+/// outcome; `learning.bundle_tally` then counts the proposal as rejected.
+pub fn reject_reviewed_bundle(
+  desk: Desk(Bundle(o), Bundled, tx),
+  tx: tx,
+  card: Card(Bundle(o)),
+  reason reason: Reason,
+  reasons reasons: List(#(Item, Reason)),
+) -> Result(Occurrence(Bundle(o)), Refusal) {
+  let shown = shown_at(card)
+  review_with(
+    desk,
+    tx,
+    card,
+    Reject(reason),
+    bundle_reasons(shown, shown, reasons, card.validator, required: False),
   )
 }
 
@@ -1922,7 +1991,7 @@ fn bundle_reasons(
 }
 
 fn decide_with(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
@@ -2022,7 +2091,7 @@ fn decide_with(
 /// It returns the hold of a proceeding answer, which takes the place of
 /// the point's hold for this acceptance, as the first answer's would.
 fn reask(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
 ) -> Result(#(Draft(o), Option(Duration)), Refusal) {
@@ -2072,7 +2141,7 @@ fn reask(
 /// and a second call with the same token appends nothing and returns the
 /// occurrence.
 pub fn record_refusal(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   rollback: Rollback,
 ) -> Result(Occurrence(o), Refusal) {
@@ -2106,8 +2175,11 @@ pub fn record_refusal(
 /// the occurrence, asked for it, or recommended it as their own act may
 /// not review it; and when the point names reviewers (`reviewed_by`), only
 /// holders of that set may (`NotEligible`).
+///
+/// It takes the desk of an ordinary point; a released bundle is reviewed
+/// with `review_bundle` and `reject_reviewed_bundle`.
 pub fn review(
-  desk: Desk(o, tx),
+  desk: Desk(o, Ordinary, tx),
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
@@ -2116,7 +2188,7 @@ pub fn review(
 }
 
 fn review_with(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
@@ -2158,7 +2230,7 @@ fn review_with(
 /// is refused with `NotHeld`, whether or not the wake-up that releases it
 /// was delivered.
 pub fn withdraw(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   by who: String,
@@ -2170,7 +2242,7 @@ pub fn withdraw(
 /// point names with `withdrawn_by`. Refused with `NotTheDecider` for anyone
 /// else, and with `NotHeld` once the hold has ended.
 pub fn withdraw_as(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   by validator: Validator,
@@ -2183,7 +2255,7 @@ pub fn withdraw_as(
 }
 
 fn withdraw_held(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
   who: String,
@@ -2272,7 +2344,7 @@ pub type Supersession(output) {
 /// before it begins; the window stays open only for a key that was not
 /// expected first.
 pub fn happened(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   event: String,
   about subject: Subject,
@@ -2351,7 +2423,7 @@ type Superseding(o) {
 }
 
 fn supersede(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
   event: String,
@@ -2406,7 +2478,7 @@ fn supersede(
 /// point (`signal`) or has another type, and with `NotAwaiting` once the
 /// validity has passed.
 pub fn inform(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   from from: String,
@@ -2467,7 +2539,7 @@ pub type Woken(output) {
 /// nothing due writes nothing and names the next time something is due,
 /// always in the future, or `NothingDue`.
 pub fn wake(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
 ) -> Result(Woken(o), Refusal) {
@@ -2486,7 +2558,7 @@ pub fn wake(
 
 /// A record not begun is due only at its own deadline.
 fn wake_pending(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
   entries: List(Entry(o)),
@@ -2515,7 +2587,7 @@ fn wake_pending(
 }
 
 fn wake_occurrence(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
 ) -> Result(Woken(o), Refusal) {
@@ -2609,7 +2681,7 @@ fn first_decisive(
 /// returns `None` when the job is done, and `Some(until)` when it arrived
 /// early and must be delivered again at `until`.
 pub fn waker(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
 ) -> #(String, fn(tx, String) -> Result(Option(Timestamp), Refusal)) {
   #(desk.point.name, fn(tx, id) {
     wake(desk, tx, id)
@@ -2626,7 +2698,7 @@ pub fn waker(
 /// receipt, not performed, or not yet known. Report again when a lookup
 /// settles an uncertain outcome; the latest report is the one that counts.
 pub fn report(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   effect effect: Effect,
@@ -2645,7 +2717,7 @@ pub fn report(
 /// with `NotSettled`: there is nothing final yet to judge. Each call
 /// appends one assessment; repeating it records the finding again.
 pub fn assess(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   finding assessment: Assessment(o),
@@ -2669,7 +2741,7 @@ pub type Record(output) {
 /// The record under a key, whether or not it has begun. It writes
 /// nothing. `UnknownOccurrence` when the key holds nothing of this point.
 pub fn read_record(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
 ) -> Result(Record(o), Refusal) {
@@ -2686,7 +2758,7 @@ pub fn read_record(
 
 /// The occurrence as the record holds it now. It writes nothing.
 pub fn read(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
 ) -> Result(Occurrence(o), Refusal) {
@@ -2711,7 +2783,7 @@ type Draft(o) {
 /// Load and lock the record, decode it, then read the clock: the clock is
 /// read after the lock, and never earlier than the last entry.
 fn fetch(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
 ) -> Result(#(List(Entry(o)), Timestamp), Refusal) {
@@ -2745,7 +2817,7 @@ fn fetch(
 /// The store's clock in whole milliseconds, the resolution of every stored
 /// time. The desk reduces it here, so an adapter with a finer clock cannot
 /// store a time a wake-up or a head would not match exactly.
-fn clock(desk: Desk(o, tx), tx: tx) -> Result(Timestamp, Refusal) {
+fn clock(desk: Desk(o, k, tx), tx: tx) -> Result(Timestamp, Refusal) {
   desk.port.now(tx)
   |> result.map(whole_milliseconds)
   |> result.map_error(StoreFailed)
@@ -2757,7 +2829,7 @@ fn whole_milliseconds(at: Timestamp) -> Timestamp {
   at |> wire.milliseconds |> wire.from_milliseconds
 }
 
-fn load(desk: Desk(o, tx), tx: tx, id: String) -> Result(Draft(o), Refusal) {
+fn load(desk: Desk(o, k, tx), tx: tx, id: String) -> Result(Draft(o), Refusal) {
   use #(entries, now) <- result.try(
     fetch(desk, tx, id) |> result.map_error(by_id),
   )
@@ -2775,7 +2847,7 @@ fn by_id(refusal: Refusal) -> Refusal {
 /// The draft of entries already fetched and folded, so a verb that read
 /// them for another reason does not read them through the port again.
 fn drafted(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   entries: List(Entry(o)),
   now: Timestamp,
   folded: Result(Occurrence(o), occurrence.NotBegun),
@@ -2807,7 +2879,7 @@ fn drafted(
 /// An occurrence of another point is not this desk's, even when the two
 /// points' outputs share a codec.
 fn mine(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   found: Occurrence(o),
 ) -> Result(Occurrence(o), Refusal) {
   case found.point == desk.point.name {
@@ -2842,7 +2914,7 @@ fn encode(
 /// Append what is new, replace the wake-ups when they changed, and admit
 /// the settlement notice when the occurrence settled now.
 fn save(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
 ) -> Result(Occurrence(o), Refusal) {
@@ -2879,7 +2951,7 @@ fn waited_minutes(current: Occurrence(o), now: Timestamp) -> Int {
 
 /// Read the policy over everything it may read, and act on its answer.
 fn settle(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
 ) -> Result(Occurrence(o), Refusal) {
@@ -2915,7 +2987,7 @@ fn settle(
 /// consulting answer drops the later steps: when the consulted point
 /// answers, the policy is read again.
 fn act_on(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
   version: Int,
@@ -2967,7 +3039,7 @@ fn act_on(
 /// later consultation and its answer read the corrected list that would be
 /// released; on any other point, the recommendation as it came.
 fn judged(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   current: Occurrence(o),
 ) -> vocabulary.Recommendation(o) {
   case desk.point.reask {
@@ -2995,7 +3067,7 @@ fn was_consulted(current: Occurrence(o), point: String) -> Bool {
 /// `policy_hold` is the hold of the `Proceed` that accepted it, which
 /// takes the place of the point's `with_hold` for that acceptance.
 fn accept(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
   policy_hold: Option(Duration),
@@ -3019,7 +3091,7 @@ fn accept(
 /// present: a refusal then fails the call so its transaction rolls back.
 /// With nobody waiting (`None`), a refusal ends the occurrence `Refused`.
 fn release(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
   on_refusal: Option(#(Validator, Int, Verdict(o))),
@@ -3100,7 +3172,7 @@ fn is_eligible(
 }
 
 fn allowed_verdict(
-  point: Point(o),
+  point: Point(o, k),
   current: Occurrence(o),
   validator: Validator,
   verdict: Verdict(o),

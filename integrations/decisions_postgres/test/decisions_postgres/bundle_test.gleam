@@ -5,7 +5,7 @@
 //// a 0.3 node wrote with the bundle columns set still decodes, and the
 //// next append clears them.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Bundled, type Desk, Gated}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/occurrence
@@ -36,7 +36,7 @@ fn plan(items: List(#(String, String))) -> Bundle(String) {
 
 /// A bundle point that asks finance; its tool records the released list
 /// as one effect row.
-fn desk(env: kit.Env, name: String) -> Desk(Bundle(String), Tx) {
+fn desk(env: kit.Env, name: String) -> Desk(Bundle(String), Bundled, Tx) {
   decisions.desk(
     decisions.bundle_point(name, of: wire.text()),
     drives: fn(_) {
@@ -86,7 +86,7 @@ fn proposal(output: Bundle(String)) -> decisions.Proposal(Bundle(String)) {
 
 fn judge(
   env: kit.Env,
-  desk: Desk(Bundle(String), Tx),
+  desk: Desk(Bundle(String), Bundled, Tx),
   id: String,
   final: Bundle(String),
   reasons: List(#(String, String)),
@@ -113,7 +113,7 @@ fn judge(
   })
 }
 
-fn invariants(env: kit.Env, desk: Desk(Bundle(String), Tx)) -> Nil {
+fn invariants(env: kit.Env, desk: Desk(Bundle(String), Bundled, Tx)) -> Nil {
   let checked =
     decisions_postgres.transaction_with(env.pool, fn(tx) {
       testing.check(tx, decisions_postgres.inspection(), [

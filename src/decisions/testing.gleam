@@ -89,19 +89,19 @@ pub type Summary {
 /// Audit the occurrences of a desk's point. `effects` counts what the
 /// gated tool did, for I1.
 pub fn audit(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   effects effects: fn(tx) -> Result(Int, String),
 ) -> Audit(tx) {
   build(desk, fn(tx) { effects(tx) |> result.map(Some) })
 }
 
 /// Audit the occurrences of a desk's point without counting effects.
-pub fn audit_record(desk: Desk(o, tx)) -> Audit(tx) {
+pub fn audit_record(desk: Desk(o, k, tx)) -> Audit(tx) {
   build(desk, fn(_) { Ok(None) })
 }
 
 fn build(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   effects: fn(tx) -> Result(Option(Int), String),
 ) -> Audit(tx) {
   let point = decisions.name(decisions.point_of(desk))

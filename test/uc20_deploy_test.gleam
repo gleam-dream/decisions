@@ -1,7 +1,7 @@
 //// Use case 20: a deployment. Nothing about customers, and no concept the
 //// library did not already have.
 
-import decisions.{type Desk, type Point, Gated}
+import decisions.{type Desk, type Ordinary, type Point, Gated}
 import decisions/fact.{type Key}
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
@@ -30,7 +30,7 @@ fn environment() -> Key(String) {
   fact.text("environment")
 }
 
-fn point() -> Point(Promotion) {
+fn point() -> Point(Promotion, Ordinary) {
   decisions.point(
     "release.promote",
     wire.codec({
@@ -63,7 +63,7 @@ fn policy() {
   )
 }
 
-fn desk() -> Desk(Promotion, Tx) {
+fn desk() -> Desk(Promotion, Ordinary, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) {

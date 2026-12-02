@@ -292,7 +292,7 @@ pub type Unmet {
 /// such as `store.transaction(s, _)`. Safe to repeat: a key already
 /// recommended is found, not recommended again.
 pub fn recommend(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   in transaction: fn(fn(tx) -> Result(Attempted(o), Refusal)) ->
     Result(Attempted(o), Refusal),
   request request: Request,
@@ -335,7 +335,7 @@ pub fn recommend(
 /// }
 /// ```
 pub fn recommend_when(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   in transaction: fn(fn(tx) -> Result(Attempted(o), Refusal)) ->
     Result(Attempted(o), Refusal),
   request request: Request,
@@ -404,7 +404,7 @@ fn superseded(
 }
 
 fn report(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   request: Request,
   failure: Failure,
   started: Int,
