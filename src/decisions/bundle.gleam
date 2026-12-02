@@ -98,9 +98,7 @@ pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
       blueprint.string(),
       decode: fn(name) {
         vocabulary.item(name:)
-        |> result.replace_error(
-          "an item name must be non-empty and hold no slash",
-        )
+        |> result.replace_error("an item name must be non-empty")
       },
       encode: fn(item) { Ok(vocabulary.item_name(item)) },
       placeholder: placeholder_item,

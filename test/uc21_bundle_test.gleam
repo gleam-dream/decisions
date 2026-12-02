@@ -522,7 +522,7 @@ pub fn the_codec_keeps_order_and_exact_numbers_test() {
   assert wire.decode(of, written) == Ok(original)
 }
 
-pub fn the_codec_refuses_a_repeated_or_invalid_name_test() {
+pub fn the_codec_refuses_a_repeated_or_empty_name_test() {
   let of = decisions.codec(point())
   let read = fn(text) {
     let assert Ok(raw) = value.parse(text, value.unlimited())
@@ -532,7 +532,8 @@ pub fn the_codec_refuses_a_repeated_or_invalid_name_test() {
     read(
       "[{\"item\":\"a\",\"command\":{\"tag\":\"run\",\"value\":\"x\"}},{\"item\":\"a\",\"command\":{\"tag\":\"run\",\"value\":\"y\"}}]",
     )
-  let assert Error(_) =
+  // A slash is an ordinary character of a name.
+  let assert Ok(_) =
     read("[{\"item\":\"a/b\",\"command\":{\"tag\":\"run\",\"value\":\"x\"}}]")
   let assert Error(_) =
     read("[{\"item\":\"\",\"command\":{\"tag\":\"run\",\"value\":\"x\"}}]")

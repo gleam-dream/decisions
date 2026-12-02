@@ -31,6 +31,9 @@ of `entry.Recommended`, `occurrence.Occurrence` and `store.Head`, the port's
 `members` function, the two bundle checks of `decisions/conformance` and
 invariant I9 of `decisions/testing` are gone. `vocabulary.Item`, `item`,
 `item_name` and `MalformedItem` stay: a bundle names its commands with them.
+`MalformedItem` loses `SlashInItem`: the slash was refused only to keep a
+member's key unambiguous, so `vocabulary.item` now accepts any name that is
+not empty. Drop the variant from a `case` that names it.
 
 A `recommended` entry written by 0.3 with a `bundle` member still decodes; the
 member is not read. **Drain open 0.3 bundles before upgrading**: their members
