@@ -165,7 +165,7 @@
   ]
   #behavior(title: "A list rejected outright releases nothing", area: "Bundles", level: "boundary")[
     #given[A bundle point's occurrence whose list the operator finds wrong in approach.]
-    #when[The operator rejects it with `decide`.]
+    #when[The operator rejects it with `reject_bundle`.]
     #then[Nothing is released, and the tally counts the proposal as rejected and none of its items.]
   ]
 ])
