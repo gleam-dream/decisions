@@ -829,6 +829,25 @@ pub fn seen(occurrence: Occurrence(o)) -> List(#(String, Int)) {
   })
 }
 
+/// The output as it stands for a verdict given now: the standing output
+/// (`standing`), replaced by each review's correction in order. Before a
+/// release there are no reviews, so it is the standing output; after it, a
+/// review changes no outcome, but the next reviewer judges what the last
+/// correction left, and `learning` counts that output as the final one. A
+/// review's approval or rejection leaves it as it is.
+///
+/// It is the one definition of "the output a verdict would be about": a
+/// card shows it (`view.of`), the bundle verbs compare the final list with
+/// it, and the tallies read it.
+pub fn reviewed(occurrence: Occurrence(o)) -> o {
+  list.fold(reviews(occurrence), standing(occurrence).0, fn(output, review) {
+    case review.1 {
+      Correct(output: corrected, ..) -> corrected
+      Approve | Reject(_) -> output
+    }
+  })
+}
+
 /// Verdicts given after the fact, on a sampled occurrence.
 pub fn reviews(occurrence: Occurrence(o)) -> List(#(String, Verdict(o))) {
   list.filter_map(events(occurrence), fn(event) {

@@ -806,6 +806,18 @@ pub fn a_reviewer_correction_reaches_the_tally_test() {
   assert before.as_proposed == 1
   let reviewed_list =
     plan([#("migrate", Run("migrate")), #("build", Run("build"))])
+  // A review needs a reason for every change too.
+  assert world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled_desk(),
+        _,
+        card(w, sampled_desk(), "deploy-25", rhea),
+        final: reviewed_list,
+        reasons: [],
+      ),
+    )
+    == Error(decisions.ReasonMissing("deploy"))
   let assert Ok(reviewed) =
     world.in_tx(w, decisions.review_bundle(
       sampled_desk(),
@@ -824,18 +836,6 @@ pub fn a_reviewer_correction_reaches_the_tally_test() {
   assert after.kept == 2
   assert after.removed == 1
   assert learning.bundle_precision(after) == Ok(2.0 /. 3.0)
-  // A review needs a reason for every change too.
-  assert world.in_tx(
-      w,
-      decisions.review_bundle(
-        sampled_desk(),
-        _,
-        card(w, sampled_desk(), "deploy-25", Validator("ruth", ["auditors"])),
-        final: reviewed_list,
-        reasons: [],
-      ),
-    )
-    == Error(decisions.ReasonMissing("deploy"))
 }
 
 pub fn a_rename_reads_as_removed_and_added_test() {
@@ -855,6 +855,58 @@ pub fn a_rename_reads_as_removed_and_added_test() {
       ),
       ItemDiff(named("keep"), Kept(Run("k"), moved: False)),
     ]
+}
+
+pub fn a_second_reviewer_judges_the_list_the_first_left_test() {
+  let w = world.new()
+  let ruth = Validator("ruth", ["auditors"])
+  let _ = recommend(w, sampled_desk(), "deploy-28", deploy_9())
+  let without_deploy =
+    plan([#("migrate", Run("migrate")), #("build", Run("build"))])
+  // Ruth's first card shows the released list.
+  let early = card(w, sampled_desk(), "deploy-28", ruth)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.review_bundle(
+      sampled_desk(),
+      _,
+      card(w, sampled_desk(), "deploy-28", rhea),
+      final: without_deploy,
+      reasons: reasons_of([#("deploy", "should not have run")]),
+    ))
+  // It no longer shows the list that stands.
+  assert world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled_desk(),
+        _,
+        early,
+        final: deploy_9(),
+        reasons: [],
+      ),
+    )
+    == Error(decisions.OutputChanged)
+  // A fresh card shows the list Rhea left, so giving back the released
+  // list is a correction, which needs its reason.
+  let fresh = card(w, sampled_desk(), "deploy-28", ruth)
+  assert occurrence.reviewed(decisions.shown(fresh)) == without_deploy
+  let restore = fn(reasons) {
+    world.in_tx(w, decisions.review_bundle(
+      sampled_desk(),
+      _,
+      fresh,
+      final: deploy_9(),
+      reasons: reasons_of(reasons),
+    ))
+  }
+  assert restore([]) == Error(decisions.ReasonMissing("deploy"))
+  let assert Ok(reviewed) = restore([#("deploy", "it was due")])
+  let assert [#("rhea", Correct(..)), #("ruth", Correct(output:, ..))] =
+    occurrence.reviews(reviewed)
+  assert output == deploy_9()
+  // The tally reads the list the last reviewer left.
+  let assert [#(_, tally)] = learning.bundle_tally([reviewed])
+  assert #(tally.as_proposed, tally.modified, tally.kept, tally.removed)
+    == #(1, 0, 3, 0)
 }
 
 pub fn a_reviewer_rejection_reaches_the_tally_test() {

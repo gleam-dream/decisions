@@ -1754,12 +1754,16 @@ fn was_shown(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
 }
 
 /// Someone corrected the output after the card was shown, on another
-/// showing: the card shows an output that no longer stands.
+/// showing: the card shows an output that no longer stands. A review's
+/// correction counts as a verdict's does, so the next reviewer judges the
+/// output it left (`occurrence.reviewed`) on a fresh card.
 fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
   list.any(current.entries, fn(entry) {
     case entry.event {
       entry.Decided(by:, verdict: Correct(..), seen: given_on, ..) ->
         entry.seq > seen && { by != validator.subject || given_on != seen }
+      entry.Reviewed(by:, verdict: Correct(..), ..) ->
+        entry.seq > seen && by != validator.subject
       _ -> False
     }
   })
@@ -1864,7 +1868,9 @@ pub fn reject_bundle(
 }
 
 /// The review counterpart of `decide_bundle`, on a sampled and released
-/// bundle: `Approve` when `final` equals the released list, otherwise a
+/// bundle: `Approve` when `final` equals the list the card showed (the
+/// released list, or the list an earlier review's correction left:
+/// `occurrence.reviewed`), otherwise a
 /// correction to `final` with the category `"revised"`, with all the
 /// checks and refusals of `review`. The same reasons are required and
 /// refused as for `decide_bundle`, and they are kept on the `reviewed`
@@ -1914,8 +1920,9 @@ pub fn reject_reviewed_bundle(
   )
 }
 
-/// The output that stood when the card was shown: the standing output of
-/// the record up to the card's showing. A card resumed later carries the
+/// The output that stood when the card was shown: the output of the
+/// record up to the card's showing, an earlier review's correction
+/// included (`occurrence.reviewed`), so it is the output the card showed. A card resumed later carries the
 /// record as it is now, so the verdict a retry computes is the one the
 /// first call computed.
 fn shown_at(card: Card(o)) -> o {
@@ -1925,8 +1932,7 @@ fn shown_at(card: Card(o)) -> o {
       entry.seq <= card.seen
     }),
   )
-  |> occurrence.standing
-  |> fn(standing) { standing.0 }
+  |> occurrence.reviewed
 }
 
 /// The check of a bundle verdict's item reasons, run on the record loaded

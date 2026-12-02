@@ -252,20 +252,20 @@ pub fn bundle_tally(
   })
 }
 
-/// The final list after the reviews, or `None` when a review rejected it.
+/// The final list after the reviews (`occurrence.reviewed`), or `None`
+/// when a review rejected it.
 fn reviewed_final(known: Occurrence(Bundle(o))) -> Option(Bundle(o)) {
-  list.fold(
-    occurrence.reviews(known),
-    Some(occurrence.standing(known).0),
-    fn(final, review) {
-      case final, review.1 {
-        None, _ -> None
-        Some(_), Reject(_) -> None
-        Some(_), Correct(output:, ..) -> Some(output)
-        Some(_), Approve -> final
+  let rejected =
+    list.any(occurrence.reviews(known), fn(review) {
+      case review.1 {
+        Reject(_) -> True
+        Approve | Correct(..) -> False
       }
-    },
-  )
+    })
+  case rejected {
+    True -> None
+    False -> Some(occurrence.reviewed(known))
+  }
 }
 
 /// Precision: of the items recommended in accepted proposals, the share

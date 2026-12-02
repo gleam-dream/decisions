@@ -89,8 +89,9 @@ pub type View(output) {
     notes: List(#(String, String)),
     /// What the recommender proposed.
     recommendation: Recommendation(output),
-    /// The output a verdict on this card would be about: the
-    /// recommendation's, or the latest correction's. An approval approves
+    /// The output a verdict on this card would be about
+    /// (`occurrence.reviewed`): the recommendation's, or the latest
+    /// correction's, a review's correction included. An approval approves
     /// this output.
     standing: output,
     allowed: Verdicts,
@@ -114,7 +115,8 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
         |> option.from_result,
     )
   }
-  let #(standing, approved) = occurrence.standing(shown)
+  let #(_, approved) = occurrence.standing(shown)
+  let standing = occurrence.reviewed(shown)
   let #(waiting_for, approvals) = case shown.status {
     occurrence.Awaiting(eligible:) -> #(
       policy.sets(eligible),
