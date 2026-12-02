@@ -1187,12 +1187,17 @@ pub fn a_reask_that_falls_back_from_a_consult_keeps_its_later_steps_test() {
             policy.at_least(largest_invoice(), 1000.0),
             policy.Consult("deploy.check"),
           ),
+          // The recommended list asks three; only the policy asked again,
+          // falling back from the consult, asks the default's two.
+          When(Always, Ask(Several(3, AnyoneHolding("finance")))),
         ],
         otherwise: Several(2, AnyoneHolding("finance")),
       ),
     )
   let w = world.new()
-  let _ = recommend(w, d, "reply-40", reply_only())
+  let waiting = recommend(w, d, "reply-40", reply_only())
+  assert waiting.status
+    == occurrence.Awaiting(Several(3, AnyoneHolding("finance")))
   let assert Ok(corrected) =
     decide_on(w, d, card(w, d, "reply-40", fiona), reply_and_bill(), [
       #("bill", "owed"),
