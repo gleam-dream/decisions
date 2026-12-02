@@ -1151,6 +1151,56 @@ pub fn a_review_on_a_showing_before_a_correction_is_refused_test() {
 
 // -- Round four ------------------------------------------------------------------
 
+pub fn a_retry_after_a_review_correction_is_refused_test() {
+  let w = world.new()
+  let d =
+    desk_over(
+      point() |> decisions.reviewed_by("auditors"),
+      policies.checked(
+        version: 1,
+        rules: [
+          When(
+            policy.at_least(largest_invoice(), 1000.0),
+            Ask(AnyoneHolding("finance")),
+          ),
+          When(Always, Proceed(PerCent(100), None)),
+        ],
+        otherwise: AnyoneHolding("nobody"),
+      ),
+    )
+  let _ = recommend(w, d, "deploy-41", reply_and_bill())
+  // Fiona removes the invoice; the policy asked again proceeds, sampled.
+  let hers = card(w, d, "deploy-41", fiona)
+  let correct = fn() {
+    decide_on(w, d, hers, reply_only(), [#("bill", "not owed")])
+  }
+  let assert Ok(released) = correct()
+  let assert occurrence.Released(..) = released.status
+  // The same verdict sent again on the same card stands and writes nothing.
+  let assert Ok(again) = correct()
+  assert again.entries == released.entries
+  // Rhea's review puts the invoice back.
+  let assert Ok(_) =
+    world.in_tx(w, decisions.review_bundle(
+      d,
+      _,
+      card(w, d, "deploy-41", rhea),
+      final: reply_and_bill(),
+      reasons: reasons_of([#("bill", "it was owed")]),
+    ))
+  // Fiona's card no longer shows the list that stands: sent again or
+  // resumed from its ticket, it is refused the same way.
+  assert correct() == Error(decisions.OutputChanged)
+  assert world.in_tx(w, decisions.resume(
+      d,
+      _,
+      decisions.ticket(hers),
+      by: fiona,
+    ))
+    |> result.map(fn(_) { Nil })
+    == Error(decisions.OutputChanged)
+}
+
 pub fn a_retry_on_a_superseded_showing_is_refused_test() {
   let d = desk_over(point(), policy_of(Several(3, AnyoneHolding("operators"))))
   let w = world.new()

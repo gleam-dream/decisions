@@ -269,7 +269,7 @@
       [`ReasonRequired`], [A rejection or correction with an empty reason category.], [Final], [Supply a category.],
       [`NoteRequired`], [The reason is missing context and the validator wrote no note.], [Final], [Note what was missing, then decide.],
       [`NeverShown`], [The card or ticket names no recorded showing to its holder.], [Final], [Open the card.],
-      [`OutputChanged`], [Someone else corrected the output after this card was shown, by a verdict or by a review; also `review` and `review_bundle` on such a showing.], [Final], [Open the card again.],
+      [`OutputChanged`], [Someone else corrected the output after this card was shown, by a verdict or by a review, whatever the occurrence has become since: `decide` and `resume` refuse the card alike (#adr(11)); also `review` and `review_bundle` on such a showing.], [Final], [Open the card again.],
       [`NotHeld`], [`withdraw` on an occurrence not on hold, or after the hold ended by the store clock.], [Final], [Nothing can be withdrawn.],
       [`NotTheDecider`], [`withdraw` by someone other than the decider, or `withdraw_as` by someone who is neither the decider nor a withdrawer.], [Final], [Ask the decider or a withdrawer.],
       [`NotReleased`], [`report` before a release.], [Final], [Nothing outside can have happened.],

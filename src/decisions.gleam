@@ -1783,7 +1783,10 @@ fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
 /// wake-up that expires it was delivered.
 ///
 /// The same verdict sent again on the same card returns the occurrence and
-/// runs nothing. Under `Several`, a validator gives one verdict per output
+/// runs nothing, unless someone else corrected the output since, by a
+/// verdict or a review: the card is then refused with `OutputChanged`, as
+/// `resume` refuses its ticket, whatever the occurrence has become. Under
+/// `Several`, a validator gives one verdict per output
 /// that stands: after approving, they may not reject or correct the same
 /// output (`NotEligible`); after someone else corrects it, they decide
 /// again on the new output.
@@ -2079,6 +2082,13 @@ fn decide_with(
         _ -> save(desk, tx, draft)
       }
     }
+    // A card that no longer shows the output that stands is refused as
+    // `resume` refuses its ticket, whatever the occurrence has become.
+    False, _ if stale ->
+      Error(case was_shown(waiting, validator, card.seen) {
+        True -> OutputChanged
+        False -> NeverShown
+      })
     False, _ ->
       Error(case settled_by_verdict(waiting) {
         Ok(by) -> AlreadyDecided(by:)
