@@ -930,8 +930,21 @@ pub fn a_reviewer_rejection_reaches_the_tally_test() {
   let assert [#("rhea", Reject(..))] = occurrence.reviews(reviewed)
   assert occurrence.item_reasons(reviewed)
     == [ItemReason("rhea", named("deploy"), Reason("the freeze was on", None))]
+  // The rejected proposal counts none of its items.
   let assert [#(_, tally)] = learning.bundle_tally([reviewed])
-  assert #(tally.as_proposed, tally.rejected) == #(0, 1)
+  assert tally
+    == BundleTally(
+      proposed: 1,
+      as_proposed: 0,
+      modified: 0,
+      rejected: 1,
+      items_proposed: 0,
+      kept: 0,
+      corrected: 0,
+      removed: 0,
+      added: 0,
+      moved: 0,
+    )
 }
 
 // -- Round three: retries, holds, consults and stale reviews -----------------------
