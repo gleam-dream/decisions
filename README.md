@@ -847,7 +847,8 @@ name, so a rename reads as removed and added. `learning.bundle_tally`
 counts, per recommender, proposals approved as proposed, approved as
 modified and rejected outright (a review's correction or rejection
 included), and the items a person judged kept, corrected, removed, added
-and moved; an item no person judged is counted `unverified`.
+and moved; an item no person judged is counted `unverified`, and an
+accepted list no person judged at all `unchecked`.
 `bundle_precision` is the share of person-judged proposed items kept
 unchanged; `bundle_recall` the share of final person-judged items whose slot
 the recommender proposed.
@@ -867,6 +868,7 @@ import decisions/bundle.{type Bundle}
 import decisions/fact
 import decisions/learning
 import decisions/memory.{type Tx}
+import decisions/model
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding, Ask, When}
 import decisions/vocabulary.{
@@ -976,6 +978,19 @@ fn plan(items: List(#(String, Command))) -> Bundle(Command) {
 /// approves. It returns the diff, what was deployed, and the tally.
 pub fn run() -> #(List(bundle.ItemDiff(Command)), String, learning.BundleTally) {
   let store = memory.new()
+  let judged = deploy_9(store)
+  let assert occurrence.Released(final: released, ..) = judged.status
+  let assert Ok(deployed) =
+    memory.transaction(store, fn(tx) { Ok(memory.get(tx, "deployed")) })
+  let assert [#(_, tally)] = learning.bundle_tally([judged])
+  #(
+    bundle.diff(judged.recommendation.output, released),
+    result.unwrap(deployed, ""),
+    tally,
+  )
+}
+
+fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
   let rita = Validator(subject: "rita", holds: ["operators"])
   let proposed =
     plan([
@@ -1030,15 +1045,61 @@ pub fn run() -> #(List(bundle.ItemDiff(Command)), String, learning.BundleTally) 
         ]),
       )
     })
-  let assert occurrence.Released(final: released, ..) = judged.status
-  let assert Ok(deployed) =
-    memory.transaction(store, fn(tx) { Ok(memory.get(tx, "deployed")) })
-  let assert [#(_, tally)] = learning.bundle_tally([judged])
-  #(
-    bundle.diff(judged.recommendation.output, released),
-    result.unwrap(deployed, ""),
-    tally,
-  )
+  judged
+}
+
+```
+
+<!-- prettier-ignore-end -->
+
+A candidate is scored item by item the same way. `learning.bundle_replay(examples,
+candidate)` runs the candidate on each recorded example and counts its lists
+by the rules of `bundle_tally`: the same final list, the same diff and the
+same items a person judged, so an item nobody judged counts `unverified` for
+the candidate too, whether it proposed the item or left it out (ADR-0080). A candidate that gets most commands right then
+scores above one that gets none, where the whole-list `replay` scores both
+as disagreeing.
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: examples/usage/src/decisions_usage/bundle.gleam#bundle-replay -->
+```gleam
+/// A second planner, scored item by item on the same recorded deployment
+/// before it replaces the first. It returns the recorded tally and the
+/// candidate's, counted by the same rules.
+pub fn replay() -> #(learning.BundleTally, learning.BundleReplay) {
+  let store = memory.new()
+  let judged = deploy_9(store)
+  let assert Ok(example) =
+    learning.example(
+      judged,
+      as_of: memory.now(store),
+      from: learning.Archive(
+        render: fn(_) { Ok("deploy-1") },
+        reads: fn(_) { [] },
+        content: fn(_) { Ok("") },
+      ),
+    )
+  // The candidate adds the release flag, but still deploys and still
+  // misses the smoke test.
+  let candidate =
+    model.new(fn(_, _) {
+      Ok(
+        Recommendation(
+          output: plan([
+            #("migrate", Migrate(2)),
+            #("build", Run("build --release")),
+            #("deploy", Run("deploy")),
+          ]),
+          by: Rules("deploy-planner", "2"),
+          explanation: RuleFired("plan"),
+          signals: [],
+          reads: [],
+        ),
+      )
+    })
+  let assert [#(_, recorded)] = learning.bundle_tally([judged])
+  #(recorded, learning.bundle_replay([example], candidate))
 }
 ```
 
@@ -1931,6 +1992,16 @@ pub fn score(
 <!-- prettier-ignore-end -->
 
 `decisions_otp/replay` spreads a replay over every core with the same tally.
+`learning.answer(example, candidate)` returns what the candidate answered on
+one example, in that same world, for a metric of your own.
+
+`learning.example_to_json` writes `decision-example.v2`. Every document has
+the same members; the last six hold a bundle's per-item supervision: the
+item policy's version (`null` when none pre-judged the list) and its
+pre-judgments, where each item stands, every reason a person gave for an
+item, the hand-overs people made and the delegates' returns (ADR-0080). A
+member with nothing to say is an empty array, each fact is written once,
+and who judged at a delegate point is tagged as a person or as the point.
 
 ## Run it on the BEAM
 

@@ -11,6 +11,7 @@ import decisions/bundle.{type Bundle}
 import decisions/fact
 import decisions/learning
 import decisions/memory.{type Tx}
+import decisions/model
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding, Ask, When}
 import decisions/vocabulary.{
@@ -120,6 +121,19 @@ fn plan(items: List(#(String, Command))) -> Bundle(Command) {
 /// approves. It returns the diff, what was deployed, and the tally.
 pub fn run() -> #(List(bundle.ItemDiff(Command)), String, learning.BundleTally) {
   let store = memory.new()
+  let judged = deploy_9(store)
+  let assert occurrence.Released(final: released, ..) = judged.status
+  let assert Ok(deployed) =
+    memory.transaction(store, fn(tx) { Ok(memory.get(tx, "deployed")) })
+  let assert [#(_, tally)] = learning.bundle_tally([judged])
+  #(
+    bundle.diff(judged.recommendation.output, released),
+    result.unwrap(deployed, ""),
+    tally,
+  )
+}
+
+fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
   let rita = Validator(subject: "rita", holds: ["operators"])
   let proposed =
     plan([
@@ -174,14 +188,47 @@ pub fn run() -> #(List(bundle.ItemDiff(Command)), String, learning.BundleTally) 
         ]),
       )
     })
-  let assert occurrence.Released(final: released, ..) = judged.status
-  let assert Ok(deployed) =
-    memory.transaction(store, fn(tx) { Ok(memory.get(tx, "deployed")) })
-  let assert [#(_, tally)] = learning.bundle_tally([judged])
-  #(
-    bundle.diff(judged.recommendation.output, released),
-    result.unwrap(deployed, ""),
-    tally,
-  )
+  judged
 }
+
 // snips-end: bundle
+
+// snips-start: bundle-replay
+/// A second planner, scored item by item on the same recorded deployment
+/// before it replaces the first. It returns the recorded tally and the
+/// candidate's, counted by the same rules.
+pub fn replay() -> #(learning.BundleTally, learning.BundleReplay) {
+  let store = memory.new()
+  let judged = deploy_9(store)
+  let assert Ok(example) =
+    learning.example(
+      judged,
+      as_of: memory.now(store),
+      from: learning.Archive(
+        render: fn(_) { Ok("deploy-1") },
+        reads: fn(_) { [] },
+        content: fn(_) { Ok("") },
+      ),
+    )
+  // The candidate adds the release flag, but still deploys and still
+  // misses the smoke test.
+  let candidate =
+    model.new(fn(_, _) {
+      Ok(
+        Recommendation(
+          output: plan([
+            #("migrate", Migrate(2)),
+            #("build", Run("build --release")),
+            #("deploy", Run("deploy")),
+          ]),
+          by: Rules("deploy-planner", "2"),
+          explanation: RuleFired("plan"),
+          signals: [],
+          reads: [],
+        ),
+      )
+    })
+  let assert [#(_, recorded)] = learning.bundle_tally([judged])
+  #(recorded, learning.bundle_replay([example], candidate))
+}
+// snips-end: bundle-replay
