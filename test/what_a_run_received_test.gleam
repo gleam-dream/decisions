@@ -284,21 +284,21 @@ pub fn reads_are_kept_as_received_test() {
 
 fn abstains() -> model.Model(String) {
   model.new(fn(_, sources: model.Sources) {
-    let _ = sources.read("rule", "s1")
+    use _ <- result.try(sources.read("rule", "s1"))
     Error(model.failure(model.Declined("no rule")))
   })
 }
 
 fn declines() -> model.Model(String) {
   model.new(fn(_, sources: model.Sources) {
-    let _ = sources.read("classifier", "s2")
+    use _ <- result.try(sources.read("classifier", "s2"))
     Error(model.failure(model.Declined("unsure")))
   })
 }
 
 fn answers() -> model.Model(String) {
   model.new(fn(_, sources: model.Sources) {
-    let _ = sources.read("llm", "s3")
+    use _ <- result.try(sources.read("llm", "s3"))
     Ok(answer("x", []))
   })
 }
@@ -607,6 +607,14 @@ pub fn the_export_holds_what_abstaining_stages_read_test() {
       tally: Tally(agreed: 1, judged: 1, rejected: 0, right: 0, assessed: 0),
       unanswered: [],
     )
+  // The stages fail on a read the example does not hold, so `unanswered`
+  // being empty above says the replay supplied every one of them: without
+  // the reads of the stages that abstained, the first stage is unanswered.
+  let without_abstained =
+    learning.Example(..example, reads: list.drop(example.reads, 2))
+  let assert Replay(unanswered: [#("k4", failure)], ..) =
+    learning.replay([without_abstained], cascade(), same: fn(a, b) { a == b })
+  assert failure.cause == model.NotRecorded("rule", "s1")
 }
 
 pub fn a_read_two_stages_received_differently_replays_as_the_later_test() {
