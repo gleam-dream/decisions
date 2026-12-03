@@ -3,7 +3,7 @@
 import decisions.{type Desk, type Gated, type Ordinary, type Point, Gated}
 import decisions/fact.{type Key}
 import decisions/memory.{type Tx}
-import decisions/model.{type Model, type Sources, type Stage, Sources}
+import decisions/model.{type Model, type Sources, Sources}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Policy, AnyoneHolding, PerCent, Proceed, When}
 import decisions/vocabulary.{
@@ -123,8 +123,13 @@ fn number(context: Manifest, sources: Sources) -> Result(Int, model.Failure) {
   }
 }
 
-fn stage(answer: fn(Int) -> Option(Recommendation(String))) -> Stage(String) {
-  fn(context, sources) { number(context, sources) |> result.map(answer) }
+/// A cascade stage over the transaction's number: it answers, or
+/// declines so that the next stage runs.
+fn stage(answer: fn(Int) -> Option(Recommendation(String))) -> Model(String) {
+  model.over(number, fn(n) {
+    answer(n)
+    |> option.to_result(model.failure(model.Declined("not this stage's")))
+  })
 }
 
 /// Rules, then a classifier, then one model call.

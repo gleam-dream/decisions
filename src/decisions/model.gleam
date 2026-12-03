@@ -6,14 +6,16 @@
 //// `run` is the only way to call a model. It puts the reads the model
 //// received on its recommendation, so the record says what the model had:
 ////
-//// - A model built with `new`, `over` or `cascade` is **observed**: every
-////   read that `Sources.read` answered while the model ran is recorded.
-////   This is right for a model that uses every answer it asks for, such as
-////   one provider call or a rule.
+//// - A model built with `new` or `over` is **observed**: every read that
+////   `Sources.read` answered while the model ran is recorded. This is
+////   right for a model that uses every answer it asks for, such as one
+////   provider call or a rule.
 //// - A model built with `reporting` **reports** what it received in its
-////   recommendation's `reads`, and that report is believed. An agent loop
-////   whose tool can read and then fail uses this, so that a read the model
-////   never received is never on the record.
+////   recommendation's `reads`, and that report is believed, also when it
+////   is empty. An agent loop whose tool can read and then fail uses this,
+////   so that a read the model never received is never on the record.
+//// - A `cascade` runs models in order, and each is counted as its own
+////   constructor says.
 ////
 //// Reads are kept as received: in order, and a read made twice twice. A
 //// model that fails keeps the reads it received before it failed on its
@@ -50,7 +52,6 @@ import gleam/dynamic/decode.{type Decoder}
 import gleam/int
 import gleam/json.{type Json}
 import gleam/list
-import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration.{type Duration}
@@ -192,44 +193,37 @@ pub fn reporting(
   Model(counting: Reported, call:)
 }
 
-/// One step of a cascade: it recommends, or abstains with `None` or by
-/// declining (`Declined`). A stage whose recommendation or failure names
-/// its reads is believed, as `run` is for the model `stage` wraps; the
-/// reads of one that names none are observed.
-pub type Stage(output) =
-  fn(Manifest, Sources) -> Result(Option(Recommendation(output)), Failure)
-
-/// A model whose first answering stage recommends. That stage's own
-/// recommender is kept, so the record shows which stage answered, and only
-/// the reads that stage received are on the recommendation. When stages
-/// abstained before it, the explanation is `vocabulary.Cascaded`: each
-/// abstaining stage in order, with the reads it received and the reason
-/// it declined, around the answering stage's own explanation. A cascade
-/// whose first stage answers has that stage's explanation unchanged. When
-/// no stage answers the failure is `Declined`, carrying every read the
-/// stages received. Any other failure of a stage stops the cascade,
-/// carrying the reads received so far, and so does a decline that names
-/// evidence, so that the evidence stays on the record.
-pub fn cascade(stages: List(Stage(output))) -> Model(output) {
+/// A model whose stages are models, tried in order: the first that
+/// recommends answers. A stage abstains by declining: it fails with the
+/// cause `Declined` and names no evidence, and the next stage runs. Any
+/// other failure of a stage stops the cascade, and so does a decline that
+/// names evidence, so that the evidence stays on the record.
+///
+/// Each stage is run as `run` runs it, so its reads are counted as its own
+/// constructor says: observed for `new` and `over`, reported and believed
+/// for `reporting` and `over_reporting`, also when it reports none. The
+/// answering stage's own recommender is kept, so the record shows which
+/// stage answered, and only the reads that stage received are on the
+/// recommendation. When stages abstained before it, the explanation is
+/// `vocabulary.Cascaded`: each abstaining stage in order, with the reads it
+/// received and the reason it declined, around the answering stage's own
+/// explanation. A cascade whose first stage answers has that stage's
+/// explanation unchanged.
+///
+/// A cascade that fails has every read its stages received on its
+/// failure: when no stage answers the cause is `Declined`, and when a
+/// stage stops it the cause and the evidence are that stage's.
+pub fn cascade(stages: List(Model(output))) -> Model(output) {
   reporting(fn(context, sources) { first(stages, context, sources, [], []) })
 }
 
 fn first(
-  stages: List(Stage(output)),
+  stages: List(Model(output)),
   context: Manifest,
   sources: Sources,
   abstained: List(Abstention),
   received: List(Ref),
 ) -> Result(Recommendation(output), Failure) {
-  let abstain = fn(rest, reads, reason) {
-    first(
-      rest,
-      context,
-      sources,
-      [Abstention(reads:, reason:), ..abstained],
-      list.append(received, reads),
-    )
-  }
   case stages {
     [] ->
       Error(Failure(
@@ -238,43 +232,29 @@ fn first(
         reads: received,
       ))
     [stage, ..rest] ->
-      case observing(sources, fn(observed) { stage(context, observed) }) {
-        Error(raised) -> Error(after(received, raised))
-        Ok(#(Error(failure), observed)) -> {
-          // A stage whose failure names its reads is believed, as `run` is
-          // for the model `stage` wraps; one that names none is observed.
-          let reads = case failure.reads {
-            [] -> observed
-            named -> named
-          }
-          case failure.cause, failure.evidence {
-            // A decline the model backed with evidence stops the cascade,
-            // so the evidence stays on the record.
-            Declined(reason:), [] -> abstain(rest, reads, Some(reason))
-            _, _ ->
-              Error(Failure(..failure, reads: list.append(received, reads)))
-          }
-        }
-        Ok(#(Ok(None), reads)) -> abstain(rest, reads, None)
-        Ok(#(Ok(Some(recommendation)), observed)) -> {
-          // A stage that names its reads is believed, as `run` is for the
-          // model `stage` wraps; one that names none is observed.
-          let recommendation = case recommendation.reads {
-            [] -> with_reads_on(recommendation, observed)
-            _ -> recommendation
-          }
-          Ok(case abstained {
+      case run(stage, context, sources) {
+        Ok(recommendation) ->
+          Ok(case list.reverse(abstained) {
             [] -> recommendation
-            _ ->
+            abstained ->
               Recommendation(
                 ..recommendation,
                 explanation: Cascaded(
-                  abstained: list.reverse(abstained),
+                  abstained:,
                   answer: recommendation.explanation,
                 ),
               )
           })
-        }
+        Error(Failure(cause: Declined(reason:), evidence: [], reads:)) ->
+          first(
+            rest,
+            context,
+            sources,
+            [Abstention(reads:, reason:), ..abstained],
+            list.append(received, reads),
+          )
+        Error(failure) ->
+          Error(Failure(..failure, reads: list.append(received, failure.reads)))
       }
   }
 }
@@ -531,16 +511,6 @@ pub fn digest(body: String) -> String {
   crypto.hash(crypto.Sha256, bit_array.from_string(body))
   |> bit_array.base16_encode
   |> string.lowercase
-}
-
-/// A model as one stage of a cascade: it answers with its recommendation,
-/// a model that declines (`Declined`) abstains with its reason on the
-/// record, and any other failure stops the cascade. Its reads are counted
-/// as the model's own are: observed or reported. The stage returns the
-/// model's failure as `run` gave it, so outside a cascade a decline is
-/// `Error`, not `Ok(None)`.
-pub fn stage(model: Model(output)) -> Stage(output) {
-  fn(context, sources) { run(model, context, sources) |> result.map(Some) }
 }
 
 type Cell

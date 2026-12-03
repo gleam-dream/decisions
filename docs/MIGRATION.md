@@ -217,12 +217,16 @@ A model run keeps what it received (ADR-0079).
 - `vocabulary.Explanation` gains `Cascaded(abstained, answer)`: add a branch
   where you match every variant.
 - A recommendation's reads keep repeats, in the order received.
-- A cascade stage that fails with `Declined` abstains, and the next stage
-  runs; it used to stop the cascade. A decline backed by evidence still stops
-  it. `model.stage(model)` returns the model's decline as `Error`, where it
-  returned `Ok(None)`.
-- A cascade stage whose recommendation names its reads is believed; reads it
-  made and did not name are no longer added.
+- `model.cascade` takes models: `cascade(stages: List(Model(output)))`.
+  `model.Stage` and `model.stage` are removed. Pass a model where you passed
+  `model.stage(model)`, and wrap a stage function in the constructor that
+  says how its reads are counted, `model.new(stage)` for a stage that uses
+  every answer it reads.
+- A stage abstains in one way: it fails with the cause `Declined` and no
+  evidence, and the next stage runs (a decline used to stop the cascade). A
+  stage that returned `Ok(None)` returns
+  `Error(model.failure(model.Declined(reason)))`, and the reason is kept on
+  the record. A decline that names evidence still stops the cascade.
 - `learning.read_tally` is new.
 
 ### Measurement

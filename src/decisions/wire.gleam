@@ -361,7 +361,7 @@ pub fn explanation(given: Explanation) -> Json {
           json.array(abstained, fn(stage: Abstention) {
             json.object([
               #("reads", json.array(stage.reads, ref)),
-              #("reason", optional(stage.reason, json.string)),
+              #("reason", json.string(stage.reason)),
             ])
           }),
         ),
@@ -397,11 +397,7 @@ pub fn explanation_decoder() -> Decoder(Explanation) {
         "abstained",
         decode.list({
           use reads <- decode.field("reads", decode.list(ref_decoder()))
-          use reason <- decode.optional_field(
-            "reason",
-            None,
-            decode.optional(decode.string),
-          )
+          use reason <- decode.field("reason", decode.string)
           decode.success(Abstention(reads:, reason:))
         }),
       )

@@ -2104,7 +2104,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
       abstained: [
         vocabulary.Abstention(
           reads: [vocabulary.Ref("price_list", "2026", "1")],
-          reason: Some("no rule for an invoice"),
+          reason: "no rule for an invoice",
         ),
       ],
       answer: RuleFired("order"),

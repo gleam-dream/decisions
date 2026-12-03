@@ -719,11 +719,7 @@ pub fn n_a_model_as_a_stage_and_a_revision_now_test() {
     })
   let sources = model.recorded([], [])
   let assert Ok(recommended) =
-    model.run(
-      model.cascade([model.stage(declines), model.stage(answers)]),
-      Manifest([], "r"),
-      sources,
-    )
+    model.run(model.cascade([declines, answers]), Manifest([], "r"), sources)
   assert recommended.output == "b"
   // The revision a capture gives is what `digest` gives the same content.
   let db = world.new().db

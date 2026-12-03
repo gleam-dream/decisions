@@ -19,7 +19,7 @@ import decisions/vocabulary.{
 import decisions/wire
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleam/result
 import gleam/time/duration
 import support/policies
@@ -281,27 +281,29 @@ pub fn reads_are_kept_as_received_test() {
 
 // -- A cascade shows the stages that abstained -------------------------------------
 
-fn abstains(_, sources: model.Sources) {
-  let _ = sources.read("rule", "s1")
-  Ok(None)
+fn abstains() -> model.Model(String) {
+  model.new(fn(_, sources: model.Sources) {
+    let _ = sources.read("rule", "s1")
+    Error(model.failure(model.Declined("no rule")))
+  })
 }
 
-fn declines() -> model.Stage(String) {
-  model.stage(
-    model.new(fn(_, sources: model.Sources) {
-      let _ = sources.read("classifier", "s2")
-      Error(model.failure(model.Declined("unsure")))
-    }),
-  )
+fn declines() -> model.Model(String) {
+  model.new(fn(_, sources: model.Sources) {
+    let _ = sources.read("classifier", "s2")
+    Error(model.failure(model.Declined("unsure")))
+  })
 }
 
-fn answers(_, sources: model.Sources) {
-  let _ = sources.read("llm", "s3")
-  Ok(Some(answer("x", [])))
+fn answers() -> model.Model(String) {
+  model.new(fn(_, sources: model.Sources) {
+    let _ = sources.read("llm", "s3")
+    Ok(answer("x", []))
+  })
 }
 
 fn cascade() -> model.Model(String) {
-  model.cascade([abstains, declines(), answers])
+  model.cascade([abstains(), declines(), answers()])
 }
 
 pub fn a_cascade_shows_the_stages_that_abstained_test() {
@@ -310,8 +312,8 @@ pub fn a_cascade_shows_the_stages_that_abstained_test() {
   let explanation =
     Cascaded(
       abstained: [
-        Abstention(reads: [read("rule", "s1")], reason: None),
-        Abstention(reads: [read("classifier", "s2")], reason: Some("unsure")),
+        Abstention(reads: [read("rule", "s1")], reason: "no rule"),
+        Abstention(reads: [read("classifier", "s2")], reason: "unsure"),
       ],
       answer: RuleFired("probe"),
     )
@@ -324,24 +326,48 @@ pub fn a_cascade_shows_the_stages_that_abstained_test() {
 
   // A first stage that answers keeps its own explanation.
   let assert Ok(direct) =
-    model.run(model.cascade([answers]), context(), sources())
+    model.run(model.cascade([answers()]), context(), sources())
   assert direct.explanation == RuleFired("probe")
 
   // No stage answers: declined, with every read the stages received.
   let assert Error(failure) =
-    model.run(model.cascade([abstains, declines()]), context(), sources())
-  assert failure.cause == model.Declined("no stage of the cascade answered")
-  assert failure.reads == [read("rule", "s1"), read("classifier", "s2")]
+    model.run(model.cascade([abstains(), declines()]), context(), sources())
+  assert failure
+    == model.Failure(
+      cause: model.Declined("no stage of the cascade answered"),
+      evidence: [],
+      reads: [read("rule", "s1"), read("classifier", "s2")],
+    )
 
   // A stage that fails stops the cascade with the reads so far.
-  let breaks = fn(_, sources: model.Sources) {
-    let _ = sources.read("llm", "s4")
-    Error(model.failure(model.ProviderFailed("llm", "503")))
-  }
+  let breaks =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("llm", "s4")
+      Error(model.failure(model.ProviderFailed("llm", "503")))
+    })
   let assert Error(failure) =
-    model.run(model.cascade([abstains, breaks, answers]), context(), sources())
+    model.run(
+      model.cascade([abstains(), breaks, answers()]),
+      context(),
+      sources(),
+    )
   assert failure.cause == model.ProviderFailed("llm", "503")
   assert failure.reads == [read("rule", "s1"), read("llm", "s4")]
+
+  // So does a stage that raises.
+  let raises =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("llm", "s5")
+      panic as "boom"
+    })
+  let assert Error(failure) =
+    model.run(
+      model.cascade([abstains(), raises, answers()]),
+      context(),
+      sources(),
+    )
+  let assert model.Raised(_) = failure.cause
+  assert failure.reads == [read("rule", "s1"), read("llm", "s5")]
 
   // The record keeps the abstentions.
   let w = world.new()
@@ -350,15 +376,15 @@ pub fn a_cascade_shows_the_stages_that_abstained_test() {
 }
 
 pub fn a_nested_cascade_keeps_abstaining_reads_off_the_recommendation_test() {
-  let inner = model.cascade([abstains, answers])
+  let inner = model.cascade([abstains(), answers()])
   let expected =
     Cascaded(
-      abstained: [Abstention(reads: [read("rule", "s1")], reason: None)],
+      abstained: [Abstention(reads: [read("rule", "s1")], reason: "no rule")],
       answer: RuleFired("probe"),
     )
   // As a stage of another cascade, and run inside another model.
   let assert Ok(staged) =
-    model.run(model.cascade([model.stage(inner)]), context(), sources())
+    model.run(model.cascade([inner]), context(), sources())
   assert staged.reads == [read("llm", "s3")]
   assert staged.explanation == expected
   let assert Ok(wrapped) =
@@ -374,24 +400,22 @@ pub fn a_nested_cascade_keeps_abstaining_reads_off_the_recommendation_test() {
 pub fn a_reporting_stage_is_believed_test() {
   // The tool read `lost` and failed; the agent received only `kept`.
   let agent = fn(answering: Bool) {
-    model.stage(
-      model.reporting(fn(_, sources: model.Sources) {
-        let _ = sources.read("tool", "lost")
-        case answering {
-          True -> Ok(answer("x", [read("tool", "kept")]))
-          False ->
-            Error(
-              model.Failure(cause: model.Declined("no"), evidence: [], reads: [
-                read("tool", "kept"),
-              ]),
-            )
-        }
-      }),
-    )
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("tool", "lost")
+      case answering {
+        True -> Ok(answer("x", [read("tool", "kept")]))
+        False ->
+          Error(
+            model.Failure(cause: model.Declined("no"), evidence: [], reads: [
+              read("tool", "kept"),
+            ]),
+          )
+      }
+    })
   }
   let assert Ok(abstained) =
-    model.run(model.cascade([agent(False), answers]), context(), sources())
-  let assert Cascaded(abstained: [Abstention(reads:, reason: Some("no"))], ..) =
+    model.run(model.cascade([agent(False), answers()]), context(), sources())
+  let assert Cascaded(abstained: [Abstention(reads:, reason: "no")], ..) =
     abstained.explanation
   assert reads == [read("tool", "kept")]
   let assert Ok(answered) =
@@ -399,23 +423,74 @@ pub fn a_reporting_stage_is_believed_test() {
   assert answered.reads == [read("tool", "kept")]
 }
 
+pub fn a_reporting_stage_that_reports_no_reads_has_none_test() {
+  // The tool read `lost` and failed, and the agent received nothing: the
+  // read is on no record, in a cascade as when the model runs alone
+  // (ADR 0009).
+  let answering =
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("tool", "lost")
+      Ok(answer("x", []))
+    })
+  let assert Ok(alone) = model.run(answering, context(), sources())
+  assert alone.reads == []
+  let assert Ok(staged) =
+    model.run(model.cascade([answering]), context(), sources())
+  assert staged.reads == []
+
+  // Abstaining: the abstention holds no read, and neither does the
+  // failure when no stage answers.
+  let declining =
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("tool", "lost")
+      Error(model.failure(model.Declined("no")))
+    })
+  let assert Ok(after) =
+    model.run(model.cascade([declining, answering]), context(), sources())
+  assert after.reads == []
+  assert after.explanation
+    == Cascaded(
+      abstained: [Abstention(reads: [], reason: "no")],
+      answer: RuleFired("probe"),
+    )
+  assert model.run(model.cascade([declining]), context(), sources())
+    == Error(model.failure(model.Declined("no stage of the cascade answered")))
+
+  // Failing otherwise: the failure that stops the cascade holds no read.
+  let failing =
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("tool", "lost")
+      Error(model.failure(model.ProviderFailed("llm", "503")))
+    })
+  assert model.run(model.cascade([failing]), context(), sources())
+    == Error(model.failure(model.ProviderFailed("llm", "503")))
+}
+
 pub fn a_decline_backed_by_evidence_stops_the_cascade_test() {
   let exchange = Ref("exchange", "x1", "1")
-  let backed = fn(_, sources: model.Sources) {
-    let _ = sources.read("classifier", "s2")
-    Error(
-      model.Failure(
-        cause: model.Declined("unsure"),
-        evidence: [exchange],
-        reads: [],
-      ),
-    )
-  }
+  let backed =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("classifier", "s2")
+      Error(
+        model.Failure(
+          cause: model.Declined("unsure"),
+          evidence: [exchange],
+          reads: [],
+        ),
+      )
+    })
   let assert Error(failure) =
-    model.run(model.cascade([abstains, backed, answers]), context(), sources())
-  assert failure.cause == model.Declined("unsure")
-  assert failure.evidence == [exchange]
-  assert failure.reads == [read("rule", "s1"), read("classifier", "s2")]
+    model.run(
+      model.cascade([abstains(), backed, answers()]),
+      context(),
+      sources(),
+    )
+  assert failure
+    == model.Failure(
+      cause: model.Declined("unsure"),
+      evidence: [exchange],
+      reads: [read("rule", "s1"), read("classifier", "s2")],
+    )
 }
 
 pub fn reads_keep_the_order_received_around_an_inner_run_test() {

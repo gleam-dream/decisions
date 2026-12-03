@@ -107,10 +107,9 @@ pub type Explanation {
 }
 
 /// A cascade stage that abstained: the reads it received, in order, and
-/// the reason it gave when it declined (`None` when it abstained without
-/// one).
+/// the reason it gave when it declined.
 pub type Abstention {
-  Abstention(reads: List(Ref), reason: Option(String))
+  Abstention(reads: List(Ref), reason: String)
 }
 
 /// A value a policy may read. A policy reads nothing but named facts and
