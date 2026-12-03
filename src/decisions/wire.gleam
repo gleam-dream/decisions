@@ -405,6 +405,14 @@ pub fn explanation_decoder() -> Decoder(Explanation) {
   explanation_with(reads_decoder())
 }
 
+/// Decodes an explanation as the library stored or rendered it, for its
+/// own records and cards only: the reads of each stage that abstained are
+/// decoded as `stored_reads_decoder` decodes them. Not for application use.
+@internal
+pub fn stored_explanation_decoder() -> Decoder(Explanation) {
+  explanation_with(stored_reads_decoder())
+}
+
 fn explanation_with(reads_decoder: Decoder(Reads)) -> Decoder(Explanation) {
   use tag <- decode.field("t", decode.string)
   case tag {

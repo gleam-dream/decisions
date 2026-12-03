@@ -239,7 +239,7 @@ pub fn received(reads: Reads) -> List(Ref) {
 }
 
 /// The reads as a record stored them, for the library's own reading of its
-/// stored entries only: a reference repeated is kept once, and a read with
+/// stored entries and of the cards it renders of them only: a reference repeated is kept once, and a read with
 /// two contents, which only a record written before 0.5 holds, is kept as
 /// it was received. Not for application use: build reads with `reads`.
 @internal

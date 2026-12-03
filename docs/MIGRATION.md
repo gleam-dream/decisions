@@ -108,10 +108,11 @@ add it where you match every `model.Cause`.
 one read two contents, on the recommendation, across it and the stages
 that abstained, or on the failure, with the new refusal
 `ContradictoryReads(vocabulary.TwoContents)`, disposition `Poisoned`.
-`wire.reads_decoder`, `wire.explanation_decoder`, `wire.decode_recommendation`
-and the card codec decode such reads no more. A record written by 0.4 that
-holds them is still read back by the store as stored; it cannot be
-written again, and a card of it does not decode on a client.
+`wire.reads_decoder`, `wire.explanation_decoder` and `wire.decode_recommendation`
+decode such reads no more. A record written by 0.4 that holds them is
+still read back by the store as stored, its card still decodes on a
+client, and every verb on it works; only an application's new proposal or
+failure holding such reads is refused.
 So a proposal built by hand is what the store gives back. `wire.reads` and
 `wire.reads_decoder` write and read `Reads`.
 

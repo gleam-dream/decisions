@@ -24,6 +24,7 @@ import gleam/option.{None}
 import gleam/result
 import gleam/string
 import gleam/time/duration
+import json/blueprint/codec as blueprint
 import support/held
 import support/policies
 import support/world
@@ -1224,4 +1225,57 @@ pub fn an_archive_read_named_by_the_library_for_a_04_record_is_one_read_test() {
       ),
     )
   assert learning.reads(example) == [#(old, "5.1")]
+}
+
+pub fn the_card_of_a_04_record_with_two_contents_decodes_test() {
+  // A 0.4 store wrote one read with two contents; after the upgrade a
+  // client still decodes the card the library renders of it, so an
+  // operator can see and act on the occurrence. The card is the library's
+  // rendering of a stored record, read as the store reads it.
+  let w = world.new()
+  let one = Ref("rate", "brl", "1")
+  let two = Ref("rate", "brl", "2")
+  let _ =
+    recommend(
+      w,
+      "k-card",
+      Recommendation(
+        ..answer("x", [one]),
+        explanation: Cascaded(
+          first: Abstention(reads: held.reads([one]), reason: "no rule"),
+          rest: [],
+          answer: RuleFired("probe"),
+        ),
+      ),
+    )
+  let assert Ok(first) = list.first(memory.entries(w.db, "k-card"))
+  // Both the abstaining stage's reads and the answer's hold both.
+  let at = fn(revision) {
+    "{\"id\":\"brl\",\"kind\":\"rate\",\"revision\":\"" <> revision <> "\"}"
+  }
+  let both = "[" <> at("1") <> "," <> at("2") <> "]"
+  let text = string.replace(first.event, "[" <> at("1") <> "]", both)
+  assert text != first.event
+  memory.tamper(w.db, "k-card", first.seq, text)
+  let assert Ok(card) =
+    world.in_tx(
+      w,
+      decisions.open(
+        desk(),
+        _,
+        occurrence: "k-card",
+        by: world.felipe,
+        latest: fn(ref) { ref.revision },
+      ),
+    )
+  let shown = view.of(card, content: fn(ref: Ref) { Ok(ref.revision) })
+  assert vocabulary.received(shown.recommendation.reads) == [one, two]
+  let assert Ok(document) = view.to_json(shown, wire.text())
+  assert blueprint.decode_json(
+      view.codec(wire.text()),
+      json.to_string(document),
+    )
+    == Ok(shown)
+  // The public decoder of reads stays strict.
+  let assert Error(_) = json.parse(both, wire.reads_decoder())
 }

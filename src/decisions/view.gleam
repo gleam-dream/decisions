@@ -545,7 +545,14 @@ fn recommendation_codec(
   )
   use explanation <- blueprint.field(
     "explanation",
-    passthrough(wire.explanation, wire.explanation_decoder(), vocabulary.OwnAct),
+    // A card is the library's rendering of a stored record, so it reads
+    // the explanation and the reads as the store does: a card of a record
+    // written before 0.5 decodes (ADR 0090).
+    passthrough(
+      wire.explanation,
+      wire.stored_explanation_decoder(),
+      vocabulary.OwnAct,
+    ),
     get: fn(r: Recommendation(o)) { r.explanation },
   )
   use signals <- blueprint.field(
@@ -555,13 +562,9 @@ fn recommendation_codec(
   )
   use reads <- blueprint.field(
     "reads",
-    // Read from a client: one content per read, as `wire.reads_decoder`.
     blueprint.try_map(
       blueprint.list(ref_codec()),
-      decode: fn(refs) {
-        vocabulary.reads(refs)
-        |> result.replace_error("one content per read")
-      },
+      decode: fn(refs) { Ok(vocabulary.stored_reads(refs)) },
       encode: fn(reads) { Ok(vocabulary.received(reads)) },
       placeholder: vocabulary.no_reads,
     ),
