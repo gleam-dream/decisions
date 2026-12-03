@@ -11,6 +11,7 @@ import decisions_usage/deadline_per_occurrence
 import decisions_usage/expect_then_recommend
 import decisions_usage/first_point
 import decisions_usage/four_eyes
+import decisions_usage/polling
 import decisions_usage/provider_effect
 import decisions_usage/replay
 import decisions_usage/same_context.{Dossier}
@@ -171,4 +172,10 @@ pub fn the_reads_a_point_makes_are_counted_test() {
         ),
       ),
     ]
+}
+
+pub fn a_polling_model_asks_each_poll_by_its_own_argument_test() {
+  // The job runs for two polls and settles on the third; each poll is a
+  // read of its own on the record.
+  assert polling.run() == #(8000, ["job-7#1", "job-7#2", "job-7#3"])
 }

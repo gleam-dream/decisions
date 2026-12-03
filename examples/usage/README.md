@@ -27,6 +27,7 @@ the build here. Each topic has a `run` function, and
 | `expect_then_recommend`   | `expect-then-recommend`   | A trigger expected in the transaction that receives it; a newer event supersedes it before the model's late recommendation, which is refused.    |
 | `deadline_per_occurrence` | `deadline-per-occurrence` | A deadline of the occurrence's own, given on the expectation; the draft recommended later keeps it and expires when the window closes.           |
 | `replay`                  | `replay`                  | Recorded occurrences exported as examples and a candidate model scored on them with no network.                                                  |
+| `polling`                 | none                      | A model that waits for a value to change asks for each poll under its own argument, since a run reads a snapshot.                                |
 
 Every topic runs over `decisions/memory`, the single-process store for tests
 and examples.

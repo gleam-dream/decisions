@@ -1,0 +1,178 @@
+//// A run reads a snapshot (ADR 0082): within one `model.run`, a read of a
+//// name and argument that already answered answers again with the content
+//// it gave first, wherever it is made, and a read that failed is not
+//// remembered. The source here gives new content on every call, so a read
+//// that reached it twice would show it.
+
+import decisions/model.{type Sources, Captured, Sources}
+import decisions/vocabulary.{
+  type Recommendation, type Ref, Abstention, Cascaded, Manifest, Recommendation,
+  Ref, RuleFired, Rules,
+}
+import gleam/int
+import gleam/result
+
+type Counter
+
+@external(erlang, "decisions_test_ffi", "new_counter")
+fn new_counter() -> Counter
+
+@external(erlang, "decisions_test_ffi", "next")
+fn next(counter: Counter) -> Int
+
+@external(erlang, "decisions_test_ffi", "in_another_process")
+fn in_another_process(body: fn() -> a) -> a
+
+/// A source whose content changes every time it is asked: the n-th call
+/// answers `v<n>`, at revision `<n>`.
+fn moving(counter: Counter) -> Sources {
+  Sources(resolve: fn(_) { Ok("") }, read: fn(name, argument) {
+    let n = int.to_string(next(counter))
+    Ok(Captured(ref: Ref(kind: name, id: argument, revision: n), body: "v" <> n))
+  })
+}
+
+fn rate(revision: String) -> Ref {
+  Ref(kind: "rate", id: "brl", revision:)
+}
+
+fn context() -> vocabulary.Manifest {
+  Manifest(refs: [], renderer: "probe-1")
+}
+
+fn answer(output: String) -> Recommendation(String) {
+  Recommendation(output, Rules("probe", "1"), RuleFired("probe"), [], [])
+}
+
+fn body(read: Result(model.Captured, model.Failure)) -> String {
+  case read {
+    Ok(captured) -> captured.body
+    Error(failure) -> model.describe(failure.cause)
+  }
+}
+
+/// A stage that reads the rate and declines, giving what it read as its
+/// reason.
+fn abstaining() -> model.Model(String) {
+  model.new(fn(_, sources: Sources) {
+    Error(model.failure(model.Declined(body(sources.read("rate", "brl")))))
+  })
+}
+
+/// A stage that reads the rate and answers with it.
+fn answering() -> model.Model(String) {
+  model.new(fn(_, sources: Sources) {
+    Ok(answer(body(sources.read("rate", "brl"))))
+  })
+}
+
+pub fn two_cascade_stages_reading_one_read_receive_the_first_content_test() {
+  let assert Ok(recommendation) =
+    model.run(
+      model.cascade([abstaining(), answering()]),
+      context(),
+      moving(new_counter()),
+    )
+  assert recommendation.output == "v1"
+  assert recommendation.reads == [rate("1")]
+  assert recommendation.explanation
+    == Cascaded(
+      first: Abstention(reads: [rate("1")], reason: "v1"),
+      rest: [],
+      answer: RuleFired("probe"),
+    )
+}
+
+pub fn a_cascade_stage_receives_what_the_model_around_it_read_first_test() {
+  // The model reads the rate itself, then runs a cascade whose stages read
+  // it too: every reader receives the model's content.
+  let outer =
+    model.new(fn(context, sources: Sources) {
+      let own = body(sources.read("rate", "brl"))
+      use inner <- result.map(model.run(
+        model.cascade([abstaining(), answering()]),
+        context,
+        sources,
+      ))
+      Recommendation(..inner, output: own <> " " <> inner.output)
+    })
+  let assert Ok(recommendation) =
+    model.run(outer, context(), moving(new_counter()))
+  assert recommendation.output == "v1 v1"
+  let assert Cascaded(first: Abstention(reason: "v1", ..), ..) =
+    recommendation.explanation
+}
+
+pub fn a_tool_reading_from_another_process_receives_the_runs_content_test() {
+  // An agent's tool runs in a process of its own and reads through the
+  // sources the model was handed, before and after the model read.
+  let agent =
+    model.reporting(fn(_, sources: Sources) {
+      let tool = fn() { sources.read("rate", "brl") }
+      let assert Ok(first) = in_another_process(tool)
+      let assert Ok(own) = sources.read("rate", "brl")
+      let assert Ok(again) = in_another_process(tool)
+      Ok(
+        Recommendation(
+          ..answer(first.body <> " " <> own.body <> " " <> again.body),
+          reads: [first.ref],
+        ),
+      )
+    })
+  let assert Ok(recommendation) =
+    model.run(agent, context(), moving(new_counter()))
+  assert recommendation.output == "v1 v1 v1"
+  assert recommendation.reads == [rate("1")]
+}
+
+pub fn a_failed_read_is_not_remembered_and_its_retry_is_test() {
+  // The first call fails, the second answers, and the third would answer
+  // differently: the retry receives the second, and so does every read
+  // after it.
+  let counter = new_counter()
+  let flaky =
+    Sources(resolve: fn(_) { Ok("") }, read: fn(name, argument) {
+      case next(counter) {
+        1 -> Error(model.failure(model.ReadFailed(name, argument, "timeout")))
+        n -> {
+          let n = int.to_string(n)
+          Ok(Captured(ref: Ref(name, argument, n), body: "v" <> n))
+        }
+      }
+    })
+  let retrying =
+    model.new(fn(_, sources: Sources) {
+      let failed = sources.read("rate", "brl")
+      let retried = sources.read("rate", "brl")
+      let later = sources.read("rate", "brl")
+      Ok(answer(body(failed) <> " | " <> body(retried) <> " | " <> body(later)))
+    })
+  let assert Ok(recommendation) = model.run(retrying, context(), flaky)
+  assert recommendation.output == "read rate(brl) failed: timeout | v2 | v2"
+  // The failed read was never received, so only the retry is recorded.
+  assert recommendation.reads == [rate("2"), rate("2")]
+}
+
+pub fn a_model_that_polls_varies_the_argument_test() {
+  // The same name under another argument is another read, so a model that
+  // waits for a value to change asks for each poll by its own argument.
+  let polling =
+    model.new(fn(_, sources: Sources) {
+      let first = body(sources.read("job", "7#1"))
+      let second = body(sources.read("job", "7#2"))
+      let first_again = body(sources.read("job", "7#1"))
+      Ok(answer(first <> " " <> second <> " " <> first_again))
+    })
+  let assert Ok(recommendation) =
+    model.run(polling, context(), moving(new_counter()))
+  assert recommendation.output == "v1 v2 v1"
+}
+
+pub fn each_run_takes_its_own_snapshot_test() {
+  // Two runs one after the other each receive what the source says then.
+  let counter = new_counter()
+  let reader = answering()
+  let assert Ok(first) = model.run(reader, context(), moving(counter))
+  let assert Ok(second) = model.run(reader, context(), moving(counter))
+  assert #(first.output, second.output) == #("v1", "v2")
+}

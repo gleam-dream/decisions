@@ -2,6 +2,8 @@
 
 <a id="adr-0079"></a>
 
+Its replay limit (one read received twice with different content) and its open question are superseded by [ADR-0082](0082-a-run-reads-a-snapshot.md#adr-0082): a run reads a snapshot, so it never receives two contents for one read.
+
 Recorded on 2026-12-03. Refines [ADR-0009](0009-record-the-reads-a-model-received-observed-by-default.md#adr-0009), whose rule (the record holds the reads a model received, observed by default and reported when the model knows better) it keeps and extends to failures, repeats and cascades.
 
 ## Decision
