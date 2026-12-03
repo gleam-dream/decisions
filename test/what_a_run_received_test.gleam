@@ -780,12 +780,25 @@ pub fn a_read_two_stages_made_replays_as_both_received_it_test() {
   assert #(abstained, recommended.reads) == #(rate("1"), [rate("1"), rate("1")])
 }
 
-pub fn a_record_written_before_0_5_replays_a_read_as_the_last_content_test() {
-  // Before 0.5 a run did not read a snapshot, so a record can hold one
-  // read twice with different content: here the stage that abstained read
-  // the rate at revision 1 and the stage that answered at revision 2. A
-  // replay answers the read by name and argument with the last one.
+pub fn a_record_with_one_read_of_two_contents_is_not_exported_test() {
+  // Before 0.5 a run did not read a snapshot, so a stored record can hold
+  // one read with two contents: here the stage that abstained read the rate
+  // at revision 1 and the stage that answered at revision 2. No replay
+  // gives both stages what they received, so the export refuses it.
   let rate = fn(revision) { Ref(kind: "rate", id: "brl", revision:) }
+  let archive =
+    Archive(
+      render: fn(_) { Ok("prompt") },
+      reads: fn(_) { [] },
+      content: fn(ref: Ref) { Ok("rate at revision " <> ref.revision) },
+    )
+  let export = fn(w: world.World, key) {
+    learning.example(
+      world.read(w, desk(), key),
+      as_of: memory.now(w.db),
+      from: archive,
+    )
+  }
   let w = world.new()
   let _ =
     recommend(
@@ -800,20 +813,39 @@ pub fn a_record_written_before_0_5_replays_a_read_as_the_last_content_test() {
         ),
       ),
     )
-  let assert Ok(example) =
-    learning.example(
-      world.read(w, desk(), "k5"),
-      as_of: memory.now(w.db),
-      from: Archive(
-        render: fn(_) { Ok("prompt") },
-        reads: fn(_) { [] },
-        content: fn(ref: Ref) { Ok("rate at revision " <> ref.revision) },
-      ),
-    )
-  assert list.map(example.reads, fn(pair) { pair.1 })
-    == ["rate at revision 1", "rate at revision 2"]
+  assert export(w, "k5")
+    == Error(learning.TwoContents(
+      name: "rate",
+      argument: "brl",
+      first: rate("1"),
+      second: rate("2"),
+    ))
+
+  // One model that read the rate twice and saw it change, the same way.
+  let _ = recommend(w, "k6", answer("x", [rate("1"), rate("2")]))
+  let assert Error(learning.TwoContents(name: "rate", ..)) = export(w, "k6")
+
+  // A read made twice with one content is kept, and replays exactly.
+  let _ = recommend(w, "k7", answer("x", [rate("1"), rate("1")]))
+  let assert Ok(example) = export(w, "k7")
   assert learning.sources(example).read("rate", "brl")
-    == Ok(model.Captured(ref: rate("2"), body: "rate at revision 2"))
+    == Ok(model.Captured(ref: rate("1"), body: "rate at revision 1"))
+
+  // A read the archive returns falls under the same rule: one the record
+  // holds at another revision is refused.
+  assert learning.example(
+      world.read(w, desk(), "k7"),
+      as_of: memory.now(w.db),
+      from: Archive(..archive, reads: fn(_) {
+        [Read(name: "rate", argument: "brl", result: rate("3"))]
+      }),
+    )
+    == Error(learning.TwoContents(
+      name: "rate",
+      argument: "brl",
+      first: rate("1"),
+      second: rate("3"),
+    ))
 }
 
 // -- Which reads a point makes -----------------------------------------------------

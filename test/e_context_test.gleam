@@ -372,6 +372,14 @@ pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
   let as_bia_saw =
     learning.replay([learning.widened(example)], accountant(), same:)
   assert #(as_bia_saw.tally.agreed, as_bia_saw.tally.judged) == #(1, 1)
+  // What she opened is laid over the read the model made, in its place:
+  // the widened example still holds one content for the read.
+  let assert [#(model_read, _)] = example.reads
+  let assert [#(opened, "IRREGULAR since last week")] =
+    learning.widened(example).reads
+  assert #(opened.name, opened.argument)
+    == #(model_read.name, model_read.argument)
+  assert opened.result != model_read.result
   // Every entry has its kind and its time.
   assert list.map(decided.entries, fn(e) { entry.kind(e.event) })
     == [

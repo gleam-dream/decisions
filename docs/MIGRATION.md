@@ -1,15 +1,16 @@
 # Migrating to decisions 0.5
 
 decisions 0.5.0, decisions_otp 0.5.0 and decisions_postgres 0.6.0 are
-breaking releases. A run reads a snapshot (ADR-0082). The integrations expose
+breaking releases. A run reads a snapshot (ADR-0082), and every exported
+example replays exactly (ADR-0083). The integrations expose
 the core's types, so each accepts only core 0.5; they are tagged once core
 0.5.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                       |
-| -------------------- | ----- | ----- | ------------------------------------------------------ |
-| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot                                 |
-| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot |
-| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                       |
+| Package              | From  | To    | What changes for the application                                        |
+| -------------------- | ----- | ----- | ----------------------------------------------------------------------- |
+| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot                  |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                        |
 
 ```toml
 [dependencies]
@@ -45,6 +46,32 @@ let status = sources.read("job", id <> "#" <> int.to_string(attempt))
 No type changes. Because one run never receives two contents for one read,
 a replay of a record written by 0.5 gives every reader, every stage of a
 cascade included, the content it received.
+
+### An example replays exactly
+
+`learning.example` refuses a record whose reads hold one read, by name and
+argument, with two contents, with the new error
+`learning.TwoContents(name, argument, first, second)`. Only a record written
+before 0.5 can hold one: a cascade whose stages read a value that moved, or
+a model that read one value twice and saw it change. Such a record still
+decodes, folds and shows on a card; only its export is refused. A read
+held twice with one content is kept. The same holds for a read the
+archive's `reads` returns: one the record holds at another revision is
+refused. Add a branch where you match every `ExportError`:
+
+```gleam
+case learning.example(occurrence, as_of:, from: archive) {
+  Ok(example) -> keep(example)
+  Error(learning.TwoContents(name:, argument:, ..)) -> skip(name, argument)
+  Error(other) -> report(other)
+}
+```
+
+`learning.widened` lays what validators opened over the reads instead of
+appending it: an opened read answers a read of the same name and argument
+in that read's place, and one the model never made is added after the
+reads. `read_tally` over a widened example counts an opened read once, in
+the place of the read it answers.
 
 # Migrating to decisions 0.4
 
