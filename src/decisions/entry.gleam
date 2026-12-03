@@ -109,20 +109,31 @@ pub type Event(output) {
   /// A verdict the occurrence waited for. `seen` is the entry that showed
   /// the card the verdict was given on; `holds` the decision sets the
   /// validator held then, which decide which alternative of an `Either`
-  /// their approval counts toward.
-  Decided(by: String, verdict: Verdict(output), seen: Int, holds: List(String))
+  /// their approval counts toward. `surface` is what the application said
+  /// the verdict came through (`decisions.through`), kept as given and
+  /// never read by the library; `None` when it said nothing, as on every
+  /// record written before surfaces existed.
+  Decided(
+    by: String,
+    verdict: Verdict(output),
+    seen: Int,
+    holds: List(String),
+    surface: Option(String),
+  )
   /// A verdict whose release the guard or the gated tool refused, so the
   /// verdict's transaction rolled back. Appended afterwards by
   /// `decisions.record_refusal`, in a transaction of its own. It changes
-  /// no status.
+  /// no status. `surface` is the refused verdict's, as on `Decided`.
   VerdictRefused(
     by: String,
     verdict: Verdict(output),
     seen: Int,
     reason: String,
+    surface: Option(String),
   )
   /// A verdict after the fact, on a sampled and released occurrence.
-  Reviewed(by: String, verdict: Verdict(output))
+  /// `surface` is as on `Decided`.
+  Reviewed(by: String, verdict: Verdict(output), surface: Option(String))
   /// The accepted output waits until `until` before release, and its
   /// decider may withdraw it meanwhile.
   Held(until: Timestamp)
@@ -378,23 +389,38 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           json.object([#("by", json.string(by)), #("note", json.string(note))]),
         ),
       )
-    Decided(by:, verdict:, seen:, holds:) -> {
+    Decided(by:, verdict:, seen:, holds:, surface:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
-      exact_object([#("by", json.string(by))], #("verdict", verdict), [
-        #("seen", json.int(seen)),
-        #("holds", json.array(holds, json.string)),
-      ])
+      exact_object(
+        [#("by", json.string(by))],
+        #("verdict", verdict),
+        list.append(
+          [
+            #("seen", json.int(seen)),
+            #("holds", json.array(holds, json.string)),
+          ],
+          surface_member(surface),
+        ),
+      )
     }
-    VerdictRefused(by:, verdict:, seen:, reason:) -> {
+    VerdictRefused(by:, verdict:, seen:, reason:, surface:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
-      exact_object([#("by", json.string(by))], #("verdict", verdict), [
-        #("seen", json.int(seen)),
-        #("reason", json.string(reason)),
-      ])
+      exact_object(
+        [#("by", json.string(by))],
+        #("verdict", verdict),
+        list.append(
+          [#("seen", json.int(seen)), #("reason", json.string(reason))],
+          surface_member(surface),
+        ),
+      )
     }
-    Reviewed(by:, verdict:) -> {
+    Reviewed(by:, verdict:, surface:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
-      exact_object([#("by", json.string(by))], #("verdict", verdict), [])
+      exact_object(
+        [#("by", json.string(by))],
+        #("verdict", verdict),
+        surface_member(surface),
+      )
     }
     Held(until:) -> Ok(Plain(json.object([#("until", wire.time(until))])))
     Withdrawn(by:) -> Ok(Plain(json.object([#("by", json.string(by))])))
@@ -419,6 +445,23 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
       exact_object([], #("assessment", assessment), [])
     }
   }
+}
+
+/// A verdict's surface, written only when the application gave one, so a
+/// verdict without one is stored as before surfaces existed, and a release
+/// that knows no surface reads a verdict that has one.
+fn surface_member(surface: Option(String)) -> List(#(String, Json)) {
+  case surface {
+    Some(surface) -> [#("surface", json.string(surface))]
+    None -> []
+  }
+}
+
+/// A verdict's surface, absent on a verdict stored without one.
+fn surface_decoder(
+  next: fn(Option(String)) -> Decoder(Event(o)),
+) -> Decoder(Event(o)) {
+  decode.optional_field("surface", None, decode.optional(decode.string), next)
 }
 
 fn event_decoder(kind: String) -> Decoder(Event(o)) {
@@ -545,19 +588,22 @@ fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   use by <- decode.field("by", decode.string)
   use seen <- decode.field("seen", decode.int)
   use holds <- decode.optional_field("holds", [], decode.list(decode.string))
-  decode.success(Decided(by:, verdict:, seen:, holds:))
+  use surface <- surface_decoder
+  decode.success(Decided(by:, verdict:, seen:, holds:, surface:))
 }
 
 fn verdict_refused_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   use by <- decode.field("by", decode.string)
   use seen <- decode.field("seen", decode.int)
   use reason <- decode.field("reason", decode.string)
-  decode.success(VerdictRefused(by:, verdict:, seen:, reason:))
+  use surface <- surface_decoder
+  decode.success(VerdictRefused(by:, verdict:, seen:, reason:, surface:))
 }
 
 fn reviewed_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   use by <- decode.field("by", decode.string)
-  decode.success(Reviewed(by:, verdict:))
+  use surface <- surface_decoder
+  decode.success(Reviewed(by:, verdict:, surface:))
 }
 
 /// The point a stored record belongs to, read from its first entry

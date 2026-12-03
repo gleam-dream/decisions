@@ -706,6 +706,7 @@ pub opaque type Rollback {
     seen: Int,
     verdict: String,
     reason: String,
+    surface: Option(String),
   )
 }
 
@@ -1619,6 +1620,7 @@ pub opaque type Card(output) {
     validator: Validator,
     seen: Int,
     allowed: Verdicts,
+    surface: Option(String),
   )
 }
 
@@ -1660,14 +1662,20 @@ pub fn open(
   case showing(current, by: validator, latest:) {
     // The same showing, so the record does not grow with every view.
     Some(Ticket(seen:, ..)) ->
-      Ok(Card(occurrence: current, validator:, seen:, allowed:))
+      Ok(Card(occurrence: current, validator:, seen:, allowed:, surface: None))
     None -> {
       let drift = drifted(current, latest)
       let draft =
         add(draft, entry.Opened(by: validator.subject, drifted: drift))
       let seen = list.length(draft.occurrence.entries)
       save(desk, tx, draft)
-      |> result.map(Card(occurrence: _, validator:, seen:, allowed:))
+      |> result.map(Card(
+        occurrence: _,
+        validator:,
+        seen:,
+        allowed:,
+        surface: None,
+      ))
     }
   }
 }
@@ -1770,6 +1778,7 @@ pub fn resume(
     validator:,
     seen: ticket.seen,
     allowed: desk.point.verdicts,
+    surface: None,
   ))
 }
 
@@ -1787,6 +1796,29 @@ pub fn holder(card: Card(o)) -> Validator {
 /// The verdicts the card's point allows.
 pub fn allowed(card: Card(o)) -> Verdicts {
   card.allowed
+}
+
+/// The card, saying what the verdict given on it comes through, such as
+/// `"desk"` or `"mcp:claude-desktop"`. `decide` and `review` record it on
+/// the verdict's entry, and a refusal at release keeps it on the
+/// `verdict_refused` entry. The library stores it as given and never reads
+/// it: what a surface means, and how it is spelled, is the application's.
+/// A card from `open` or `resume` has none, and a verdict given on it is
+/// recorded without one, as every verdict was before surfaces existed.
+///
+/// ```gleam
+/// use card <- result.try(decisions.resume(desk, tx, ticket, by: validator))
+/// card
+/// |> decisions.through("mcp:" <> client)
+/// |> decisions.decide(desk, tx, _, Approve)
+/// ```
+pub fn through(card: Card(o), surface: String) -> Card(o) {
+  Card(..card, surface: Some(surface))
+}
+
+/// What the verdict given on the card comes through, when `through` said.
+pub fn surface(card: Card(o)) -> Option(String) {
+  card.surface
 }
 
 /// The validator opened more than the card showed. `result` is the
@@ -1963,6 +1995,10 @@ fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
 /// that stands: after approving, they may not reject or correct the same
 /// output (`NotEligible`); after someone else corrects it, they decide
 /// again on the new output.
+///
+/// The entry keeps the card's surface (`through`). A verdict sent again
+/// through another surface still stands and keeps the surface it was
+/// first recorded with.
 pub fn decide(
   desk: Desk(o, tx),
   tx: tx,
@@ -2018,11 +2054,18 @@ pub fn decide(
             verdict:,
             seen: card.seen,
             holds: validator.holds,
+            surface: card.surface,
           ),
         )
       case draft.occurrence.status {
         occurrence.Accepted(..) ->
-          accept(desk, tx, draft, None, Some(#(validator, card.seen, verdict)))
+          accept(
+            desk,
+            tx,
+            draft,
+            None,
+            Some(#(validator, card.seen, verdict, card.surface)),
+          )
           |> result.try(save(desk, tx, _))
         // Rejected, or more approvals are needed.
         _ -> save(desk, tx, draft)
@@ -2066,6 +2109,7 @@ pub fn record_refusal(
       verdict:,
       seen: rollback.seen,
       reason: rollback.reason,
+      surface: rollback.surface,
     )
   case list.any(draft.occurrence.entries, fn(e) { e.event == refused }) {
     True -> Ok(draft.occurrence)
@@ -2103,7 +2147,14 @@ pub fn review(
         card.validator,
         verdict,
       ))
-      add(draft, entry.Reviewed(by: card.validator.subject, verdict:))
+      add(
+        draft,
+        entry.Reviewed(
+          by: card.validator.subject,
+          verdict:,
+          surface: card.surface,
+        ),
+      )
       |> save(desk, tx, _)
     }
     _, _ -> Error(NotSampled)
@@ -2939,7 +2990,7 @@ fn accept(
   tx: tx,
   draft: Draft(o),
   policy_hold: Option(Duration),
-  on_refusal: Option(#(Validator, Int, Verdict(o))),
+  on_refusal: Option(#(Validator, Int, Verdict(o), Option(String))),
 ) -> Result(Draft(o), Refusal) {
   let hold = case policy_hold {
     Some(hold) -> Some(hold)
@@ -2962,7 +3013,7 @@ fn release(
   desk: Desk(o, tx),
   tx: tx,
   draft: Draft(o),
-  on_refusal: Option(#(Validator, Int, Verdict(o))),
+  on_refusal: Option(#(Validator, Int, Verdict(o), Option(String))),
 ) -> Result(Draft(o), Refusal) {
   let current = draft.occurrence
   case current.status {
@@ -3004,7 +3055,7 @@ fn release(
         Error(Unsure(reason:)), _ -> Error(ToolUnsure(reason:))
         Error(vocabulary.Contended(detail:)), _ ->
           Error(StoreFailed(store.Contended(detail:)))
-        Error(Refuse(reason:)), Some(#(validator, seen, verdict)) -> {
+        Error(Refuse(reason:)), Some(#(validator, seen, verdict, surface)) -> {
           use encoded <- result.try(
             wire.verdict(verdict, desk.point.output)
             |> result.map_error(Unencodable),
@@ -3018,6 +3069,7 @@ fn release(
               seen:,
               verdict: value.to_string(encoded),
               reason:,
+              surface:,
             ),
           ))
         }

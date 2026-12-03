@@ -783,7 +783,7 @@ pub fn seen(occurrence: Occurrence(o)) -> List(#(String, Int)) {
 pub fn reviews(occurrence: Occurrence(o)) -> List(#(String, Verdict(o))) {
   list.filter_map(events(occurrence), fn(event) {
     case event {
-      entry.Reviewed(by:, verdict:) -> Ok(#(by, verdict))
+      entry.Reviewed(by:, verdict:, ..) -> Ok(#(by, verdict))
       _ -> Error(Nil)
     }
   })

@@ -24,6 +24,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Point}
+import decisions/entry
 import decisions/internal/exact
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
@@ -236,13 +237,19 @@ pub fn example_to_json(
     output,
   ))
   use verdicts <- result.try(
-    list.try_map(verdicts(known), fn(verdict) {
-      wire.verdict(verdict.1, output)
+    list.try_map(surfaced_verdicts(known), fn(verdict) {
+      let #(by, verdict, surface) = verdict
+      wire.verdict(verdict, output)
       |> result.map(fn(encoded) {
-        value.Object([
-          #("by", value.String(verdict.0)),
-          #("verdict", encoded),
-        ])
+        value.Object(list.append(
+          [#("by", value.String(by)), #("verdict", encoded)],
+          // Written only when the verdict has one, so an export of a
+          // verdict without one is the document it was before.
+          case surface {
+            Some(surface) -> [#("surface", value.String(surface))]
+            None -> []
+          },
+        ))
       })
     }),
   )
@@ -295,6 +302,28 @@ pub fn example_to_json(
 
 fn verdicts(known: Occurrence(o)) -> List(#(String, Verdict(o))) {
   list.append(occurrence.verdicts(known), occurrence.reviews(known))
+}
+
+/// `verdicts`, each with the surface it came through.
+fn surfaced_verdicts(
+  known: Occurrence(o),
+) -> List(#(String, Verdict(o), Option(String))) {
+  let given =
+    list.filter_map(known.entries, fn(entry) {
+      case entry.event {
+        entry.Decided(by:, verdict:, surface:, ..) ->
+          Ok(#(by, verdict, surface))
+        _ -> Error(Nil)
+      }
+    })
+  let reviewed =
+    list.filter_map(known.entries, fn(entry) {
+      case entry.event {
+        entry.Reviewed(by:, verdict:, surface:) -> Ok(#(by, verdict, surface))
+        _ -> Error(Nil)
+      }
+    })
+  list.append(given, reviewed)
 }
 
 /// What a candidate model would have scored on recorded occurrences.

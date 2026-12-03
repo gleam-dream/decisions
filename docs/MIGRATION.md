@@ -1,3 +1,39 @@
+# Migrating to the next release
+
+These changes are on `main` and not released yet.
+
+## decisions
+
+### A verdict can carry the surface it came through
+
+`decisions.through(card, surface)` says what the verdict given on a card comes
+through, such as `"desk"` or `"mcp:claude-desktop"`, and `decide`, `review` and
+a refusal at release keep it on the verdict's entry. The library stores the text
+as given and never reads it. A card from `open` or `resume` has none, and a
+verdict given without one is stored as before.
+
+`entry.Decided`, `entry.Reviewed` and `entry.VerdictRefused` gain a last field,
+`surface: Option(String)`. A pattern with `..` compiles unchanged; a pattern that
+names every field, or a constructor, adds it.
+
+```gleam
+// Before
+entry.Reviewed(by:, verdict:) -> #(by, verdict)
+
+// After
+entry.Reviewed(by:, verdict:, ..) -> #(by, verdict)
+
+// Recording where a verdict came from
+card
+|> decisions.through("mcp:" <> client)
+|> decisions.decide(desk, tx, _, Approve)
+```
+
+No stored record changes and no migration is needed: the surface is a member of
+the entry's stored text, written only when there is one, and a release that knows
+no surface reads a verdict that has one. The `decision-example.v1` export writes
+a verdict's `surface` only when it has one.
+
 # Migrating to decisions 0.3
 
 decisions 0.3.0, decisions_otp 0.3.0 and decisions_postgres 0.4.0 are
