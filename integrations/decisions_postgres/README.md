@@ -3,7 +3,7 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_postgres 0.5.0 (unreleased) requires decisions 0.4,
+> **Breaking:** decisions_postgres 0.5.0 requires decisions 0.4,
 > whose port has no `members`. Its migration 3 drops the head's bundle columns
 > and its migration 4 admits the bundle's `handed_over` and `returned` entry
 > kinds; apply both once every node runs 0.5.0. See the
@@ -24,8 +24,8 @@ The `pog` and `pgo` ranges must equal Grind's.
 
 ```toml
 [dependencies]
-decisions = ">= 0.3.0 and < 0.4.0"
-decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.4.0", path = "integrations/decisions_postgres" }
+decisions = ">= 0.4.0 and < 0.5.0"
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.5.0", path = "integrations/decisions_postgres" }
 grind = ">= 0.3.0 and < 0.4.0"
 pog = ">= 4.1.0 and < 4.2.0"
 pgo = ">= 0.20.0 and < 0.21.0"
