@@ -7,6 +7,12 @@ import decisions_usage/bundle as plan
 
 pub fn forge(tx, card, shown) {
   let invented =
-    bundle.apply(decisions.judging(card), to: shown, set_aside: [], out: [])
+    bundle.apply(
+      decisions.judging(card),
+      to: shown,
+      set_aside: [],
+      out: [],
+      delegates: [],
+    )
   decisions.decide_bundle(plan.plans(), tx, card, invented)
 }
