@@ -88,6 +88,136 @@ pub fn the_reads_a_model_received_are_on_its_recommendation_test() {
   assert recommendation.reads == [ref]
 }
 
+pub fn the_reads_a_model_received_cross_back_as_received_test() {
+  let ref = Ref("customer", "ana", "7")
+  let sources = model.recorded(context: [], reads: [#(ref, "Ana")])
+  let isolate = fn(inner) {
+    isolated.model(inner, within: duration.seconds(1), heap: lab.heap())
+  }
+  let answer = fn(reads) {
+    Recommendation(
+      output: "x",
+      by: Rules("r", "1"),
+      explanation: RuleFired("r"),
+      signals: [],
+      reads:,
+    )
+  }
+  // A read made twice crosses back twice, in order.
+  let twice =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("customer", "ana")
+      let _ = sources.read("customer", "ana")
+      Ok(answer([]))
+    })
+  let assert Ok(recommendation) = model.run(isolate(twice), context(), sources)
+  assert recommendation.reads == [ref, ref]
+
+  // A model that fails after a read keeps the read on its failure, and so
+  // does one that raises in its process.
+  let fails =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("customer", "ana")
+      Error(model.failure(model.Undecodable("not json")))
+    })
+  assert model.run(isolate(fails), context(), sources)
+    == Error(
+      model.Failure(cause: model.Undecodable("not json"), evidence: [], reads: [
+        ref,
+      ]),
+    )
+  let raises =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("customer", "ana")
+      panic as "the model raised"
+    })
+  let assert Error(model.Failure(cause: model.Raised(_), evidence: [], reads:)) =
+    model.run(isolate(raises), context(), sources)
+  assert reads == [ref]
+
+  // A reporting model is believed across the process boundary: a read its
+  // tool made and lost is on neither its answer nor its failure.
+  let reports = fn(answering: Bool) {
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("customer", "ana")
+      case answering {
+        True -> Ok(answer([]))
+        False -> Error(model.failure(model.ProviderFailed("llm", "503")))
+      }
+    })
+  }
+  let assert Ok(reported) =
+    model.run(isolate(reports(True)), context(), sources)
+  assert reported.reads == []
+  assert model.run(isolate(reports(False)), context(), sources)
+    == Error(model.failure(model.ProviderFailed("llm", "503")))
+
+  // A cascade's abstaining stage keeps its reads in the explanation.
+  let declines =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("customer", "ana")
+      Error(model.failure(model.Declined("no rule")))
+    })
+  let assert Ok(cascaded) =
+    model.run(
+      isolate(model.cascade([declines, reports(True)])),
+      context(),
+      sources,
+    )
+  assert cascaded.reads == []
+  assert vocabulary.abstained(cascaded.explanation)
+    == [vocabulary.Abstention(reads: [ref], reason: "no rule")]
+
+  // A model killed at its deadline never answered, so its reads are lost.
+  let hangs =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("customer", "ana")
+      process.sleep_forever()
+      Ok(answer([]))
+    })
+  assert model.run(
+      isolated.model(hangs, within: duration.milliseconds(30), heap: lab.heap()),
+      context(),
+      sources,
+    )
+    == Error(model.failure(model.Deadline(duration.milliseconds(30))))
+}
+
+pub fn a_failed_isolated_model_records_what_it_received_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("lab.received", None), lab.proceeding())
+  let ref = Ref("customer", "ana", "7")
+  let fails =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("customer", "ana")
+      Error(model.failure(model.Undecodable("not json")))
+    })
+  let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =
+    isolated.recommend(
+      desk,
+      in: store.transaction(s, _),
+      request: isolated.Request(
+        source: "isolated_test",
+        key: "m-reads",
+        trigger: Trigger("lab", "m-reads"),
+        about: lab.ana,
+        context: context(),
+        sources: model.recorded(context: [], reads: [#(ref, "Ana")]),
+      ),
+      model: isolated.model(
+        fails,
+        within: duration.seconds(1),
+        heap: lab.heap(),
+      ),
+    )
+  assert failure.reads == [ref]
+  // The attempt on the record says what the model had.
+  assert attempt.failure == failure
+  let assert Error(decisions.NotRecommended(attempts: [recorded])) =
+    store.transaction(s, decisions.read(desk, _, occurrence: "m-reads"))
+  assert recorded.failure.reads == [ref]
+}
+
 pub fn a_failed_model_is_recorded_and_reported_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("lab.modelled", None), lab.proceeding())
