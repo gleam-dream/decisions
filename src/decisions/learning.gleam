@@ -956,7 +956,9 @@ pub fn example_to_json(
           [#("by", value.String(by)), #("verdict", encoded)],
           // Written only when the verdict has one.
           case surface {
-            Some(surface) -> [#("surface", value.String(surface))]
+            Some(surface) -> [
+              #("surface", value.String(vocabulary.surface_name(surface))),
+            ]
             None -> []
           },
         ))
@@ -1188,7 +1190,7 @@ fn verdicts(known: Occurrence(o)) -> List(#(String, Verdict(o))) {
 /// `verdicts`, each with the surface it came through.
 fn surfaced_verdicts(
   known: Occurrence(o),
-) -> List(#(String, Verdict(o), Option(String))) {
+) -> List(#(String, Verdict(o), Option(vocabulary.Surface))) {
   let given =
     list.filter_map(known.entries, fn(entry) {
       case entry.event {

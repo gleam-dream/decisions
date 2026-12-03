@@ -28,7 +28,7 @@ import decisions/store.{type Stored, Stored}
 import decisions/vocabulary.{
   type Assessment, type Effect, type ExpiryCause, type Facts, type Item,
   type Manifest, type Parent, type Reason, type Recommendation, type Ref,
-  type Subject, type Trigger, type Verdict,
+  type Subject, type Surface, type Trigger, type Verdict,
 }
 import decisions/wire.{type Codec}
 import gleam/dynamic/decode.{type Decoder}
@@ -135,9 +135,8 @@ pub type Event(output) {
   /// policy pre-judged it. It is empty for every other verdict.
   ///
   /// `surface` is what the application said the verdict came through
-  /// (`decisions.through`), kept as given and never read by the library;
-  /// `None` when it said nothing, as on every record written before
-  /// surfaces existed.
+  /// (`decisions.through`), never read by the library; `None` when it said
+  /// nothing, as on every record written before surfaces existed.
   Decided(
     by: String,
     verdict: Verdict(output),
@@ -145,7 +144,7 @@ pub type Event(output) {
     holds: List(String),
     reasons: List(#(Item, Reason)),
     judged: List(JudgedItem),
-    surface: Option(String),
+    surface: Option(Surface),
   )
   /// A verdict whose release the guard or the gated tool refused, so the
   /// verdict's transaction rolled back. Appended afterwards by
@@ -160,7 +159,7 @@ pub type Event(output) {
     /// (`decisions.PolicyDenies`); `None` for a refusal at release.
     denied_by: Option(Int),
     /// The refused verdict's surface, as on `Decided`.
-    surface: Option(String),
+    surface: Option(Surface),
   )
   /// A verdict after the fact, on a sampled and released occurrence.
   /// `reasons`, as on `Decided`, holds the item reasons the reviewer
@@ -171,7 +170,7 @@ pub type Event(output) {
     by: String,
     verdict: Verdict(output),
     reasons: List(#(Item, Reason)),
-    surface: Option(String),
+    surface: Option(Surface),
   )
   /// The accepted output waits until `until` before release, and its
   /// decider may withdraw it meanwhile.
@@ -948,19 +947,38 @@ fn item_reasons(reasons: List(#(Item, Reason))) -> List(#(String, Json)) {
 
 /// A verdict's surface, written only when the application gave one, so a
 /// verdict without one is stored as before surfaces existed.
-fn surface_member(surface: Option(String)) -> List(#(String, Json)) {
+fn surface_member(surface: Option(Surface)) -> List(#(String, Json)) {
   case surface {
-    Some(surface) -> [#("surface", json.string(surface))]
+    Some(surface) -> [
+      #("surface", json.string(vocabulary.surface_name(surface))),
+    ]
     None -> []
   }
 }
 
-/// A verdict's surface, as `surface_member` writes it: a text, or no
-/// member. A `null` is neither, so an entry that holds one does not decode.
+/// A verdict's surface, as `surface_member` writes it: a surface's name,
+/// or no member. The name is read through `vocabulary.surface` and must be
+/// the name that gives back, so a `null`, an empty text and a text longer
+/// than a surface holds are no entry this library wrote, and do not decode.
 fn surface_decoder(
-  next: fn(Option(String)) -> Decoder(Event(o)),
+  next: fn(Option(Surface)) -> Decoder(Event(o)),
 ) -> Decoder(Event(o)) {
-  decode.optional_field("surface", None, decode.map(decode.string, Some), next)
+  decode.optional_field(
+    "surface",
+    None,
+    {
+      use name <- decode.then(decode.string)
+      case vocabulary.surface(name:) {
+        Some(surface) ->
+          case vocabulary.surface_name(surface) == name {
+            True -> decode.success(Some(surface))
+            False -> decode.failure(None, "a surface name of at most 255 bytes")
+          }
+        None -> decode.failure(None, "a surface name that is not empty")
+      }
+    },
+    next,
+  )
 }
 
 fn item_reason(pair: #(Item, Reason)) -> Json {

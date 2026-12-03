@@ -88,9 +88,9 @@ import decisions/store.{type Port, type StoreError}
 import decisions/vocabulary.{
   type Assessment, type Effect, type Fact, type Facts, type Item, type Manifest,
   type Parent, type Reason, type Recommendation, type Ref, type Stop,
-  type Subject, type Trigger, type Validator, type Verdict, type Verdicts,
-  Approve, ApproveOrReject, ApproveRejectOrCorrect, Correct, Person, Ref, Refuse,
-  Reject, Superseded, Unsure,
+  type Subject, type Surface, type Trigger, type Validator, type Verdict,
+  type Verdicts, Approve, ApproveOrReject, ApproveRejectOrCorrect, Correct,
+  Person, Ref, Refuse, Reject, Superseded, Unsure,
 }
 import decisions/wire.{type Codec}
 import gleam/bit_array
@@ -1334,7 +1334,7 @@ pub opaque type Rollback {
     reason: String,
     /// The policy version whose deny refused the verdict.
     denied_by: Option(Int),
-    surface: Option(String),
+    surface: Option(Surface),
   )
 }
 
@@ -2073,7 +2073,7 @@ pub opaque type Card(output) {
     validator: Validator,
     seen: Int,
     allowed: Verdicts,
-    surface: Option(String),
+    surface: Option(Surface),
   )
 }
 
@@ -2269,10 +2269,16 @@ pub fn allowed(card: Card(o)) -> Verdicts {
 /// The card, saying what the verdict given on it comes through, such as
 /// `"desk"` or `"mcp:claude-desktop"`. `decide` and `review` record it on
 /// the verdict's entry, and a refusal at release keeps it on the
-/// `verdict_refused` entry. The library stores it as given and never reads
-/// it: what a surface means, and how it is spelled, is the application's.
+/// `verdict_refused` entry. The library never reads it: what a surface
+/// means, and how it is spelled, is the application's.
 /// A card from `open` or `resume` has none, and a verdict given on it is
 /// recorded without one, as every verdict was before surfaces existed.
+///
+/// It never fails, because a surface decides nothing and must not cost a
+/// person their verdict. An empty text names no surface, so the card is
+/// left with none, and a text longer than `vocabulary.max_surface_bytes`
+/// is cut to that length (`vocabulary.surface`). Said again, it replaces
+/// what the card said before.
 ///
 /// ```gleam
 /// use card <- result.try(decisions.resume(desk, tx, ticket, by: validator))
@@ -2281,11 +2287,12 @@ pub fn allowed(card: Card(o)) -> Verdicts {
 /// |> decisions.decide(desk, tx, _, Approve)
 /// ```
 pub fn through(card: Card(o), surface: String) -> Card(o) {
-  Card(..card, surface: Some(surface))
+  Card(..card, surface: vocabulary.surface(name: surface))
 }
 
-/// What the verdict given on the card comes through, when `through` said.
-pub fn surface(card: Card(o)) -> Option(String) {
+/// What the verdict given on the card comes through, when `through` said
+/// (`vocabulary.surface_name` gives its text).
+pub fn surface(card: Card(o)) -> Option(Surface) {
   card.surface
 }
 
@@ -3271,7 +3278,7 @@ fn rollback(
   verdict: Verdict(o),
   reason: Reason,
   version: Int,
-  surface: Option(String),
+  surface: Option(Surface),
 ) -> Result(Rollback, Refusal) {
   use encoded <- result.try(
     wire.verdict(verdict, desk.point.output) |> result.map_error(Unencodable),
@@ -4750,7 +4757,7 @@ fn accept(
   tx: tx,
   draft: Draft(o),
   policy_hold: Option(Duration),
-  on_refusal: Option(#(Validator, Int, Verdict(o), Option(String))),
+  on_refusal: Option(#(Validator, Int, Verdict(o), Option(Surface))),
 ) -> Result(Draft(o), Refusal) {
   let hold = case policy_hold {
     Some(hold) -> Some(hold)
@@ -4773,7 +4780,7 @@ fn release(
   desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
-  on_refusal: Option(#(Validator, Int, Verdict(o), Option(String))),
+  on_refusal: Option(#(Validator, Int, Verdict(o), Option(Surface))),
 ) -> Result(Draft(o), Refusal) {
   let current = draft.occurrence
   let returns = is_delegate(current)

@@ -180,12 +180,14 @@ and releases the list it lets through, so deliver wake-ups.
 
 `decisions.through(card, surface)` says what the verdict given on a card comes
 through, such as `"desk"` or `"mcp:claude-desktop"`, and `decide`, `review` and
-a refused verdict keep it on the verdict's entry (ADR-0081). The library stores
-the text as given and never reads it. A card from `open` or `resume` has none,
-and a verdict given without one is stored with no `surface` member.
+a refused verdict keep it on the verdict's entry (ADR-0081). The library never
+reads it. A card from `open` or `resume` has none, and a verdict given without
+one is stored with no `surface` member. `through` never fails: an empty text
+leaves the card with no surface, and a text longer than
+`vocabulary.max_surface_bytes` (255) is cut.
 
 `entry.Decided`, `entry.Reviewed` and `entry.VerdictRefused` gain a last field,
-`surface: Option(String)`. A pattern with `..` compiles unchanged; a pattern that
+`surface: Option(vocabulary.Surface)`; `vocabulary.surface_name` gives its text. A pattern with `..` compiles unchanged; a pattern that
 names every field, or a constructor, adds it.
 
 ```gleam

@@ -1,6 +1,6 @@
 //// A verdict carries the surface the application says it came through
-//// (`decisions.through`), stored as given and read back, and absent on a
-//// verdict given without one.
+//// (`decisions.through`), stored and read back, and absent on a verdict
+//// given without one.
 
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/entry.{type Entry}
@@ -12,12 +12,12 @@ import decisions/policy.{
 }
 import decisions/store.{Stored}
 import decisions/vocabulary.{
-  type Ref, Approve, ApproveRejectOrCorrect, Manifest, Reason, Recommendation,
-  Ref, Reject, RuleFired, Rules, Subject, Trigger, Validator,
+  type Ref, type Surface, Approve, ApproveRejectOrCorrect, Manifest, Reason,
+  Recommendation, Ref, Reject, RuleFired, Rules, Subject, Trigger, Validator,
 }
 import decisions/wire
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration
@@ -89,6 +89,10 @@ fn give(db: Memory, desk, id: String, surface, verdict, give) {
   })
 }
 
+fn name(surface: Option(Surface)) -> Option(String) {
+  option.map(surface, vocabulary.surface_name)
+}
+
 fn last(known: Occurrence(o)) -> Entry(o) {
   let assert Ok(last) = list.last(known.entries)
   last
@@ -114,8 +118,8 @@ pub fn a_verdict_records_its_surface_test() {
         _ -> False
       }
     })
-  let assert entry.Decided(surface: Some(surface), ..) = entry.event
-  assert surface == agent
+  let assert entry.Decided(surface:, ..) = entry.event
+  assert name(surface) == Some(agent)
   let assert Ok(stored) = entry.to_stored(entry, wire.text())
   assert entry.from_stored(stored, wire.text()) == Ok(entry)
   // The occurrence read again from the store keeps it.
@@ -132,10 +136,71 @@ pub fn a_card_has_no_surface_until_told_test() {
   let assert Ok(card) = memory.transaction(db, world.open(d, _, w.id, bia))
   assert decisions.surface(card) == None
   let told = decisions.through(card, agent)
-  assert decisions.surface(told) == Some(agent)
+  assert name(decisions.surface(told)) == Some(agent)
   let assert Ok(noted) =
     memory.transaction(db, decisions.note(d, _, told, "checked the portal"))
-  assert decisions.surface(noted) == Some(agent)
+  assert name(decisions.surface(noted)) == Some(agent)
+}
+
+/// An empty text names no surface: the card is left with none, and the
+/// verdict is stored with no `surface` member, as one given without
+/// `through`. So "no surface" has one form on the record.
+pub fn an_empty_surface_is_no_surface_test() {
+  let db = world.new().db
+  let d = desk(ok_tool, asking())
+  let w = propose(db, d, "a")
+  let assert Ok(card) = memory.transaction(db, world.open(d, _, w.id, bia))
+  assert decisions.surface(decisions.through(card, "")) == None
+  assert decisions.surface(
+      card |> decisions.through(agent) |> decisions.through(""),
+    )
+    == None
+  let assert Ok(decided) =
+    give(db, d, w.id, Some(""), Approve, decisions.decide)
+  let assert entry.Decided(surface: None, ..) = last_decided(decided).event
+  assert !string.contains(stored_text(last_decided(decided)), "surface")
+}
+
+/// A surface is cut to `vocabulary.max_surface_bytes` on a character
+/// boundary, so an entry cannot grow without limit, and the verdict is
+/// still given.
+pub fn a_long_surface_is_cut_test() {
+  assert vocabulary.max_surface_bytes == 255
+  let exact = string.repeat("a", 255)
+  assert name(vocabulary.surface(exact)) == Some(exact)
+  assert name(vocabulary.surface(exact <> "b")) == Some(exact)
+  // "é" is two bytes: 127 of them are 254 bytes, and a 128th does not fit.
+  assert name(vocabulary.surface(string.repeat("é", 200)))
+    == Some(string.repeat("é", 127))
+  let db = world.new().db
+  let d = desk(ok_tool, asking())
+  let w = propose(db, d, "a")
+  let assert Ok(decided) =
+    give(db, d, w.id, Some(string.repeat("x", 5000)), Approve, decisions.decide)
+  let assert entry.Decided(surface:, ..) = last_decided(decided).event
+  assert name(surface) == Some(string.repeat("x", 255))
+}
+
+/// A stored surface is a name `vocabulary.surface` gives back unchanged:
+/// an empty one and one longer than a surface holds do not decode.
+pub fn a_malformed_stored_surface_does_not_decode_test() {
+  let at = timestamp.from_unix_seconds(1_800_000_000)
+  let read = fn(surface: String) -> Result(Entry(String), String) {
+    entry.from_stored(
+      Stored(
+        seq: 4,
+        at:,
+        kind: "decided",
+        event: "{\"by\":\"bia\",\"verdict\":{\"t\":\"approve\"},\"seen\":3,\"holds\":[],\"surface\":\""
+          <> surface
+          <> "\"}",
+      ),
+      wire.text(),
+    )
+  }
+  assert result.is_ok(read(agent))
+  assert result.is_error(read(""))
+  assert result.is_error(read(string.repeat("a", 256)))
 }
 
 /// A verdict given without a surface is stored as before surfaces existed:
@@ -224,9 +289,8 @@ pub fn a_refused_verdict_keeps_its_surface_test() {
     give(db, refusing, w.id, Some(agent), Approve, decisions.decide)
   let assert Ok(recorded) =
     memory.transaction(db, decisions.record_refusal(refusing, _, rollback))
-  let assert entry.VerdictRefused(surface: Some(surface), ..) =
-    last(recorded).event
-  assert surface == agent
+  let assert entry.VerdictRefused(surface:, ..) = last(recorded).event
+  assert name(surface) == Some(agent)
 }
 
 /// A review records its surface on the `reviewed` entry.
@@ -243,8 +307,8 @@ pub fn a_review_records_its_surface_test() {
       Reject(Reason("wrong", None)),
       decisions.review,
     )
-  let assert entry.Reviewed(surface: Some(surface), ..) = last(reviewed).event
-  assert surface == agent
+  let assert entry.Reviewed(surface:, ..) = last(reviewed).event
+  assert name(surface) == Some(agent)
 }
 
 /// The export carries each verdict's surface, and none for a verdict
