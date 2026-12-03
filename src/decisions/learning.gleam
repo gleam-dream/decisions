@@ -788,7 +788,7 @@ pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
     let made =
       list.append(
         list.flat_map(known.attempts, fn(attempt) {
-          list.map(attempt.reads, fn(ref) { #(ref.kind, Failed) })
+          list.map(attempt.failure.reads, fn(ref) { #(ref.kind, Failed) })
         }),
         list.map(example.reads, fn(pair) {
           let read: Read = pair.0

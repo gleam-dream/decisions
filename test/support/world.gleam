@@ -186,6 +186,7 @@ pub fn capturing(
     resolve: fn(ref: Ref) {
       resolve(ref)
       |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+      |> result.map_error(model.failure)
     },
     read: fn(name, argument) {
       use captured <- result.try(
@@ -199,7 +200,8 @@ pub fn capturing(
             fetch: fn() { fetch(name, argument) },
           ),
         )
-        |> result.map_error(model.ReadFailed(name, argument, _)),
+        |> result.map_error(model.ReadFailed(name, argument, _))
+        |> result.map_error(model.failure),
       )
       use tx <- commit(world.fabric)
       push(

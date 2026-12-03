@@ -114,8 +114,8 @@ pub fn main() -> Nil {
       context,
       sources,
     )
-  let assert model.Raised(_) = model.without_evidence(raised)
-  let assert [vocabulary.Ref(kind: "balance", id: "before", ..)] = model.reads_of(raised)
+  let assert model.Raised(_) = raised.cause
+  let assert [vocabulary.Ref(kind: "balance", id: "before", ..)] = raised.reads
   // A model that hands its read function out; reading after it returned
   // answers and is not recorded.
   let assert Ok(leaked) =

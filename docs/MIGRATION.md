@@ -178,15 +178,44 @@ and releases the list it lets through, so deliver wake-ups.
 
 A model run keeps what it received (ADR-0079).
 
-- `model.Failure` gains `WithReads(failure, reads)`, and
-  `vocabulary.Explanation` gains `Cascaded(abstained, answer)`: add a branch
+- A failure has one shape. `model.Failure` is now the record
+  `Failure(cause, evidence, reads)`, and its former variants are
+  `model.Cause`: `NotRecorded`, `ReadFailed`, `Deadline`, `Raised`,
+  `ProviderFailed`, `Undecodable` and `Declined`. `WithEvidence`,
+  `model.with_evidence`, `model.evidence_of` and `model.without_evidence` are
+  removed: build the record, and read `failure.cause` and `failure.evidence`.
+
+  ```gleam
+  // Before
+  Error(model.Declined("no statement line"))
+  Error(model.with_evidence(model.Undecodable("not json"), [exchange]))
+  result.map_error(read(), model.ReadFailed(name, argument, _))
+  case model.without_evidence(failure) { model.Deadline(_) -> retry() .. }
+
+  // After
+  Error(model.failure(model.Declined("no statement line")))
+  Error(model.Failure(model.Undecodable("not json"), [exchange], []))
+  read()
+  |> result.map_error(model.ReadFailed(name, argument, _))
+  |> result.map_error(model.failure)
+  case failure.cause { model.Deadline(_) -> retry() .. }
+  ```
+
+  A source (`Sources`, `Resolver`, `Reader`) fails with the same record, so
+  a model still passes a source's failure on with `result.try`.
+  `model.retryable` and `model.describe` take the cause.
+  `model.failure_to_json` and `model.failure_decoder` become
+  `model.cause_to_json` and `model.cause_decoder`.
+
+- A failure from `model.run` has the reads the model received before it
+  failed in `reads`.
+- `entry.AttemptFailed` and `occurrence.Attempt` hold the failure whole:
+  `attempt.evidence` becomes `attempt.failure.evidence`, the reads are
+  `attempt.failure.reads`, and the cause `attempt.failure.cause`. The stored
+  entry is unchanged but for its new `reads` member, and attempts written by
+  0.3 decode with none.
+- `vocabulary.Explanation` gains `Cascaded(abstained, answer)`: add a branch
   where you match every variant.
-- A failure from `model.run` carries the reads the model received before it
-  failed. Code that matched a cause directly on `run`'s result, such as
-  `Error(model.Declined(_))`, matches `model.without_evidence(failure)`
-  instead, which now strips the reads as well as the evidence.
-- `entry.AttemptFailed` and `occurrence.Attempt` gain `reads`; patterns that
-  list every field need it. Attempts written by 0.3 decode with none.
 - A recommendation's reads keep repeats, in the order received.
 - A cascade stage that fails with `Declined` abstains, and the next stage
   runs; it used to stop the cascade. A decline backed by evidence still stops
@@ -194,8 +223,6 @@ A model run keeps what it received (ADR-0079).
   returned `Ok(None)`.
 - A cascade stage whose recommendation names its reads is believed; reads it
   made and did not name are no longer added.
-- `model.evidence_of` returns the evidence of every nested `WithEvidence`,
-  not only the outermost.
 - `learning.read_tally` is new.
 
 ### Measurement

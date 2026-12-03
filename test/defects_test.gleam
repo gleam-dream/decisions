@@ -411,10 +411,10 @@ pub fn defect_10_a_raising_model_is_contained_test() {
       panic as "the provider client crashed"
     })
   let assert Error(failure) = model.run(raising, context, sources)
-  let assert model.Raised(reason) = model.without_evidence(failure)
+  let assert model.Raised(reason) = failure.cause
   assert string.contains(reason, "the provider client crashed")
   // The read it received before it raised stays with the failure.
-  let assert [Ref(kind: "balance", id: "first", ..)] = model.reads_of(failure)
+  let assert [Ref(kind: "balance", id: "first", ..)] = failure.reads
   assert table_count() == before
 
   // A model that keeps its sources and reads after it returned.
@@ -443,7 +443,7 @@ pub fn failures_say_whether_a_retry_can_help_test() {
   assert !model.retryable(model.NotRecorded("balance", "x"))
   let empty = model.cascade([])
   assert model.run(empty, Manifest([], "r"), model.recorded([], []))
-    == Error(model.Declined("no stage of the cascade answered"))
+    == Error(model.failure(model.Declined("no stage of the cascade answered")))
 }
 
 /// A failed attempt gets an entry of its own, in a transaction of its own,
@@ -451,19 +451,19 @@ pub fn failures_say_whether_a_retry_can_help_test() {
 pub fn a_failed_attempt_is_on_the_record_test() {
   let w = world.new()
   let desk = refund.desk(ask())
-  let attempt = fn(failure) {
+  let attempt = fn(cause) {
     world.in_tx(w, decisions.record_failure(
       desk,
       _,
       key: "refund-11",
       trigger: Trigger("ticket", "t11"),
       about: world.clinica,
-      failure:,
+      failure: model.failure(cause),
     ))
   }
   let assert Ok([_]) = attempt(model.Deadline(duration.seconds(30)))
   let assert Ok([_, second]) = attempt(model.Raised("crashed"))
-  assert second.failure == model.Raised("crashed")
+  assert second.failure == model.failure(model.Raised("crashed"))
   let assert Error(decisions.NotRecommended([_, _])) =
     world.in_tx(w, decisions.read(desk, _, occurrence: "refund-11"))
   let assert Ok(head) = list.key_find(memory.heads(w.db), "refund-11")
@@ -487,7 +487,7 @@ pub fn a_failed_attempt_is_on_the_record_test() {
         ),
       ),
     ))
-  assert list.map(recommended.attempts, fn(a) { a.failure })
+  assert list.map(recommended.attempts, fn(a) { a.failure.cause })
     == [model.Deadline(duration.seconds(30)), model.Raised("crashed")]
   let assert occurrence.Awaiting(_) = recommended.status
   assert list.map(recommended.entries, fn(e) { e.seq }) == [1, 2, 3, 4]

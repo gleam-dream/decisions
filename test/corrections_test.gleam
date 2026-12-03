@@ -648,7 +648,7 @@ pub fn c14_interface_corrections_test() {
   // recommendation; its reads are in the explanation (ADR 0079).
   let sources =
     model.Sources(
-      resolve: fn(_) { Error(model.Declined("none")) },
+      resolve: fn(_) { Error(model.failure(model.Declined("none"))) },
       read: fn(name, argument) {
         Ok(model.Captured(Ref(name, argument, "1"), "body"))
       },

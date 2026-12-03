@@ -28,7 +28,7 @@ fn context() -> Manifest {
 
 pub fn a_model_that_raises_is_raised_and_the_caller_lives_test() {
   let raises = model.new(fn(_, _) { panic as "the model raised" })
-  let assert Error(model.Raised(_)) =
+  let assert Error(model.Failure(cause: model.Raised(_), ..)) =
     model.run(
       isolated.model(raises, within: duration.seconds(1), heap: lab.heap()),
       context(),
@@ -42,7 +42,7 @@ pub fn a_model_that_hangs_is_killed_at_its_deadline_test() {
     model.new(fn(_, _) {
       process.send(started, process.self())
       process.sleep_forever()
-      Error(model.Declined("unreachable"))
+      Error(model.failure(model.Declined("unreachable")))
     })
   let before = now_ms()
   let outcome =
@@ -52,7 +52,8 @@ pub fn a_model_that_hangs_is_killed_at_its_deadline_test() {
       model.recorded(context: [], reads: []),
     )
   let took = now_ms() - before
-  assert outcome == Error(model.Deadline(duration.milliseconds(50)))
+  assert outcome
+    == Error(model.failure(model.Deadline(duration.milliseconds(50))))
   // Not before the deadline. How long after it depends on the machine's
   // load; what holds whatever the load is that the model is gone.
   assert took >= 50
@@ -107,9 +108,12 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
   let hangs =
     model.new(fn(_, _) {
       process.sleep_forever()
-      Error(model.Declined("unreachable"))
+      Error(model.failure(model.Declined("unreachable")))
     })
-  let assert Ok(isolated.Failed(failure: model.Deadline(_), attempts: [_])) =
+  let assert Ok(isolated.Failed(
+    failure: model.Failure(cause: model.Deadline(_), ..),
+    attempts: [_],
+  )) =
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
@@ -229,7 +233,7 @@ pub fn a_model_that_outgrows_its_heap_is_raised_test() {
       )
     })
   let assert Ok(heap) = isolated.heap_limit(megabytes: 10)
-  let assert Error(model.Raised(reason)) =
+  let assert Error(model.Failure(cause: model.Raised(reason), ..)) =
     model.run(
       isolated.model(hoards, within: duration.seconds(10), heap:),
       context(),

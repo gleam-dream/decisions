@@ -1860,10 +1860,9 @@ fn pending_entries(
 /// The record lives under whatever `key` you give, before any occurrence
 /// exists, so give the key `recommend_once` will use for the same trigger:
 /// then the attempts and the recommendation that follows share one record.
-/// A failure that carries evidence (`model.with_evidence`) is recorded with
-/// it, and one that carries the reads the model received before it failed
-/// (`model.with_reads`, which `model.run` adds) is recorded with them, so
-/// the attempt says what it had.
+/// The failure is recorded whole: its cause, the evidence it names, and
+/// the reads the model received before it failed, which `model.run` puts
+/// on it, so the attempt says what it had.
 pub fn record_failure(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -1884,8 +1883,8 @@ pub fn record_failure(
 }
 
 /// `record_failure`, pointing at evidence the application stored about
-/// the attempt, such as a provider exchange that did not decode. The
-/// evidence a failure carries itself (`model.with_evidence`) is added.
+/// the attempt, such as a provider exchange that did not decode. It is
+/// recorded before the evidence the failure names itself.
 pub fn record_failure_with(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -1901,9 +1900,10 @@ pub fn record_failure_with(
       point: desk.point.name,
       trigger:,
       subject:,
-      failure: model.without_evidence(failure),
-      evidence: list.append(evidence, model.evidence_of(failure)),
-      reads: model.reads_of(failure),
+      failure: model.Failure(
+        ..failure,
+        evidence: list.append(evidence, failure.evidence),
+      ),
     )
   case occurrence.fold(key, entries) {
     Ok(found) -> mine(desk, found) |> result.map(fn(found) { found.attempts })

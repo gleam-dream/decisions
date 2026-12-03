@@ -505,7 +505,7 @@ fn item_codec() -> blueprint.Codec(Item) {
     get: fn(i: Item) {
       case i.content {
         Ok(_) -> None
-        Error(failure) -> Some(model.describe(failure))
+        Error(failure) -> Some(model.describe(failure.cause))
       }
     },
   )
@@ -519,11 +519,13 @@ fn item_codec() -> blueprint.Codec(Item) {
     content: case content {
       Some(body) -> Ok(body)
       None ->
-        Error(model.ReadFailed(
-          read: ref.kind,
-          argument: ref.id,
-          reason: option.unwrap(unavailable, ""),
-        ))
+        Error(
+          model.failure(model.ReadFailed(
+            read: ref.kind,
+            argument: ref.id,
+            reason: option.unwrap(unavailable, ""),
+          )),
+        )
     },
     now:,
   ))

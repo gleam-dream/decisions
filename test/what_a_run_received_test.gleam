@@ -109,28 +109,35 @@ pub fn a_failed_run_keeps_the_reads_it_received_test() {
     model.new(fn(_, sources: model.Sources) {
       let _ = sources.read("balance", "a")
       let _ = sources.read("ledger", "b")
-      Error(model.Undecodable("not json"))
+      Error(model.failure(model.Undecodable("not json")))
     })
   let assert Error(failure) = model.run(fails, context(), sources())
-  assert model.without_evidence(failure) == model.Undecodable("not json")
-  assert model.reads_of(failure) == [read("balance", "a"), read("ledger", "b")]
-  assert model.retryable(failure)
-  assert model.describe(failure) == "the answer does not decode: not json"
+  assert failure.cause == model.Undecodable("not json")
+  assert failure.reads == [read("balance", "a"), read("ledger", "b")]
+  assert model.retryable(failure.cause)
+  assert model.describe(failure.cause) == "the answer does not decode: not json"
 
   // The attempt keeps the reads apart from the evidence, through the store.
   let w = world.new()
   let exchange = Ref("exchange", "x1", "1")
-  fail(w, "k1", model.with_evidence(failure, [exchange]))
+  fail(w, "k1", model.Failure(..failure, evidence: [exchange]))
   let assert Error(decisions.NotRecommended([attempt])) =
     world.in_tx(w, decisions.read(desk(), _, occurrence: "k1"))
-  assert attempt.failure == model.Undecodable("not json")
-  assert attempt.evidence == [exchange]
-  assert attempt.reads == [read("balance", "a"), read("ledger", "b")]
+  assert attempt.failure
+    == model.Failure(
+      cause: model.Undecodable("not json"),
+      evidence: [exchange],
+      reads: [
+        read("balance", "a"),
+        read("ledger", "b"),
+      ],
+    )
 
   // A failure that read nothing is the failure it always was.
-  let declines = model.new(fn(_, _) { Error(model.Declined("no input")) })
+  let declines =
+    model.new(fn(_, _) { Error(model.failure(model.Declined("no input"))) })
   assert model.run(declines, context(), sources())
-    == Error(model.Declined("no input"))
+    == Error(model.failure(model.Declined("no input")))
 }
 
 pub fn a_reporting_model_reports_what_it_received_before_failing_test() {
@@ -139,13 +146,17 @@ pub fn a_reporting_model_reports_what_it_received_before_failing_test() {
     model.reporting(fn(_, sources: model.Sources) {
       let _ = sources.read("balance", "lost")
       Error(
-        model.with_reads(model.ProviderFailed("llm", "503"), [
-          read("balance", "kept"),
-        ]),
+        model.Failure(
+          cause: model.ProviderFailed("llm", "503"),
+          evidence: [],
+          reads: [
+            read("balance", "kept"),
+          ],
+        ),
       )
     })
   let assert Error(failure) = model.run(agent, context(), sources())
-  assert model.reads_of(failure) == [read("balance", "kept")]
+  assert failure.reads == [read("balance", "kept")]
 
   // A typed reader's reads are observed, before what `decide` reports.
   let typed =
@@ -155,15 +166,18 @@ pub fn a_reporting_model_reports_what_it_received_before_failing_test() {
       },
       fn(_) {
         Error(
-          model.with_reads(model.Deadline(duration.seconds(1)), [
-            read("balance", "kept"),
-          ]),
+          model.Failure(
+            cause: model.Deadline(duration.seconds(1)),
+            evidence: [],
+            reads: [
+              read("balance", "kept"),
+            ],
+          ),
         )
       },
     )
   let assert Error(failure) = model.run(typed, context(), sources())
-  assert model.reads_of(failure)
-    == [read("profile", "ana"), read("balance", "kept")]
+  assert failure.reads == [read("profile", "ana"), read("balance", "kept")]
 
   // A reporting model that raises reported nothing.
   let raising =
@@ -172,23 +186,29 @@ pub fn a_reporting_model_reports_what_it_received_before_failing_test() {
       panic as "crashed"
     })
   let assert Error(failure) = model.run(raising, context(), sources())
-  assert model.reads_of(failure) == []
+  assert failure.reads == []
 }
 
-pub fn a_failure_with_reads_round_trips_and_old_attempts_decode_test() {
+pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
   let failure =
-    model.with_evidence(
-      model.with_reads(model.Raised("x"), [read("balance", "a")]),
-      [Ref("exchange", "x1", "1")],
+    model.Failure(
+      cause: model.Raised("x"),
+      evidence: [Ref("exchange", "x1", "1")],
+      reads: [read("balance", "a"), read("balance", "a")],
     )
-  assert json.parse(
-      json.to_string(model.failure_to_json(failure)),
-      model.failure_decoder(),
+  let attempt =
+    entry.Entry(
+      seq: 1,
+      at: world.t0(),
+      event: entry.AttemptFailed(
+        point: "probe.reads",
+        trigger: Trigger("probe", "new"),
+        subject: world.clinica,
+        failure:,
+      ),
     )
-    == Ok(failure)
-  // Reads added later go after the earlier ones, inside the evidence.
-  assert model.reads_of(model.with_reads(failure, [read("ledger", "b")]))
-    == [read("balance", "a"), read("ledger", "b")]
+  let assert Ok(stored) = entry.to_stored(attempt, wire.text())
+  assert entry.from_stored(stored, wire.text()) == Ok(attempt)
 
   // An attempt written before decisions 0.4 has no reads.
   let event =
@@ -196,7 +216,7 @@ pub fn a_failure_with_reads_round_trips_and_old_attempts_decode_test() {
       #("point", json.string("probe.reads")),
       #("trigger", wire.trigger(Trigger("probe", "old"))),
       #("subject", wire.subject(world.clinica)),
-      #("failure", model.failure_to_json(model.Declined("x"))),
+      #("failure", model.cause_to_json(model.Declined("x"))),
       #("evidence", json.preprocessed_array([])),
     ])
     |> json.to_string
@@ -205,7 +225,8 @@ pub fn a_failure_with_reads_round_trips_and_old_attempts_decode_test() {
       store.Stored(seq: 1, at: world.t0(), kind: "attempt_failed", event:),
       wire.text(),
     )
-  let assert entry.AttemptFailed(reads: [], ..) = old.event
+  let assert entry.AttemptFailed(failure:, ..) = old.event
+  assert failure == model.failure(model.Declined("x"))
 }
 
 // -- Reads keep repeats ------------------------------------------------------------
@@ -269,7 +290,7 @@ fn declines() -> model.Stage(String) {
   model.stage(
     model.new(fn(_, sources: model.Sources) {
       let _ = sources.read("classifier", "s2")
-      Error(model.Declined("unsure"))
+      Error(model.failure(model.Declined("unsure")))
     }),
   )
 }
@@ -309,20 +330,18 @@ pub fn a_cascade_shows_the_stages_that_abstained_test() {
   // No stage answers: declined, with every read the stages received.
   let assert Error(failure) =
     model.run(model.cascade([abstains, declines()]), context(), sources())
-  assert model.without_evidence(failure)
-    == model.Declined("no stage of the cascade answered")
-  assert model.reads_of(failure)
-    == [read("rule", "s1"), read("classifier", "s2")]
+  assert failure.cause == model.Declined("no stage of the cascade answered")
+  assert failure.reads == [read("rule", "s1"), read("classifier", "s2")]
 
   // A stage that fails stops the cascade with the reads so far.
   let breaks = fn(_, sources: model.Sources) {
     let _ = sources.read("llm", "s4")
-    Error(model.ProviderFailed("llm", "503"))
+    Error(model.failure(model.ProviderFailed("llm", "503")))
   }
   let assert Error(failure) =
     model.run(model.cascade([abstains, breaks, answers]), context(), sources())
-  assert model.without_evidence(failure) == model.ProviderFailed("llm", "503")
-  assert model.reads_of(failure) == [read("rule", "s1"), read("llm", "s4")]
+  assert failure.cause == model.ProviderFailed("llm", "503")
+  assert failure.reads == [read("rule", "s1"), read("llm", "s4")]
 
   // The record keeps the abstentions.
   let w = world.new()
@@ -362,7 +381,9 @@ pub fn a_reporting_stage_is_believed_test() {
           True -> Ok(answer("x", [read("tool", "kept")]))
           False ->
             Error(
-              model.with_reads(model.Declined("no"), [read("tool", "kept")]),
+              model.Failure(cause: model.Declined("no"), evidence: [], reads: [
+                read("tool", "kept"),
+              ]),
             )
         }
       }),
@@ -382,14 +403,19 @@ pub fn a_decline_backed_by_evidence_stops_the_cascade_test() {
   let exchange = Ref("exchange", "x1", "1")
   let backed = fn(_, sources: model.Sources) {
     let _ = sources.read("classifier", "s2")
-    Error(model.with_evidence(model.Declined("unsure"), [exchange]))
+    Error(
+      model.Failure(
+        cause: model.Declined("unsure"),
+        evidence: [exchange],
+        reads: [],
+      ),
+    )
   }
   let assert Error(failure) =
     model.run(model.cascade([abstains, backed, answers]), context(), sources())
-  assert model.without_evidence(failure) == model.Declined("unsure")
-  assert model.evidence_of(failure) == [exchange]
-  assert model.reads_of(failure)
-    == [read("rule", "s1"), read("classifier", "s2")]
+  assert failure.cause == model.Declined("unsure")
+  assert failure.evidence == [exchange]
+  assert failure.reads == [read("rule", "s1"), read("classifier", "s2")]
 }
 
 pub fn reads_keep_the_order_received_around_an_inner_run_test() {
@@ -409,7 +435,7 @@ pub fn reads_keep_the_order_received_around_an_inner_run_test() {
   let failing_inner =
     model.new(fn(_, sources: model.Sources) {
       let _ = sources.read("x", "1")
-      Error(model.Undecodable("no"))
+      Error(model.failure(model.Undecodable("no")))
     })
   let failing_outer =
     model.new(fn(c, sources: model.Sources) {
@@ -417,7 +443,7 @@ pub fn reads_keep_the_order_received_around_an_inner_run_test() {
       model.run(failing_inner, c, sources)
     })
   let assert Error(failure) = model.run(failing_outer, context(), sources())
-  assert model.reads_of(failure) == [read("a", "0"), read("x", "1")]
+  assert failure.reads == [read("a", "0"), read("x", "1")]
 }
 
 pub fn a_typed_reader_keeps_its_reads_when_decide_raises_test() {
@@ -429,8 +455,8 @@ pub fn a_typed_reader_keeps_its_reads_when_decide_raises_test() {
       fn(_) { panic as "boom" },
     )
   let assert Error(failure) = model.run(typed, context(), sources())
-  let assert model.Raised(_) = model.without_evidence(failure)
-  assert model.reads_of(failure) == [read("profile", "ana")]
+  let assert model.Raised(_) = failure.cause
+  assert failure.reads == [read("profile", "ana")]
 }
 
 fn archive() -> learning.Archive {
@@ -474,7 +500,13 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
     Nil
   }
   // Agreed, after a failed attempt that read the balance.
-  fail(w, "o1", model.with_reads(model.Raised("x"), [read("balance", "a")]))
+  fail(
+    w,
+    "o1",
+    model.Failure(cause: model.Raised("x"), evidence: [], reads: [
+      read("balance", "a"),
+    ]),
+  )
   let _ =
     recommend(
       w,

@@ -84,16 +84,26 @@ pub fn books(ref: Ref) -> Result(String, String) {
 
 /// The books as a resolver, for the export and the card.
 pub fn resolver(ref: Ref) -> Result(String, model.Failure) {
-  books(ref) |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+  books(ref)
+  |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+  |> result.map_error(model.failure)
 }
 
 pub fn sources() -> Sources {
   Sources(
     resolve: fn(ref: Ref) {
-      books(ref) |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+      books(ref)
+      |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+      |> result.map_error(model.failure)
     },
     read: fn(name, argument) {
-      Error(model.ReadFailed(name, argument, "the cascade makes no read"))
+      Error(
+        model.failure(model.ReadFailed(
+          name,
+          argument,
+          "the cascade makes no read",
+        )),
+      )
     },
   )
 }
@@ -104,9 +114,12 @@ fn number(context: Manifest, sources: Sources) -> Result(Int, model.Failure) {
       sources.resolve(ref)
       |> result.try(fn(content) {
         int.parse(content)
-        |> result.replace_error(model.Undecodable("not a number: " <> content))
+        |> result.replace_error(
+          model.failure(model.Undecodable("not a number: " <> content)),
+        )
       })
-    [] -> Error(model.Declined("the context names no transaction"))
+    [] ->
+      Error(model.failure(model.Declined("the context names no transaction")))
   }
 }
 

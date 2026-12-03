@@ -99,7 +99,7 @@ fn record_failure(w: World) {
     key:,
     trigger: Trigger("message", "m1"),
     about: ana,
-    failure: model.Raised("provider timed out"),
+    failure: model.failure(model.Raised("provider timed out")),
   ))
 }
 
@@ -675,7 +675,7 @@ pub fn a_refused_late_verb_writes_nothing_even_when_committed_test() {
       key:,
       trigger: Trigger("message", "m1"),
       about: ana,
-      failure: model.Raised("down"),
+      failure: model.failure(model.Raised("down")),
     ))
     == Error(decisions.DeadlinePassedBefore(closes()))
   assert committed(
@@ -686,7 +686,7 @@ pub fn a_refused_late_verb_writes_nothing_even_when_committed_test() {
         key:,
         trigger: Trigger("message", "m1"),
         about: ana,
-        failure: model.Raised("down"),
+        failure: model.failure(model.Raised("down")),
         evidence: [],
       ),
     )

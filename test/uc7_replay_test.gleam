@@ -20,7 +20,8 @@ import support/world
 fn candidate() -> Model(String) {
   model.new(fn(context: vocabulary.Manifest, sources: model.Sources) {
     use transaction <- result.try(
-      list.first(context.refs) |> result.replace_error(model.Declined("no ref")),
+      list.first(context.refs)
+      |> result.replace_error(model.failure(model.Declined("no ref"))),
     )
     use content <- result.try(sources.resolve(transaction))
     let assert Ok(n) = int.parse(content)
