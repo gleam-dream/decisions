@@ -29,6 +29,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Card}
+import decisions/entry
 import decisions/item_policy
 import decisions/model.{type Failure, type Reader, type Resolver}
 import decisions/occurrence.{type Occurrence}
@@ -90,8 +91,9 @@ pub type View(output) {
     notes: List(#(String, String)),
     /// What the recommender proposed.
     recommendation: Recommendation(output),
-    /// The output a verdict on this card would be about: the
-    /// recommendation's, or the latest correction's. An approval approves
+    /// The output a verdict on this card would be about
+    /// (`occurrence.reviewed`): the recommendation's, or the latest
+    /// correction's, a review's correction included. An approval approves
     /// this output.
     standing: output,
     allowed: Verdicts,
@@ -130,9 +132,10 @@ pub fn marks(shown: occurrence.Occurrence(o)) -> List(ItemMark) {
         ItemMark(item, "needs_you", None, None, None)
       occurrence.PreJudged(item_policy.HandTo(point:)) ->
         ItemMark(item, "handed_over", None, None, Some(point))
-      occurrence.JudgedByPerson(by:, kept: True, ..) ->
+      occurrence.JudgedByPerson(by:, how: entry.Kept, ..)
+      | occurrence.JudgedByPerson(by:, how: entry.Changed, ..) ->
         ItemMark(item, "kept", Some(by), None, None)
-      occurrence.JudgedByPerson(by:, kept: False, ..) ->
+      occurrence.JudgedByPerson(by:, how: entry.Removed, ..) ->
         ItemMark(item, "removed", Some(by), None, None)
       occurrence.Out(point:) ->
         ItemMark(item, "handed_over", None, None, Some(point))
@@ -163,7 +166,8 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
         |> option.from_result,
     )
   }
-  let #(standing, approved) = occurrence.standing(shown)
+  let #(_, approved) = occurrence.standing(shown)
+  let standing = occurrence.reviewed(shown)
   let #(waiting_for, approvals) = case shown.status {
     occurrence.Awaiting(eligible:) -> #(
       policy.sets(eligible),

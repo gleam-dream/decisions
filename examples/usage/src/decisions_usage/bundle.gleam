@@ -59,7 +59,7 @@ fn migration_steps() -> fact.Key(Float) {
 }
 
 /// A point whose output is a bundle of commands.
-pub fn plans() -> decisions.Desk(Bundle(Command), Tx) {
+pub fn plans() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
   decisions.desk(
     decisions.bundle_point("deploy.plan", of: command())
       |> decisions.fact(migration_steps(), fn(plan) {

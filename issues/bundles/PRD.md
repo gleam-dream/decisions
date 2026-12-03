@@ -40,15 +40,19 @@ list, requires one), the point's policy over facts of the whole list, deadlines,
 - `decisions.Bundle(o)` is an opaque, ordered list of `#(Item, o)`: every item
   named by a `vocabulary.Item`, no name twice. `decisions.bundle_point(name,
 of: codec)` declares a point whose output is a `Bundle(o)`; it allows
-  approve, reject and correct.
+  approve, reject and correct. The point's kind is in its type (`Bundled`,
+  where `decisions.point` declares an `Ordinary` point), so only the bundle
+  verbs give a verdict on it and they accept no other point.
 - The operator's judgment is one value: per item, keep, change (with the new
   command and a reason), remove (with a reason), add (with the command, a
   place and a reason) or move (to a place), and a verdict on the whole:
   approve or reject (with a reason). `decide_bundle` turns an approval into
   one ordinary verdict on the occurrence (`Approve` when nothing changed,
   `Correct` to the final list otherwise) and records the per-item reasons
-  with it; `reject_bundle` gives `Reject` with optional item reasons, and
-  `decide` with `Reject` stays available.
+  with it; `reject_bundle` gives `Reject` with optional item reasons. A
+  plain `decide` or `review` does not compile on a bundle point, so
+  decisions 11 and 12 cannot be skipped; `review_bundle` and
+  `reject_reviewed_bundle` are the review counterparts.
 - Measurement: `bundle.diff(recommended, final)` says per item kept,
   corrected, removed, added or moved; `learning.bundle_tally` counts, per
   recommender, proposals approved as proposed, approved as modified and

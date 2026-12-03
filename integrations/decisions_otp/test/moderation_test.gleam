@@ -96,7 +96,7 @@ pub fn moderation_at_volume_test() {
 
 fn tally(
   s: store.Store,
-  desk: decisions.Desk(String, store.Tx),
+  desk: decisions.Desk(String, decisions.Ordinary, store.Tx),
 ) -> learning.Tally {
   store.heads(s)
   |> list.filter_map(fn(pair) {

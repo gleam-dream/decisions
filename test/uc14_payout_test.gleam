@@ -5,7 +5,7 @@
 //// the release, in the release's transaction. A worker performs it under
 //// the release's key and reports what became of it.
 
-import decisions.{type Desk, type Gated, Gated}
+import decisions.{type Desk, type Gated, type Ordinary, Gated}
 import decisions/memory.{type Tx}
 import decisions/model
 import decisions/occurrence
@@ -135,7 +135,7 @@ fn pay_at_provider() -> Gated(Payout, Tx) {
   )
 }
 
-fn desk() -> Desk(Payout, Tx) {
+fn desk() -> Desk(Payout, Ordinary, Tx) {
   decisions.desk(
     payout.point(),
     drives: fn(_) { pay_at_provider() },

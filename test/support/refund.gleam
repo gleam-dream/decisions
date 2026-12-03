@@ -1,6 +1,6 @@
 //// Test support: `billing.fee_refund` and its gated tool `refund_fee`.
 
-import decisions.{type Desk, type Gated, type Point, Gated}
+import decisions.{type Desk, type Gated, type Ordinary, type Point, Gated}
 import decisions/fact.{type Key}
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
@@ -34,7 +34,7 @@ pub fn amount() -> Key(Float) {
 
 /// The declaration holds the output type and the facts a policy may read.
 /// No threshold lives here.
-pub fn point() -> Point(Refund) {
+pub fn point() -> Point(Refund, Ordinary) {
   decisions.point("billing.fee_refund", codec())
   |> decisions.allowing(ApproveOrReject)
   |> decisions.fact(amount(), fn(refund: Refund) {
@@ -57,7 +57,10 @@ pub fn refund_fee() -> Gated(Refund, Tx) {
   )
 }
 
-pub fn desk_of(point: Point(Refund), policy: Policy) -> Desk(Refund, Tx) {
+pub fn desk_of(
+  point: Point(Refund, Ordinary),
+  policy: Policy,
+) -> Desk(Refund, Ordinary, Tx) {
   decisions.desk(
     point,
     drives: fn(_) { refund_fee() },
@@ -66,12 +69,12 @@ pub fn desk_of(point: Point(Refund), policy: Policy) -> Desk(Refund, Tx) {
   )
 }
 
-pub fn desk(policy: Policy) -> Desk(Refund, Tx) {
+pub fn desk(policy: Policy) -> Desk(Refund, Ordinary, Tx) {
   desk_of(point(), policy)
 }
 
 pub fn request(
-  desk: Desk(Refund, Tx),
+  desk: Desk(Refund, Ordinary, Tx),
   tx: Tx,
   trigger: Trigger,
   by: Recommender,

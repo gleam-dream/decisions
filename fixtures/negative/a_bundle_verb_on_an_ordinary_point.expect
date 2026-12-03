@@ -1,0 +1,3 @@
+Type mismatch
+decisions.Desk(Bundle(Command), decisions.Bundled, a)
+decisions.Desk(Bundle(Command), decisions.Ordinary, Tx)

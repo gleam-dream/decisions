@@ -152,15 +152,29 @@ pub fn reads(policy: ItemPolicy) -> List(String) {
 }
 
 /// Refuse an item policy that reads a fact not in `declared` (the point's
-/// item facts) or compares one as the wrong type.
+/// item facts) or compares one as the wrong type, or that hands a command
+/// to a point not in `delegates` (the points the bundle point declares
+/// with `decisions.hands_to`).
 pub fn check(
   policy: ItemPolicy,
   declared declared: List(#(String, Kind)),
+  delegates declared_delegates: List(String),
 ) -> Result(Nil, List(Fault)) {
-  policy.check_conditions(
-    list.map(policy.rules, fn(rule) { rule.condition }),
-    declared:,
-  )
+  let undeclared =
+    list.filter(delegates(policy), fn(point) {
+      !list.contains(declared_delegates, point)
+    })
+    |> list.map(policy.UndeclaredDelegate)
+  let conditions =
+    policy.check_conditions(
+      list.map(policy.rules, fn(rule) { rule.condition }),
+      declared:,
+    )
+  case conditions, undeclared {
+    Ok(Nil), [] -> Ok(Nil)
+    Ok(Nil), _ -> Error(undeclared)
+    Error(faults), _ -> Error(list.append(faults, undeclared))
+  }
 }
 
 /// Every delegate point the item policy may hand a command to.

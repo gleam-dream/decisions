@@ -1,6 +1,6 @@
 //// Test support: points and desks over the process-safe store.
 
-import decisions.{type Desk, type Point, Gated}
+import decisions.{type Desk, type Ordinary, type Point, Gated}
 import decisions/fact.{type Key}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{
@@ -53,7 +53,7 @@ pub fn score() -> Key(Float) {
   fact.number("score")
 }
 
-pub fn point(name: String, hold: Option(Duration)) -> Point(String) {
+pub fn point(name: String, hold: Option(Duration)) -> Point(String, Ordinary) {
   let point =
     decisions.point(name, wire.text())
     |> decisions.allowing(ApproveRejectOrCorrect)
@@ -92,10 +92,10 @@ pub fn scoring(share: Int) -> Policy {
 /// A desk whose gated tool adds `key=output` to the table named after the
 /// point, and calls `also` first.
 pub fn desk_with(
-  point: Point(String),
+  point: Point(String, Ordinary),
   policy: Policy,
   also: fn(Tx) -> Nil,
-) -> Desk(String, Tx) {
+) -> Desk(String, Ordinary, Tx) {
   let table = decisions.name(point)
   decisions.desk(
     point,
@@ -115,11 +115,14 @@ pub fn desk_with(
   )
 }
 
-pub fn desk(point: Point(String), policy: Policy) -> Desk(String, Tx) {
+pub fn desk(
+  point: Point(String, Ordinary),
+  policy: Policy,
+) -> Desk(String, Ordinary, Tx) {
   desk_with(point, policy, fn(_) { Nil })
 }
 
-pub fn effects(s: Store, desk: Desk(String, Tx)) -> Int {
+pub fn effects(s: Store, desk: Desk(String, Ordinary, Tx)) -> Int {
   within(s, store.count(_, decisions.name(decisions.point_of(desk))))
 }
 
@@ -131,7 +134,7 @@ pub fn within(s: Store, body: fn(Tx) -> a) -> a {
 }
 
 pub fn recommend(
-  desk: Desk(String, Tx),
+  desk: Desk(String, Ordinary, Tx),
   tx: Tx,
   key: String,
   about about: Subject,
@@ -159,7 +162,7 @@ pub fn recommend(
 }
 
 pub fn open_and_decide(
-  desk: Desk(String, Tx),
+  desk: Desk(String, Ordinary, Tx),
   tx: Tx,
   id: String,
   validator: vocabulary.Validator,

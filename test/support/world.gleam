@@ -4,7 +4,7 @@
 //// survives a restart. `fabric` stands for an agent runtime's retained
 //// runs. `outside` is everything beyond the platform; it never rolls back.
 
-import decisions.{type Card, type Desk, type Refusal}
+import decisions.{type Card, type Desk, type Ordinary, type Refusal}
 import decisions/conformance
 import decisions/learning.{type Read, Read}
 import decisions/memory.{type Memory, type Tx}
@@ -243,7 +243,7 @@ pub fn unchanged(ref: Ref) -> String {
 
 /// A validator opens the card, in the caller's transaction.
 pub fn open(
-  desk: Desk(o, Tx),
+  desk: Desk(o, k, Tx),
   tx: Tx,
   id: String,
   validator: Validator,
@@ -253,7 +253,7 @@ pub fn open(
 
 /// A validator opens the card and gives a verdict, in one transaction.
 pub fn open_and_decide(
-  desk: Desk(o, Tx),
+  desk: Desk(o, Ordinary, Tx),
   tx: Tx,
   id: String,
   validator: Validator,
@@ -263,7 +263,7 @@ pub fn open_and_decide(
   decisions.decide(desk, tx, card, verdict)
 }
 
-pub fn read(world: World, desk: Desk(o, Tx), id: String) -> Occurrence(o) {
+pub fn read(world: World, desk: Desk(o, k, Tx), id: String) -> Occurrence(o) {
   let assert Ok(known) = in_tx(world, decisions.read(desk, _, occurrence: id))
   known
 }

@@ -2,7 +2,7 @@
 //// a failed attempt had, a read made twice, and the stages of a cascade
 //// that abstained. `learning.read_tally` reads them back per read name.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/entry
 import decisions/learning.{Archive, ReadTally, Replay, Tally}
 import decisions/memory.{type Tx}
@@ -49,7 +49,7 @@ fn answer(output: String, reads: List(Ref)) -> Recommendation(String) {
   Recommendation(output, Rules("probe", "1"), RuleFired("probe"), [], reads)
 }
 
-fn desk() -> Desk(String, Tx) {
+fn desk() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     decisions.point("probe.reads", wire.text())
       |> decisions.allowing(ApproveRejectOrCorrect),
@@ -190,7 +190,7 @@ pub fn a_failure_with_reads_round_trips_and_old_attempts_decode_test() {
   assert model.reads_of(model.with_reads(failure, [read("ledger", "b")]))
     == [read("balance", "a"), read("ledger", "b")]
 
-  // An attempt written before decisions 0.5 has no reads.
+  // An attempt written before decisions 0.4 has no reads.
   let event =
     json.object([
       #("point", json.string("probe.reads")),

@@ -54,7 +54,7 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/internal/rescue
 import decisions/model
 import decisions/occurrence
@@ -1015,7 +1015,7 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
 
 fn invariants(
   adapter: Adapter(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
 ) -> Result(Nil, String) {
   use tx <- within(adapter)
   testing.check(tx, adapter.inspect, [testing.audit_record(desk)])
@@ -1028,7 +1028,7 @@ fn conformance_desk(
   policy: policy.Policy,
   hold: option.Option(duration.Duration),
   tool: option.Option(fn(tx) -> Result(Nil, vocabulary.Stop)),
-) -> #(Desk(String, tx), String) {
+) -> #(Desk(String, Ordinary, tx), String) {
   let name = fresh_id(adapter, "conformance.point")
   let point = decisions.point(name, wire.text())
   let point = case hold {
@@ -1252,7 +1252,7 @@ fn head_of(
 /// Check an occurrence, read through its desk in a transaction of its own.
 fn read_occurrence(
   adapter: Adapter(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   key: String,
   check: fn(occurrence.Occurrence(String)) -> Result(Nil, String),
 ) -> Result(Nil, String) {

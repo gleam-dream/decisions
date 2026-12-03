@@ -1,7 +1,7 @@
 //// The owner's round: the undo window in the policy, a held occurrence
 //// superseded, work in flight expected, and four tracker frictions.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
 import decisions/model
@@ -39,7 +39,7 @@ fn point() {
   |> decisions.superseded_by("newer_request")
 }
 
-fn desk(point, p) -> Desk(String, Tx) {
+fn desk(point, p) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point,
     drives: fn(_) { tool() },

@@ -1,7 +1,7 @@
 //// What three applications built on the library showed the core must do
 //// (items A to P of the coordinator's list).
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/fact
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
@@ -40,7 +40,7 @@ fn tool() {
   })
 }
 
-fn desk(point, p) -> Desk(String, Tx) {
+fn desk(point, p) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point,
     drives: fn(_) { tool() },

@@ -278,6 +278,7 @@ pub fn bundle_tally(
       }
       occurrence.Recommended(_), _
       | occurrence.Awaiting(_), _
+      | occurrence.WaitingForReturns, _
       | occurrence.Expired(_), _
       | occurrence.Withdrawn(_), _
       -> so_far
@@ -559,20 +560,20 @@ fn is_accepted(known: Occurrence(o)) -> Bool {
   }
 }
 
-/// The final list after the reviews, or `None` when a review rejected it.
+/// The final list after the reviews (`occurrence.reviewed`), or `None`
+/// when a review rejected it.
 fn reviewed_final(known: Occurrence(Bundle(o))) -> Option(Bundle(o)) {
-  list.fold(
-    occurrence.reviews(known),
-    Some(occurrence.standing(known).0),
-    fn(final, review) {
-      case final, review.1 {
-        None, _ -> None
-        Some(_), Reject(_) -> None
-        Some(_), Correct(output:, ..) -> Some(output)
-        Some(_), Approve -> final
+  let rejected =
+    list.any(occurrence.reviews(known), fn(review) {
+      case review.1 {
+        Reject(_) -> True
+        Approve | Correct(..) -> False
       }
-    },
-  )
+    })
+  case rejected {
+    True -> None
+    False -> Some(occurrence.reviewed(known))
+  }
 }
 
 /// Precision: of the items recommended in accepted proposals, the share
@@ -966,7 +967,7 @@ pub fn replay_one(
 pub fn answer_under(
   example: Example(o),
   policy candidate: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Outcome {
   let known = example.known
   let facts =
@@ -988,7 +989,7 @@ pub fn candidate_under(
   example: Example(o),
   candidate candidate: Model(o),
   policy policy_version: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Result(#(Recommendation(o), Outcome), Failure) {
   let known = example.known
   use recommendation <- result.map(model.run(
@@ -1120,6 +1121,7 @@ fn passed(known: Occurrence(o)) -> Option(o) {
     | occurrence.Refused(_) -> let_through(known)
     occurrence.Recommended(_)
     | occurrence.Awaiting(_)
+    | occurrence.WaitingForReturns
     | occurrence.Rejected(..)
     | occurrence.Expired(_)
     | occurrence.Withdrawn(_) -> None
