@@ -66,6 +66,12 @@ pub type Status(output) {
   Recommended(consulting: Option(String))
   /// Waiting for verdicts from whoever `eligible` admits.
   Awaiting(eligible: Eligible)
+  /// A bundle waits for the items it handed to delegate points
+  /// (`outstanding`): the operators have acted on the rest, or nothing else
+  /// needed them. Once the last item has returned it waits for the wake-up
+  /// that asks the policy again (`returned_at`). Nobody is asked meanwhile
+  /// (ADR 0078).
+  WaitingForReturns
   /// Accepted and not yet held or released. A verb never ends here.
   Accepted(final: output, by: Decider)
   /// Accepted, and waiting until `until` before release.
@@ -426,6 +432,8 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
       Recommended(_)
     | entry.PolicyApplied(version:, outcome:, sampled:, later:, deny_asks:, ..),
       Awaiting(_)
+    | entry.PolicyApplied(version:, outcome:, sampled:, later:, deny_asks:, ..),
+      WaitingForReturns
     ->
       Occurrence(
         ..occurrence,
@@ -438,7 +446,7 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
             case outstanding(occurrence), has_unjudged(occurrence) {
               [], False -> Accepted(standing(occurrence).0, ByPolicy(version))
               [], True -> occurrence.status
-              _, _ -> Recommended(consulting: None)
+              _, _ -> WaitingForReturns
             }
           // A later answer that asks may already be met by the approvals
           // given under the earlier one, unless an item still needs a
@@ -499,7 +507,7 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
         Reject(reason:), _ -> Rejected(reason:, by: ByValidator(by))
         // The operator judged the rest while an item is out: the bundle
         // waits for the returns (ADR 0078).
-        Approve, [_, ..] | Correct(..), [_, ..] -> Recommended(consulting: None)
+        Approve, [_, ..] | Correct(..), [_, ..] -> WaitingForReturns
         Approve, [] | Correct(..), [] ->
           case is_met(occurrence, eligible) && !has_unjudged(occurrence) {
             True -> Accepted(standing(occurrence).0, ByValidator(by))
@@ -507,14 +515,14 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
           }
       })
     entry.HandedOver(..), Awaiting(_) ->
-      Occurrence(..occurrence, status: Recommended(consulting: None))
+      Occurrence(..occurrence, status: WaitingForReturns)
     // The last item out returned before the operators acted: no approval
     // given before a return counts after it, so nobody is asked until the
     // policy answers again, at the bundle's next wake-up (ADR 0078). While
     // another item is still out the operators go on judging the rest.
     entry.Returned(..), Awaiting(_) ->
       case outstanding(occurrence) {
-        [] -> Occurrence(..occurrence, status: Recommended(consulting: None))
+        [] -> Occurrence(..occurrence, status: WaitingForReturns)
         _ -> occurrence
       }
     entry.Held(until:), Accepted(final:, by:) ->
@@ -528,6 +536,7 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
       Occurrence(..occurrence, status: Refused(reason:))
     entry.Expired(cause:), Recommended(_)
     | entry.Expired(cause:), Awaiting(_)
+    | entry.Expired(cause:), WaitingForReturns
     | entry.Expired(cause:), Held(..)
     -> Occurrence(..occurrence, status: Expired(cause:))
     _, _ -> occurrence
@@ -696,6 +705,10 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
 pub fn head_status(status: Status(o)) -> store.Status {
   case status {
     Recommended(_) -> store.Recommended
+    // A head keeps no status of its own for it: like a recommended
+    // occurrence it is undecided and nobody is asked, so every queue and
+    // index that reads a head treats the two alike.
+    WaitingForReturns -> store.Recommended
     Awaiting(_) -> store.Awaiting
     Accepted(..) -> store.Accepted
     Held(..) -> store.Held
@@ -710,15 +723,20 @@ pub fn head_status(status: Status(o)) -> store.Status {
 /// Nothing further can happen to the outcome.
 pub fn is_settled(status: Status(o)) -> Bool {
   case status {
-    Recommended(_) | Awaiting(_) | Accepted(..) | Held(..) -> False
+    Recommended(_)
+    | Awaiting(_)
+    | WaitingForReturns
+    | Accepted(..)
+    | Held(..) -> False
     Released(..) | Rejected(..) | Expired(_) | Withdrawn(_) | Refused(_) -> True
   }
 }
 
-/// Still waiting for the policy, a consulted point, or verdicts.
+/// Still waiting for the policy, a consulted point, verdicts, or the
+/// items a bundle handed over.
 pub fn is_undecided(status: Status(o)) -> Bool {
   case status {
-    Recommended(_) | Awaiting(_) -> True
+    Recommended(_) | Awaiting(_) | WaitingForReturns -> True
     Accepted(..)
     | Held(..)
     | Released(..)
@@ -743,7 +761,7 @@ pub fn has_lapsed(occurrence: Occurrence(o), now: Timestamp) -> Bool {
 /// it waits, the end of its hold while it is held.
 pub fn due(occurrence: Occurrence(o)) -> Option(Timestamp) {
   case occurrence.status {
-    Recommended(_) | Awaiting(_) -> occurrence.valid_until
+    Recommended(_) | Awaiting(_) | WaitingForReturns -> occurrence.valid_until
     Held(until:, ..) -> Some(until)
     _ -> None
   }
@@ -765,7 +783,7 @@ pub fn returned_at(occurrence: Occurrence(o)) -> Option(Timestamp) {
       }
     })
   case occurrence.status, outstanding(occurrence) {
-    Recommended(consulting: None), [] -> last
+    WaitingForReturns, [] -> last
     _, _ -> None
   }
 }
@@ -777,7 +795,7 @@ pub fn returned_at(occurrence: Occurrence(o)) -> Option(Timestamp) {
 pub fn wake_times(occurrence: Occurrence(o)) -> List(Timestamp) {
   case occurrence.status {
     Held(until:, ..) -> [until]
-    Recommended(_) | Awaiting(_) -> {
+    Recommended(_) | Awaiting(_) | WaitingForReturns -> {
       let started = recommended_at(occurrence)
       let steps =
         list.map(occurrence.later, fn(step: Step) {
@@ -1308,7 +1326,11 @@ pub type Account(output) {
 /// What really happened, by status: see `Account`.
 pub fn account(occurrence: Occurrence(o)) -> Account(o) {
   case occurrence.status {
-    Recommended(_) | Awaiting(_) | Accepted(..) | Held(..) -> Undecided
+    Recommended(_)
+    | Awaiting(_)
+    | WaitingForReturns
+    | Accepted(..)
+    | Held(..) -> Undecided
     Released(final:, key:, ..) ->
       Done(final:, key:, effect: case effect(occurrence) {
         Some(vocabulary.Uncertain(_)) | None -> None
@@ -1366,6 +1388,6 @@ pub fn decided_by(occurrence: Occurrence(o)) -> Option(Responsible) {
         | Ok(Occurrence(status: Held(by:, ..), ..)) -> from_decider(by)
         _ -> None
       }
-    Recommended(_) | Awaiting(_) | Expired(_) -> None
+    Recommended(_) | Awaiting(_) | WaitingForReturns | Expired(_) -> None
   }
 }

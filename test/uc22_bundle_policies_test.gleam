@@ -787,7 +787,9 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
     world.in_tx(w, decisions.preview(d, _, c, judgment))
   let assert Ok(handed) =
     world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
-  assert handed.status == occurrence.Recommended(consulting: None)
+  assert handed.status == occurrence.WaitingForReturns
+  // A head keeps it as `recommended`: undecided, and nobody is asked.
+  assert occurrence.status_name(handed.status) == "recommended"
   assert occurrence.outstanding(handed) == [#("invoice", "invoice-review")]
   // Nobody judges the bundle while the invoice is out.
   assert world.in_tx(
@@ -819,6 +821,9 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
   // The return only records, in finance's transaction: the bundle's policy
   // is not read there and nothing is released.
   let recorded = world.read(w, d, "order-77")
+  // Nothing is out any more, and nobody is asked until the wake-up.
+  assert recorded.status == occurrence.WaitingForReturns
+  assert occurrence.outstanding(recorded) == []
   assert kinds(recorded)
     == ["recommended", "policy_applied", "opened", "handed_over", "returned"]
   assert world.all(w.db, "sent") == []
@@ -897,7 +902,7 @@ pub fn the_operator_judges_the_rest_while_an_item_is_out_test() {
       c,
       decisions.judging(c) |> bundle.keep(named("followup"), reason: None),
     ))
-  assert judged.status == occurrence.Recommended(consulting: None)
+  assert judged.status == occurrence.WaitingForReturns
   assert world.all(w.db, "sent") == []
   // Finance approves; the policy, asked again, releases the list.
   let review = open_review(w, True, "order-78/invoice/1")
@@ -1259,7 +1264,7 @@ pub fn a_whole_list_judgment_leaves_out_items_alone_test() {
       c,
       bundle.whole(decisions.judging(c), final: order_77(), reasons: []),
     ))
-  assert judged.status == occurrence.Recommended(consulting: None)
+  assert judged.status == occurrence.WaitingForReturns
   // Changing the invoice in the whole list is the delegate's to do.
   let w2 = world.new()
   let _ = recommend(w2, d, "order-118", order_77())
@@ -1726,7 +1731,7 @@ pub fn several_approvals_are_counted_afresh_after_a_return_test() {
   }
   // Ana judges the follow-up while the invoice is out: one approval.
   let assert Ok(first) = keep_followup(ana)
-  assert first.status == occurrence.Recommended(consulting: None)
+  assert first.status == occurrence.WaitingForReturns
   let assert Ok(_) =
     review_by_bo(
       w,

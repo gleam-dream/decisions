@@ -2393,7 +2393,7 @@ pub fn preview(
       case draft.occurrence.status {
         occurrence.Accepted(final:, ..) -> WouldRelease(final:)
         occurrence.Awaiting(eligible:) -> WouldWait(for: eligible)
-        occurrence.Recommended(consulting: None) -> WouldWaitForReturns
+        occurrence.WaitingForReturns -> WouldWaitForReturns
         status -> AlreadyGiven(status)
       }
   })
@@ -3689,7 +3689,9 @@ fn wake_occurrence(
           |> moved
         False -> Ok(NotDue(until))
       }
-    occurrence.Recommended(_) | occurrence.Awaiting(_) ->
+    occurrence.Recommended(_)
+    | occurrence.Awaiting(_)
+    | occurrence.WaitingForReturns ->
       case occurrence.has_lapsed(waiting, now) {
         True ->
           add(draft, entry.Expired(vocabulary.DeadlinePassed))

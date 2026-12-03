@@ -277,6 +277,7 @@ pub fn bundle_tally(
       }
       occurrence.Recommended(_), _
       | occurrence.Awaiting(_), _
+      | occurrence.WaitingForReturns, _
       | occurrence.Expired(_), _
       | occurrence.Withdrawn(_), _
       -> so_far
@@ -985,6 +986,7 @@ fn passed(known: Occurrence(o)) -> Option(o) {
     | occurrence.Refused(_) -> let_through(known)
     occurrence.Recommended(_)
     | occurrence.Awaiting(_)
+    | occurrence.WaitingForReturns
     | occurrence.Rejected(..)
     | occurrence.Expired(_)
     | occurrence.Withdrawn(_) -> None

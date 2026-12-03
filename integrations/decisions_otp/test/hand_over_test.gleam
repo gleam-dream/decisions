@@ -144,7 +144,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
   // The item policy handed the invoice over at admission; the policy
   // proceeds, so the bundle waits only for its return.
   let waiting = read(s, orders(), "order-1")
-  assert waiting.status == occurrence.Recommended(consulting: None)
+  assert waiting.status == occurrence.WaitingForReturns
   assert occurrence.outstanding(waiting) == [#("invoice", "invoice-review")]
   let assert Ok(_) =
     store.transaction(s, fn(tx) {

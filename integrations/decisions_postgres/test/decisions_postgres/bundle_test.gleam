@@ -377,9 +377,8 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
       )
     })
   let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, id))
-  assert waiting.status == occurrence.Recommended(consulting: None)
-  // Finance corrects the invoice; the bundle is released in the same
-  // transaction.
+  assert waiting.status == occurrence.WaitingForReturns
+  // Finance corrects the invoice; the bundle's next wake-up releases it.
   let assert Ok(_) =
     kit.tx(env, fn(tx) {
       use card <- result.try(

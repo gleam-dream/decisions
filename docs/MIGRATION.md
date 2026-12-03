@@ -165,7 +165,9 @@ and releases the list it lets through, so deliver wake-ups.
 - `Refusal` gains `PolicyDenies`, `ItemUnjudged`, `BadJudgment`, `NothingLeft`,
   `ItemHandedOver`, `NotHandedOver`, `HandOverFailed`, `ReturnFailed` and
   `RecallFailed`; `disposition` classifies each.
-- `occurrence.Status` and `ItemState` are as ADR-0078 describes; the card
+- `occurrence.Status` gains `WaitingForReturns`, for a bundle that waits
+  for the items it handed over (a head keeps it as `recommended`), and
+  `ItemState` is as ADR-0078 describes; the card
   document gains `items`.
 
 ### Measurement
