@@ -848,7 +848,7 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
   let assert Some(again) =
     decisions.return_of(world.read(w, review_desk(False), "order-77/invoice/1"))
   assert world.in_tx(w, decisions.returned(d, _, again))
-    == Error(decisions.NotHandedOver("invoice"))
+    == Error(decisions.NotHandedOver("order-77/invoice/1"))
   world.invariants_hold(w, [
     testing.audit_record(d),
     testing.audit_record(review_desk(False)),
@@ -1389,7 +1389,45 @@ pub fn an_earlier_delegates_return_is_refused_test() {
   let assert Some(old) =
     decisions.return_of(world.read(w, review_desk(True), "order-123/invoice/1"))
   assert world.in_tx(w, decisions.returned(d, _, old))
-    == Error(decisions.NotHandedOver("invoice"))
+    == Error(decisions.NotHandedOver("order-123/invoice/1"))
+}
+
+/// An item name may hold a slash (ADR 0077): the return is matched by its
+/// delegate key, which is never parsed, so the item comes back.
+pub fn an_item_whose_name_holds_a_slash_returns_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  let known =
+    recommend(
+      w,
+      d,
+      "order-130",
+      order([
+        #("reply", Reply("thanks")),
+        #("ops/notify", IssueInvoice(1200)),
+      ]),
+    )
+  assert occurrence.outstanding(known) == [#("ops/notify", "invoice-review")]
+  // The key escapes the slash, so no other bundle's hand-over shares it.
+  let key = "order-130/ops%2Fnotify/1"
+  let assert Ok(_) = review_by_bo(w, review_desk(True), key, vocabulary.Approve)
+  let back = world.read(w, d, "order-130")
+  assert occurrence.outstanding(back) == []
+  let assert [returned] =
+    list.filter_map(back.entries, fn(e) {
+      case e.event {
+        entry.Returned(item:, result:, ..) -> Ok(#(item, result))
+        _ -> Error(Nil)
+      }
+    })
+  assert returned == #(named("ops/notify"), entry.DelegateApproved)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.wake(d, _, occurrence: "order-130"))
+  assert world.all(w.db, "sent") == ["reply=thanks,ops/notify=invoice 1200"]
+  world.invariants_hold(w, [
+    testing.audit_record(d),
+    testing.audit_record(review_desk(True)),
+  ])
 }
 
 pub fn a_deny_after_a_return_ends_the_timeline_test() {

@@ -755,10 +755,9 @@ pub fn recall_point(recall: Recall) -> String {
 pub opaque type Return(o) {
   Return(
     bundle: String,
-    /// The delegate occurrence, and which hand-over of the item it served.
+    /// The key the bundle gave the delegate occurrence when it handed the
+    /// item over. It names the hand-over: the bundle finds the item by it.
     key: String,
-    hand_over: Int,
-    item: Item,
     from: String,
     /// Who judged it at the delegate point, when a person did.
     by: Option(String),
@@ -790,9 +789,13 @@ pub fn return_outcome(sent: Return(o)) -> ReturnOutcome(o) {
 }
 
 /// The key of the delegate occurrence for the `n`th hand-over of `item`
-/// from `bundle`: each hand-over of an item gets a key of its own.
+/// from `bundle`: each hand-over of an item gets a key of its own. It is
+/// built, never parsed: a return is matched by comparing keys. A slash in
+/// the item name is escaped, so two bundles never share a key (`a` handing
+/// over `b/c` and `a/b` handing over `c` would otherwise).
 fn delegate_key(bundle: String, item: String, n: Int) -> String {
-  bundle <> "/" <> item <> "/" <> int.to_string(n)
+  let escaped = item |> string.replace("%", "%25") |> string.replace("/", "%2F")
+  bundle <> "/" <> escaped <> "/" <> int.to_string(n)
 }
 
 /// A gated tool for a delegate point (ADR 0078): its release is the return
@@ -914,69 +917,40 @@ pub fn returning(
 /// `delegated`), has not settled, or was recalled. Only the library builds
 /// a `Return`, from the record, so none can be forged.
 pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
-  let from = current.point
   case current.parent, current.trigger.kind == hand_over_kind {
     Some(vocabulary.ParentOccurrence(id: bundle)), True -> {
-      // The key is `<bundle>/<item>/<n>`; an item name holds no slash.
-      let name =
-        string.split(current.trigger.id, "/")
-        |> list.reverse
-        |> list.drop(1)
-        |> list.first
-        |> result.unwrap("")
-      case
-        vocabulary.item(name:),
-        current.trigger.id
-        == delegate_key(bundle, name, {
-          string.split(current.trigger.id, "/")
-          |> list.last
-          |> result.try(int.parse)
-          |> result.unwrap(0)
-        })
-      {
-        Error(_), _ | _, False -> None
-        Ok(item), True -> {
-          let by = case occurrence.decided_by(current) {
-            Some(occurrence.APerson(subject:)) -> Some(subject)
-            _ -> None
+      let by = case occurrence.decided_by(current) {
+        Some(occurrence.APerson(subject:)) -> Some(subject)
+        _ -> None
+      }
+      let sent = fn(outcome) {
+        Some(Return(
+          bundle:,
+          key: current.trigger.id,
+          from: current.point,
+          by:,
+          outcome:,
+        ))
+      }
+      case current.status {
+        occurrence.Released(final:, ..) ->
+          case final == current.recommendation.output {
+            True -> sent(ReturnApproved)
+            False ->
+              sent(ReturnCorrected(
+                command: final,
+                reason: last_correction_reason(current),
+              ))
           }
-          let hand_over =
-            string.split(current.trigger.id, "/")
-            |> list.last
-            |> result.try(int.parse)
-            |> result.unwrap(0)
-          let sent = fn(outcome) {
-            Some(Return(
-              bundle:,
-              key: current.trigger.id,
-              hand_over:,
-              item:,
-              from:,
-              by:,
-              outcome:,
-            ))
-          }
-          case current.status {
-            occurrence.Released(final:, ..) ->
-              case final == current.recommendation.output {
-                True -> sent(ReturnApproved)
-                False ->
-                  sent(ReturnCorrected(
-                    command: final,
-                    reason: last_correction_reason(current),
-                  ))
-              }
-            occurrence.Rejected(reason:, ..) -> sent(ReturnRejected(reason:))
-            occurrence.Expired(vocabulary.Recalled) -> None
-            occurrence.Expired(vocabulary.DeadlinePassed) ->
-              sent(ReturnUnjudged("expired"))
-            occurrence.Expired(vocabulary.Superseded(event:)) ->
-              sent(ReturnUnjudged("superseded by " <> event))
-            occurrence.Withdrawn(..) -> sent(ReturnUnjudged("withdrawn"))
-            occurrence.Refused(..) -> sent(ReturnUnjudged("refused"))
-            _ -> None
-          }
-        }
+        occurrence.Rejected(reason:, ..) -> sent(ReturnRejected(reason:))
+        occurrence.Expired(vocabulary.Recalled) -> None
+        occurrence.Expired(vocabulary.DeadlinePassed) ->
+          sent(ReturnUnjudged("expired"))
+        occurrence.Expired(vocabulary.Superseded(event:)) ->
+          sent(ReturnUnjudged("superseded by " <> event))
+        occurrence.Withdrawn(..) -> sent(ReturnUnjudged("withdrawn"))
+        occurrence.Refused(..) -> sent(ReturnUnjudged("refused"))
+        _ -> None
       }
     }
     _, _ -> None
@@ -1185,9 +1159,11 @@ pub type Refusal {
   /// The judgment given to `decide_bundle` names an item that is out with
   /// a delegate point: only its delegate judges it.
   ItemHandedOver(item: String)
-  /// `returned` for an item the bundle did not hand to that point, or that
-  /// returned already, or on a bundle that settled.
-  NotHandedOver(item: String)
+  /// `returned` with a return no item of the bundle is out for: `key` is
+  /// the delegate key the return carries. The bundle handed nothing to that
+  /// point under it, the item returned already or was handed over again
+  /// since, or the bundle settled.
+  NotHandedOver(key: String)
   /// The handler wired with `returning` failed to return a delegate
   /// occurrence's result to its bundle.
   ReturnFailed(reason: String)
@@ -1439,8 +1415,8 @@ pub fn describe(refusal: Refusal) -> String {
     NothingLeft -> "the judgment leaves no command; reject the list instead"
     ItemHandedOver(item:) ->
       "the item " <> item <> " is out with its delegate point"
-    NotHandedOver(item:) ->
-      "the item " <> item <> " is not out with that delegate point"
+    NotHandedOver(key:) ->
+      "no item is out with that delegate point under the key " <> key
     ReturnFailed(reason:) -> "returning to the bundle failed: " <> reason
     RecallFailed(point:, reason:) ->
       "recalling the item at " <> point <> " failed: " <> reason
@@ -3456,19 +3432,32 @@ pub fn returned(
   tx: tx,
   return sent: Return(o),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
-  let name = vocabulary.item_name(sent.item)
   use draft <- result.try(load(desk, tx, sent.bundle))
   let current = draft.occurrence
-  // Only the hand-over now out may return: an earlier delegate of the
-  // same item, or any other occurrence, is refused.
-  use Nil <- result.try(check(
-    occurrence.is_undecided(current.status)
-      && list.contains(occurrence.outstanding(current), #(name, sent.from))
-      && sent.hand_over == occurrence.hand_overs(current, name)
-      && sent.key == delegate_key(current.id, name, sent.hand_over),
-    NotHandedOver(name),
-  ))
   let standing = occurrence.standing(current).0
+  // Only the hand-over now out may return: the item out with that point
+  // whose delegate key is the return's. An earlier delegate of the same
+  // item, or any other occurrence, matches none and is refused. The key is
+  // compared, never parsed, so an item name may hold a slash.
+  use item <- result.try(
+    case occurrence.is_undecided(current.status) {
+      True ->
+        list.find(bundle.items(standing), fn(one) {
+          let name = vocabulary.item_name(one.0)
+          list.contains(occurrence.outstanding(current), #(name, sent.from))
+          && sent.key
+          == delegate_key(
+            current.id,
+            name,
+            occurrence.hand_overs(current, name),
+          )
+        })
+        |> result.map(fn(one) { one.0 })
+      False -> Error(Nil)
+    }
+    |> result.replace_error(NotHandedOver(sent.key)),
+  )
+  let name = vocabulary.item_name(item)
   let #(result, items) = case sent.outcome {
     ReturnApproved -> #(entry.DelegateApproved, bundle.items(standing))
     ReturnCorrected(command:, reason:) -> #(
@@ -3500,13 +3489,7 @@ pub fn returned(
   let draft =
     add(
       draft,
-      entry.Returned(
-        from: sent.from,
-        item: sent.item,
-        by: sent.by,
-        result:,
-        standing:,
-      ),
+      entry.Returned(from: sent.from, item:, by: sent.by, result:, standing:),
     )
   use <- bool.lazy_guard(occurrence.has_lapsed(current, draft.now), fn() {
     // Past its deadline the bundle expires, as a wake-up would expire it,
