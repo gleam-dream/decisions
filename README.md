@@ -847,7 +847,8 @@ name, so a rename reads as removed and added. `learning.bundle_tally`
 counts, per recommender, proposals approved as proposed, approved as
 modified and rejected outright (a review's correction or rejection
 included), and the items a person judged kept, corrected, removed, added
-and moved; an item no person judged is counted `unverified`.
+and moved; an item no person judged is counted `unverified`, and an
+accepted list no person judged at all `unchecked`.
 `bundle_precision` is the share of person-judged proposed items kept
 unchanged; `bundle_recall` the share of final person-judged items whose slot
 the recommender proposed.

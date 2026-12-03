@@ -2787,7 +2787,9 @@ pub fn a_candidate_that_repeats_the_record_scores_what_the_record_scores_test() 
       "order-133/invoice/1",
       Correct(IssueInvoice(1150), Reason("contract discount", None)),
     )
+  wake_bundle(w, d, "order-133")
   let escalated = world.read(w, d, "order-133")
+  let assert occurrence.Released(..) = escalated.status
   let denied =
     recommend(
       w,
@@ -2854,6 +2856,13 @@ pub fn an_item_nobody_saw_is_not_counted_against_a_candidate_test() {
   assert learning.bundle_recall(replayed.tally) == Error(Nil)
   let assert [#(_, recorded)] = learning.bundle_tally([routine])
   assert learning.bundle_recall(recorded) == Error(Nil)
+  // Nor does the list: nobody judged it, so it is neither as proposed nor
+  // modified, for the recommendation and for the candidate alike.
+  let list_counts = fn(tally: learning.BundleTally) {
+    #(tally.as_proposed, tally.modified, tally.unchecked)
+  }
+  assert list_counts(recorded) == #(0, 0, 1)
+  assert list_counts(replayed.tally) == #(0, 0, 1)
   // A candidate that cannot answer is reported, and counts nowhere.
   let silent = learning.bundle_replay([exported(w, routine)], answering([]))
   assert silent.tally.proposed == 0
@@ -3078,4 +3087,134 @@ pub fn a_list_judged_whole_without_reasons_exports_as_before_test() {
   assert dict.has_key(object, "item_reasons")
   assert !dict.has_key(object, "items")
   assert !dict.has_key(object, "pre_judgments")
+}
+
+// -- Review of item-level learning ------------------------------------------------------
+
+/// A bundle point with no item policy that hands invoices to
+/// `invoice-review` and proceeds once an item was handed over; `automatic`
+/// makes the delegate point's own policy approve with no person.
+fn plain_order_desk(automatic: Bool) -> Desk(Bundle(Command), Bundled, Tx) {
+  decisions.desk(
+    point()
+      |> decisions.hands_to("invoice-review")
+      |> decisions.valid_for(duration.hours(72)),
+    drives: fn(_) {
+      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) {
+      Ok(policies.checked(
+        version: 3,
+        rules: [
+          When(policy.at_least(fact.handed_over(), 1.0), Proceed(Never, None)),
+        ],
+        otherwise: AnyoneHolding("ops"),
+      ))
+    },
+    over: memory.port(),
+  )
+  |> decisions.handing_over(
+    hand: fn(tx, h) {
+      decisions.take(plain_review_desk(automatic), tx, h)
+      |> result.map(fn(_) { Nil })
+      |> result.map_error(decisions.DeskRefused)
+    },
+    recall: fn(tx, r) {
+      decisions.recall(plain_review_desk(automatic), tx, r)
+      |> result.map_error(decisions.DeskRefused)
+    },
+  )
+}
+
+fn plain_review_desk(automatic: Bool) -> Desk(Command, Ordinary, Tx) {
+  decisions.desk(
+    review_point(),
+    drives: invoicer,
+    under: fn(_) {
+      Ok(policies.checked(
+        version: 1,
+        rules: case automatic {
+          True -> [When(Always, Proceed(Never, None))]
+          False -> []
+        },
+        otherwise: AnyoneHolding("finance"),
+      ))
+    },
+    over: memory.port(),
+  )
+  |> decisions.returning(with: fn(tx, sent) {
+    decisions.returned(plain_order_desk(automatic), tx, sent)
+    |> result.map(fn(_) { Nil })
+    |> result.map_error(decisions.DeskRefused)
+  })
+}
+
+/// An operator hands the invoice of `key` to finance and judges what
+/// `judge` names, on a bundle with no item policy; the bundle is released
+/// at the wake-up the return makes due, with no verdict on the list.
+fn handed_plain_order(
+  w: World,
+  automatic: Bool,
+  key: String,
+  judge: fn(bundle.Judgment(Command)) -> bundle.Judgment(Command),
+) -> Occurrence(Bundle(Command)) {
+  let d = plain_order_desk(automatic)
+  let _ = recommend(w, d, key, order_77())
+  let c = card(w, d, key, ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> judge
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  case automatic {
+    True -> Nil
+    False -> {
+      let assert Ok(_) =
+        review_by_bo(
+          w,
+          plain_review_desk(automatic),
+          key <> "/invoice/1",
+          vocabulary.Approve,
+        )
+      Nil
+    }
+  }
+  wake_bundle(w, d, key)
+  let released = world.read(w, d, key)
+  let assert occurrence.Released(..) = released.status
+  assert occurrence.verdicts(released) == []
+  released
+}
+
+pub fn an_act_that_only_hands_over_judges_the_items_it_names_test() {
+  let w = world.new()
+  let released =
+    handed_plain_order(w, False, "order-140", bundle.keep(
+      _,
+      named("followup"),
+      reason: None,
+    ))
+  let assert [#(_, tally)] = learning.bundle_tally([released])
+  // The follow-up the operator kept and the invoice finance approved are
+  // judged; the reply nobody named is not. A person judged part of the
+  // list, so it counts as proposed.
+  assert #(tally.items_proposed, tally.kept, tally.unverified) == #(2, 2, 1)
+  assert #(tally.as_proposed, tally.modified, tally.unchecked) == #(1, 0, 0)
+}
+
+pub fn a_list_only_policies_let_through_is_unchecked_test() {
+  let w = world.new()
+  // The operator hands the invoice over and names nothing else, and the
+  // delegate point's own policy approves it: no person judged an item.
+  let released =
+    handed_plain_order(w, True, "order-141", fn(judgment) { judgment })
+  let assert [#(_, tally)] = learning.bundle_tally([released])
+  assert #(tally.as_proposed, tally.modified, tally.unchecked) == #(0, 0, 1)
+  assert #(tally.items_proposed, tally.unverified) == #(0, 3)
 }

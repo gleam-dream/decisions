@@ -135,15 +135,26 @@ fn add(a: Tally, b: Tally) -> Tally {
 /// What a recommender's bundles (`decisions/bundle`) came to. Proposals
 /// are counted per recommendation: `rejected` when a verdict, or a later
 /// review, rejected the list outright; `as_proposed` or `modified` when the
-/// list was accepted, by a verdict or by the policy, and its final list
-/// equals or differs from the recommended one. A proposal still waiting,
-/// or one that expired or was withdrawn, counts only in `proposed`.
+/// list was accepted and a person judged it, and its final list equals or
+/// differs from the recommended one; `unchecked` when the list was
+/// accepted and no person judged any of it. A proposal still waiting, or
+/// one that expired or was withdrawn, counts only in `proposed`.
+///
+/// A person judged a list when one gave a verdict on it or reviewed it, or
+/// judged one of its items, on the bundle or at a delegate point. A list
+/// only policies let through (the bundle policy, the item policy, a
+/// delegate point's own policy) says nothing about whether it was right
+/// as proposed, so it counts in neither `as_proposed` nor `modified`
+/// (ADR 0080).
 ///
 /// The final list is the output that stands after the verdicts, then
 /// changed by each review in order: a review's correction replaces it, an
 /// approval keeps it, and a rejection makes the proposal `rejected`. So a
 /// bundle the policy released on its own and a reviewer later corrected is
-/// counted as modified, from the reviewed list.
+/// counted as modified, from the reviewed list. `as_proposed` and
+/// `modified` compare whole lists: on a list a person judged in part, a
+/// difference in an item nobody judged still makes it `modified`, and the
+/// item counts below are the figures that leave such items out.
 ///
 /// The item counts come only from accepted proposals, from
 /// `bundle.diff(recommended, final)`, and only for items a person judged:
@@ -163,6 +174,9 @@ pub type BundleTally {
     as_proposed: Int,
     modified: Int,
     rejected: Int,
+    /// Accepted proposals no person judged: no verdict, no review and no
+    /// item a person judged. Every item of such a list is `unverified`.
+    unchecked: Int,
     items_proposed: Int,
     kept: Int,
     corrected: Int,
@@ -185,6 +199,7 @@ const no_bundles =
     as_proposed: 0,
     modified: 0,
     rejected: 0,
+    unchecked: 0,
     items_proposed: 0,
     kept: 0,
     corrected: 0,
@@ -257,11 +272,13 @@ fn bundle_score(
       let changed = fn(holds: fn(bundle.Change(o)) -> Bool) {
         list.count(changes, fn(one) { holds(one.change) })
       }
+      let checked = is_checked(known)
       let same = final == proposed
       BundleTally(
         ..one,
-        as_proposed: count(same),
-        modified: count(!same),
+        as_proposed: count(checked && same),
+        modified: count(checked && !same),
+        unchecked: count(!checked),
         unverified: list.length(unchecked),
         items_proposed: changed(fn(change) {
           case change {
@@ -311,6 +328,7 @@ fn add_bundles(a: BundleTally, b: BundleTally) -> BundleTally {
     as_proposed: a.as_proposed + b.as_proposed,
     modified: a.modified + b.modified,
     rejected: a.rejected + b.rejected,
+    unchecked: a.unchecked + b.unchecked,
     items_proposed: a.items_proposed + b.items_proposed,
     kept: a.kept + b.kept,
     corrected: a.corrected + b.corrected,
@@ -322,9 +340,28 @@ fn add_bundles(a: BundleTally, b: BundleTally) -> BundleTally {
   )
 }
 
+/// Whether a person judged the list or any item of it: a verdict, a
+/// review, or an item a person judged on the bundle or at its delegate
+/// point. A list that is not checked has no verified item.
+fn is_checked(known: Occurrence(o)) -> Bool {
+  occurrence.verdicts(known) != []
+  || occurrence.reviews(known) != []
+  || list.any(occurrence.item_states(known), fn(pair) {
+    case pair.1 {
+      occurrence.JudgedByPerson(..) | occurrence.ByDelegate(by: Some(_), ..) ->
+        True
+      occurrence.PreJudged(_)
+      | occurrence.Out(_)
+      | occurrence.ByDelegate(by: None, ..)
+      | occurrence.ReturnedUnjudged(..) -> False
+    }
+  })
+}
+
 /// Whether a person judged the item named: on the bundle or at its
 /// delegate point, or in a review of the whole list. Without an item
-/// policy, any person's verdict judged every item.
+/// policy, any person's verdict judged every item, and an act that only
+/// handed items over judged the items it named.
 fn verified_items(known: Occurrence(o)) -> fn(String) -> Bool {
   let reviewed = occurrence.reviews(known) != []
   let states = occurrence.item_states(known)
@@ -335,7 +372,9 @@ fn verified_items(known: Occurrence(o)) -> fn(String) -> Bool {
     || case prejudged, list.key_find(states, name) {
       // Without an item policy a person's verdict judged every item, and a
       // delegate's judgment its own item.
-      False, Ok(occurrence.ByDelegate(by: Some(_), ..)) -> True
+      False, Ok(occurrence.ByDelegate(by: Some(_), ..))
+      | False, Ok(occurrence.JudgedByPerson(..))
+      -> True
       False, Ok(occurrence.ByDelegate(by: None, ..)) -> False
       False, _ -> by_person
       // Judged by a person on the bundle, or by a person at the delegate

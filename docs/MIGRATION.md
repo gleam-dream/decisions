@@ -238,7 +238,10 @@ A model run keeps what it received (ADR-0079).
 `learning.bundle_tally` counts an item no person judged as `unverified`, not
 kept, and takes precision and recall over person-judged items; a list the
 policy released with nobody's verdict or review now has every item
-unverified, so precision and recall over such lists change. A proposal the
+unverified, so precision and recall over such lists change. Such a list
+counts in the new `BundleTally.unchecked`, not in `as_proposed`: a list
+counts as proposed or as modified only when a person judged it or one of
+its items. Code that builds a `BundleTally` names `unchecked`. A proposal the
 policy denied counts in `denied`, not `rejected`. `learning.policy_tally`,
 `learning.deny_tally` and `learning.escalations` are new.
 

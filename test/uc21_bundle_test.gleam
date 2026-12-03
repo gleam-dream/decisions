@@ -412,6 +412,7 @@ pub fn a_list_rejected_outright_releases_nothing_test() {
       as_proposed: 0,
       modified: 0,
       rejected: 1,
+      unchecked: 0,
       items_proposed: 0,
       kept: 0,
       corrected: 0,
@@ -649,17 +650,19 @@ pub fn the_tally_over_three_proposals_test() {
   assert tally
     == BundleTally(
       proposed: 3,
-      as_proposed: 1,
+      as_proposed: 0,
       modified: 1,
       rejected: 1,
+      // deploy-11 was released by the policy with nobody's verdict: the
+      // list is unchecked, not as proposed, and its three items are
+      // unverified, not kept (ADR 0078, ADR 0080).
+      unchecked: 1,
       items_proposed: 3,
       kept: 1,
       corrected: 1,
       removed: 1,
       added: 1,
       moved: 0,
-      // deploy-11 was released by the policy with nobody's verdict: its
-      // three items are unverified, not kept (ADR 0078).
       unverified: 3,
       denied: 0,
     )
@@ -851,7 +854,8 @@ pub fn a_reviewer_correction_reaches_the_tally_test() {
   let released = recommend(w, sampled_desk(), "deploy-25", deploy_9())
   let assert occurrence.Released(..) = released.status
   let assert [#(_, before)] = learning.bundle_tally([released])
-  assert before.as_proposed == 1
+  // Released by the policy and not yet reviewed: nobody judged the list.
+  assert #(before.as_proposed, before.modified, before.unchecked) == #(0, 0, 1)
   let reviewed_list =
     plan([#("migrate", Run("migrate")), #("build", Run("build"))])
   // A review needs a reason for every change too.
@@ -879,8 +883,7 @@ pub fn a_reviewer_correction_reaches_the_tally_test() {
     list.last(reviewed.entries)
   assert reasons == [#(named("deploy"), Reason("should not have run", None))]
   let assert [#(_, after)] = learning.bundle_tally([reviewed])
-  assert after.as_proposed == 0
-  assert after.modified == 1
+  assert #(after.as_proposed, after.modified, after.unchecked) == #(0, 1, 0)
   assert after.kept == 2
   assert after.removed == 1
   assert learning.bundle_precision(after) == Ok(2.0 /. 3.0)
@@ -986,6 +989,7 @@ pub fn a_reviewer_rejection_reaches_the_tally_test() {
       as_proposed: 0,
       modified: 0,
       rejected: 1,
+      unchecked: 0,
       items_proposed: 0,
       kept: 0,
       corrected: 0,
