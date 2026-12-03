@@ -2153,3 +2153,42 @@ pub fn a_recall_leaves_an_occurrence_that_is_not_its_delegate_test() {
   assert after.entries == own.entries
   let assert occurrence.Awaiting(_) = after.status
 }
+
+/// A bundle desk whose hand-overs are taken at `invoice-review` and whose
+/// delegates return to it; each delegate's id is noted under `taken`.
+fn noting_desk() -> Desk(Bundle(Command), Bundled, Tx) {
+  order_desk_handing(fn(tx, h) {
+    decisions.take(review_desk_to(noting_desk), tx, h)
+    |> result.map(fn(taken) { world.push(tx, "taken", taken.id) })
+    |> result.map_error(decisions.DeskRefused)
+  })
+}
+
+/// A delegate's key is an occurrence id, and a store bounds an id (255
+/// bytes in PostgreSQL). A bundle key near that bound, or a long item
+/// name, still hands over: the key is then a digest of what it names, and
+/// the return finds its item by it all the same.
+pub fn a_delegate_key_is_bounded_whatever_it_names_test() {
+  let w = world.new()
+  let d = noting_desk()
+  let long = string.repeat("o", 250)
+  let other = string.repeat("o", 249) <> "x"
+  let _ = recommend(w, d, long, reply_and_invoice())
+  let _ = recommend(w, d, other, reply_and_invoice())
+  let assert [first, second] = world.all(w.db, "taken")
+  assert string.byte_size(first) <= 255
+  assert string.starts_with(first, "hand-over:")
+  // Two hand-overs never share a key.
+  assert first != second
+  // A key that fits is kept readable.
+  let _ = recommend(w, d, "order-151", reply_and_invoice())
+  let assert [_, _, short] = world.all(w.db, "taken")
+  assert short == "order-151/invoice/1"
+  // The return is matched by the bounded key.
+  let assert Ok(_) =
+    review_by_bo(w, review_desk_to(noting_desk), first, vocabulary.Approve)
+  let back = world.read(w, d, long)
+  assert kinds(back) == ["recommended", "policy_applied", "returned"]
+  wake_bundle(w, d, long)
+  assert world.all(w.db, "sent") == ["reply=thanks,invoice=invoice 1200"]
+}

@@ -836,14 +836,36 @@ pub fn return_outcome(sent: Return(o)) -> ReturnOutcome(o) {
   sent.outcome
 }
 
+/// The longest key of a delegate occurrence, in bytes. A key is an
+/// occurrence id, and a store bounds an id: 255 bytes is the longest the
+/// PostgreSQL store keeps (`decisions_postgres.max_name_bytes`).
+const delegate_key_bytes = 255
+
 /// The key of the delegate occurrence for the `n`th hand-over of `item`
-/// from `bundle`: each hand-over of an item gets a key of its own. It is
-/// built, never parsed: a return is matched by comparing keys. A slash in
-/// the item name is escaped, so two bundles never share a key (`a` handing
-/// over `b/c` and `a/b` handing over `c` would otherwise).
+/// from `bundle`: each hand-over of an item gets a key of its own, and
+/// `take`, the return and the recall all compute it here. It is built,
+/// never parsed: a return is matched by comparing keys.
+///
+/// The readable form is `<bundle>/<item>/<n>`. A slash in the item name is
+/// escaped, so that form names one hand-over only (`a` handing over `b/c`
+/// and `a/b` handing over `c` would otherwise share it). A bundle key is
+/// itself an id, so the readable form of a long one, or of a long item
+/// name, would be longer than a store keeps: it is then replaced by
+/// `hand-over:` and the SHA-256 of the readable form, 74 bytes. The two
+/// forms never meet, since the readable one always holds a slash and the
+/// other never does, and two hand-overs share a digest only if SHA-256
+/// collides.
 fn delegate_key(bundle: String, item: String, n: Int) -> String {
   let escaped = item |> string.replace("%", "%25") |> string.replace("/", "%2F")
-  bundle <> "/" <> escaped <> "/" <> int.to_string(n)
+  let readable = bundle <> "/" <> escaped <> "/" <> int.to_string(n)
+  case string.byte_size(readable) <= delegate_key_bytes {
+    True -> readable
+    False ->
+      "hand-over:"
+      <> crypto.hash(crypto.Sha256, bit_array.from_string(readable))
+      |> bit_array.base16_encode
+      |> string.lowercase
+  }
 }
 
 /// The trigger kind of a delegate occurrence's proposal. It only names the
