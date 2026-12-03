@@ -788,17 +788,13 @@ pub type ItemReason {
 /// every occurrence that is not a bundle's.
 pub fn item_reasons(occurrence: Occurrence(o)) -> List(ItemReason) {
   list.flat_map(events(occurrence), fn(event) {
-    let given = case event {
+    case event {
       entry.Decided(by:, reasons:, ..) | entry.Reviewed(by:, reasons:, ..) ->
-        list.map(reasons, fn(pair) { #(by, pair) })
+        list.map(reasons, fn(pair) {
+          ItemReason(by:, item: pair.0, reason: pair.1)
+        })
       _ -> []
     }
-    list.filter_map(given, fn(one) {
-      let #(by, #(name, reason)) = one
-      vocabulary.item(name:)
-      |> result.map(fn(item) { ItemReason(by:, item:, reason:) })
-      |> result.replace_error(Nil)
-    })
   })
 }
 

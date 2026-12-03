@@ -346,9 +346,9 @@ pub fn the_worked_example_test() {
   assert decided
     == [
       #(Correct(deploy_9_final(), Reason("revised", None)), [
-        #("build", Reason("needs the release flag", None)),
-        #("deploy", Reason("deploys tomorrow", None)),
-        #("smoke", Reason("missed the smoke test", None)),
+        #(named("build"), Reason("needs the release flag", None)),
+        #(named("deploy"), Reason("deploys tomorrow", None)),
+        #(named("smoke"), Reason("missed the smoke test", None)),
       ]),
     ]
   assert list.count(judged.entries, fn(e) { entry.kind(e.event) == "released" })
@@ -575,6 +575,47 @@ pub fn a_recommended_entry_written_by_0_3_still_decodes_test() {
     )
   assert string.contains(old.event, "\"bundle\"")
   assert entry.from_stored(old, codec) == Ok(written)
+}
+
+/// An item reason is stored under its item's name and read back through
+/// `vocabulary.item`: a `decided` or `reviewed` entry whose reason names
+/// no item does not decode, so no reason is dropped in silence.
+pub fn an_item_reason_that_names_no_item_does_not_decode_test() {
+  let codec = decisions.codec(point())
+  let reasons = [#(named("build"), Reason("needs the release flag", None))]
+  let entries = [
+    entry.Entry(
+      seq: 4,
+      at: world.t0(),
+      event: entry.Decided(
+        by: "oscar",
+        verdict: Approve,
+        seen: 3,
+        holds: ["operators"],
+        reasons:,
+      ),
+    ),
+    entry.Entry(
+      seq: 7,
+      at: world.t0(),
+      event: entry.Reviewed(by: "rhea", verdict: Approve, reasons:),
+    ),
+  ]
+  list.each(entries, fn(written) {
+    let assert Ok(stored) = entry.to_stored(written, codec)
+    assert string.contains(stored.event, "\"item\":\"build\"")
+    assert entry.from_stored(stored, codec) == Ok(written)
+    let unnamed =
+      store.Stored(
+        ..stored,
+        event: string.replace(
+          stored.event,
+          "\"item\":\"build\"",
+          "\"item\":\"\"",
+        ),
+      )
+    let assert Error(_) = entry.from_stored(unnamed, codec)
+  })
 }
 
 // -- The tally -------------------------------------------------------------------
@@ -830,7 +871,7 @@ pub fn a_reviewer_correction_reaches_the_tally_test() {
   let assert [#("rhea", Correct(..))] = occurrence.reviews(reviewed)
   let assert Ok(entry.Entry(event: entry.Reviewed(reasons:, ..), ..)) =
     list.last(reviewed.entries)
-  assert reasons == [#("deploy", Reason("should not have run", None))]
+  assert reasons == [#(named("deploy"), Reason("should not have run", None))]
   let assert [#(_, after)] = learning.bundle_tally([reviewed])
   assert after.as_proposed == 0
   assert after.modified == 1

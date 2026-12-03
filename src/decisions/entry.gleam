@@ -25,9 +25,9 @@ import decisions/model.{type Failure}
 import decisions/policy.{type Outcome, type Step}
 import decisions/store.{type Stored, Stored}
 import decisions/vocabulary.{
-  type Assessment, type Effect, type ExpiryCause, type Facts, type Manifest,
-  type Parent, type Reason, type Recommendation, type Ref, type Subject,
-  type Trigger, type Verdict,
+  type Assessment, type Effect, type ExpiryCause, type Facts, type Item,
+  type Manifest, type Parent, type Reason, type Recommendation, type Ref,
+  type Subject, type Trigger, type Verdict,
 }
 import decisions/wire.{type Codec}
 import gleam/dynamic/decode.{type Decoder}
@@ -108,7 +108,7 @@ pub type Event(output) {
   /// validator held then, which decide which alternative of an `Either`
   /// their approval counts toward. `reasons` holds the item reasons the
   /// validator supplied on a bundle (`decisions.decide_bundle` or
-  /// `decisions.reject_bundle`), by item name: one for every item a
+  /// `decisions.reject_bundle`), by item: one for every item a
   /// correction changed, which `decide_bundle` requires, and any others
   /// they gave, for unchanged items or, on a rejection, for items of the
   /// list shown. It is empty for every other verdict.
@@ -117,7 +117,7 @@ pub type Event(output) {
     verdict: Verdict(output),
     seen: Int,
     holds: List(String),
-    reasons: List(#(String, Reason)),
+    reasons: List(#(Item, Reason)),
   )
   /// A verdict whose release the guard or the gated tool refused, so the
   /// verdict's transaction rolled back. Appended afterwards by
@@ -134,11 +134,7 @@ pub type Event(output) {
   /// supplied (`decisions.review_bundle` or `decisions.reject_reviewed_bundle`): one for every item a correction
   /// changed, and any others they gave for unchanged items; empty
   /// otherwise.
-  Reviewed(
-    by: String,
-    verdict: Verdict(output),
-    reasons: List(#(String, Reason)),
-  )
+  Reviewed(by: String, verdict: Verdict(output), reasons: List(#(Item, Reason)))
   /// The accepted output waits until `until` before release, and its
   /// decider may withdraw it meanwhile.
   Held(until: Timestamp)
@@ -568,24 +564,37 @@ fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
 
 /// The `reasons` member, written only when there are some, so every other
 /// verdict is stored as before item reasons existed.
-fn item_reasons(reasons: List(#(String, Reason))) -> List(#(String, Json)) {
+fn item_reasons(reasons: List(#(Item, Reason))) -> List(#(String, Json)) {
   case reasons {
     [] -> []
     _ -> [#("reasons", json.array(reasons, item_reason))]
   }
 }
 
-fn item_reason(pair: #(String, Reason)) -> Json {
+fn item_reason(pair: #(Item, Reason)) -> Json {
   json.object([
-    #("item", json.string(pair.0)),
+    #("item", json.string(vocabulary.item_name(pair.0))),
     #("reason", wire.reason(pair.1)),
   ])
 }
 
-fn item_reason_decoder() -> Decoder(#(String, Reason)) {
-  use item <- decode.field("item", decode.string)
+/// An item reason as `item_reason` writes it. The name is read through
+/// `vocabulary.item`, so an entry that names no item does not decode.
+fn item_reason_decoder() -> Decoder(#(Item, Reason)) {
+  use item <- decode.field("item", item_decoder())
   use reason <- decode.field("reason", wire.reason_decoder())
   decode.success(#(item, reason))
+}
+
+fn item_decoder() -> Decoder(Item) {
+  use name <- decode.then(decode.string)
+  case vocabulary.item(name:) {
+    Ok(item) -> decode.success(item)
+    Error(vocabulary.NoItemName) -> {
+      let assert Ok(placeholder) = vocabulary.item(name: "item")
+      decode.failure(placeholder, "an item name that is not empty")
+    }
+  }
 }
 
 fn verdict_refused_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {

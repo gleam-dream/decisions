@@ -1951,7 +1951,7 @@ fn bundle_reasons(
   reasons: List(#(Item, Reason)),
   validator: Validator,
   required required: Bool,
-) -> fn(Occurrence(Bundle(o))) -> Result(List(#(String, Reason)), Refusal) {
+) -> fn(Occurrence(Bundle(o))) -> Result(List(#(Item, Reason)), Refusal) {
   fn(current) {
     let named = fn(items) {
       list.map(bundle.items(items), fn(item) { vocabulary.item_name(item.0) })
@@ -1970,7 +1970,7 @@ fn bundle_reasons(
           UnknownItem(name),
         ))
         use Nil <- result.try(check(
-          result.is_error(list.key_find(given, name)),
+          result.is_error(list.key_find(given, item)),
           ReasonGivenTwice(name),
         ))
         use Nil <- result.try(case string.trim(reason.category) {
@@ -1979,23 +1979,23 @@ fn bundle_reasons(
             Error(NoteRequired)
           _ -> Ok(Nil)
         })
-        Ok(list.append(given, [#(name, reason)]))
+        Ok(list.append(given, [pair]))
       }),
     )
     let changed =
       list.filter_map(bundle.diff(shown, final), fn(one) {
         case one.change {
           bundle.Corrected(..) | bundle.Removed(_) | bundle.Added(_) ->
-            Ok(vocabulary.item_name(one.item))
+            Ok(one.item)
           bundle.Kept(..) -> Error(Nil)
         }
       })
     let missing =
-      list.find(changed, fn(name) {
-        result.is_error(list.key_find(given, name))
+      list.find(changed, fn(item) {
+        result.is_error(list.key_find(given, item))
       })
     case required, missing {
-      True, Ok(name) -> Error(ReasonMissing(name))
+      True, Ok(item) -> Error(ReasonMissing(vocabulary.item_name(item)))
       _, _ -> Ok(given)
     }
   }
@@ -2006,7 +2006,7 @@ fn decide_with(
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
-  item_reasons: fn(Occurrence(o)) -> Result(List(#(String, Reason)), Refusal),
+  item_reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
 ) -> Result(Occurrence(o), Refusal) {
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   let validator = card.validator
@@ -2210,7 +2210,7 @@ fn review_with(
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
-  item_reasons: fn(Occurrence(o)) -> Result(List(#(String, Reason)), Refusal),
+  item_reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
 ) -> Result(Occurrence(o), Refusal) {
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   case draft.occurrence.sampled, draft.occurrence.status {

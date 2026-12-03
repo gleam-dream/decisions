@@ -105,7 +105,7 @@ decisions.decide_bundle(desk, tx, card, final: edited, reasons: [
 - The refusals `UnknownItem(item)`, `ReasonGivenTwice(item)` and
   `ReasonMissing(item)` are new, all `Final`. A `case` over `Refusal` that
   lists every variant needs them.
-- `entry.Decided` and `entry.Reviewed` gain `reasons: List(#(String,
+- `entry.Decided` and `entry.Reviewed` gain `reasons: List(#(Item,
 Reason))`; a pattern that lists every field needs it.
   `occurrence.item_reasons` returns them as `ItemReason(by, item, reason)`.
 - Measure with `bundle.diff(recommended, final)` (`Kept` and `Corrected`
