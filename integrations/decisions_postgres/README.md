@@ -230,7 +230,11 @@ such as `decisions.report`, the application's own writes, a follow-up
   writes at schema version 2, 3 and 4; a 0.4.0 node calls the append this
   migration drops, so applying it first would refuse that node's every append.
   Migration 4 lets `decisions_entries_kind` admit the bundle's `handed_over`
-  and `returned` entries, rewriting no row. Until it is applied an append that
+  and `returned` entries, rewriting no row. It leaves the new check `NOT
+VALID`: every earlier row passed the narrower check, and every new row is
+  checked all the same. To have it marked valid, run `ALTER TABLE
+decisions_entries VALIDATE CONSTRAINT decisions_entries_kind` in a
+  transaction of its own at any time; it blocks no write. Until it is applied an append that
   holds either kind is refused, so apply it before a bundle desk hands an item
   over (`handing_over`, or an item policy that answers `HandTo`).
 - Give a bundle's verdict with `decide_with(db, desk, give)`; `decide` takes

@@ -4,11 +4,13 @@
 //// head statuses.
 
 import decisions/entry
-import decisions/store
+import decisions/store.{Head, Stored}
+import decisions/wire
 import decisions_postgres
 import decisions_postgres/internal/migrations
 import gleam/dynamic/decode
 import gleam/list
+import gleam/option.{None}
 import gleam/string
 import kit
 import pog
@@ -165,4 +167,86 @@ pub fn version_3_removes_the_bundle_state_and_its_down_restores_it_test() {
   assert bundle_state(env.db) == #(2, 2, [15, 17])
   assert decisions_postgres.migrate(env.pool) == Ok(Nil)
   assert bundle_state(env.db) == #(0, 0, [15])
+}
+
+/// Whether the entry-kind check of the schema the connection resolves
+/// first is marked valid.
+fn kind_check_is_validated(db: pog.Connection) -> Bool {
+  kit.scalar(
+    db,
+    "SELECT c.convalidated FROM pg_constraint c
+      WHERE c.connamespace = current_schema()::regnamespace
+        AND c.conname = 'decisions_entries_kind'",
+    [],
+    decode.bool,
+  )
+}
+
+fn insert_entry(
+  db: pog.Connection,
+  id: String,
+  seq: Int,
+  kind: String,
+) -> String {
+  case
+    pog.query(
+      "INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event)
+       VALUES ($1, $2, clock_timestamp(), $3, '{}')",
+    )
+    |> pog.parameter(pog.text(id))
+    |> pog.parameter(pog.int(seq))
+    |> pog.parameter(pog.text(kind))
+    |> pog.execute(db)
+  {
+    Ok(_) -> "accepted"
+    Error(pog.ConstraintViolated(constraint:, ..)) -> constraint
+    Error(error) -> string.inspect(error)
+  }
+}
+
+/// Version 4 leaves the widened entry-kind check `NOT VALID`, so that the
+/// migration scans no row under its exclusive lock. That is safe, and this
+/// shows why: a row written under the narrower check passes the wider one,
+/// every row written afterwards is checked whether or not the constraint
+/// is marked valid, and validating it later, in a transaction of its own,
+/// finds no row that fails.
+pub fn the_widened_kind_check_holds_without_being_validated_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let assert [fourth, ..] = list.reverse(migrations.all())
+  assert fourth.version == 4
+  // At version 3, a record written under the check of eighteen kinds.
+  run_statements(env.db, fourth.down)
+  let id = kit.tag("kinds")
+  let at = wire.from_milliseconds(1_800_000_000_000)
+  let head =
+    Head(
+      point: kit.tag("kinds_point"),
+      subject: kit.ana,
+      status: store.Recommended,
+      awaiting: [],
+      due: None,
+      arrived: at,
+      approved: [],
+      may_not_decide: [],
+      review_pending: False,
+    )
+  let port = decisions_postgres.port(env.store)
+  let assert Ok(Nil) =
+    kit.within(
+      env,
+      port.append(_, id, head, [Stored(1, at, "recommended", "{}")]),
+    )
+  assert insert_entry(env.db, id, 2, "handed_over") == "decisions_entries_kind"
+  // Version 4 widens the check and scans nothing.
+  assert decisions_postgres.migrate(env.pool) == Ok(Nil)
+  assert kind_check_is_validated(env.db) == False
+  // Not validated, and enforced all the same on every new row.
+  assert insert_entry(env.db, id, 2, "handed_over") == "accepted"
+  assert insert_entry(env.db, id, 3, "shadowed") == "decisions_entries_kind"
+  // Validating it later reads every row and finds none that fails.
+  run_statements(env.db, [
+    "ALTER TABLE decisions_entries VALIDATE CONSTRAINT decisions_entries_kind",
+  ])
+  assert kind_check_is_validated(env.db) == True
 }

@@ -57,9 +57,10 @@ pub const kinds_v4 = [
   "handed_over", "returned",
 ]
 
-/// The entry-kind check over `kinds`, added `NOT VALID`: every row already
-/// written holds a kind the narrower check admitted, so nothing is read or
-/// rewritten, and every new row is checked.
+/// The entry-kind check over `kinds`, added `NOT VALID`, and left so on
+/// purpose (see version 4): every row already written holds a kind the
+/// narrower check admitted, so nothing is read or rewritten, and every new
+/// row is checked.
 fn kind_check(kinds: List(String)) -> String {
   "ALTER TABLE decisions_entries ADD CONSTRAINT decisions_entries_kind CHECK (kind IN ("
   <> string.join(list.map(kinds, fn(kind) { "'" <> kind <> "'" }), ", ")
@@ -205,6 +206,22 @@ pub fn all() -> List(Migration) {
     // Version 4: the entry kinds of the bundle's hand-over and return (ADR
     // 0078). The check is replaced by one over the twenty kinds; no row is
     // read or rewritten.
+    //
+    // The new check is added `NOT VALID` and this step does not validate
+    // it. That is safe: `NOT VALID` only says that PostgreSQL has not
+    // scanned the rows already there, and every one of them passed the
+    // check this step drops, which admitted a subset of the same kinds, so
+    // none can fail the wider one. Every row written from now on is checked
+    // as under a validated constraint. Validating here would scan the whole
+    // of `decisions_entries`, the largest table, in this transaction, which
+    // still holds the `ACCESS EXCLUSIVE` lock its `DROP CONSTRAINT` took:
+    // no append could run until the scan ended. Nothing reads the
+    // constraint's validity; an operator who wants it marked valid runs
+    // `ALTER TABLE decisions_entries VALIDATE CONSTRAINT
+    // decisions_entries_kind` in a transaction of its own, where it takes
+    // only `SHARE UPDATE EXCLUSIVE` and blocks no write.
+    // `the_widened_kind_check_holds_without_being_validated_test` shows
+    // each of these.
     Migration(
       version: 4,
       file: "20261203010000-decisions_postgres_v4.sql",

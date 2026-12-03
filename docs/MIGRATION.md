@@ -200,8 +200,10 @@ policy denied counts in `denied`, not `rejected`. `learning.policy_tally`,
 - decisions_postgres has **migration 4**
   (`priv/migrations/20261203010000-decisions_postgres_v4.sql`), applied with
   migration 3. It replaces `decisions_entries_kind` with a check over the
-  twenty kinds, added `NOT VALID`: it reads and rewrites no row, and every
-  new row is checked. Until it is applied an append that holds a
+  twenty kinds, added `NOT VALID` and left so: it reads and rewrites no row,
+  every earlier row passed the narrower check, and every new row is checked.
+  `ALTER TABLE decisions_entries VALIDATE CONSTRAINT decisions_entries_kind`,
+  in a transaction of its own, marks it valid without blocking a write. Until it is applied an append that holds a
   `handed_over` or `returned` entry is refused, so apply it before a bundle
   desk hands an item over.
 - `decisions_postgres.decide` takes an ordinary point's desk.
