@@ -4,7 +4,7 @@
 
 Its replay limit (one read received twice with different content) and its open question are superseded by [ADR-0082](0082-a-run-reads-a-snapshot.md#adr-0082): a run reads a snapshot, so it never receives two contents for one read.
 Its rule that reads are kept as received, repeats included, is superseded by [ADR-0084](0084-a-read-is-kept-once.md#adr-0084): each read is kept once, in the order first received.
-Its consequence that a model killed at its deadline loses its reads is superseded by [ADR-0085](0085-a-killed-model-keeps-what-it-received.md#adr-0085).
+Its consequence that a model killed at its deadline loses its reads is superseded by [ADR-0085](0085-a-killed-model-keeps-what-it-received.md#adr-0085), and its statement that `read_tally` counts a bundle's reads once per delegate occurrence by [ADR-0086](0086-a-delegate-counts-no-reads.md#adr-0086).
 
 Recorded on 2026-12-03. Refines [ADR-0009](0009-record-the-reads-a-model-received-observed-by-default.md#adr-0009), whose rule (the record holds the reads a model received, observed by default and reported when the model knows better) it keeps and extends to failures, repeats and cascades.
 

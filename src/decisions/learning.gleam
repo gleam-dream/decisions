@@ -36,7 +36,7 @@ import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
 import decisions/vocabulary.{
   type Explanation, type Manifest, type Recommendation, type Recommender,
-  type Ref, Approve, Correct, Person, Ref, Reject, Right, Wrong,
+  type Ref, Approve, Correct, ParentBundle, Person, Ref, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
 import gleam/int
@@ -870,46 +870,61 @@ type Judged {
 /// validators opened in place of the reads it answers, and what they
 /// opened that the model never read besides, so tally the examples as
 /// `example` exports them.
+///
+/// A delegate occurrence, which a bundle handed an item to, carries the
+/// bundle recommendation's reads but made none of its own: the bundle's
+/// model made them, once. It counts nowhere, so a bundle tallied with its
+/// delegates counts each read once.
 pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
   list.fold(examples, [], fn(tallies, example) {
-    let known = example.known
-    let judged = case passed(known) {
-      Some(output) if output == known.recommendation.output -> Agreed
-      Some(_) -> Corrected
-      None ->
-        case is_rejected(known) {
-          True -> Rejected
-          False -> Unjudged
-        }
+    case example.known.parent {
+      Some(ParentBundle(_)) -> tallies
+      _ -> count_reads(tallies, example)
     }
-    let made =
-      list.append(
-        list.flat_map(known.attempts, fn(attempt) {
-          list.map(attempt.failure.reads, fn(ref) { #(ref.kind, Failed) })
-        }),
-        list.map(example.reads, fn(pair) {
-          let read: Read = pair.0
-          #(read.name, judged)
-        }),
-      )
-    let tallies =
-      list.fold(made, tallies, fn(tallies, one) {
-        let #(name, judged) = one
-        use t <- bump_read(tallies, name)
-        case judged {
-          Agreed -> ReadTally(..t, agreed: t.agreed + 1)
-          Corrected -> ReadTally(..t, corrected: t.corrected + 1)
-          Rejected -> ReadTally(..t, rejected: t.rejected + 1)
-          Unjudged -> ReadTally(..t, unjudged: t.unjudged + 1)
-          Failed -> ReadTally(..t, failed: t.failed + 1)
-        }
-      })
-    list.map(made, fn(one) { one.0 })
-    |> list.unique
-    |> list.fold(tallies, fn(tallies, name) {
+  })
+}
+
+fn count_reads(
+  tallies: List(#(String, ReadTally)),
+  example: Example(o),
+) -> List(#(String, ReadTally)) {
+  let known = example.known
+  let judged = case passed(known) {
+    Some(output) if output == known.recommendation.output -> Agreed
+    Some(_) -> Corrected
+    None ->
+      case is_rejected(known) {
+        True -> Rejected
+        False -> Unjudged
+      }
+  }
+  let made =
+    list.append(
+      list.flat_map(known.attempts, fn(attempt) {
+        list.map(attempt.failure.reads, fn(ref) { #(ref.kind, Failed) })
+      }),
+      list.map(example.reads, fn(pair) {
+        let read: Read = pair.0
+        #(read.name, judged)
+      }),
+    )
+  let tallies =
+    list.fold(made, tallies, fn(tallies, one) {
+      let #(name, judged) = one
       use t <- bump_read(tallies, name)
-      ReadTally(..t, examples: t.examples + 1)
+      case judged {
+        Agreed -> ReadTally(..t, agreed: t.agreed + 1)
+        Corrected -> ReadTally(..t, corrected: t.corrected + 1)
+        Rejected -> ReadTally(..t, rejected: t.rejected + 1)
+        Unjudged -> ReadTally(..t, unjudged: t.unjudged + 1)
+        Failed -> ReadTally(..t, failed: t.failed + 1)
+      }
     })
+  list.map(made, fn(one) { one.0 })
+  |> list.unique
+  |> list.fold(tallies, fn(tallies, name) {
+    use t <- bump_read(tallies, name)
+    ReadTally(..t, examples: t.examples + 1)
   })
 }
 

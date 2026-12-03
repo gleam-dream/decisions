@@ -86,6 +86,13 @@ that made it and once for each failed attempt that made it, so its counts
 drop for a model that read one value several times in a run.
 `wire.reads` and `wire.reads_decoder` write and read such a list.
 
+### A delegate occurrence counts no reads
+
+`learning.read_tally` skips a delegate occurrence (one whose parent is
+`ParentBundle`): the bundle's model made its reads, and they are counted
+once, on the bundle. A delegate point's read tally is now empty. The
+delegate still carries the bundle's reads on its recommendation.
+
 ### A model run in another process can count as if it ran here
 
 `model.carried(body)` returns `body` as a function that, called in another
