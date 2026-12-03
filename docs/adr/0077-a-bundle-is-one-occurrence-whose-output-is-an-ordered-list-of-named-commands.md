@@ -37,7 +37,7 @@ The decisions as `issues/bundles/PRD.md` records them:
 ## Why
 
 - Commands are data that only make sense together, and nothing should execute until the whole list is approved. An output of one occurrence is exactly that: nothing is released before the verdict, and the release is once.
-- Each verdict is one operator's atomic judgment of the whole list, so every recorded verdict covers the list and there is one moment to release: when a verdict is accepted, at once or after the approvals a re-asked policy still needs. Per-item verdicts on separate occurrences would let half a list be decided while the rest waits, and need a rule for when the whole is done.
+- Each verdict is one operator's atomic judgment of the whole list, so every recorded verdict covers the list and there is one moment the list is accepted: when a verdict is accepted, at once or after the approvals a re-asked policy still needs. The list is released then, or, when a hold applies, once the hold ends, and during the hold it can still be withdrawn. Per-item verdicts on separate occurrences would let half a list be decided while the rest waits, and need a rule for when the whole is done.
 - Reusing the occurrence keeps every guarantee the library already proves (exactly one release, deadlines, holds, policy steps, the settlement notice, replay) without a lock, a key scheme, a port function or a schema column of its own.
 - The record keeps the recommended list beside the released one, so the system learns item by item from `diff`: a corrected or removed command is a wrong step, an added one a miss, a list rejected outright a wrong approach.
 

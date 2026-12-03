@@ -142,7 +142,7 @@
     [`bundle.diff(recommended, final)` matches items by name, so a rename reads as removed and added, and a reused name as kept when its command is the same and corrected when it differs: `Kept(command, moved:)`, `Corrected(from, to, moved:)`, `Removed(command)` or `Added(command)`, in the final list's order and then the removed items in the recommended order. `moved` is true for a kept or corrected item outside the longest common subsequence of the names both lists hold; of equally long ones, the one that keeps the earliest recommended items. `learning.bundle_tally` counts per recommender proposals approved as proposed, approved as modified and rejected outright, and in accepted proposals the items proposed, kept, corrected, removed, added and moved; The final list is the standing output changed by each review in order (`occurrence.reviewed`), so a review's correction or rejection reaches the tally. `bundle_precision` is the share of proposed items kept unchanged; `bundle_recall` the share of final items whose slot the recommender proposed (kept or corrected). Waiting, expired and withdrawn proposals count only as proposed.],
   )
   #behavior(title: "One operator's changes are one correction, released once", area: "Bundles", level: "boundary")[
-    #given[A bundle point whose policy asks the operators for every list, and an occurrence recommending migrate, build and deploy, waiting for one operator's verdict.]
+    #given[A bundle point with no hold whose policy asks the operators for every list, and an occurrence recommending migrate, build and deploy, waiting for one operator's verdict.]
     #when[The operator corrects build, removes deploy, adds smoke after build, with a reason for each, and approves with `decide_bundle`.]
     #then[The record holds one `decided` entry correcting the output to migrate, build corrected, smoke, with three item reasons, a `policy_applied` entry asking the operators again, which the corrector's own approval meets, and one `released` entry.]
     #then[The gated tool receives that list once, and the diff reads migrate kept, build corrected, smoke added, deploy removed.]
@@ -159,7 +159,7 @@
     #then[`decide_bundle` refuses with `ReasonMissing` and writes nothing.]
   ]
   #behavior(title: "A list judged unchanged is an approval", area: "Bundles", level: "boundary")[
-    #given[A bundle point's occurrence waiting for one operator's verdict, its list as recommended.]
+    #given[A bundle point with no hold, and its occurrence waiting for one operator's verdict, its list as recommended.]
     #when[The operator gives `decide_bundle` the list the card showed.]
     #then[The verdict is `Approve`; it meets the eligibility, so the list is released as proposed, and the tally counts the proposal as approved as proposed.]
   ]
