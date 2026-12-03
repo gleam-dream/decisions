@@ -3740,3 +3740,77 @@ pub fn a_bundle_review_keeps_its_surface_test() {
     )
   assert surfaces(reviewed, "reviewed") == [Some(agent)]
 }
+
+/// The member names of each element of the export's list `name`.
+fn element_members(text: String, name: String) -> List(List(String)) {
+  list_at(text, name, decode.dict(decode.string, decode.dynamic))
+  |> list.map(fn(object) { list.sort(dict.keys(object), string.compare) })
+}
+
+fn surfaces_at(text: String, name: String) -> List(option.Option(String)) {
+  list_at(text, name, decode.at(["surface"], decode.optional(decode.string)))
+}
+
+/// Every exported verdict, review and person hand-over has a `surface`
+/// member: the surface the act came through, or null. A member that is
+/// always there needs no reader to tell "none" from "not written".
+pub fn the_export_always_names_the_surface_test() {
+  let w = world.new()
+  let d = order_desk(False)
+  // Ana's agent hands the invoice over and keeps the follow-up; finance
+  // approves at a card that names no surface.
+  let _ = recommend(w, d, "order-165", order_77())
+  let c = card(w, d, "order-165", ana) |> decisions.through(agent)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  let assert Ok(judged) =
+    review_by_bo(w, review_desk(False), "order-165/invoice/1", Approve)
+  let text = document(exported(w, world.read(w, d, "order-165")))
+  assert member_names(text) == list.sort(members, string.compare)
+  assert element_members(text, "hand_overs")
+    == [["by", "item", "point", "surface"]]
+  assert surfaces_at(text, "hand_overs") == [Some(agent)]
+  // The delegate's verdict, on the delegate occurrence, given with none.
+  let assert Ok(example) =
+    learning.example(judged, as_of: memory.now(w.db), from: archive())
+  let assert Ok(finance) = learning.example_to_json(example, command_codec())
+  assert element_members(finance, "verdicts") == [["by", "surface", "verdict"]]
+  assert surfaces_at(finance, "verdicts") == [None]
+  // A hand-over given with none, and a review through the agent.
+  let _ = recommend(w, d, "order-166", order_77())
+  let plain = card(w, d, "order-166", ana)
+  let assert Ok(handed) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      plain,
+      decisions.judging(plain)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  assert surfaces_at(document(exported(w, handed)), "hand_overs") == [None]
+  let sampled = sampled_desk()
+  let _ =
+    recommend(w, sampled, "order-167", order([#("reply", Reply("thanks"))]))
+  let assert Ok(reviewed) =
+    world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled,
+        _,
+        card(w, sampled, "order-167", rhea) |> decisions.through(agent),
+        final: order([#("reply", Reply("thanks"))]),
+        reasons: [],
+      ),
+    )
+  let text = document(exported(w, reviewed))
+  assert element_members(text, "verdicts") == [["by", "surface", "verdict"]]
+  assert surfaces_at(text, "verdicts") == [Some(agent)]
+}

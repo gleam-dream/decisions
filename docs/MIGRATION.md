@@ -212,8 +212,8 @@ list.map(occurrence.verdicts(known), fn(given) { given.by })
 ```
 
 No migration is needed: the surface is a member of the entry's stored text,
-written only when there is one. The export writes a verdict's `surface` only
-when it has one.
+written only when there is one. The export always writes it, as `null` when
+there is none (see the export below).
 
 ### What a model run received
 
@@ -295,8 +295,10 @@ returns a candidate's answer on one example; both are new.
 members follow them on every document: `item_policy_version` (`null`
 without an item policy), `pre_judgments`, `items`, `item_reasons`,
 `hand_overs` and `returns`, each an empty array when there is nothing to
-say. A reader that matched the format name accepts the new one; a reader
-that refuses unknown members accepts these six.
+say. Each element of `verdicts` gains a `surface` member, and each element
+of `hand_overs` has one: the surface the act came through, or `null`. A
+reader that matched the format name accepts the new one; a reader that
+refuses unknown members accepts these six and `surface`.
 
 ## decisions_otp and decisions_postgres
 

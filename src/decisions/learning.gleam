@@ -898,9 +898,12 @@ fn bump_read(
 /// numbers exact, as the point's codec writes them. An error means the
 /// codec cannot encode an output the example carries.
 ///
-/// Every document has the same members. After those of the occurrence
-/// come the six of the per-item supervision of a bundle (ADR 0080), each
-/// fact written once:
+/// Every document has the same members. Each of `verdicts`, which holds
+/// the verdicts and then the reviews, is `{by, verdict, surface}`: the
+/// surface is what the application said the verdict came through
+/// (`decisions.through`, ADR 0081), `null` when it said nothing. After the
+/// members of the occurrence come the six of the per-item supervision of a
+/// bundle (ADR 0080), each fact written once:
 ///
 /// - `item_policy_version`: the version of the item policy that pre-judged
 ///   the bundle at admission, `null` when none did, which is the case of
@@ -915,8 +918,9 @@ fn bump_read(
 /// - `item_reasons`: `{by, item, reason}`, every reason a person gave for
 ///   one item on the bundle, in a verdict, a hand-over or a review. A
 ///   delegate's reason is in `returns`, not here.
-/// - `hand_overs`: `{item, point, by}`, each item a person handed to a
-///   delegate point.
+/// - `hand_overs`: `{item, point, by, surface}`, each item a person handed
+///   to a delegate point, with the surface of that act, `null` when the
+///   application gave none.
 /// - `returns`: `{item, point, by, result}`, each delegate point's result
 ///   for an item, in record order. A `corrected` result holds the reason
 ///   and the `command` the delegate corrected the item to, as the point's
@@ -951,16 +955,15 @@ pub fn example_to_json(
     list.try_map(verdicts(known), fn(given) {
       wire.verdict(given.verdict, output)
       |> result.map(fn(encoded) {
-        value.Object(list.append(
-          [#("by", value.String(given.by)), #("verdict", encoded)],
-          // Written only when the verdict has one.
-          case given.surface {
-            Some(surface) -> [
-              #("surface", value.String(vocabulary.surface_name(surface))),
-            ]
-            None -> []
-          },
-        ))
+        value.Object([
+          #("by", value.String(given.by)),
+          #("verdict", encoded),
+          // Always there, null without one, as every member of the export.
+          #("surface", case given.surface {
+            Some(surface) -> value.String(vocabulary.surface_name(surface))
+            None -> value.Null
+          }),
+        ])
       })
     }),
   )
@@ -1068,12 +1071,19 @@ fn item_members(
   let hand_overs =
     list.flat_map(known.entries, fn(e) {
       case e.event {
-        entry.HandedOver(by:, to:, ..) ->
+        entry.HandedOver(by:, to:, surface:, ..) ->
           list.map(to, fn(pair) {
             json.object([
               #("item", json.string(pair.0)),
               #("point", json.string(pair.1)),
               #("by", json.string(by)),
+              #(
+                "surface",
+                json.nullable(
+                  option.map(surface, vocabulary.surface_name),
+                  json.string,
+                ),
+              ),
             ])
           })
         _ -> []

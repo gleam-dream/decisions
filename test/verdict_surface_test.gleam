@@ -359,8 +359,9 @@ pub fn a_review_records_its_surface_test() {
     ]
 }
 
-/// The export carries each verdict's surface, and none for a verdict
-/// given without one.
+/// The export carries each verdict's surface, and a null for a verdict
+/// given without one: the member is always there, as every member of
+/// `decision-example.v2`.
 pub fn the_export_carries_the_surface_test() {
   let db = world.new().db
   let d = desk(ok_tool, asking())
@@ -390,6 +391,6 @@ pub fn the_export_carries_the_surface_test() {
   )
   assert string.contains(
     export(at_desk),
-    "\"verdicts\":[{\"by\":\"bia\",\"verdict\":{\"t\":\"approve\"}}]",
+    "\"verdicts\":[{\"by\":\"bia\",\"verdict\":{\"t\":\"approve\"},\"surface\":null}]",
   )
 }
