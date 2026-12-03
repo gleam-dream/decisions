@@ -28,7 +28,7 @@ pub fn read_dossier() -> Reader(Dossier) {
   fn(context: Manifest, sources: Sources) {
     use message <- result.try(case context.refs {
       [ref, ..] -> sources.resolve(ref)
-      [] -> Error(model.Declined("the context names no message"))
+      [] -> Error(model.failure(model.Declined("the context names no message")))
     })
     use balance <- result.try(sources.read("balance", "ana"))
     Ok(Dossier(message:, balance: balance.body))
@@ -59,11 +59,9 @@ pub fn live(store: Memory, balance: fn() -> Result(String, String)) -> Sources {
   Sources(
     resolve: fn(ref: Ref) {
       memory.transaction(store, memory.get(_, "message:" <> ref.id))
-      |> result.replace_error(model.ReadFailed(
-        ref.kind,
-        ref.id,
-        "no such message",
-      ))
+      |> result.replace_error(
+        model.failure(model.ReadFailed(ref.kind, ref.id, "no such message")),
+      )
     },
     read: fn(name, argument) {
       memory.transaction(store, model.capture(
@@ -74,6 +72,7 @@ pub fn live(store: Memory, balance: fn() -> Result(String, String)) -> Sources {
         fetch: balance,
       ))
       |> result.map_error(model.ReadFailed(name, argument, _))
+      |> result.map_error(model.failure)
     },
   )
 }
@@ -87,7 +86,7 @@ pub fn recorded(tx: Tx) -> fn(Ref) -> Result(String, model.Failure) {
         memory.get(tx, "message:" <> ref.id) |> result.replace_error(Nil)
       _ -> memory.evidence().get(tx, ref) |> result.replace_error(Nil)
     }
-    |> result.replace_error(model.NotRecorded(ref.kind, ref.id))
+    |> result.replace_error(model.failure(model.NotRecorded(ref.kind, ref.id)))
   }
 }
 
@@ -113,7 +112,7 @@ pub fn card(
         content: recorded(tx),
       )
       |> result.map_error(fn(failure) {
-        decisions.Unreadable(model.describe(failure))
+        decisions.Unreadable(model.describe(failure.cause))
       }),
     )
     Ok(#(dossier, view.of(card, content: recorded(tx))))

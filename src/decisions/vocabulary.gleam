@@ -15,8 +15,8 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import gleam/list
 import gleam/option.{type Option}
-import gleam/string
 import gleam/time/timestamp.{type Timestamp}
 
 /// A reference to immutable data. `id` names the thing and `revision`
@@ -45,59 +45,23 @@ pub type Trigger {
 }
 
 /// What an occurrence hangs from, so that settling it can start what
-/// follows: the run to follow on, or the occurrence that consulted this
-/// one.
+/// follows: the run to follow on, the occurrence that consulted this one,
+/// or the bundle that handed this one an item.
 pub type Parent {
   ParentRun(run: String)
   ParentOccurrence(id: String)
+  /// The bundle occurrence that handed one of its items to this delegate
+  /// occurrence (ADR 0078). Only `decisions.take` records it: it is what
+  /// makes an occurrence a delegate, whose release runs no tool and returns
+  /// to the bundle. `decisions.recommend` and `recommend_once` refuse a
+  /// proposal that hangs from one.
+  ParentBundle(id: String)
 }
 
-/// The bundle an occurrence belongs to: the occurrences one recommendation
-/// proposed together, each judged, released and measured on its own.
-/// Its key names the bundle and its size is how many occurrences it holds,
-/// so a reader can tell a bundle that is complete from one still arriving.
-/// Build it with `bundle`, so its key is never empty and its size is at
-/// least one.
-pub opaque type Bundle {
-  Bundle(key: String, size: Int)
-}
-
-/// Why `bundle` refuses a key and a size.
-pub type MalformedBundle {
-  /// The bundle's key is empty.
-  NoBundleKey
-  /// The bundle's size is below one.
-  EmptyBundle
-}
-
-/// A bundle of `size` occurrences named `key`. Bundle keys are one
-/// namespace across every point of a store, as occurrence keys are, so
-/// begin the key with something the application owns.
-pub fn bundle(
-  key key: String,
-  size size: Int,
-) -> Result(Bundle, MalformedBundle) {
-  case key, size {
-    "", _ -> Error(NoBundleKey)
-    _, size if size < 1 -> Error(EmptyBundle)
-    _, _ -> Ok(Bundle(key:, size:))
-  }
-}
-
-/// The bundle's key.
-pub fn bundle_key(bundle: Bundle) -> String {
-  bundle.key
-}
-
-/// How many occurrences the bundle holds.
-pub fn bundle_size(bundle: Bundle) -> Int {
-  bundle.size
-}
-
-/// The name of one member of a bundle, such as `"l1"`. A member's key is
-/// its bundle's key, a slash and the item (`decisions.member_key`), so an
-/// item never holds a slash: bundle `a` with item `b/c` and bundle `a/b`
-/// with item `c` would otherwise name one key. Build it with `item`.
+/// The name of one command in a bundle (`decisions/bundle`), such as
+/// `"build"`. `item` guarantees only that a name is not empty; a caller
+/// that puts a name in a file path or a URL validates it for that use
+/// (`".."` and `"a/b"`, for two, are valid names). Build it with `item`.
 pub opaque type Item {
   Item(name: String)
 }
@@ -106,18 +70,13 @@ pub opaque type Item {
 pub type MalformedItem {
   /// The item's name is empty.
   NoItemName
-  /// The item's name holds a slash, which separates it from its bundle's
-  /// key.
-  SlashInItem
 }
 
-/// The item named `name`; refused when the name is empty or holds a
-/// slash.
+/// The item named `name`; refused when the name is empty.
 pub fn item(name name: String) -> Result(Item, MalformedItem) {
-  case name, string.contains(name, "/") {
-    "", _ -> Error(NoItemName)
-    _, True -> Error(SlashInItem)
-    _, False -> Ok(Item(name:))
+  case name {
+    "" -> Error(NoItemName)
+    _ -> Ok(Item(name:))
   }
 }
 
@@ -147,6 +106,39 @@ pub type Explanation {
   RunAnswer(run: String)
   RunAction(run: String, action: String)
   OwnAct
+  /// A cascade's answer (`decisions/model.cascade`) after earlier stages
+  /// abstained: the first stage that abstained, the stages that abstained
+  /// after it in order, then the explanation of the stage that answered.
+  /// At least one stage abstained: a cascade whose first stage answers
+  /// keeps that stage's explanation as it is.
+  Cascaded(first: Abstention, rest: List(Abstention), answer: Explanation)
+}
+
+/// A cascade stage that abstained: the reads it received, in order, and
+/// the reason it gave when it declined.
+pub type Abstention {
+  Abstention(reads: List(Ref), reason: String)
+}
+
+/// The cascade stages that abstained before the recommender answered, in
+/// the order they ran, through a cascade inside a cascade; empty for an
+/// explanation that is not `Cascaded`.
+pub fn abstained(explanation: Explanation) -> List(Abstention) {
+  case explanation {
+    Cascaded(first:, rest:, answer:) ->
+      list.append([first, ..rest], abstained(answer))
+    RuleFired(_) | Receipt(_) | RunAnswer(_) | RunAction(..) | OwnAct -> []
+  }
+}
+
+/// The explanation of the recommender that answered: the explanation
+/// itself, or the one inside a `Cascaded` one.
+pub fn answering(explanation: Explanation) -> Explanation {
+  case explanation {
+    Cascaded(answer:, ..) -> answering(answer)
+    RuleFired(_) | Receipt(_) | RunAnswer(_) | RunAction(..) | OwnAct ->
+      explanation
+  }
 }
 
 /// A value a policy may read. A policy reads nothing but named facts and
@@ -230,6 +222,9 @@ pub type Finding(output) {
 pub type ExpiryCause {
   DeadlinePassed
   Superseded(event: String)
+  /// A delegate occurrence whose bundle settled first (`decisions.recall`):
+  /// nobody needs its judgment any more, and it returns nothing.
+  Recalled
 }
 
 /// A person, or another system, giving verdicts, with the decision sets

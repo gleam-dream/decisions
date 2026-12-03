@@ -15,7 +15,7 @@ import decisions/vocabulary.{
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
 
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point() |> decisions.superseded_by("statement_corrected"),
     drives: fn(_) { clinic.refund_fee() },

@@ -17,6 +17,11 @@
 //// | --- | --- |
 //// | 1 | The record, the queues, wake-ups, notices, `decisions_load` and `decisions_append` |
 //// | 2 | The bundle columns of a head, their check and index, and a `decisions_append` that writes them |
+//// | 3 | Removes what version 2 added: since core 0.4 a bundle is one occurrence, and no head has one |
+//// | 4 | The entry kinds of the bundle's hand-over: `decisions_entries_kind` admits `handed_over` and `returned` |
+
+import gleam/list
+import gleam/string
 
 pub type Migration {
   Migration(version: Int, file: String, up: List(String), down: List(String))
@@ -42,11 +47,56 @@ pub const kinds_v1 = [
   "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
 ]
 
-/// The bundle columns version 2 adds, checked by
-/// `decisions_occurrences_bundle`: both or neither, a size of at least
-/// one, and a key no longer than an id.
-pub const bundle_check =
+/// Every entry kind the version 4 schema accepts: version 1's and the
+/// bundle's hand-over and return (ADR 0078). `migrations_test` checks it
+/// against `decisions/entry.kinds`.
+pub const kinds_v4 = [
+  "attempt_failed", "expected", "recommended", "informed", "policy_applied",
+  "opened", "expanded", "noted", "decided", "verdict_refused", "reviewed",
+  "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
+  "handed_over", "returned",
+]
+
+/// The entry-kind check over `kinds`, added `NOT VALID`, and left so on
+/// purpose (see version 4): every row already written holds a kind the
+/// narrower check admitted, so nothing is read or rewritten, and every new
+/// row is checked.
+fn kind_check(kinds: List(String)) -> String {
+  "ALTER TABLE decisions_entries ADD CONSTRAINT decisions_entries_kind CHECK (kind IN ("
+  <> string.join(list.map(kinds, fn(kind) { "'" <> kind <> "'" }), ", ")
+  <> ")) NOT VALID"
+}
+
+// The statements of version 2, which version 3 undoes: each is run once
+// going up in one of them and once coming down in the other.
+
+/// The bundle columns of a head.
+const add_bundle_columns =
+  "ALTER TABLE decisions_occurrences ADD COLUMN bundle_key text COLLATE \"C\", ADD COLUMN bundle_size integer"
+
+/// Both columns or neither, a size of at least one, and a key no longer
+/// than an id. `NOT VALID`: it holds for every row written from then on,
+/// and every row before has neither column.
+const add_bundle_check =
   "ALTER TABLE decisions_occurrences ADD CONSTRAINT decisions_occurrences_bundle CHECK ((bundle_key IS NULL) = (bundle_size IS NULL) AND (bundle_size IS NULL OR bundle_size >= 1) AND (bundle_key IS NULL OR octet_length(bundle_key) <= 255)) NOT VALID"
+
+const add_bundle_index =
+  "CREATE INDEX decisions_occurrences_bundle ON decisions_occurrences (bundle_key, id) WHERE bundle_key IS NOT NULL"
+
+/// The append of seventeen arguments, which writes the bundle columns.
+const add_bundle_append =
+  "CREATE FUNCTION decisions_append(p_id text, p_point text, p_subject_kind text, p_subject_id text, p_status text, p_awaiting text[], p_approved text[], p_may_not_decide text[], p_due_ms bigint, p_arrived_ms bigint, p_review boolean, p_seqs integer[], p_ats_ms bigint[], p_kinds text[], p_events text[], p_bundle_key text, p_bundle_size integer) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$ DECLARE v_last integer := p_seqs[array_upper(p_seqs, 1)]; v_found boolean; v_set_aside boolean := false; p_due timestamptz := decisions_at(p_due_ms); p_arrived timestamptz := decisions_at(p_arrived_ms); BEGIN IF coalesce(p_seqs[1] = 1, false) THEN INSERT INTO decisions_occurrences (id, point, subject_kind, subject_id, status, awaiting, approved, may_not_decide, due, arrived, review_pending, last_seq, bundle_key, bundle_size) VALUES (p_id, p_point, p_subject_kind, p_subject_id, p_status, p_awaiting, p_approved, p_may_not_decide, p_due, p_arrived, p_review, v_last, p_bundle_key, p_bundle_size); ELSE UPDATE decisions_occurrences SET point = p_point, subject_kind = p_subject_kind, subject_id = p_subject_id, status = p_status, awaiting = p_awaiting, approved = p_approved, may_not_decide = p_may_not_decide, due = p_due, arrived = p_arrived, review_pending = p_review, bundle_key = p_bundle_key, bundle_size = p_bundle_size, last_seq = coalesce(v_last, last_seq), updated_at = clock_timestamp() WHERE id = p_id RETURNING set_aside_at IS NOT NULL, last_seq INTO v_set_aside, v_last; v_found := FOUND; IF NOT v_found AND array_length(p_seqs, 1) IS NULL THEN RETURN NULL; END IF; END IF; INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event) SELECT p_id, u.seq, decisions_at(u.at_ms), u.kind, u.event FROM unnest(p_seqs, p_ats_ms, p_kinds, p_events) AS u (seq, at_ms, kind, event); DELETE FROM decisions_awaiting a WHERE a.occurrence_id = p_id AND (v_set_aside OR NOT (a.set_name = ANY (p_awaiting))); IF NOT coalesce(v_set_aside, false) THEN INSERT INTO decisions_awaiting (occurrence_id, set_name, point, due_order, arrived, may_not_decide) SELECT DISTINCT p_id, s, p_point, coalesce(p_due, 'infinity'::timestamptz), p_arrived, p_may_not_decide FROM unnest(p_awaiting) AS s ON CONFLICT (occurrence_id, set_name) DO UPDATE SET due_order = EXCLUDED.due_order, arrived = EXCLUDED.arrived, may_not_decide = EXCLUDED.may_not_decide; END IF; PERFORM pg_notify('decisions_changed', json_build_object('id', p_id, 'point', p_point, 'status', p_status, 'seq', v_last)::text); RETURN v_last; END $$"
+
+const drop_bundle_append =
+  "DROP FUNCTION decisions_append(text, text, text, text, text, text[], text[], text[], bigint, bigint, boolean, integer[], bigint[], text[], text[], text, integer)"
+
+const drop_bundle_index = "DROP INDEX decisions_occurrences_bundle"
+
+const drop_bundle_check =
+  "ALTER TABLE decisions_occurrences DROP CONSTRAINT decisions_occurrences_bundle"
+
+const drop_bundle_columns =
+  "ALTER TABLE decisions_occurrences DROP COLUMN bundle_size, DROP COLUMN bundle_key"
 
 pub fn all() -> List(Migration) {
   [
@@ -109,19 +159,83 @@ pub fn all() -> List(Migration) {
       file: "20261127000000-decisions_postgres_v2.sql",
       up: [
         lock,
-        "ALTER TABLE decisions_occurrences ADD COLUMN bundle_key text COLLATE \"C\", ADD COLUMN bundle_size integer",
-        bundle_check,
-        "CREATE INDEX decisions_occurrences_bundle ON decisions_occurrences (bundle_key, id) WHERE bundle_key IS NOT NULL",
-        "CREATE FUNCTION decisions_append(p_id text, p_point text, p_subject_kind text, p_subject_id text, p_status text, p_awaiting text[], p_approved text[], p_may_not_decide text[], p_due_ms bigint, p_arrived_ms bigint, p_review boolean, p_seqs integer[], p_ats_ms bigint[], p_kinds text[], p_events text[], p_bundle_key text, p_bundle_size integer) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$ DECLARE v_last integer := p_seqs[array_upper(p_seqs, 1)]; v_found boolean; v_set_aside boolean := false; p_due timestamptz := decisions_at(p_due_ms); p_arrived timestamptz := decisions_at(p_arrived_ms); BEGIN IF coalesce(p_seqs[1] = 1, false) THEN INSERT INTO decisions_occurrences (id, point, subject_kind, subject_id, status, awaiting, approved, may_not_decide, due, arrived, review_pending, last_seq, bundle_key, bundle_size) VALUES (p_id, p_point, p_subject_kind, p_subject_id, p_status, p_awaiting, p_approved, p_may_not_decide, p_due, p_arrived, p_review, v_last, p_bundle_key, p_bundle_size); ELSE UPDATE decisions_occurrences SET point = p_point, subject_kind = p_subject_kind, subject_id = p_subject_id, status = p_status, awaiting = p_awaiting, approved = p_approved, may_not_decide = p_may_not_decide, due = p_due, arrived = p_arrived, review_pending = p_review, bundle_key = p_bundle_key, bundle_size = p_bundle_size, last_seq = coalesce(v_last, last_seq), updated_at = clock_timestamp() WHERE id = p_id RETURNING set_aside_at IS NOT NULL, last_seq INTO v_set_aside, v_last; v_found := FOUND; IF NOT v_found AND array_length(p_seqs, 1) IS NULL THEN RETURN NULL; END IF; END IF; INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event) SELECT p_id, u.seq, decisions_at(u.at_ms), u.kind, u.event FROM unnest(p_seqs, p_ats_ms, p_kinds, p_events) AS u (seq, at_ms, kind, event); DELETE FROM decisions_awaiting a WHERE a.occurrence_id = p_id AND (v_set_aside OR NOT (a.set_name = ANY (p_awaiting))); IF NOT coalesce(v_set_aside, false) THEN INSERT INTO decisions_awaiting (occurrence_id, set_name, point, due_order, arrived, may_not_decide) SELECT DISTINCT p_id, s, p_point, coalesce(p_due, 'infinity'::timestamptz), p_arrived, p_may_not_decide FROM unnest(p_awaiting) AS s ON CONFLICT (occurrence_id, set_name) DO UPDATE SET due_order = EXCLUDED.due_order, arrived = EXCLUDED.arrived, may_not_decide = EXCLUDED.may_not_decide; END IF; PERFORM pg_notify('decisions_changed', json_build_object('id', p_id, 'point', p_point, 'status', p_status, 'seq', v_last)::text); RETURN v_last; END $$",
+        add_bundle_columns,
+        add_bundle_check,
+        add_bundle_index,
+        add_bundle_append,
         "INSERT INTO decisions_schema_migrations (version) VALUES (2)",
       ],
       down: [
         lock,
-        "DROP FUNCTION decisions_append(text, text, text, text, text, text[], text[], text[], bigint, bigint, boolean, integer[], bigint[], text[], text[], text, integer)",
-        "DROP INDEX decisions_occurrences_bundle",
-        "ALTER TABLE decisions_occurrences DROP CONSTRAINT decisions_occurrences_bundle",
-        "ALTER TABLE decisions_occurrences DROP COLUMN bundle_size, DROP COLUMN bundle_key",
+        drop_bundle_append,
+        drop_bundle_index,
+        drop_bundle_check,
+        drop_bundle_columns,
         "DELETE FROM decisions_schema_migrations WHERE version = 2",
+      ],
+    ),
+    // Version 3: no head has a bundle. Since core 0.4 a bundle is one
+    // occurrence whose output is a list, so the columns, their check, their
+    // index and the append that wrote them go. The append that remains is
+    // version 1's, of fifteen arguments, which never named the columns and
+    // is the one the store calls; it works at every schema version, so a
+    // node of this release writes before and after this step. A node of an
+    // earlier release calls the append this step drops: upgrade every node
+    // before applying it. Dropping the columns is a catalog change and
+    // rewrites nothing.
+    Migration(
+      version: 3,
+      file: "20261203000000-decisions_postgres_v3.sql",
+      up: [
+        lock,
+        drop_bundle_append,
+        drop_bundle_index,
+        drop_bundle_check,
+        drop_bundle_columns,
+        "INSERT INTO decisions_schema_migrations (version) VALUES (3)",
+      ],
+      down: [
+        lock,
+        add_bundle_columns,
+        add_bundle_check,
+        add_bundle_index,
+        add_bundle_append,
+        "DELETE FROM decisions_schema_migrations WHERE version = 3",
+      ],
+    ),
+    // Version 4: the entry kinds of the bundle's hand-over and return (ADR
+    // 0078). The check is replaced by one over the twenty kinds; no row is
+    // read or rewritten.
+    //
+    // The new check is added `NOT VALID` and this step does not validate
+    // it. That is safe: `NOT VALID` only says that PostgreSQL has not
+    // scanned the rows already there, and every one of them passed the
+    // check this step drops, which admitted a subset of the same kinds, so
+    // none can fail the wider one. Every row written from now on is checked
+    // as under a validated constraint. Validating here would scan the whole
+    // of `decisions_entries`, the largest table, in this transaction, which
+    // still holds the `ACCESS EXCLUSIVE` lock its `DROP CONSTRAINT` took:
+    // no append could run until the scan ended. Nothing reads the
+    // constraint's validity; an operator who wants it marked valid runs
+    // `ALTER TABLE decisions_entries VALIDATE CONSTRAINT
+    // decisions_entries_kind` in a transaction of its own, where it takes
+    // only `SHARE UPDATE EXCLUSIVE` and blocks no write.
+    // `the_widened_kind_check_holds_without_being_validated_test` shows
+    // each of these.
+    Migration(
+      version: 4,
+      file: "20261203010000-decisions_postgres_v4.sql",
+      up: [
+        lock,
+        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
+        kind_check(kinds_v4),
+        "INSERT INTO decisions_schema_migrations (version) VALUES (4)",
+      ],
+      down: [
+        lock,
+        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
+        kind_check(kinds_v1),
+        "DELETE FROM decisions_schema_migrations WHERE version = 4",
       ],
     ),
   ]

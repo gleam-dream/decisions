@@ -71,7 +71,7 @@ pub fn forty_verdicts_eight_wakes_and_a_supersession_test() {
         assert won == 1
         assert effects == 1
       }
-      occurrence.Rejected(_) -> {
+      occurrence.Rejected(..) -> {
         assert won == 1
         assert effects == 0
       }

@@ -2,7 +2,7 @@
 //// (`decisions.through`), stored as given and read back, and absent on a
 //// verdict given without one.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/entry.{type Entry}
 import decisions/learning.{Archive}
 import decisions/memory.{type Memory, type Tx}
@@ -29,7 +29,10 @@ const bia = Validator("bia", ["finance"])
 
 const agent = "mcp:claude-desktop"
 
-fn desk(execute, otherwise: #(List(Rule), Eligible)) -> Desk(String, Tx) {
+fn desk(
+  execute,
+  otherwise: #(List(Rule), Eligible),
+) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     decisions.point("surface.point", wire.text())
       |> decisions.allowing(ApproveRejectOrCorrect),
@@ -175,10 +178,17 @@ pub fn a_verdict_stored_before_surfaces_reads_without_one_test() {
       verdict: Approve,
       seen: 3,
       holds: ["finance"],
+      reasons: [],
+      judged: [],
       surface: None,
     ))
   assert read("reviewed", "{\"by\":\"bia\",\"verdict\":{\"t\":\"approve\"}}")
-    == Ok(entry.Reviewed(by: "bia", verdict: Approve, surface: None))
+    == Ok(entry.Reviewed(
+      by: "bia",
+      verdict: Approve,
+      reasons: [],
+      surface: None,
+    ))
   assert read(
       "verdict_refused",
       "{\"by\":\"bia\",\"verdict\":{\"t\":\"approve\"},\"seen\":3,\"reason\":\"closed\"}",
@@ -188,6 +198,7 @@ pub fn a_verdict_stored_before_surfaces_reads_without_one_test() {
       verdict: Approve,
       seen: 3,
       reason: "closed",
+      denied_by: None,
       surface: None,
     ))
 }

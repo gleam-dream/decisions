@@ -3,7 +3,7 @@
 //// a person may have to approve.
 
 // snips-start: refund-point
-import decisions.{type Gated, type Point, Gated}
+import decisions.{type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
 import decisions/policy.{type Policy}
@@ -24,7 +24,7 @@ pub fn amount() -> fact.Key(Float) {
 
 /// The declaration: a name, the output's codec (which also carries its
 /// JSON Schema), and the facts a policy may read. No threshold lives here.
-pub fn refund_point() -> Point(Refund) {
+pub fn refund_point() -> Point(Refund, Ordinary) {
   decisions.point(
     "billing.fee_refund",
     wire.codec({

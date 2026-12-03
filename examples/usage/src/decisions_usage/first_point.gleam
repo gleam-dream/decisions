@@ -24,7 +24,7 @@ pub fn always_ask() -> policy.Policy {
 
 /// The desk binds the point to its gated tool, its policy and a store. It
 /// is a plain value; build it wherever it is needed.
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point(),
     drives: fn(_refund) { clinic.refund_fee() },

@@ -189,7 +189,7 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
       key: failing,
       trigger: vocabulary.Trigger("test", failing),
       about: kit.ana,
-      failure: model.Raised("down"),
+      failure: model.failure(model.Raised("down")),
     )
   }
   let assert Ok([_]) = kit.tx(env, fail(desk, _))
@@ -517,7 +517,6 @@ pub fn the_transaction_helper_classifies_failures_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      bundle: option.None,
     )
   let first = [
     store.Stored(

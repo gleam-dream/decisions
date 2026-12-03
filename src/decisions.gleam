@@ -48,14 +48,14 @@
 ////   deadline), in the transaction that receives it, before the
 ////   recommender runs. `happened` locks the point and subject first, so
 ////   two admissions about one subject run one after the other.
-//// - A recommender: `recommend`, `recommend_once`, `record_failure`, and
-////   `recommend_bundle` (or `recommend_member`) for several occurrences
-////   proposed together.
+//// - A recommender: `recommend`, `recommend_once`, `record_failure`.
 //// - A validator: `open`, `resume` (with a `Ticket`), `expand`, `note`,
-////   `decide`, `review`, `withdraw`, `record_refusal`.
+////   `decide`, `review`, `withdraw`, `record_refusal`. On a bundle point
+////   (`bundle_point`), `decide_bundle`, `reject_bundle`, `review_bundle`
+////   and `reject_reviewed_bundle` take the place of `decide` and `review`;
+////   the point's kind (`Ordinary` or `Bundled`) decides which compile.
 //// - The world and the system: `happened`, `inform`, `wake` (or `waker`),
-////   `report`, `assess`, `read`, `read_record`, and `members` with
-////   `is_complete` for whoever follows a bundle.
+////   `report`, `assess`, `read`, `read_record`.
 ////
 //// A record's life, by the status of its head: `pending` (expected, or
 //// only failed attempts so far), then `recommended`, `awaiting` a person,
@@ -77,21 +77,24 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import decisions/bundle.{type Bundle}
 import decisions/entry.{type Entry, type Event}
 import decisions/fact.{type Key, type Kind}
+import decisions/item_policy.{type ItemPolicy}
 import decisions/model.{type Failure}
 import decisions/occurrence.{type Attempt, type Decider, type Occurrence}
 import decisions/policy.{type Eligible, type Fault, type Policy, type Sample}
 import decisions/store.{type Port, type StoreError}
 import decisions/vocabulary.{
-  type Assessment, type Bundle, type Effect, type Fact, type Facts, type Item,
-  type Manifest, type Parent, type Recommendation, type Ref, type Stop,
+  type Assessment, type Effect, type Fact, type Facts, type Item, type Manifest,
+  type Parent, type Reason, type Recommendation, type Ref, type Stop,
   type Subject, type Trigger, type Validator, type Verdict, type Verdicts,
-  Approve, ApproveOrReject, Correct, Person, Ref, Refuse, Reject, Superseded,
-  Unsure,
+  Approve, ApproveOrReject, ApproveRejectOrCorrect, Correct, Person, Ref, Refuse,
+  Reject, Superseded, Unsure,
 }
 import decisions/wire.{type Codec}
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/int
 import gleam/list
@@ -105,10 +108,20 @@ import json/blueprint/value
 
 // -- The declaration ----------------------------------------------------------
 
-/// A decision point's declaration: its name, its output type, the verdicts
-/// it allows, the facts a policy may read, and its timing. It holds no
-/// condition for proceeding without a person; that is the policy's.
-pub opaque type Point(output) {
+/// A decision point's declaration: its name, its output type, its kind,
+/// the verdicts it allows, the facts a policy may read, and its timing. It
+/// holds no condition for proceeding without a person; that is the
+/// policy's.
+///
+/// `kind` says which verdict verbs apply, at compile time: `Ordinary` for a
+/// point declared with `point` (`decide`, `review`), `Bundled` for one
+/// declared with `bundle_point` (`decide_bundle`, `reject_bundle`,
+/// `review_bundle`, `reject_reviewed_bundle`). Only those two functions
+/// build a point, and nothing changes a point's kind, so a bundle verb
+/// cannot be given a point that does not ask the policy again, and
+/// `decide` cannot correct a bundle without its item reasons. Every other
+/// verb takes a point of either kind.
+pub opaque type Point(output, kind) {
   Point(
     name: String,
     output: Codec(output),
@@ -119,13 +132,55 @@ pub opaque type Point(output) {
     superseded_by: List(String),
     reviewers: Option(String),
     withdrawers: Option(String),
+    /// The kind as a value, for the verbs that take a point of either
+    /// kind. `point` and `bundle_point` each build the record with their
+    /// own, and nothing else sets it.
+    after_correction: AfterCorrection(output),
   )
 }
+
+/// A bundle point's view of its own output: the names of its items, the
+/// list without some of them, and the facts declared per item
+/// (`item_fact`), each computed from the command the named item holds.
+type BundleOps(output) {
+  BundleOps(
+    names: fn(output) -> List(String),
+    without: fn(output, List(String)) -> Result(output, Nil),
+    /// Whether the item named holds the same command in both lists.
+    same_item: fn(output, output, String) -> Bool,
+    item_facts: List(#(String, Kind, fn(output, String) -> Result(Fact, Nil))),
+    /// The points an item of this bundle may be handed to (`hands_to`).
+    delegates: List(String),
+  )
+}
+
+/// What the policy judges at a point once a verdict corrected its output:
+/// the value beside the kind in the point's type.
+type AfterCorrection(output) {
+  /// An ordinary point (`point`): the policy is not asked again, and what
+  /// it reads later is the recommendation as it came.
+  KeepsTheAnswer
+  /// A bundle point (`bundle_point`): the policy is asked again in the
+  /// correcting verb, and reads the standing list from then on. It holds
+  /// what only a bundle point has: its items' names and facts.
+  AsksAgain(items: BundleOps(output))
+}
+
+/// The kind of a point declared with `point`: its occurrences are decided
+/// with `decide` and reviewed with `review`. It has no value; it only
+/// appears in types.
+pub type Ordinary
+
+/// The kind of a point declared with `bundle_point`: its occurrences are
+/// judged with the bundle verbs, which record a reason per changed item
+/// and ask the policy again on a changed list. It has no value; it only
+/// appears in types.
+pub type Bundled
 
 /// A point with this name and output codec. It allows approve and reject,
 /// declares no facts, has no hold and no validity, and nothing supersedes
 /// it. The name is stored on every occurrence: keep it stable.
-pub fn point(name: String, output: Codec(output)) -> Point(output) {
+pub fn point(name: String, output: Codec(output)) -> Point(output, Ordinary) {
   Point(
     name:,
     output:,
@@ -136,12 +191,181 @@ pub fn point(name: String, output: Codec(output)) -> Point(output) {
     superseded_by: [],
     reviewers: None,
     withdrawers: None,
+    after_correction: KeepsTheAnswer,
   )
 }
 
 /// The verdicts a validator may give.
-pub fn allowing(point: Point(o), verdicts: Verdicts) -> Point(o) {
+pub fn allowing(point: Point(o, k), verdicts: Verdicts) -> Point(o, k) {
   Point(..point, verdicts:)
+}
+
+/// A point whose output is a bundle (`decisions/bundle`): an ordered list
+/// of named commands of the application's type, written with `codec`. It
+/// allows approve, reject and correct, so one operator judges the whole
+/// list in one atomic verdict (`decide_bundle`); the facts, hold, validity and
+/// policy of any point apply.
+///
+/// Its kind is `Bundled`, and two things differ from an ordinary point.
+/// Its verdicts are given with the bundle verbs only (`decide_bundle`,
+/// `reject_bundle`, `review_bundle`, `reject_reviewed_bundle`), which keep
+/// a reason per changed item; `decide` and `review` do not accept its desk.
+/// And a verdict that changes the standing list (`decide_bundle` giving a
+/// correction) asks the policy again on the facts of the new list, in the
+/// same verb, and records the answer as a `policy_applied` entry. Only the
+/// output facts, computed from the new list, are read: the recommender's
+/// signals and the answers consulted points gave describe the list that
+/// was replaced, so they are dropped, and a rule that needs one finds it
+/// unknown and asks the policy's default. The corrected list is
+/// released only when that answer proceeds or its eligibility is met by
+/// the approvals of the corrected list (the correction counts as its
+/// author's); otherwise it waits for whoever the new eligibility admits.
+/// A proceeding answer's hold takes the place of the point's hold, as for
+/// a first answer. An immediate answer that would consult another point
+/// asks the policy's default instead; a later step that consults sends the
+/// standing list without the signals, and the policy read on its answer
+/// reads the output facts of the standing list and that answer alone.
+pub fn bundle_point(
+  name: String,
+  of codec: Codec(o),
+) -> Point(Bundle(o), Bundled) {
+  let names = fn(list: Bundle(o)) {
+    list.map(bundle.items(list), fn(one) { vocabulary.item_name(one.0) })
+  }
+  let without = fn(list: Bundle(o), left_out: List(String)) {
+    bundle.items(list)
+    |> list.filter(fn(one) {
+      !list.contains(left_out, vocabulary.item_name(one.0))
+    })
+    |> bundle.new
+    |> result.replace_error(Nil)
+  }
+  let same_item = fn(a: Bundle(o), b: Bundle(o), item: String) {
+    let find = fn(list: Bundle(o)) {
+      bundle.items(list)
+      |> list.find(fn(one) { vocabulary.item_name(one.0) == item })
+      |> result.map(fn(one) { one.1 })
+    }
+    find(a) == find(b)
+  }
+  Point(
+    name:,
+    output: bundle.codec(codec),
+    verdicts: ApproveRejectOrCorrect,
+    facts: [],
+    hold: None,
+    validity: None,
+    superseded_by: [],
+    reviewers: None,
+    withdrawers: None,
+    after_correction: AsksAgain(
+      BundleOps(names:, without:, same_item:, item_facts: [], delegates: []),
+    ),
+  )
+}
+
+/// Declare a fact of one command of a bundle, such as its kind or its
+/// amount, that the item policy may read (`item_policy`, ADR 0078). `from`
+/// computes it from the command. Declaring a name again replaces its
+/// earlier declaration. It applies to a point built with `bundle_point`.
+pub fn item_fact(
+  point: Point(Bundle(o), Bundled),
+  key: Key(a),
+  from: fn(o) -> a,
+) -> Point(Bundle(o), Bundled) {
+  let name = fact.name(key)
+  let compute = fn(list: Bundle(o), item: String) {
+    bundle.items(list)
+    |> list.find(fn(one) { vocabulary.item_name(one.0) == item })
+    |> result.map(fn(one) { fact.wrap(key, from(one.1)) })
+  }
+  case point.after_correction {
+    KeepsTheAnswer -> point
+    AsksAgain(items: ops) ->
+      Point(
+        ..point,
+        after_correction: AsksAgain(
+          BundleOps(..ops, item_facts: [
+            #(name, fact.kind(key), compute),
+            ..list.filter(ops.item_facts, fn(declared) { declared.0 != name })
+          ]),
+        ),
+      )
+  }
+}
+
+/// Declare a delegate point of this bundle point (ADR 0078): a point an
+/// item may be handed to, by an operator's `bundle.hand_over` or by an item
+/// policy's `HandTo`. A hand-over to any other point is refused: an item
+/// policy that names one is not publishable (`item_publishable`), and a
+/// judgment that names one is a `BadJudgment`. So a point that nobody
+/// wired to judge an item is found when the policy is published, not at
+/// every admission. Wire each declared point with `handing_over`.
+pub fn hands_to(
+  point: Point(Bundle(o), Bundled),
+  name: String,
+) -> Point(Bundle(o), Bundled) {
+  case point.after_correction {
+    KeepsTheAnswer -> point
+    AsksAgain(items: ops) ->
+      Point(
+        ..point,
+        after_correction: AsksAgain(
+          BundleOps(
+            ..ops,
+            delegates: list.unique(list.append(ops.delegates, [name])),
+          ),
+        ),
+      )
+  }
+}
+
+/// The delegate points this point declares (`hands_to`), in the order
+/// declared: the points a screen may offer for handing an item over.
+pub fn delegates(point: Point(o, k)) -> List(String) {
+  case point.after_correction {
+    AsksAgain(items: ops) -> ops.delegates
+    KeepsTheAnswer -> []
+  }
+}
+
+/// Every fact an item policy for this point may read, with its type.
+pub fn item_declared(point: Point(o, k)) -> List(#(String, Kind)) {
+  case point.after_correction {
+    AsksAgain(items: ops) ->
+      list.reverse(ops.item_facts)
+      |> list.map(fn(declared) { #(declared.0, declared.1) })
+    KeepsTheAnswer -> []
+  }
+}
+
+/// The facts of the item named `item` in `output`, as an item policy reads
+/// them: each declared item fact, computed from that item's command.
+pub fn item_facts(point: Point(o, k), output: o, item: String) -> Facts {
+  case point.after_correction {
+    AsksAgain(items: ops) ->
+      list.reverse(ops.item_facts)
+      |> list.filter_map(fn(declared) {
+        declared.2(output, item)
+        |> result.map(fn(value) { #(declared.0, value) })
+      })
+    KeepsTheAnswer -> []
+  }
+}
+
+/// Whether an item policy may be published for this point: it reads only
+/// item facts the point declares, each as its declared type, and hands
+/// commands only to the delegate points the point declares (`hands_to`).
+/// The desk checks it again each time it reads one.
+pub fn item_publishable(
+  point: Point(o, k),
+  policy: ItemPolicy,
+) -> Result(Nil, List(Fault)) {
+  item_policy.check(
+    policy,
+    declared: item_declared(point),
+    delegates: delegates(point),
+  )
 }
 
 /// Where a declared fact comes from. Each name a point declares has one
@@ -159,7 +383,7 @@ type Source(output) {
 /// `from` computes it from the recommended output. Declaring a name again,
 /// with this or with `signal` or `answer`, replaces its earlier
 /// declaration, so each fact has one source.
-pub fn fact(point: Point(o), key: Key(a), from: fn(o) -> a) -> Point(o) {
+pub fn fact(point: Point(o, k), key: Key(a), from: fn(o) -> a) -> Point(o, k) {
   declare(
     point,
     key,
@@ -174,7 +398,7 @@ pub fn fact(point: Point(o), key: Key(a), from: fn(o) -> a) -> Point(o) {
 /// refuses a recommendation whose signals hold a fact not declared with
 /// `signal`, or of another type, with `InvalidFacts`. Declaring a name
 /// again replaces its earlier declaration.
-pub fn signal(point: Point(o), key: Key(a)) -> Point(o) {
+pub fn signal(point: Point(o, k), key: Key(a)) -> Point(o, k) {
   declare(point, key, FromSignal(kind: fact.kind(key)))
 }
 
@@ -184,14 +408,14 @@ pub fn signal(point: Point(o), key: Key(a)) -> Point(o) {
 /// carry it as a signal. Declaring a name again replaces its earlier
 /// declaration.
 pub fn answer(
-  point: Point(o),
+  point: Point(o, k),
   key: Key(a),
   from consulted: String,
-) -> Point(o) {
+) -> Point(o, k) {
   declare(point, key, FromAnswer(kind: fact.kind(key), point: consulted))
 }
 
-fn declare(point: Point(o), key: Key(a), source: Source(o)) -> Point(o) {
+fn declare(point: Point(o, k), key: Key(a), source: Source(o)) -> Point(o, k) {
   let name = fact.name(key)
   Point(..point, facts: [
     #(name, source),
@@ -206,13 +430,13 @@ fn declare(point: Point(o), key: Key(a), source: Source(o)) -> Point(o) {
 /// put the hold in the policy's `Proceed` and not here. The guard and the tool run when it ends, at the
 /// wake-up: a refusal then ends the occurrence `Refused`, and never
 /// reaches the validator who approved, who has already been answered.
-pub fn with_hold(point: Point(o), hold: Duration) -> Point(o) {
+pub fn with_hold(point: Point(o, k), hold: Duration) -> Point(o, k) {
   Point(..point, hold: Some(hold))
 }
 
 /// How long an occurrence may wait to be decided. After it, no verdict is
 /// accepted and the occurrence expires.
-pub fn valid_for(point: Point(o), validity: Duration) -> Point(o) {
+pub fn valid_for(point: Point(o, k), validity: Duration) -> Point(o, k) {
   Point(..point, validity: Some(validity))
 }
 
@@ -221,7 +445,7 @@ pub fn valid_for(point: Point(o), validity: Duration) -> Point(o) {
 /// for an output the policy accepted from a model is nobody. Pair it with
 /// a `Proceed` that holds (an undo window the policy declares) or with
 /// `with_hold`.
-pub fn withdrawn_by(point: Point(o), set: String) -> Point(o) {
+pub fn withdrawn_by(point: Point(o, k), set: String) -> Point(o, k) {
   Point(..point, withdrawers: Some(set))
 }
 
@@ -229,36 +453,45 @@ pub fn withdrawn_by(point: Point(o), set: String) -> Point(o) {
 /// `set`. Without it anyone may, except the people `review` always
 /// excludes (whoever decided it, asked for it, or recommended it as their
 /// own act).
-pub fn reviewed_by(point: Point(o), set: String) -> Point(o) {
+pub fn reviewed_by(point: Point(o, k), set: String) -> Point(o, k) {
   Point(..point, reviewers: Some(set))
 }
 
 /// A world event that expires an occurrence about the same subject that
 /// has not been released, reported with `happened`: one still undecided,
 /// and one accepted and held, since nothing is released while it is held.
-pub fn superseded_by(point: Point(o), event: String) -> Point(o) {
+pub fn superseded_by(point: Point(o, k), event: String) -> Point(o, k) {
   Point(..point, superseded_by: [event, ..point.superseded_by])
 }
 
 /// The point's name.
-pub fn name(point: Point(o)) -> String {
+pub fn name(point: Point(o, k)) -> String {
   point.name
 }
 
 /// The point's output codec.
-pub fn codec(point: Point(o)) -> Codec(o) {
+pub fn codec(point: Point(o, k)) -> Codec(o) {
   point.output
 }
 
 /// The verdicts the point allows.
-pub fn verdicts(point: Point(o)) -> Verdicts {
+pub fn verdicts(point: Point(o, k)) -> Verdicts {
   point.verdicts
 }
 
 /// Every fact a policy for this point may read, with its type.
-pub fn declared(point: Point(o)) -> List(#(String, Kind)) {
-  list.reverse(point.facts)
-  |> list.map(fn(declared) { #(declared.0, kind_of_source(declared.1)) })
+pub fn declared(point: Point(o, k)) -> List(#(String, Kind)) {
+  let own =
+    list.reverse(point.facts)
+    |> list.map(fn(declared) { #(declared.0, kind_of_source(declared.1)) })
+  case point.after_correction {
+    AsksAgain(_) ->
+      list.append(
+        own,
+        list.map(fact.judgment_counts(), fn(name) { #(name, fact.NumberFact) }),
+      )
+    KeepsTheAnswer -> own
+  }
 }
 
 fn kind_of_source(source: Source(o)) -> Kind {
@@ -273,7 +506,7 @@ fn kind_of_source(source: Source(o)) -> Kind {
 /// taken only from the source its point declares, so a signal never
 /// stands for an output fact or a consulted point's answer.
 pub fn policy_facts(
-  point: Point(o),
+  point: Point(o, k),
   recommendation: Recommendation(o),
   informed informed: Facts,
 ) -> Facts {
@@ -311,7 +544,7 @@ pub fn policy_facts(
 /// The faults of facts that arrive from one source: each must be declared
 /// with that source and its declared type.
 fn fact_faults(
-  point: Point(o),
+  point: Point(o, k),
   facts: Facts,
   from source: fn(Source(o)) -> Bool,
 ) -> List(Fault) {
@@ -338,10 +571,24 @@ fn fact_faults(
 /// the point declares, each as its declared type. Call it before storing a
 /// policy version. The desk checks it again each time it reads a policy.
 pub fn publishable(
-  point: Point(o),
+  point: Point(o, k),
   policy: Policy,
 ) -> Result(Nil, List(Fault)) {
-  policy.check(policy, declared: declared(point))
+  let reserved = case point.after_correction {
+    AsksAgain(_) ->
+      list.filter_map(point.facts, fn(declared) {
+        case list.contains(fact.judgment_counts(), declared.0) {
+          True -> Ok(policy.ReservedFact(declared.0))
+          False -> Error(Nil)
+        }
+      })
+    KeepsTheAnswer -> []
+  }
+  case reserved, policy.check(policy, declared: declared(point)) {
+    [], checked -> checked
+    reserved, Ok(Nil) -> Error(reserved)
+    reserved, Error(faults) -> Error(list.append(reserved, faults))
+  }
 }
 
 // -- Tools --------------------------------------------------------------------
@@ -443,15 +690,25 @@ pub type Gated(output, tx) {
 
 /// A decision point bound to its gated tool, its current policy and a
 /// storage port. Build one per point wherever it is needed; it holds no
-/// state.
-pub opaque type Desk(output, tx) {
+/// state. It has its point's kind (`Ordinary` or `Bundled`), which picks
+/// the verdict verbs that accept it.
+pub opaque type Desk(output, kind, tx) {
   Desk(
-    point: Point(output),
+    point: Point(output, kind),
     tool: fn(output) -> Gated(output, tx),
     policy: fn(tx) -> Result(Policy, String),
     port: Port(tx),
     consult: fn(tx, Consultation(output)) -> Result(Nil, String),
     check: fn(tx, ToRelease(output)) -> Result(List(Ref), Stop),
+    items: Option(fn(tx) -> Result(ItemPolicy, String)),
+    /// Hands the named item of a bundle occurrence to the named delegate
+    /// point (`handing_over`).
+    hand: fn(tx, Occurrence(output), String, String) ->
+      Result(Nil, HandlerFailure),
+    recall: fn(tx, Recall) -> Result(Nil, HandlerFailure),
+    /// Returns a settled delegate occurrence's result to its bundle
+    /// (`returning`).
+    returning: Option(fn(tx, Occurrence(output)) -> Result(Nil, HandlerFailure)),
   )
 }
 
@@ -474,11 +731,11 @@ pub type Consultation(output) {
 /// evidence is recorded) and thresholds to the policy. `under` reads the current policy in the caller's transaction,
 /// so publishing a version is a write. `over` is the storage port.
 pub fn desk(
-  point: Point(o),
+  point: Point(o, k),
   drives tool: fn(o) -> Gated(o, tx),
   under policy: fn(tx) -> Result(Policy, String),
   over port: Port(tx),
-) -> Desk(o, tx) {
+) -> Desk(o, k, tx) {
   Desk(
     point:,
     tool:,
@@ -488,16 +745,364 @@ pub fn desk(
       Error("no decision point is wired to answer " <> consultation.point)
     },
     check: fn(_, _) { Ok([]) },
+    items: None,
+    hand: fn(_, _, _, point) {
+      Error(ApplicationFailed(
+        "no delegate point is wired to judge an item at " <> point,
+      ))
+    },
+    recall: fn(_, _) { Ok(Nil) },
+    returning: None,
   )
+}
+
+/// One item of a bundle handed to a delegate point, as the bundle desk's
+/// `handing_over` handler receives it (ADR 0078): pass it to `take` on the
+/// desk of the delegate point it names (`hand_over_point`), in the same
+/// transaction. Only the library builds one and only `take` reads it, so
+/// the delegate occurrence is always the library's own: its id is the key
+/// the bundle later recalls and matches its return by.
+pub opaque type HandOver(o) {
+  HandOver(
+    /// The bundle occurrence the item belongs to.
+    bundle: String,
+    point: String,
+    /// The id of the delegate occurrence: the bundle's id, the item's name
+    /// and the how-manieth hand-over of the item this is.
+    key: String,
+    subject: Subject,
+    /// The bundle recommendation's context, whole, and a reference to the
+    /// bundle's record at its recommendation (`Ref("occurrence", bundle,
+    /// seq)`), so the delegate's card can show the other commands as
+    /// recommended and none of the operators' judgments.
+    context: Manifest,
+    /// The one command, with the bundle's recommender and no signals.
+    recommendation: Recommendation(o),
+  )
+}
+
+/// The delegate point a hand-over goes to: the desk to `take` it at.
+pub fn hand_over_point(hand_over: HandOver(o)) -> String {
+  hand_over.point
+}
+
+/// A delegate occurrence the bundle no longer needs, because the bundle
+/// settled first: expire it with `recall` on the delegate point's desk.
+pub opaque type Recall {
+  Recall(bundle: String, item: String, point: String, key: String)
+}
+
+/// The delegate point the recalled item was handed to.
+pub fn recall_point(recall: Recall) -> String {
+  recall.point
+}
+
+/// A delegate occurrence's result for its bundle, as the delegate desk's
+/// `returning` handler receives it: pass it to `returned` on the bundle
+/// desk, in the same transaction.
+pub opaque type Return(o) {
+  Return(
+    bundle: String,
+    /// The key the bundle gave the delegate occurrence when it handed the
+    /// item over. It names the hand-over: the bundle finds the item by it.
+    key: String,
+    from: String,
+    /// Who judged it at the delegate point, when a person did.
+    by: Option(String),
+    outcome: ReturnOutcome(o),
+  )
+}
+
+/// How a delegate occurrence settled.
+pub type ReturnOutcome(o) {
+  /// Released as handed over.
+  ReturnApproved
+  /// Released corrected to `command`, for `reason`.
+  ReturnCorrected(command: o, reason: Reason)
+  /// Rejected, for `reason`.
+  ReturnRejected(reason: Reason)
+  /// Settled without a verdict: expired, withdrawn or refused, as `cause`
+  /// says.
+  ReturnUnjudged(cause: String)
+}
+
+/// The bundle a return goes to.
+pub fn return_bundle(sent: Return(o)) -> String {
+  sent.bundle
+}
+
+/// How the delegate occurrence settled.
+pub fn return_outcome(sent: Return(o)) -> ReturnOutcome(o) {
+  sent.outcome
+}
+
+/// The longest key of a delegate occurrence, in bytes. A key is an
+/// occurrence id, and a store bounds an id: 255 bytes is the longest the
+/// PostgreSQL store keeps (`decisions_postgres.max_name_bytes`).
+const delegate_key_bytes = 255
+
+/// The key of the delegate occurrence for the `n`th hand-over of `item`
+/// from `bundle`: each hand-over of an item gets a key of its own, and
+/// `take`, the return and the recall all compute it here. It is built,
+/// never parsed: a return is matched by comparing keys.
+///
+/// The readable form is `<bundle>/<item>/<n>`. A slash in the item name is
+/// escaped, so that form names one hand-over only (`a` handing over `b/c`
+/// and `a/b` handing over `c` would otherwise share it). A bundle key is
+/// itself an id, so the readable form of a long one, or of a long item
+/// name, would be longer than a store keeps: it is then replaced by
+/// `hand-over:` and the SHA-256 of the readable form, 74 bytes. The two
+/// forms never meet, since the readable one always holds a slash and the
+/// other never does, and two hand-overs share a digest only if SHA-256
+/// collides.
+fn delegate_key(bundle: String, item: String, n: Int) -> String {
+  let escaped = item |> string.replace("%", "%25") |> string.replace("/", "%2F")
+  let readable = bundle <> "/" <> escaped <> "/" <> int.to_string(n)
+  case string.byte_size(readable) <= delegate_key_bytes {
+    True -> readable
+    False ->
+      "hand-over:"
+      <> crypto.hash(crypto.Sha256, bit_array.from_string(readable))
+      |> bit_array.base16_encode
+      |> string.lowercase
+  }
+}
+
+/// The trigger kind of a delegate occurrence's proposal. It only names the
+/// trigger: an application may use the same kind for its own proposals,
+/// and a record of an earlier release may hold it. What makes an
+/// occurrence a delegate is its parent (`is_delegate`).
+const hand_over_kind = "hand_over"
+
+/// The name a delegate occurrence's `released` entry gives in place of a
+/// gated tool: its release is the return to its bundle.
+pub const return_tool = "return"
+
+/// Whether the occurrence is a delegate occurrence: one `take` recommended
+/// for an item a bundle handed over. Its parent says so, and nothing else
+/// does: only `take` records `ParentBundle`, which `recommend` and
+/// `recommend_once` refuse and which no record written before hand-overs
+/// existed can hold. So no occurrence an application recommended, under
+/// whatever trigger kind and parent, is released without its tool.
+fn is_delegate(current: Occurrence(o)) -> Bool {
+  case current.parent {
+    Some(vocabulary.ParentBundle(_)) -> True
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> False
+  }
+}
+
+/// How a bundle point's desk hands an item to a delegate point and takes
+/// one back (ADR 0078). `hand` passes the hand-over to `decisions.take` on
+/// the desk of the delegate point it names (`hand_over_point`); `recall`
+/// expires a delegate occurrence whose bundle settled first, with
+/// `decisions.recall` on that desk (`recall_point`). Both run in the
+/// transaction of the verb that needs them.
+pub fn handing_over(
+  desk: Desk(Bundle(o), Bundled, tx),
+  hand hand: fn(tx, HandOver(o)) -> Result(Nil, HandlerFailure),
+  recall recall: fn(tx, Recall) -> Result(Nil, HandlerFailure),
+) -> Desk(Bundle(o), Bundled, tx) {
+  let handing = fn(tx, current: Occurrence(Bundle(o)), name: String, point) {
+    let standing = occurrence.standing(current).0
+    case
+      list.find(bundle.items(standing), fn(one) {
+        vocabulary.item_name(one.0) == name
+      })
+    {
+      Error(Nil) ->
+        Error(ApplicationFailed("the bundle holds no item " <> name))
+      Ok(#(_, command)) ->
+        hand(
+          tx,
+          HandOver(
+            bundle: current.id,
+            point:,
+            key: delegate_key(
+              current.id,
+              name,
+              occurrence.hand_overs(current, name),
+            ),
+            subject: current.subject,
+            context: vocabulary.Manifest(
+              ..current.context,
+              refs: list.append(current.context.refs, [
+                // The bundle's record at its recommendation: the commands
+                // as recommended, and none of the operators' judgments.
+                Ref(
+                  kind: "occurrence",
+                  id: current.id,
+                  revision: int.to_string(recommended_seq(current)),
+                ),
+              ]),
+            ),
+            recommendation: vocabulary.Recommendation(
+              ..current.recommendation,
+              output: command,
+              signals: [],
+            ),
+          ),
+        )
+    }
+  }
+  Desk(..desk, hand: handing, recall:)
+}
+
+/// The sequence number of the occurrence's `recommended` entry.
+fn recommended_seq(current: Occurrence(o)) -> Int {
+  list.find_map(current.entries, fn(entry) {
+    case entry.event {
+      entry.Recommended(..) -> Ok(entry.seq)
+      _ -> Error(Nil)
+    }
+  })
+  |> result.unwrap(1)
+}
+
+/// Recommend the delegate occurrence of a hand-over at its delegate point
+/// (ADR 0078), in the transaction of the hand-over: the bundle desk's
+/// `hand` handler calls it with the hand-over it received, on the desk of
+/// the point the hand-over names.
+///
+/// The occurrence is the library's own. Its id is the hand-over's key, its
+/// trigger names the hand-over, it hangs from the bundle, and it carries
+/// the bundle's context and recommender with the one command as its
+/// output. It is judged with the ordinary verbs; its release runs no tool
+/// and is the return to the bundle.
+///
+/// A hand-over taken again finds the occurrence it made and writes
+/// nothing. A desk of another point than the hand-over names is refused
+/// `HandOverFailed`, and a key that already holds an occurrence which is
+/// not this hand-over's `KeyTaken`.
+pub fn take(
+  desk: Desk(o, Ordinary, tx),
+  tx: tx,
+  hand_over: HandOver(o),
+) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(check(
+    desk.point.name == hand_over.point,
+    HandOverFailed(
+      point: hand_over.point,
+      reason: "the hand-over was given to the desk of " <> desk.point.name,
+    ),
+  ))
+  let trigger = vocabulary.Trigger(kind: hand_over_kind, id: hand_over.key)
+  let parent = vocabulary.ParentBundle(hand_over.bundle)
+  use taken <- result.try(recommend_keyed(
+    desk,
+    tx,
+    hand_over.key,
+    proposal(
+      trigger:,
+      about: hand_over.subject,
+      context: hand_over.context,
+      recommending: hand_over.recommendation,
+    )
+      |> hanging_from(parent),
+  ))
+  // An occurrence already under the key must be this hand-over's own.
+  check(
+    taken.trigger == trigger && taken.parent == Some(parent),
+    KeyTaken(point: taken.point),
+  )
+  |> result.replace(taken)
+}
+
+/// How a delegate point's desk returns its results (ADR 0078): when an
+/// occurrence `take` recommended at it settles, `with` runs in the
+/// same transaction and passes the `Return` to `returned` on the bundle
+/// desk. A recalled occurrence returns nothing.
+pub fn returning(
+  desk: Desk(o, k, tx),
+  with send: fn(tx, Return(o)) -> Result(Nil, HandlerFailure),
+) -> Desk(o, k, tx) {
+  let returning = fn(tx, current: Occurrence(o)) {
+    case return_of(current) {
+      Some(sent) -> send(tx, sent)
+      None -> Ok(Nil)
+    }
+  }
+  Desk(..desk, returning: Some(returning))
+}
+
+/// The return a settled delegate occurrence sends its bundle, or `None`
+/// when it is not a delegate occurrence (one `take` recommended), has not
+/// settled, or was recalled. Only the library builds a `Return`, from the
+/// record, so none can be forged.
+pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
+  case current.parent {
+    Some(vocabulary.ParentBundle(id: bundle)) -> {
+      let by = case occurrence.decided_by(current) {
+        Some(occurrence.APerson(subject:)) -> Some(subject)
+        _ -> None
+      }
+      let sent = fn(outcome) {
+        Some(Return(
+          bundle:,
+          key: current.id,
+          from: current.point,
+          by:,
+          outcome:,
+        ))
+      }
+      case current.status {
+        occurrence.Released(final:, ..) ->
+          case final == current.recommendation.output {
+            True -> sent(ReturnApproved)
+            False ->
+              sent(ReturnCorrected(
+                command: final,
+                reason: last_correction_reason(current),
+              ))
+          }
+        occurrence.Rejected(reason:, ..) -> sent(ReturnRejected(reason:))
+        occurrence.Expired(vocabulary.Recalled) -> None
+        occurrence.Expired(vocabulary.DeadlinePassed) ->
+          sent(ReturnUnjudged("expired"))
+        occurrence.Expired(vocabulary.Superseded(event:)) ->
+          sent(ReturnUnjudged("superseded by " <> event))
+        occurrence.Withdrawn(..) -> sent(ReturnUnjudged("withdrawn"))
+        occurrence.Refused(..) -> sent(ReturnUnjudged("refused"))
+        _ -> None
+      }
+    }
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> None
+  }
+}
+
+fn last_correction_reason(current: Occurrence(o)) -> Reason {
+  list.filter_map(occurrence.verdicts(current), fn(given) {
+    case given.1 {
+      Correct(reason:, ..) -> Ok(reason)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.last
+  |> result.unwrap(vocabulary.Reason("corrected", None))
+}
+
+/// The item policy of a bundle point's desk, read in the caller's
+/// transaction like the policy (ADR 0078): at admission it pre-judges
+/// every command, and the pre-judgments are kept on the `policy_applied`
+/// entry. Without it, a bundle has no pre-judgments and the operator
+/// judges the whole list, as before.
+pub fn item_policy(
+  desk: Desk(Bundle(o), Bundled, tx),
+  under items: fn(tx) -> Result(ItemPolicy, String),
+) -> Desk(Bundle(o), Bundled, tx) {
+  Desk(..desk, items: Some(items))
 }
 
 /// How this desk reaches the points its policy may consult. The handler
 /// recommends at the consulted point, whose gated tool calls `inform` on
 /// this occurrence, in this transaction or a later one.
 pub fn consulting(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   with consult: fn(tx, Consultation(o)) -> Result(Nil, String),
-) -> Desk(o, tx) {
+) -> Desk(o, k, tx) {
   Desk(..desk, consult:)
 }
 
@@ -510,14 +1115,14 @@ pub fn consulting(
 /// the policy; this is for a fact of the world that must be compared with
 /// the output at release.
 pub fn checking(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   with check: fn(tx, ToRelease(o)) -> Result(List(Ref), Stop),
-) -> Desk(o, tx) {
+) -> Desk(o, k, tx) {
   Desk(..desk, check:)
 }
 
 /// The desk's point.
-pub fn point_of(desk: Desk(o, tx)) -> Point(o) {
+pub fn point_of(desk: Desk(o, k, tx)) -> Point(o, k) {
   desk.point
 }
 
@@ -626,6 +1231,14 @@ pub type Refusal {
   NotSettled
   /// The occurrence is not waiting for an answer from this point.
   NotConsulting
+  /// A bundle verb was given a reason for this item, which is in neither
+  /// the list the card showed nor the final list.
+  UnknownItem(item: String)
+  /// A bundle verb was given two reasons for this item.
+  ReasonGivenTwice(item: String)
+  /// `decide_bundle` or `review_bundle` changed this item (corrected,
+  /// removed or added it) without a reason for it.
+  ReasonMissing(item: String)
   /// A recommendation's signals, or a consulted point's answer, hold facts
   /// the point does not declare from that source, or of the wrong type: a
   /// signal must be declared with `signal`, an answer with `answer` from
@@ -636,11 +1249,43 @@ pub type Refusal {
   /// `record_refusal` in a transaction of its own to keep the attempt on
   /// the record.
   ToolRefused(reason: String, rollback: Rollback)
+  /// The policy, asked again on the list this verdict would leave, denies
+  /// it (`policy.Deny`); nothing was written. A deny is never passed: change
+  /// the list or reject it. Roll the transaction back, then pass `rollback`
+  /// to `record_refusal` in a transaction of its own to keep the attempt on
+  /// the record.
+  PolicyDenies(reason: Reason, rollback: Rollback)
   /// The guard, the release check or the tool could not tell (`Unsure`).
   /// Nothing was recorded; roll back and try again later.
   ToolUnsure(reason: String)
   /// The handler wired with `consulting` failed to ask `point`.
   ConsultFailed(point: String, reason: String)
+  /// The handler wired to hand an item over failed to ask the delegate
+  /// point `point`, or no handler is wired.
+  HandOverFailed(point: String, reason: String)
+  /// `decide_bundle` leaves out an item the item policy left to a person:
+  /// every such item is judged explicitly.
+  ItemUnjudged(item: String)
+  /// The judgment given to `decide_bundle` names an item the list does not
+  /// hold, or adds one it already holds.
+  BadJudgment(fault: bundle.JudgmentFault)
+  /// The judgment given to `decide_bundle` removes every item: a bundle is
+  /// never empty, so reject the list instead.
+  NothingLeft
+  /// The judgment given to `decide_bundle` names an item that is out with
+  /// a delegate point: only its delegate judges it.
+  ItemHandedOver(item: String)
+  /// `returned` with a return no item of the bundle is out for: `key` is
+  /// the delegate key the return carries. The bundle handed nothing to that
+  /// point under it, the item returned already or was handed over again
+  /// since, or the bundle settled.
+  NotHandedOver(key: String)
+  /// The handler wired with `returning` failed to return a delegate
+  /// occurrence's result to its bundle.
+  ReturnFailed(reason: String)
+  /// The handler wired with `handing_over` failed to recall the delegate
+  /// occurrence at `point` of a bundle that settled.
+  RecallFailed(point: String, reason: String)
   /// A newer event, `event`, superseded this key before anything was
   /// recommended under it: the trigger's work is moot. Nothing was written,
   /// shown or released. A runtime drops the job as done.
@@ -655,8 +1300,13 @@ pub type Refusal {
   DeadlinePassedBefore(deadline: Timestamp)
   /// `recommend_once` or `record_failure` was given a key that an
   /// occurrence of another point already holds. Keys are one namespace
-  /// across every point of a store.
+  /// across every point of a store. `take` refuses with it a key whose
+  /// occurrence is not the hand-over's own.
   KeyTaken(point: String)
+  /// `recommend` or `recommend_once` was given a proposal that hangs from
+  /// a bundle (`vocabulary.ParentBundle`): the parent of a delegate
+  /// occurrence, which only `take` recommends.
+  ReservedParent(bundle: String)
   /// The policy could not be read.
   NoPolicy(reason: String)
   /// The policy read for this point fails `publishable`.
@@ -665,32 +1315,8 @@ pub type Refusal {
   Unreadable(reason: String)
   /// The point's codec cannot encode an output to be stored.
   Unencodable(reason: String)
-  /// The bundle cannot take this occurrence; `fault` says why. Nothing was
-  /// written.
-  BadBundle(bundle: String, fault: BundleFault)
   /// The store refused or failed.
   StoreFailed(error: StoreError)
-}
-
-/// Why a bundle cannot take an occurrence.
-pub type BundleFault {
-  /// `recommend_bundle` was given an empty key or no items.
-  Malformed(reason: vocabulary.MalformedBundle)
-  /// A member already recorded the bundle with this other size.
-  SizeDiffers(recorded: Int)
-  /// The bundle already holds as many members as its size.
-  BundleFull
-  /// `recommend_bundle` was given this item more than once.
-  RepeatedItem(item: String)
-  /// The key already holds an occurrence that is not a member of this
-  /// bundle: one proposed alone, or a member of another bundle or size.
-  KeyOutsideBundle(key: String)
-  /// The key's record ended before anything was recommended under it (its
-  /// own deadline passed), and its one settlement notice went out then,
-  /// before it belonged to the bundle. Admitted now, it would settle
-  /// without a notice, and if it were the last member to settle nothing
-  /// would see the bundle complete.
-  EndedBefore(key: String)
 }
 
 /// What a verdict refused at release leaves behind once its transaction
@@ -706,6 +1332,8 @@ pub opaque type Rollback {
     seen: Int,
     verdict: String,
     reason: String,
+    /// The policy version whose deny refused the verdict.
+    denied_by: Option(Int),
     surface: Option(String),
   )
 }
@@ -782,8 +1410,8 @@ pub type Disposition {
 /// | --- | --- | --- |
 /// | `StoreFailed(Contended)`, `StoreFailed(Unavailable)` | `Transient` | Nothing written, or the outcome is unknown; another try is the remedy |
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
-/// | `NoPolicy`, `ConsultFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken`, `BadBundle` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec, the key or the bundle; the occurrence or its trigger still waits |
+/// | `NoPolicy`, `ConsultFailed`, `HandOverFailed`, `ReturnFailed`, `RecallFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec or the key; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {
@@ -792,13 +1420,16 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     StoreFailed(store.Conflict(_))
     | NoPolicy(_)
     | ConsultFailed(..)
+    | HandOverFailed(..)
+    | ReturnFailed(_)
+    | RecallFailed(..)
     | ToolUnsure(_) -> Retry
     Unreadable(_)
     | Unpublishable(_)
     | InvalidFacts(_)
     | Unencodable(_)
     | KeyTaken(_)
-    | BadBundle(..) -> Poisoned
+    | ReservedParent(_) -> Poisoned
     UnknownOccurrence
     | NotRecommended(_)
     | NotAwaiting
@@ -815,9 +1446,18 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | NotSampled
     | NotSettled
     | NotConsulting
+    | UnknownItem(_)
+    | ReasonGivenTwice(_)
+    | ReasonMissing(_)
     | SupersededBefore(_)
     | DeadlinePassedBefore(_)
-    | ToolRefused(..) -> Final
+    | ToolRefused(..)
+    | PolicyDenies(..)
+    | ItemUnjudged(_)
+    | BadJudgment(_)
+    | NothingLeft
+    | ItemHandedOver(_)
+    | NotHandedOver(_) -> Final
   }
 }
 
@@ -843,6 +1483,13 @@ pub fn stop_for(refusal: Refusal) -> Stop {
 /// something the card does not show and must say what.
 pub const missing_context = "missing_context"
 
+/// The reason category of every correction a bundle verb records
+/// (`decide_bundle`, `review_bundle`), with no note: the verdict says only
+/// that the list was revised, and the reason for each change is the item
+/// reason beside it (`occurrence.item_reasons`). An application that
+/// counts verdict reasons reads this category as "see the item reasons".
+pub const revised = "revised"
+
 /// A refusal as one line of text, for a person.
 pub fn describe(refusal: Refusal) -> String {
   case refusal {
@@ -865,14 +1512,44 @@ pub fn describe(refusal: Refusal) -> String {
     NotSampled -> "the occurrence was not sampled for review"
     NotSettled -> "the occurrence has not settled yet"
     NotConsulting -> "the occurrence is not waiting for an answer from there"
+    UnknownItem(item:) ->
+      "the item " <> item <> " is in neither the list shown nor the final list"
+    ReasonGivenTwice(item:) -> "the item " <> item <> " is given two reasons"
+    ReasonMissing(item:) -> "the item " <> item <> " changed without a reason"
     InvalidFacts(faults:) ->
       "the facts are not declared from their source: "
       <> string.join(list.map(faults, policy.describe), "; ")
     ToolRefused(reason:, ..) -> reason
+    PolicyDenies(reason:, ..) -> denial_text(reason)
     ToolUnsure(reason:) -> "the tool could not tell: " <> reason
     ConsultFailed(point:, reason:) ->
       "consulting " <> point <> " failed: " <> reason
+    HandOverFailed(point:, reason:) ->
+      "handing an item to " <> point <> " failed: " <> reason
+    ItemUnjudged(item:) -> "the item " <> item <> " needs a person's judgment"
+    BadJudgment(fault: bundle.NotInList(item:)) ->
+      "the judgment names " <> item <> ", which the list does not hold"
+    BadJudgment(fault: bundle.AlreadyInList(item:)) ->
+      "the judgment adds " <> item <> ", which the list already holds"
+    BadJudgment(fault: bundle.ItemIsOut(item:)) ->
+      "the judgment names " <> item <> ", which is out with its delegate point"
+    BadJudgment(fault: bundle.HandedAndJudged(item:)) ->
+      "the judgment both hands " <> item <> " over and judges it"
+    BadJudgment(fault: bundle.NotADelegate(point:)) ->
+      "the judgment hands an item to "
+      <> point
+      <> ", which the point does not declare as a delegate"
+    NothingLeft -> "the judgment leaves no command; reject the list instead"
+    ItemHandedOver(item:) ->
+      "the item " <> item <> " is out with its delegate point"
+    NotHandedOver(key:) ->
+      "no item is out with that delegate point under the key " <> key
+    ReturnFailed(reason:) -> "returning to the bundle failed: " <> reason
+    RecallFailed(point:, reason:) ->
+      "recalling the item at " <> point <> " failed: " <> reason
     KeyTaken(point:) -> "the key is taken by an occurrence of " <> point
+    ReservedParent(bundle:) ->
+      "only a hand-over hangs an occurrence from the bundle " <> bundle
     SupersededBefore(event:) ->
       "superseded by " <> event <> " before it was recommended"
     DeadlinePassedBefore(deadline:) ->
@@ -885,22 +1562,6 @@ pub fn describe(refusal: Refusal) -> String {
       <> string.join(list.map(faults, policy.describe), "; ")
     Unreadable(reason:) -> "the record does not decode: " <> reason
     Unencodable(reason:) -> "the output does not encode: " <> reason
-    BadBundle(bundle:, fault:) ->
-      "bundle "
-      <> string.inspect(bundle)
-      <> " cannot take this occurrence: "
-      <> case fault {
-        Malformed(reason: vocabulary.NoBundleKey) -> "its key is empty"
-        Malformed(reason: vocabulary.EmptyBundle) -> "it has no items"
-        SizeDiffers(recorded:) ->
-          "a member recorded its size as " <> int.to_string(recorded)
-        BundleFull -> "it already holds all its members"
-        RepeatedItem(item:) -> "the item " <> item <> " is given twice"
-        KeyOutsideBundle(key:) ->
-          "the key " <> key <> " already holds an occurrence outside it"
-        EndedBefore(key:) ->
-          "the record under " <> key <> " ended before it was recommended"
-      }
     StoreFailed(error:) -> store.describe(error)
   }
 }
@@ -913,13 +1574,25 @@ pub fn describe(refusal: Refusal) -> String {
 /// proposal's own deadline (`valid_until`) has already passed, the
 /// recommendation is recorded and expires at once, and no policy runs.
 pub fn recommend(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(own_parent(proposal))
   let id = desk.port.new_id(tx)
   use now <- result.try(clock(desk, tx))
-  begin(desk, tx, id, proposal, None, [], None, now)
+  begin(desk, tx, id, proposal, [], None, now)
+}
+
+/// A proposal an application recommends hangs from no bundle: that parent
+/// makes a delegate occurrence, which is the library's to recommend.
+fn own_parent(proposal: Proposal(o)) -> Result(Nil, Refusal) {
+  case proposal.parent {
+    Some(vocabulary.ParentBundle(id:)) -> Error(ReservedParent(bundle: id))
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> Ok(Nil)
+  }
 }
 
 /// `recommend`, at most once per `key`, which becomes the occurrence's id.
@@ -951,247 +1624,34 @@ pub fn recommend(
 /// receives the trigger, and the record holds it while the model works;
 /// the window stays open only for a key that was not expected first.
 pub fn recommend_once(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   proposal proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  admit_once(desk, tx, key, proposal, None)
+  use Nil <- result.try(own_parent(proposal))
+  recommend_keyed(desk, tx, key, proposal)
 }
 
-/// `recommend_once` under `key`, as a member of `bundle` when it names one.
-fn admit_once(
-  desk: Desk(o, tx),
+/// `recommend_once`, for the application's proposals and for the
+/// library's own (`take`).
+fn recommend_keyed(
+  desk: Desk(o, k, tx),
   tx: tx,
   key: String,
   proposal: Proposal(o),
-  bundle: Option(Bundle),
 ) -> Result(Occurrence(o), Refusal) {
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
-    Ok(found) -> {
-      use found <- result.try(mine(desk, found))
-      // A trigger delivered again finds its occurrence; a key that holds
-      // an occurrence outside the bundle would leave the bundle short.
-      case found.bundle == bundle, bundle {
-        True, _ -> Ok(found)
-        False, Some(bundle) ->
-          Error(BadBundle(
-            bundle: vocabulary.bundle_key(bundle),
-            fault: KeyOutsideBundle(key),
-          ))
-        False, None -> Ok(found)
-      }
-    }
-    Error(occurrence.NoEntries) ->
-      begin(desk, tx, key, proposal, bundle, [], None, now)
+    Ok(found) -> mine(desk, found)
+    Error(occurrence.NoEntries) -> begin(desk, tx, key, proposal, [], None, now)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended {
         Some(Superseded(event:)) -> Error(SupersededBefore(event:))
-        Some(vocabulary.DeadlinePassed) | None ->
-          begin(desk, tx, key, proposal, bundle, entries, Some(pending), now)
+        Some(vocabulary.DeadlinePassed) | Some(vocabulary.Recalled) | None ->
+          begin(desk, tx, key, proposal, entries, Some(pending), now)
       }
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
-  }
-}
-
-/// Admit the occurrences one recommendation proposed together, at this
-/// desk's point, as one bundle: `recommend_member` for each item, with the
-/// bundle's size the number of items. Call it in one transaction, so the
-/// bundle is admitted whole or not at all. A trigger delivered again finds
-/// every occurrence it already made and writes nothing. The occurrences
-/// come back in the order of `items`.
-///
-/// Each item names its member (`vocabulary.item`, which refuses an empty
-/// name or a slash), and the member's key is `member_key(bundle, item)`.
-/// An empty key or empty `items` is refused
-/// with `BadBundle(Malformed(..))`, and an item given twice with
-/// `BadBundle(RepeatedItem(item))`, before anything is written. For a
-/// bundle that spans several points, call `recommend_member` at each
-/// point's desk.
-pub fn recommend_bundle(
-  desk: Desk(o, tx),
-  tx: tx,
-  bundle key: String,
-  items items: List(#(Item, Proposal(o))),
-) -> Result(List(Occurrence(o)), Refusal) {
-  let names = list.map(items, fn(item) { vocabulary.item_name(item.0) })
-  let repeated =
-    list.find(names, fn(item) { list.count(names, fn(n) { n == item }) > 1 })
-  case vocabulary.bundle(key:, size: list.length(items)), repeated {
-    Error(malformed), _ ->
-      Error(BadBundle(bundle: key, fault: Malformed(malformed)))
-    _, Ok(item) -> Error(BadBundle(bundle: key, fault: RepeatedItem(item)))
-    Ok(bundle), Error(Nil) -> {
-      use Nil <- result.try(lock_bundle(desk, tx, bundle))
-      list.try_map(items, fn(item) {
-        admit_once(desk, tx, member_key(bundle, item.0), item.1, Some(bundle))
-      })
-    }
-  }
-}
-
-/// Admit one occurrence of `bundle`, named `item`, at this desk's point:
-/// `recommend_once` under `member_key(bundle, item)`. Members of one
-/// bundle may belong to several points and be admitted in several
-/// transactions. A trigger delivered again finds its member and writes
-/// nothing.
-///
-/// The desk refuses, with `BadBundle`, a size that differs from the one a
-/// member already recorded, a member beyond the size, a key that already
-/// holds an occurrence outside the bundle, and a key whose record ended
-/// before it was recommended. It first loads `bundle_lock(bundle)`
-/// through the port, which locks that id for the rest of the transaction,
-/// so two transactions admitting members of one bundle run one after the
-/// other and the second sees the first's member: the bundle never holds
-/// more members than its size. Locks are taken in one order: the bundle
-/// lock, then the member's key; in a transaction that also expects a
-/// member of the same bundle, admit members first. Expect the member, or
-/// record its failed attempts, under `member_key(bundle, item)`.
-pub fn recommend_member(
-  desk: Desk(o, tx),
-  tx: tx,
-  of bundle: Bundle,
-  item item: Item,
-  proposal proposal: Proposal(o),
-) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(lock_bundle(desk, tx, bundle))
-  admit_once(desk, tx, member_key(bundle, item), proposal, Some(bundle))
-}
-
-/// The key of the member `item` of `bundle`: the bundle's key, a slash and
-/// the item, such as `"report-7/l1"`. It is the member's occurrence id.
-/// An item holds no slash, so two members of different bundles never
-/// share a key: the key's last slash ends the bundle's key.
-///
-/// The key keeps that slash and every character of the bundle's key, so
-/// it is not safe as one segment of a URL path. Encode it there, for one
-/// with `uri.percent_encode` from `gleam/uri`, and decode it before you
-/// look the occurrence up.
-pub fn member_key(bundle: Bundle, item: Item) -> String {
-  vocabulary.bundle_key(bundle) <> "/" <> vocabulary.item_name(item)
-}
-
-/// The prefix of every bundle lock id (`bundle_lock`). It is reserved: do
-/// not use it for keys of your own.
-pub const bundle_lock_prefix = "decisions.bundle-lock:"
-
-/// The id `recommend_member` and `recommend_bundle` load, purely as a
-/// lock, before they count a bundle's members: `bundle_lock_prefix`
-/// followed by the lowercase hex SHA-256 of the bundle's key. No entry is
-/// ever stored under it.
-pub fn bundle_lock(bundle: Bundle) -> String {
-  bundle_lock_prefix
-  <> crypto.hash(
-    crypto.Sha256,
-    bit_array.from_string(vocabulary.bundle_key(bundle)),
-  )
-  |> bit_array.base16_encode
-  |> string.lowercase
-}
-
-fn lock_bundle(
-  desk: Desk(o, tx),
-  tx: tx,
-  bundle: Bundle,
-) -> Result(Nil, Refusal) {
-  desk.port.load(tx, bundle_lock(bundle))
-  |> result.map_error(StoreFailed)
-  |> result.replace(Nil)
-}
-
-/// An occurrence of a bundle, as its head stands: what `members` returns.
-pub type Member {
-  Member(
-    occurrence: String,
-    /// The decision point it is an occurrence of.
-    point: String,
-    status: store.Status,
-    /// The bundle's size as this member recorded it.
-    size: Int,
-  )
-}
-
-/// The occurrences of the bundle `key`, of every point, in ascending id
-/// order, as the store holds them now. It writes nothing and locks
-/// nothing. Empty for a key no occurrence names.
-///
-/// Whoever follows the bundle's points calls it with each settlement
-/// notice and starts what follows once `is_complete` holds, with
-/// `recommend_once` under a key derived from the bundle. A follower runs
-/// after the settlement it was told of committed, so the follower of the
-/// member that committed last sees every member settled; followers of
-/// earlier members may see it too, and `recommend_once` makes their extra
-/// calls write nothing. A follower must check, not assume: a bundle whose
-/// last notice is never delivered stays complete with nothing started.
-pub fn members(
-  desk: Desk(o, tx),
-  tx: tx,
-  bundle key: String,
-) -> Result(List(Member), Refusal) {
-  use found <- result.map(
-    desk.port.members(tx, key) |> result.map_error(StoreFailed),
-  )
-  list.filter_map(found, fn(pair) {
-    let #(id, head) = pair
-    case head.bundle {
-      Some(bundle) ->
-        case vocabulary.bundle_key(bundle) == key {
-          True ->
-            Ok(Member(
-              occurrence: id,
-              point: head.point,
-              status: head.status,
-              size: vocabulary.bundle_size(bundle),
-            ))
-          False -> Error(Nil)
-        }
-      _ -> Error(Nil)
-    }
-  })
-}
-
-/// Whether a bundle is complete: it has as many members as every member
-/// says it holds, and every one has settled (released, rejected, expired,
-/// withdrawn or refused). A bundle still arriving, or one whose members
-/// disagree on its size, is not.
-pub fn is_complete(members: List(Member)) -> Bool {
-  let count = list.length(members)
-  count > 0
-  && list.all(members, fn(member) {
-    member.size == count && store.is_settled(member.status)
-  })
-}
-
-/// Whether `bundle`, if there is one, can take occurrence `id`: the size its
-/// other members recorded, and room for one more. The caller holds the
-/// bundle's lock.
-fn admits_member(
-  desk: Desk(o, tx),
-  tx: tx,
-  id: String,
-  bundle: Option(Bundle),
-) -> Result(Nil, Refusal) {
-  case bundle {
-    None -> Ok(Nil)
-    Some(bundle) -> {
-      let key = vocabulary.bundle_key(bundle)
-      let size = vocabulary.bundle_size(bundle)
-      use found <- result.try(members(desk, tx, bundle: key))
-      let others = list.filter(found, fn(member) { member.occurrence != id })
-      case list.find(others, fn(member) { member.size != size }) {
-        Ok(member) ->
-          Error(BadBundle(
-            bundle: key,
-            fault: SizeDiffers(recorded: member.size),
-          ))
-        Error(Nil) ->
-          case list.length(others) >= size {
-            True -> Error(BadBundle(bundle: key, fault: BundleFull))
-            False -> Ok(Nil)
-          }
-      }
-    }
   }
 }
 
@@ -1221,7 +1681,7 @@ fn admits_member(
 /// the head status `Pending` and its arrival time, which a queue or an
 /// operator can ask for. To give it one, use `expect_until`.
 pub fn expect(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   trigger trigger: Trigger,
@@ -1253,7 +1713,7 @@ pub fn expect(
 /// the expectation is written with its expiry at once, so the transaction
 /// that received the trigger can still commit.
 pub fn expect_until(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   trigger trigger: Trigger,
@@ -1271,7 +1731,7 @@ pub fn expect_until(
 }
 
 fn expect_with(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key: String,
   trigger: Trigger,
@@ -1328,7 +1788,8 @@ fn ended_before(
 ) -> Refusal {
   case cause {
     Superseded(event:) -> SupersededBefore(event:)
-    vocabulary.DeadlinePassed -> deadline_passed_before(pending)
+    vocabulary.DeadlinePassed | vocabulary.Recalled ->
+      deadline_passed_before(pending)
   }
 }
 
@@ -1347,7 +1808,7 @@ fn deadline_passed_before(pending: occurrence.Pending) -> Refusal {
 /// follows its deadline, and its settlement notice is admitted when it
 /// ends now.
 fn write_pending(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key: String,
   entries: List(Entry(o)),
@@ -1432,10 +1893,11 @@ fn pending_entries(
 /// The record lives under whatever `key` you give, before any occurrence
 /// exists, so give the key `recommend_once` will use for the same trigger:
 /// then the attempts and the recommendation that follows share one record.
-/// A failure that carries evidence (`model.with_evidence`) is recorded with
-/// it.
+/// The failure is recorded whole: its cause, the evidence it names, and
+/// the reads the model received before it failed, which `model.run` puts
+/// on it, so the attempt says what it had.
 pub fn record_failure(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   trigger trigger: Trigger,
@@ -1454,10 +1916,10 @@ pub fn record_failure(
 }
 
 /// `record_failure`, pointing at evidence the application stored about
-/// the attempt, such as a provider exchange that did not decode. The
-/// evidence a failure carries itself (`model.with_evidence`) is added.
+/// the attempt, such as a provider exchange that did not decode. It is
+/// recorded before the evidence the failure names itself.
 pub fn record_failure_with(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   trigger trigger: Trigger,
@@ -1471,8 +1933,10 @@ pub fn record_failure_with(
       point: desk.point.name,
       trigger:,
       subject:,
-      failure: model.without_evidence(failure),
-      evidence: list.append(evidence, model.evidence_of(failure)),
+      failure: model.Failure(
+        ..failure,
+        evidence: list.append(evidence, failure.evidence),
+      ),
     )
   case occurrence.fold(key, entries) {
     Ok(found) -> mine(desk, found) |> result.map(fn(found) { found.attempts })
@@ -1496,11 +1960,10 @@ pub fn record_failure_with(
 /// begun that lapsed and was not yet expired is expired first, so a late
 /// recommendation always follows the expiry.
 fn begin(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
   proposal: Proposal(o),
-  bundle: Option(Bundle),
   prior: List(Entry(o)),
   pending: Option(occurrence.Pending),
   now: Timestamp,
@@ -1513,15 +1976,6 @@ fn begin(
       }
     })
   use Nil <- result.try(check(faults == [], InvalidFacts(faults)))
-  use Nil <- result.try(admits_member(desk, tx, id, bundle))
-  use Nil <- result.try(case bundle, pending {
-    Some(bundle), Some(occurrence.Pending(ended: Some(_), ..)) ->
-      Error(BadBundle(
-        bundle: vocabulary.bundle_key(bundle),
-        fault: EndedBefore(id),
-      ))
-    _, _ -> Ok(Nil)
-  })
   // The deadline the occurrence was given itself, on its expectation or
   // its proposal; the point's validity bounds it further.
   let own =
@@ -1577,7 +2031,6 @@ fn begin(
         context: proposal.context,
         recommendation: proposal.recommendation,
         valid_until: deadline,
-        bundle:,
       ),
     )
   case occurrence.fold(id, list.append(prior_written, [first])) {
@@ -1647,7 +2100,7 @@ pub type Ticket {
 /// change in the world from one the release itself caused (a read of
 /// "does the patient exist" differs once the release created them).
 pub fn open(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   by validator: Validator,
@@ -1745,9 +2198,12 @@ pub fn showing(
 /// this occurrence to this validator is refused with `NeverShown`; one
 /// shown before the output was corrected by someone else, with
 /// `OutputChanged`; one whose occurrence's validity has passed, with
-/// `NotAwaiting`.
+/// `NotAwaiting`; and, while the occurrence awaits, a holder the
+/// eligibility does not admit, with `NotEligible`, unless their verdict on
+/// this showing still counts toward the output that stands, so they can
+/// send it again.
 pub fn resume(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   ticket: Ticket,
   by validator: Validator,
@@ -1763,15 +2219,27 @@ pub fn resume(
     !is_stale(current, validator, ticket.seen),
     OutputChanged,
   ))
-  // Admitted as `decide` would admit them. An approver may resume their
-  // card, so that the same verdict sent again on it stands.
-  use Nil <- result.try(case current.status {
-    occurrence.Awaiting(eligible:) ->
+  // Admitted as `decide` would admit them. A holder whose verdict on this
+  // showing still counts (they approve, or corrected to, the output that
+  // stands) may resume it whatever the eligibility now asks, so that the
+  // same verdict sent again on it stands: a correction on a bundle point
+  // may wait for a set its author does not hold.
+  let decided_here =
+    list.any(current.entries, fn(entry) {
+      case entry.event {
+        entry.Decided(by:, seen:, ..) ->
+          by == validator.subject && seen == ticket.seen
+        _ -> False
+      }
+    })
+    && list.contains(occurrence.standing(current).1, validator.subject)
+  use Nil <- result.try(case current.status, decided_here {
+    occurrence.Awaiting(eligible:), False ->
       check(
         occurrence.admits(current, eligible, validator.subject, validator.holds),
         NotEligible,
       )
-    _ -> Ok(Nil)
+    _, _ -> Ok(Nil)
   })
   Ok(Card(
     occurrence: current,
@@ -1824,7 +2292,7 @@ pub fn surface(card: Card(o)) -> Option(String) {
 /// The validator opened more than the card showed. `result` is the
 /// captured evidence of what that read returned (see `model.capture`).
 pub fn expand(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
   read read: String,
@@ -1840,7 +2308,7 @@ pub fn expand(
 
 /// The validator enters what they know from outside the card.
 pub fn note(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
   note: String,
@@ -1849,7 +2317,7 @@ pub fn note(
 }
 
 fn act(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
   event: Event(o),
@@ -1883,9 +2351,7 @@ fn settled_by_verdict(current: Occurrence(o)) -> Result(String, Nil) {
     | occurrence.Held(by: occurrence.ByValidator(subject:), ..)
     | occurrence.Released(by: occurrence.ByValidator(subject:), ..) ->
       Ok(subject)
-    occurrence.Rejected(_) ->
-      list.last(occurrence.verdicts(current))
-      |> result.map(fn(given) { given.0 })
+    occurrence.Rejected(by: occurrence.ByValidator(subject:), ..) -> Ok(subject)
     _ -> Error(Nil)
   }
 }
@@ -1901,6 +2367,8 @@ fn is_showing(current: Occurrence(o)) -> Bool {
 
 fn drifted(current: Occurrence(o), latest: fn(Ref) -> String) -> List(Ref) {
   list.append(current.context.refs, current.recommendation.reads)
+  // A read made twice drifts once.
+  |> list.unique
   |> list.filter_map(fn(ref) {
     case latest(ref) {
       revision if revision == ref.revision -> Error(Nil)
@@ -1913,7 +2381,7 @@ fn drifted(current: Occurrence(o), latest: fn(Ref) -> String) -> List(Ref) {
 /// it, asked for it, recommended it as their own act or reviewed it, and,
 /// when the point names reviewers, a holder of that set.
 fn may_review(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   current: Occurrence(o),
   validator: Validator,
 ) -> Bool {
@@ -1933,7 +2401,7 @@ fn may_review(
 /// A waiting occurrence is shown only to holders of a set it waits for,
 /// and one waiting for its review only to the point's reviewers.
 fn may_look(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   current: Occurrence(o),
   validator: Validator,
 ) -> Result(Nil, Refusal) {
@@ -1965,13 +2433,20 @@ fn was_shown(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
   })
 }
 
-/// Someone corrected the output after the card was shown, on another
-/// showing: the card shows an output that no longer stands.
+/// Whether the list or its judgments changed since the card's showing, by
+/// someone else's act: a correction, a hand-over, a delegate's return or a
+/// review's correction, after which the next reviewer judges the output it
+/// left (`occurrence.reviewed`) on a fresh card. The validator's own act on
+/// that same showing does not make it stale, so their retry is recognised.
 fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
   list.any(current.entries, fn(entry) {
-    case entry.event {
-      entry.Decided(by:, verdict: Correct(..), seen: given_on, ..) ->
-        entry.seq > seen && { by != validator.subject || given_on != seen }
+    entry.seq > seen
+    && case entry.event {
+      entry.Decided(by:, verdict: Correct(..), seen: given_on, ..)
+      | entry.HandedOver(by:, seen: given_on, ..) ->
+        by != validator.subject || given_on != seen
+      entry.Reviewed(by:, verdict: Correct(..), ..) -> by != validator.subject
+      entry.Returned(..) -> True
       _ -> False
     }
   })
@@ -1991,7 +2466,10 @@ fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
 /// wake-up that expires it was delivered.
 ///
 /// The same verdict sent again on the same card returns the occurrence and
-/// runs nothing. Under `Several`, a validator gives one verdict per output
+/// runs nothing, unless someone else corrected the output since, by a
+/// verdict or a review: the card is then refused with `OutputChanged`, as
+/// `resume` refuses its ticket, whatever the occurrence has become. Under
+/// `Several`, a validator gives one verdict per output
 /// that stands: after approving, they may not reject or correct the same
 /// output (`NotEligible`); after someone else corrects it, they decide
 /// again on the new output.
@@ -1999,43 +2477,612 @@ fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
 /// The entry keeps the card's surface (`through`). A verdict sent again
 /// through another surface still stands and keeps the surface it was
 /// first recorded with.
+///
+/// It takes the desk of an ordinary point. A bundle point's desk does not
+/// type-check here: a bundle is judged with `decide_bundle` and
+/// `reject_bundle`, which keep a reason per changed item.
 pub fn decide(
-  desk: Desk(o, tx),
+  desk: Desk(o, Ordinary, tx),
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
+  decide_with(desk, tx, card, verdict, fn(_) { Ok([]) }, [], [])
+}
+
+/// A judgment of the bundle a card showed, naming nothing yet, to build
+/// with `bundle.keep`, `change`, `remove`, `add`, `move` and `hand_over`
+/// (or `bundle.whole`) and give with `decide_bundle` (ADR 0078). It answers
+/// this card's showing: given with another card it is refused
+/// `OutputChanged`. Keeping an item the item policy pre-denied puts it back
+/// where it was recommended.
+pub fn judging(card: Card(Bundle(o))) -> bundle.Judgment(o) {
+  bundle.judging(occurrence: card.occurrence.id, seen: card.seen)
+}
+
+/// The judgment applied to the bundle its card showed, with what the
+/// record says of that showing: the list shown, the items the item policy
+/// pre-denied, each with the recommended items before it, and the items
+/// out with a delegate point. The judgment supplies none of them.
+fn applied(
+  desk: Desk(Bundle(o), Bundled, tx),
+  card: Card(Bundle(o)),
+  judgment: bundle.Judgment(o),
+) -> bundle.Applied(o) {
+  let at_showing =
+    occurrence.Occurrence(
+      ..card.occurrence,
+      entries: list.filter(card.occurrence.entries, fn(entry) {
+        entry.seq <= card.seen
+      }),
+    )
+  let denied =
+    list.filter_map(occurrence.item_states(at_showing), fn(pair) {
+      case pair.1 {
+        occurrence.PreJudged(item_policy.PreDeny(_)) -> Ok(pair.0)
+        _ -> Error(Nil)
+      }
+    })
+  let recommended = bundle.items(card.occurrence.recommendation.output)
+  let names = list.map(recommended, fn(one) { vocabulary.item_name(one.0) })
+  let set_aside =
+    list.index_fold(recommended, [], fn(set_aside, one, index) {
+      case list.contains(denied, vocabulary.item_name(one.0)) {
+        True -> [#(one, list.take(names, index)), ..set_aside]
+        False -> set_aside
+      }
+    })
+    |> list.reverse
+  bundle.apply(
+    judgment,
+    to: shown_at(card),
+    set_aside:,
+    out: list.map(occurrence.outstanding(at_showing), fn(pair) { pair.0 }),
+    delegates: delegates(desk.point),
+  )
+}
+
+/// One operator's judgment of a bundle, in one atomic act (ADR 0078):
+/// the judgment built from the card with `judging`, approving the list it
+/// leaves. It is `Approve` when that list equals the list the card showed,
+/// and otherwise `Correct(output: list, reason: Reason(revised, None))`,
+/// given with all the checks and refusals; the item
+/// reasons and the items judged are kept on the `decided` entry. On a
+/// bundle the item policy pre-judged, and after any correction, the policy
+/// is asked again on the list as it stands.
+///
+/// Refused, writing nothing: a judgment with a mistake (`BadJudgment`), or
+/// one started from another card (`OutputChanged`); one that removes
+/// every item (`NothingLeft`); one that leaves out an item the item policy
+/// left to a person (`ItemUnjudged`); a corrected, removed or added item,
+/// or a pre-judgment overridden (a pre-denied item kept), without a reason
+/// (`ReasonMissing`); a reason for an item in neither list
+/// (`UnknownItem`), two for one item (`ReasonGivenTwice`), or an item
+/// reason with no category (`ReasonRequired`) or on missing context
+/// without a note (`NoteRequired`); and a list the policy denies
+/// (`PolicyDenies`).
+///
+/// This and `reject_bundle` are the only verdicts a bundle point's desk
+/// accepts: `decide` takes an ordinary point's desk, so no correction of a
+/// bundle is recorded without its item reasons or without asking the
+/// policy again. To reject the list outright, call `reject_bundle`.
+pub fn decide_bundle(
+  desk: Desk(Bundle(o), Bundled, tx),
+  tx: tx,
+  card: Card(Bundle(o)),
+  judgment: bundle.Judgment(o),
+) -> Result(Occurrence(Bundle(o)), Refusal) {
+  use #(verdict, checks, judged, to) <- result.try(judgment_verdict(
+    desk,
+    card,
+    judgment,
+  ))
+  decide_with(desk, tx, card, verdict, checks, judged, to)
+}
+
+/// What submitting a judgment would do, without writing anything (ADR
+/// 0078): it runs every check `decide_bundle` runs, in the caller's
+/// transaction, and asks the policy as `decide_bundle` would. A refusal is
+/// what `decide_bundle` would refuse, such as `ItemUnjudged` naming an item
+/// still to judge, or `PolicyDenies`.
+pub fn preview(
+  desk: Desk(Bundle(o), Bundled, tx),
+  tx: tx,
+  card: Card(Bundle(o)),
+  judgment: bundle.Judgment(o),
+) -> Result(Preview(Bundle(o)), Refusal) {
+  use #(verdict, checks, judged, to) <- result.try(judgment_verdict(
+    desk,
+    card,
+    judgment,
+  ))
+  use given <- result.try(judge(desk, tx, card, verdict, checks, judged, to))
+  Ok(case given {
+    Stands(occurrence) -> AlreadyGiven(occurrence.status)
+    Judged(draft:, ..) ->
+      case draft.occurrence.status {
+        occurrence.Accepted(final:, ..) -> WouldRelease(final:)
+        occurrence.Awaiting(eligible:) -> WouldWait(for: eligible)
+        occurrence.WaitingForReturns -> WouldWaitForReturns
+        status -> AlreadyGiven(status)
+      }
+  })
+}
+
+/// What `preview` says submitting a judgment would do.
+pub type Preview(output) {
+  /// The list would be accepted and released (or held), as `final`.
+  WouldRelease(final: output)
+  /// The list would wait for whoever `for` admits.
+  WouldWait(for: Eligible)
+  /// The list would wait for the items out with their delegate points.
+  WouldWaitForReturns
+  /// The same judgment was given already, and the occurrence stands so.
+  AlreadyGiven(status: occurrence.Status(output))
+}
+
+/// The verdict a judgment gives on the card's list, the checks run on the
+/// record under the lock, and the items it judged; or a refusal its
+/// mistakes earn before anything is loaded.
+fn judgment_verdict(
+  desk: Desk(Bundle(o), Bundled, tx),
+  card: Card(Bundle(o)),
+  judgment: bundle.Judgment(o),
+) -> Result(
+  #(
+    Verdict(Bundle(o)),
+    fn(Occurrence(Bundle(o))) -> Result(List(#(Item, Reason)), Refusal),
+    List(entry.JudgedItem),
+    List(#(String, String)),
+  ),
+  Refusal,
+) {
+  let shown = shown_at(card)
+  // A judgment answers one showing: started from another card, it is not
+  // a judgment of the list this card showed.
+  use Nil <- result.try(check(
+    bundle.showing(judgment) == #(card.occurrence.id, card.seen),
+    OutputChanged,
+  ))
+  let judgment = applied(desk, card, judgment)
+  use Nil <- result.try(case bundle.faults(judgment) {
+    // Only its delegate judges an item that is out.
+    [bundle.ItemIsOut(item:), ..] -> Error(ItemHandedOver(item))
+    [fault, ..] -> Error(BadJudgment(fault))
+    [] -> Ok(Nil)
+  })
+  use final <- result.try(
+    bundle.outcome(judgment) |> result.replace_error(NothingLeft),
+  )
+  let to =
+    list.map(bundle.handed_over(judgment), fn(pair) {
+      #(vocabulary.item_name(pair.0), pair.1)
+    })
+  let verdict = bundle_verdict(shown, final)
+  // An item they kept with another command than the card showed is
+  // changed: on a pre-approved item that overrides the pre-judgment.
+  let command_in = fn(list: Bundle(o), name: String) {
+    list.find(bundle.items(list), fn(one) {
+      vocabulary.item_name(one.0) == name
+    })
+    |> result.map(fn(one) { one.1 })
+  }
+  let judged =
+    list.map(bundle.judged_items(judgment), fn(pair) {
+      let #(name, kept) = pair
+      entry.JudgedItem(item: name, how: case kept, command_in(shown, name) {
+        False, _ -> entry.Removed
+        True, Ok(was) ->
+          case command_in(final, name) == Ok(was) {
+            True -> entry.Kept
+            False -> entry.Changed
+          }
+        True, Error(Nil) -> entry.Kept
+      })
+    })
+  let reasons = bundle.reasons(judgment)
+  let reasons_checked =
+    bundle_reasons(shown, final, reasons, card.validator, required: True)
+  let checks = fn(current: Occurrence(Bundle(o))) {
+    use given <- result.try(reasons_checked(current))
+    let judged_names = list.map(judged, fn(one) { one.item })
+    let handed_names = list.map(to, fn(pair) { pair.0 })
+    let states = occurrence.item_states(current)
+    // Only its delegate judges an item that is out.
+    use Nil <- result.try(
+      case
+        list.find(list.append(judged_names, handed_names), fn(name) {
+          case list.key_find(states, name) {
+            Ok(occurrence.Out(_)) -> True
+            _ -> False
+          }
+        })
+      {
+        Ok(name) -> Error(ItemHandedOver(name))
+        Error(Nil) -> Ok(Nil)
+      },
+    )
+    use Nil <- result.try(
+      case
+        list.find(states, fn(pair) {
+          case pair.1 {
+            occurrence.PreJudged(item_policy.NeedsOperator)
+            | occurrence.ReturnedUnjudged(..) -> True
+            _ -> False
+          }
+          && !list.contains(judged_names, pair.0)
+          && !list.contains(handed_names, pair.0)
+        })
+      {
+        Ok(#(name, _)) -> Error(ItemUnjudged(name))
+        Error(Nil) -> Ok(Nil)
+      },
+    )
+    // Keeping what the item policy pre-denied overrides it, with a reason.
+    let overridden =
+      list.find(judged, fn(one) {
+        entry.is_kept(one.how)
+        && case list.key_find(states, one.item) {
+          Ok(occurrence.PreJudged(item_policy.PreDeny(_))) -> True
+          _ -> False
+        }
+        && !list.any(given, fn(pair) {
+          vocabulary.item_name(pair.0) == one.item
+        })
+      })
+    case overridden {
+      Ok(one) -> Error(ReasonMissing(one.item))
+      Error(Nil) -> Ok(given)
+    }
+  }
+  Ok(#(verdict, checks, judged, to))
+}
+
+/// The rejection outright of a bundle, with a reason per item when the
+/// operator gives some: `Reject(reason)` with all the checks and refusals
+/// of `decide`, the item reasons kept on the `decided` entry. Each reason must name an item of
+/// the list shown (`UnknownItem`), once (`ReasonGivenTwice`), with the
+/// category and note rules of `decide_bundle`. No item reason is required.
+pub fn reject_bundle(
+  desk: Desk(Bundle(o), Bundled, tx),
+  tx: tx,
+  card: Card(Bundle(o)),
+  reason reason: Reason,
+  reasons reasons: List(#(Item, Reason)),
+) -> Result(Occurrence(Bundle(o)), Refusal) {
+  let shown = shown_at(card)
+  decide_with(
+    desk,
+    tx,
+    card,
+    Reject(reason),
+    bundle_reasons(shown, shown, reasons, card.validator, required: False),
+    [],
+    [],
+  )
+}
+
+/// The review counterpart of `decide_bundle`, on a sampled and released
+/// bundle: `Approve` when `final` equals the list the card showed (the
+/// released list, or the list an earlier review's correction left:
+/// `occurrence.reviewed`), otherwise a
+/// correction to `final` with the category `revised`, with all the
+/// checks and refusals of `review`. The same reasons are required and
+/// refused as for `decide_bundle`, and they are kept on the `reviewed`
+/// entry. A review releases nothing and asks no policy; it is what
+/// `learning.bundle_tally` reads as the final list. To reject the released
+/// list on review, call `reject_reviewed_bundle`.
+pub fn review_bundle(
+  desk: Desk(Bundle(o), Bundled, tx),
+  tx: tx,
+  card: Card(Bundle(o)),
+  final final: Bundle(o),
+  reasons reasons: List(#(Item, Reason)),
+) -> Result(Occurrence(Bundle(o)), Refusal) {
+  let shown = shown_at(card)
+  let verdict = bundle_verdict(shown, final)
+  review_with(
+    desk,
+    tx,
+    card,
+    verdict,
+    bundle_reasons(shown, final, reasons, card.validator, required: True),
+  )
+}
+
+/// The rejection, on review, of a sampled and released bundle: the review
+/// counterpart of `reject_bundle`, a `Reject(reason)` with all the checks
+/// and refusals of `review`, the optional item reasons kept on the
+/// `reviewed` entry under the rules of `reject_bundle`. It changes no
+/// outcome; `learning.bundle_tally` then counts the proposal as rejected.
+pub fn reject_reviewed_bundle(
+  desk: Desk(Bundle(o), Bundled, tx),
+  tx: tx,
+  card: Card(Bundle(o)),
+  reason reason: Reason,
+  reasons reasons: List(#(Item, Reason)),
+) -> Result(Occurrence(Bundle(o)), Refusal) {
+  let shown = shown_at(card)
+  review_with(
+    desk,
+    tx,
+    card,
+    Reject(reason),
+    bundle_reasons(shown, shown, reasons, card.validator, required: False),
+  )
+}
+
+/// The verdict a bundle verb gives for `final` on a card that showed
+/// `shown`: an approval of the same list, and otherwise a correction to
+/// `final` whose reason is the category `revised`. The whole correction
+/// carries no reason of its own, because every change in it has one.
+fn bundle_verdict(shown: Bundle(o), final: Bundle(o)) -> Verdict(Bundle(o)) {
+  case final == shown {
+    True -> Approve
+    False ->
+      Correct(
+        output: final,
+        reason: vocabulary.Reason(category: revised, note: None),
+      )
+  }
+}
+
+/// The output that stood when the card was shown: the output of the
+/// record up to the card's showing, an earlier review's correction
+/// included (`occurrence.reviewed`), so it is the output the card showed. A card resumed later carries the
+/// record as it is now, so the verdict a retry computes is the one the
+/// first call computed.
+fn shown_at(card: Card(o)) -> o {
+  occurrence.Occurrence(
+    ..card.occurrence,
+    entries: list.filter(card.occurrence.entries, fn(entry) {
+      entry.seq <= card.seen
+    }),
+  )
+  |> occurrence.reviewed
+}
+
+/// The check of a bundle verdict's item reasons, run on the record loaded
+/// under the verdict's lock: each names an item of `shown` or `final`,
+/// once, with a category, and a note of the validator's on missing
+/// context; when `required`, every item corrected, removed or added has
+/// one. It returns the reasons as the entry keeps them.
+fn bundle_reasons(
+  shown: Bundle(o),
+  final: Bundle(o),
+  reasons: List(#(Item, Reason)),
+  validator: Validator,
+  required required: Bool,
+) -> fn(Occurrence(Bundle(o))) -> Result(List(#(Item, Reason)), Refusal) {
+  fn(current) {
+    let named = fn(items) {
+      list.map(bundle.items(items), fn(item) { vocabulary.item_name(item.0) })
+    }
+    let known = list.append(named(shown), named(final))
+    let noted =
+      list.any(occurrence.notes(current), fn(note) {
+        note.0 == validator.subject
+      })
+    use given <- result.try(
+      list.try_fold(reasons, [], fn(given, pair) {
+        let #(item, reason) = pair
+        let name = vocabulary.item_name(item)
+        use Nil <- result.try(check(
+          list.contains(known, name),
+          UnknownItem(name),
+        ))
+        use Nil <- result.try(check(
+          result.is_error(list.key_find(given, item)),
+          ReasonGivenTwice(name),
+        ))
+        use Nil <- result.try(case string.trim(reason.category) {
+          "" -> Error(ReasonRequired)
+          category if category == missing_context && !noted ->
+            Error(NoteRequired)
+          _ -> Ok(Nil)
+        })
+        Ok(list.append(given, [pair]))
+      }),
+    )
+    let changed =
+      list.filter_map(bundle.diff(shown, final), fn(one) {
+        case one.change {
+          bundle.Corrected(..) | bundle.Removed(_) | bundle.Added(_) ->
+            Ok(one.item)
+          bundle.Kept(..) -> Error(Nil)
+        }
+      })
+    let missing =
+      list.find(changed, fn(item) {
+        result.is_error(list.key_find(given, item))
+      })
+    case required, missing {
+      True, Ok(item) -> Error(ReasonMissing(vocabulary.item_name(item)))
+      _, _ -> Ok(given)
+    }
+  }
+}
+
+fn decide_with(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  card: Card(o),
+  verdict: Verdict(o),
+  item_reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
+  judged: List(entry.JudgedItem),
+  to: List(#(String, String)),
+) -> Result(Occurrence(o), Refusal) {
+  use given <- result.try(judge(
+    desk,
+    tx,
+    card,
+    verdict,
+    item_reasons,
+    judged,
+    to,
+  ))
+  case given {
+    Stands(occurrence) -> Ok(occurrence)
+    Judged(draft:, hold:) -> {
+      use saved <- result.try(case draft.occurrence.status {
+        occurrence.Accepted(..) ->
+          accept(
+            desk,
+            tx,
+            draft,
+            hold,
+            Some(#(card.validator, card.seen, verdict, card.surface)),
+          )
+          |> result.try(save(desk, tx, _))
+        // Rejected, more approvals are needed, or items are out.
+        _ -> save(desk, tx, draft)
+      })
+      hand_each(desk, tx, saved, to)
+    }
+  }
+}
+
+/// Hand each item to its delegate point, once the entries that record it
+/// are appended, and read the record again: a delegate may return in the
+/// same transaction.
+fn hand_each(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  saved: Occurrence(o),
+  to: List(#(String, String)),
+) -> Result(Occurrence(o), Refusal) {
+  case to {
+    [] -> Ok(saved)
+    _ -> {
+      use Nil <- result.try(
+        list.try_each(to, fn(pair) {
+          desk.hand(tx, saved, pair.0, pair.1)
+          |> result.map_error(
+            handler_refusal(_, HandOverFailed(point: pair.1, reason: _)),
+          )
+        }),
+      )
+      read(desk, tx, saved.id)
+    }
+  }
+}
+
+/// The list a verdict leaves: a correction's own, or the list the card
+/// showed.
+fn acted_on(verdict: Verdict(o), current: Occurrence(o), seen: Int) -> o {
+  case verdict {
+    Correct(output:, ..) -> output
+    _ ->
+      occurrence.Occurrence(
+        ..current,
+        entries: list.filter(current.entries, fn(entry) { entry.seq <= seen }),
+      )
+      |> occurrence.standing
+      |> fn(standing) { standing.0 }
+  }
+}
+
+/// A verdict checked and appended to the loaded record, with the policy's
+/// answer on a bundle point, before anything is accepted, held, released
+/// or saved: what `decide` commits and what `preview` reads.
+type Given(o) {
+  /// The same verdict on the same card was given already, and stands.
+  Stands(occurrence: Occurrence(o))
+  Judged(draft: Draft(o), hold: Option(Duration))
+}
+
+fn judge(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  card: Card(o),
+  verdict: Verdict(o),
+  item_reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
+  judged: List(entry.JudgedItem),
+  to: List(#(String, String)),
+) -> Result(Given(o), Refusal) {
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   let validator = card.validator
   let waiting = draft.occurrence
+  // A card shown before someone else's correction is refused below, and
+  // its verdict is never a retry, so its item reasons are not checked.
+  let stale = is_stale(waiting, validator, card.seen)
+  // The item reasons, checked against the record loaded under the lock.
+  // A refusal is returned below, after the card's own checks.
+  let checked = case stale {
+    True -> Error(OutputChanged)
+    False -> item_reasons(waiting)
+  }
+  // A retry is recognised by the checks as they ran when it was first
+  // given, on the record as the card showed it: after a hand-over the
+  // item is out now, and the same act would no longer pass them. A card
+  // someone else's act made stale is never a retry.
+  let given = case stale {
+    True -> Error(OutputChanged)
+    False ->
+      item_reasons(
+        occurrence.Occurrence(
+          ..waiting,
+          entries: list.filter(waiting.entries, fn(entry) {
+            entry.seq <= card.seen
+          }),
+        ),
+      )
+  }
   let given_here =
     list.any(waiting.entries, fn(entry) {
       case entry.event {
-        entry.Decided(by:, verdict: given, seen:, ..) ->
-          by == validator.subject && given == verdict && seen == card.seen
+        entry.Decided(
+          by:,
+          verdict: given_verdict,
+          seen:,
+          reasons:,
+          judged: was,
+          ..,
+        ) ->
+          to == []
+          && by == validator.subject
+          && given_verdict == verdict
+          && seen == card.seen
+          && given == Ok(reasons)
+          && was == judged
+        entry.HandedOver(
+          by:,
+          seen:,
+          reasons:,
+          judged: was,
+          to: went,
+          standing:,
+          ..,
+        ) ->
+          to != []
+          && by == validator.subject
+          && seen == card.seen
+          && given == Ok(reasons)
+          && was == judged
+          && went == to
+          && standing == acted_on(verdict, waiting, card.seen)
         _ -> False
       }
     })
   // The same verdict on the same card, sent again, stands: once the
-  // occurrence has moved on, or while that approval still counts.
+  // occurrence has moved on, while that approval still counts or, for a
+  // hand-over, as the act that put the bundle where it is.
   let stands =
     given_here
     && {
       !occurrence.is_undecided(waiting.status)
       || list.contains(occurrence.standing(waiting).1, validator.subject)
+      || to != []
     }
   case stands, waiting.status {
-    True, _ -> Ok(waiting)
+    True, _ -> Ok(Stands(waiting))
     False, occurrence.Awaiting(eligible:) -> {
       use Nil <- result.try(check(
         was_shown(waiting, validator, card.seen),
         NeverShown,
       ))
       use Nil <- result.try(live(draft))
-      use Nil <- result.try(check(
-        !is_stale(waiting, validator, card.seen),
-        OutputChanged,
-      ))
+      use Nil <- result.try(check(!stale, OutputChanged))
       use Nil <- result.try(check(
         is_eligible(eligible, validator, waiting),
         NotEligible,
@@ -2046,37 +3093,199 @@ pub fn decide(
         validator,
         verdict,
       ))
+      use reasons <- result.try(checked)
       let draft =
-        add(
-          draft,
-          entry.Decided(
-            by: validator.subject,
-            verdict:,
-            seen: card.seen,
-            holds: validator.holds,
-            surface: card.surface,
-          ),
-        )
-      case draft.occurrence.status {
-        occurrence.Accepted(..) ->
-          accept(
-            desk,
-            tx,
-            draft,
-            None,
-            Some(#(validator, card.seen, verdict, card.surface)),
-          )
-          |> result.try(save(desk, tx, _))
-        // Rejected, or more approvals are needed.
-        _ -> save(desk, tx, draft)
+        add(draft, case to {
+          [] ->
+            entry.Decided(
+              by: validator.subject,
+              verdict:,
+              seen: card.seen,
+              holds: validator.holds,
+              reasons:,
+              judged:,
+              surface: card.surface,
+            )
+          _ ->
+            entry.HandedOver(
+              by: validator.subject,
+              seen: card.seen,
+              holds: validator.holds,
+              reasons:,
+              judged:,
+              to:,
+              standing: acted_on(verdict, waiting, card.seen),
+            )
+        })
+      // On a bundle point, a correction asks the policy again on the new
+      // list before anything is accepted, and so does any approval of a
+      // bundle the item policy pre-judged, whose judgment counts changed.
+      // An approval of a list the policy denied after a return asks it
+      // again too: that deny refuses every act on the list until one
+      // changes or rejects it, item policy or none.
+      let asks_again = case verdict {
+        Correct(..) -> True
+        Approve ->
+          occurrence.is_prejudged(waiting)
+          || to != []
+          || option.is_some(occurrence.sent_back_to(waiting))
+        Reject(_) -> False
       }
+      use #(asked, hold) <- result.try(
+        case desk.point.after_correction, asks_again {
+          AsksAgain(_), True ->
+            reask(desk, tx, draft, fn(reason, _, version) {
+              rollback(
+                desk,
+                waiting.id,
+                validator,
+                card.seen,
+                verdict,
+                reason,
+                version,
+                card.surface,
+              )
+              |> result.try(fn(rollback) {
+                Error(PolicyDenies(reason:, rollback:))
+              })
+            })
+          AsksAgain(_), False | KeepsTheAnswer, _ -> Ok(#(draft, None))
+        },
+      )
+      // While an item is out the answer is only checked for a deny: the
+      // policy is asked again when the last item returns.
+      Ok(case occurrence.outstanding(draft.occurrence) {
+        [] -> Judged(draft: asked, hold:)
+        _ -> Judged(draft:, hold: None)
+      })
     }
+    // A card that no longer shows the output that stands is refused as
+    // `resume` refuses its ticket, whatever the occurrence has become.
+    False, _ if stale ->
+      Error(case was_shown(waiting, validator, card.seen) {
+        True -> OutputChanged
+        False -> NeverShown
+      })
     False, _ ->
       Error(case settled_by_verdict(waiting) {
         Ok(by) -> AlreadyDecided(by:)
         Error(Nil) -> NotAwaiting
       })
   }
+}
+
+/// Ask the policy again on the standing output, after a correction on a
+/// bundle point, on the facts that describe the corrected list
+/// (`standing_facts`): the output facts computed from it, and nothing the
+/// recommender or a consulted point said about the list it replaced. The
+/// answer is appended as a `policy_applied` entry, and the fold decides
+/// from it whether the acceptance stands or the occurrence waits. A consult
+/// asks the policy's default instead, keeping the answer's later steps: the
+/// verb that corrects does not start a consultation.
+/// It returns the hold of a proceeding answer, which takes the place of
+/// the point's hold for this acceptance, as the first answer's would.
+fn reask(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  draft: Draft(o),
+  denied: fn(Reason, Eligible, Int) ->
+    Result(#(policy.Outcome, Option(Eligible)), Refusal),
+) -> Result(#(Draft(o), Option(Duration)), Refusal) {
+  let current = draft.occurrence
+  use published <- result.try(desk.policy(tx) |> result.map_error(NoPolicy))
+  use Nil <- result.try(
+    publishable(desk.point, published) |> result.map_error(Unpublishable),
+  )
+  let counts = occurrence.judgment_counts(current)
+  let facts =
+    standing_facts(desk, current)
+    |> list.append(count_facts(desk, counts))
+  let #(outcome, later) =
+    policy.timeline(
+      published,
+      current.recommendation.by,
+      facts,
+      waited: waited_minutes(current, draft.now),
+    )
+  // The later steps stay: only the immediate consult falls back.
+  let outcome = case outcome {
+    policy.Consult(..) -> policy.Ask(policy.otherwise(published))
+    _ -> outcome
+  }
+  let outcome =
+    unjudged_never_proceeds(outcome, counts, policy.otherwise(published))
+  // A deny refuses the act that asked, or stands for another answer where
+  // nobody's act can be refused.
+  use #(outcome, deny_asks) <- result.try(case outcome {
+    policy.Deny(reason:) ->
+      denied(reason, policy.otherwise(published), policy.version(published))
+    _ -> Ok(#(outcome, None))
+  })
+  let #(sampled, hold) = case outcome {
+    policy.Proceed(sample:, hold:) -> #(is_sampled(sample, current.id), hold)
+    policy.Ask(_) | policy.Consult(..) | policy.Deny(..) -> #(False, None)
+  }
+  // A deny that sends the bundle to a set ends the policy's timeline: no
+  // later step overrides where it went.
+  let later = case deny_asks {
+    Some(_) -> []
+    None -> later
+  }
+  {
+    Ok(#(
+      add(
+        draft,
+        entry.PolicyApplied(
+          version: policy.version(published),
+          outcome:,
+          sampled:,
+          later:,
+          items: [],
+          item_version: None,
+          standing: None,
+          deny_asks:,
+        ),
+      ),
+      hold,
+    ))
+  }
+}
+
+/// Why the policy denies, as the text a refusal and a `verdict_refused`
+/// entry keep.
+fn denial_text(reason: Reason) -> String {
+  "the policy denies it: "
+  <> reason.category
+  <> case reason.note {
+    Some(note) -> " (" <> note <> ")"
+    None -> ""
+  }
+}
+
+/// The token `record_refusal` takes for a verdict the policy denied.
+fn rollback(
+  desk: Desk(o, k, tx),
+  occurrence: String,
+  validator: Validator,
+  seen: Int,
+  verdict: Verdict(o),
+  reason: Reason,
+  version: Int,
+  surface: Option(String),
+) -> Result(Rollback, Refusal) {
+  use encoded <- result.try(
+    wire.verdict(verdict, desk.point.output) |> result.map_error(Unencodable),
+  )
+  Ok(Rollback(
+    point: desk.point.name,
+    occurrence:,
+    by: validator.subject,
+    seen:,
+    verdict: value.to_string(encoded),
+    reason: denial_text(reason),
+    denied_by: Some(version),
+    surface:,
+  ))
 }
 
 /// Keep on the record a verdict whose release was refused. Call it in a
@@ -2088,7 +3297,7 @@ pub fn decide(
 /// and a second call with the same token appends nothing and returns the
 /// occurrence.
 pub fn record_refusal(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   rollback: Rollback,
 ) -> Result(Occurrence(o), Refusal) {
@@ -2109,6 +3318,7 @@ pub fn record_refusal(
       verdict:,
       seen: rollback.seen,
       reason: rollback.reason,
+      denied_by: rollback.denied_by,
       surface: rollback.surface,
     )
   case list.any(draft.occurrence.entries, fn(e) { e.event == refused }) {
@@ -2123,11 +3333,24 @@ pub fn record_refusal(
 /// the occurrence, asked for it, or recommended it as their own act may
 /// not review it; and when the point names reviewers (`reviewed_by`), only
 /// holders of that set may (`NotEligible`).
+///
+/// It takes the desk of an ordinary point; a released bundle is reviewed
+/// with `review_bundle` and `reject_reviewed_bundle`.
 pub fn review(
-  desk: Desk(o, tx),
+  desk: Desk(o, Ordinary, tx),
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
+) -> Result(Occurrence(o), Refusal) {
+  review_with(desk, tx, card, verdict, fn(_) { Ok([]) })
+}
+
+fn review_with(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  card: Card(o),
+  verdict: Verdict(o),
+  item_reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
 ) -> Result(Occurrence(o), Refusal) {
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   case draft.occurrence.sampled, draft.occurrence.status {
@@ -2136,6 +3359,10 @@ pub fn review(
       use Nil <- result.try(check(
         was_shown(current, card.validator, card.seen),
         NeverShown,
+      ))
+      use Nil <- result.try(check(
+        !is_stale(current, card.validator, card.seen),
+        OutputChanged,
       ))
       use Nil <- result.try(check(
         may_review(desk, current, card.validator),
@@ -2147,11 +3374,13 @@ pub fn review(
         card.validator,
         verdict,
       ))
+      use reasons <- result.try(item_reasons(current))
       add(
         draft,
         entry.Reviewed(
           by: card.validator.subject,
           verdict:,
+          reasons:,
           surface: card.surface,
         ),
       )
@@ -2167,7 +3396,7 @@ pub fn review(
 /// is refused with `NotHeld`, whether or not the wake-up that releases it
 /// was delivered.
 pub fn withdraw(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   by who: String,
@@ -2179,7 +3408,7 @@ pub fn withdraw(
 /// point names with `withdrawn_by`. Refused with `NotTheDecider` for anyone
 /// else, and with `NotHeld` once the hold has ended.
 pub fn withdraw_as(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   by validator: Validator,
@@ -2192,7 +3421,7 @@ pub fn withdraw_as(
 }
 
 fn withdraw_held(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
   who: String,
@@ -2281,7 +3510,7 @@ pub type Supersession(output) {
 /// before it begins; the window stays open only for a key that was not
 /// expected first.
 pub fn happened(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   event: String,
   about subject: Subject,
@@ -2360,7 +3589,7 @@ type Superseding(o) {
 }
 
 fn supersede(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
   event: String,
@@ -2415,7 +3644,7 @@ fn supersede(
 /// point (`signal`) or has another type, and with `NotAwaiting` once the
 /// validity has passed.
 pub fn inform(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   from from: String,
@@ -2436,6 +3665,177 @@ pub fn inform(
       settle(desk, tx, add(draft, entry.Informed(from:, facts:)))
     }
     _ -> Error(NotConsulting)
+  }
+}
+
+/// A delegate point's result for one item this bundle handed over (ADR
+/// 0078), in the transaction where the delegate occurrence settled (the
+/// delegate desk's `returning` handler calls it). It only records: it
+/// appends one `returned` entry, in which an approval keeps the item, a
+/// correction replaces its command, a rejection removes it, and an
+/// unjudged return leaves it needing a person on the bundle again. It
+/// reads no policy and releases nothing, so the bundle's policy and tool
+/// never fail the delegate's verdict.
+///
+/// Once the last item out has returned, the bundle is due at once: its
+/// next wake-up (`wake`) asks the policy again on the list as it stands,
+/// with no earlier approval counting, and a proceeding answer releases it
+/// there, an asking answer waits for that set, and a deny waits for the
+/// policy's default set. A bundle that waits for a consulted point is
+/// asked again by that point's answer instead, and one past its deadline
+/// is expired by its wake-up. Deliver wake-ups.
+///
+/// Refused with `NotHandedOver` for an item not out with that point, one
+/// that returned already, or a bundle that settled.
+pub fn returned(
+  desk: Desk(Bundle(o), Bundled, tx),
+  tx: tx,
+  return sent: Return(o),
+) -> Result(Occurrence(Bundle(o)), Refusal) {
+  use draft <- result.try(load(desk, tx, sent.bundle))
+  let current = draft.occurrence
+  let standing = occurrence.standing(current).0
+  // Only the hand-over now out may return: the item out with that point
+  // whose delegate key is the return's. An earlier delegate of the same
+  // item, or any other occurrence, matches none and is refused. The key is
+  // compared, never parsed, so an item name may hold a slash.
+  use item <- result.try(
+    case occurrence.is_undecided(current.status) {
+      True ->
+        list.find(bundle.items(standing), fn(one) {
+          let name = vocabulary.item_name(one.0)
+          list.contains(occurrence.outstanding(current), #(name, sent.from))
+          && sent.key
+          == delegate_key(
+            current.id,
+            name,
+            occurrence.hand_overs(current, name),
+          )
+        })
+        |> result.map(fn(one) { one.0 })
+      False -> Error(Nil)
+    }
+    |> result.replace_error(NotHandedOver(sent.key)),
+  )
+  let name = vocabulary.item_name(item)
+  let #(result, items) = case sent.outcome {
+    ReturnApproved -> #(entry.DelegateApproved, bundle.items(standing))
+    ReturnCorrected(command:, reason:) -> #(
+      entry.DelegateCorrected(reason),
+      list.map(bundle.items(standing), fn(one) {
+        case vocabulary.item_name(one.0) == name {
+          True -> #(one.0, command)
+          False -> one
+        }
+      }),
+    )
+    ReturnRejected(reason:) -> #(
+      entry.DelegateRejected(reason),
+      list.filter(bundle.items(standing), fn(one) {
+        vocabulary.item_name(one.0) != name
+      }),
+    )
+    ReturnUnjudged(cause:) -> #(
+      entry.DelegateUnjudged(cause),
+      bundle.items(standing),
+    )
+  }
+  // A rejection that leaves nothing keeps the list as it stood: a bundle
+  // is never empty, and the wake-up that answers the returns rejects it.
+  let standing = result.unwrap(bundle.new(items), standing)
+  add(
+    draft,
+    entry.Returned(from: sent.from, item:, by: sent.by, result:, standing:),
+  )
+  |> save(desk, tx, _)
+}
+
+/// The answer to a bundle's returns, at the wake-up `returned` made due
+/// (ADR 0078): the policy is asked again on the list as it stands, with no
+/// earlier approval counting. A proceeding answer accepts the list, which
+/// is held or released as any acceptance nobody waits on; an asking answer
+/// waits for that set. A deny cannot refuse anyone's act here, so it is
+/// recorded with the policy's default set, where the bundle then waits and
+/// whose acts on this list a deny refuses. A list whose every item the
+/// delegates rejected is rejected whatever the policy says.
+fn answer_returns(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  draft: Draft(o),
+) -> Result(Occurrence(o), Refusal) {
+  let current = draft.occurrence
+  case every_item_rejected(desk, current) {
+    True ->
+      act_on(
+        desk,
+        tx,
+        draft,
+        option.unwrap(current.policy_version, 0),
+        policy.Deny(vocabulary.Reason(every_item_denied, None)),
+        [],
+        None,
+      )
+    False -> {
+      use #(draft, hold) <- result.try(
+        reask(desk, tx, draft, fn(reason, otherwise, _) {
+          Ok(#(policy.Deny(reason), Some(otherwise)))
+        }),
+      )
+      case draft.occurrence.status {
+        occurrence.Accepted(..) ->
+          accept(desk, tx, draft, hold, None) |> result.try(save(desk, tx, _))
+        _ -> save(desk, tx, draft)
+      }
+    }
+  }
+}
+
+/// Whether the delegates rejected every item the standing list still
+/// names: the last rejection left the list as it stood, since a bundle is
+/// never empty.
+fn every_item_rejected(desk: Desk(o, k, tx), current: Occurrence(o)) -> Bool {
+  case desk.point.after_correction {
+    AsksAgain(items: ops) -> {
+      let states = occurrence.item_states(current)
+      list.all(ops.names(occurrence.standing(current).0), fn(name) {
+        case list.key_find(states, name) {
+          Ok(occurrence.ByDelegate(kept: False, ..)) -> True
+          _ -> False
+        }
+      })
+    }
+    KeepsTheAnswer -> False
+  }
+}
+
+/// Expire a delegate occurrence whose bundle settled first (ADR 0078),
+/// with the cause `Recalled`: it returns nothing, and its bundle would
+/// refuse a late return. The bundle desk's `recall` handler calls it. A
+/// delegate occurrence already settled, or never recommended, is left as
+/// it is, and so is any occurrence under that key that is not this
+/// bundle's delegate.
+pub fn recall(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  recall: Recall,
+) -> Result(Nil, Refusal) {
+  case load(desk, tx, recall.key) {
+    Error(UnknownOccurrence) | Error(NotRecommended(_)) -> Ok(Nil)
+    Error(refusal) -> Error(refusal)
+    Ok(draft) -> {
+      // Only the recalling bundle's own delegate: the key may hold an
+      // occurrence of the application's, when the bundle settled before
+      // its hand-over was ever taken.
+      let its_delegate =
+        draft.occurrence.parent == Some(vocabulary.ParentBundle(recall.bundle))
+      case its_delegate && is_supersedable(draft.occurrence.status) {
+        True ->
+          add(draft, entry.Expired(vocabulary.Recalled))
+          |> save(desk, tx, _)
+          |> result.replace(Nil)
+        False -> Ok(Nil)
+      }
+    }
   }
 }
 
@@ -2476,7 +3876,7 @@ pub type Woken(output) {
 /// nothing due writes nothing and names the next time something is due,
 /// always in the future, or `NothingDue`.
 pub fn wake(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
 ) -> Result(Woken(o), Refusal) {
@@ -2495,7 +3895,7 @@ pub fn wake(
 
 /// A record not begun is due only at its own deadline.
 fn wake_pending(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
   entries: List(Entry(o)),
@@ -2524,7 +3924,7 @@ fn wake_pending(
 }
 
 fn wake_occurrence(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
 ) -> Result(Woken(o), Refusal) {
@@ -2549,13 +3949,19 @@ fn wake_occurrence(
           |> moved
         False -> Ok(NotDue(until))
       }
-    occurrence.Recommended(_) | occurrence.Awaiting(_) ->
+    occurrence.Recommended(_)
+    | occurrence.Awaiting(_)
+    | occurrence.WaitingForReturns ->
       case occurrence.has_lapsed(waiting, now) {
         True ->
           add(draft, entry.Expired(vocabulary.DeadlinePassed))
           |> save(desk, tx, _)
           |> moved
         False -> {
+          use <- bool.lazy_guard(
+            option.is_some(occurrence.returned_at(waiting)),
+            fn() { answer_returns(desk, tx, draft) |> moved },
+          )
           let waited = waited_minutes(waiting, now)
           let #(passed, _) =
             list.partition(waiting.later, fn(step) { step.after <= waited })
@@ -2576,7 +3982,13 @@ fn wake_occurrence(
                   }
                 outcome -> outcome
               }
-              act_on(desk, tx, draft, version, outcome, rest) |> moved
+              let outcome =
+                unjudged_never_proceeds(
+                  outcome,
+                  occurrence.judgment_counts(waiting),
+                  eligible,
+                )
+              act_on(desk, tx, draft, version, outcome, rest, None) |> moved
             }
             _, _ -> next()
           }
@@ -2596,16 +4008,24 @@ fn is_supersedable(status: occurrence.Status(o)) -> Bool {
 }
 
 /// Of the steps whose time has passed, in order, the first that proceeds,
-/// consults a point not yet consulted, or asks for what the approvals
-/// given so far already meet; when none does, the last. So a wake-up
-/// delivered late reaches the outcome one delivered on time would have.
+/// denies, consults a point not yet consulted, or asks for what the
+/// approvals given so far already meet; when none does, the last. So a
+/// wake-up delivered late reaches the outcome one delivered on time would
+/// have.
+///
+/// On a bundle with an item that still needs a person, a step that
+/// proceeds cannot proceed: applied, it would ask the eligibility that
+/// stands and leave the bundle waiting (ADR 0078). So it decides nothing
+/// here either, and a later step that denies is not skipped for it.
 fn first_decisive(
   waiting: Occurrence(o),
   passed: List(policy.Step),
 ) -> Result(policy.Step, Nil) {
+  let pending = occurrence.has_unjudged(waiting)
   list.find(passed, fn(step) {
     case step.outcome {
-      policy.Proceed(..) -> True
+      policy.Proceed(..) -> !pending
+      policy.Deny(..) -> True
       policy.Consult(point:) -> !was_consulted(waiting, point)
       policy.Ask(eligible) -> occurrence.is_met(waiting, eligible)
     }
@@ -2618,7 +4038,7 @@ fn first_decisive(
 /// returns `None` when the job is done, and `Some(until)` when it arrived
 /// early and must be delivered again at `until`.
 pub fn waker(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
 ) -> #(String, fn(tx, String) -> Result(Option(Timestamp), Refusal)) {
   #(desk.point.name, fn(tx, id) {
     wake(desk, tx, id)
@@ -2635,7 +4055,7 @@ pub fn waker(
 /// receipt, not performed, or not yet known. Report again when a lookup
 /// settles an uncertain outcome; the latest report is the one that counts.
 pub fn report(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   effect effect: Effect,
@@ -2654,7 +4074,7 @@ pub fn report(
 /// with `NotSettled`: there is nothing final yet to judge. Each call
 /// appends one assessment; repeating it records the finding again.
 pub fn assess(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
   finding assessment: Assessment(o),
@@ -2678,7 +4098,7 @@ pub type Record(output) {
 /// The record under a key, whether or not it has begun. It writes
 /// nothing. `UnknownOccurrence` when the key holds nothing of this point.
 pub fn read_record(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
 ) -> Result(Record(o), Refusal) {
@@ -2695,7 +4115,7 @@ pub fn read_record(
 
 /// The occurrence as the record holds it now. It writes nothing.
 pub fn read(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   occurrence id: String,
 ) -> Result(Occurrence(o), Refusal) {
@@ -2720,7 +4140,7 @@ type Draft(o) {
 /// Load and lock the record, decode it, then read the clock: the clock is
 /// read after the lock, and never earlier than the last entry.
 fn fetch(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   id: String,
 ) -> Result(#(List(Entry(o)), Timestamp), Refusal) {
@@ -2754,7 +4174,7 @@ fn fetch(
 /// The store's clock in whole milliseconds, the resolution of every stored
 /// time. The desk reduces it here, so an adapter with a finer clock cannot
 /// store a time a wake-up or a head would not match exactly.
-fn clock(desk: Desk(o, tx), tx: tx) -> Result(Timestamp, Refusal) {
+fn clock(desk: Desk(o, k, tx), tx: tx) -> Result(Timestamp, Refusal) {
   desk.port.now(tx)
   |> result.map(whole_milliseconds)
   |> result.map_error(StoreFailed)
@@ -2766,7 +4186,7 @@ fn whole_milliseconds(at: Timestamp) -> Timestamp {
   at |> wire.milliseconds |> wire.from_milliseconds
 }
 
-fn load(desk: Desk(o, tx), tx: tx, id: String) -> Result(Draft(o), Refusal) {
+fn load(desk: Desk(o, k, tx), tx: tx, id: String) -> Result(Draft(o), Refusal) {
   use #(entries, now) <- result.try(
     fetch(desk, tx, id) |> result.map_error(by_id),
   )
@@ -2784,7 +4204,7 @@ fn by_id(refusal: Refusal) -> Refusal {
 /// The draft of entries already fetched and folded, so a verb that read
 /// them for another reason does not read them through the port again.
 fn drafted(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   entries: List(Entry(o)),
   now: Timestamp,
   folded: Result(Occurrence(o), occurrence.NotBegun),
@@ -2816,7 +4236,7 @@ fn drafted(
 /// An occurrence of another point is not this desk's, even when the two
 /// points' outputs share a codec.
 fn mine(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   found: Occurrence(o),
 ) -> Result(Occurrence(o), Refusal) {
   case found.point == desk.point.name {
@@ -2851,7 +4271,7 @@ fn encode(
 /// Append what is new, replace the wake-ups when they changed, and admit
 /// the settlement notice when the occurrence settled now.
 fn save(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
 ) -> Result(Occurrence(o), Refusal) {
@@ -2876,7 +4296,68 @@ fn save(
     }
   }
   |> result.map_error(StoreFailed)
+  |> result.try(fn(_) {
+    case settled && !draft.settled {
+      True -> settling(desk, tx, current)
+      False -> Ok(Nil)
+    }
+  })
   |> result.replace(current)
+}
+
+/// A handler's failure as the verb's refusal: a refusal of the nested verb
+/// keeps its own disposition, so contention there is retried as
+/// contention; the application's own failure becomes `failed`.
+fn handler_refusal(
+  failure: HandlerFailure,
+  failed: fn(String) -> Refusal,
+) -> Refusal {
+  case failure {
+    DeskRefused(refusal) -> refusal
+    ApplicationFailed(reason) -> failed(reason)
+  }
+}
+
+/// What an occurrence that settles now owes others (ADR 0078): a bundle
+/// recalls each item still out with a delegate point, and a delegate
+/// occurrence returns its result to its bundle. Both in the same
+/// transaction, after the entries are appended.
+fn settling(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  current: Occurrence(o),
+) -> Result(Nil, Refusal) {
+  use Nil <- result.try(
+    list.try_each(occurrence.outstanding(current), fn(pair) {
+      desk.recall(
+        tx,
+        Recall(
+          bundle: current.id,
+          item: pair.0,
+          point: pair.1,
+          key: delegate_key(
+            current.id,
+            pair.0,
+            occurrence.hand_overs(current, pair.0),
+          ),
+        ),
+      )
+      |> result.map_error(
+        handler_refusal(_, RecallFailed(point: pair.1, reason: _)),
+      )
+    }),
+  )
+  case desk.returning {
+    Some(returning) ->
+      case returning(tx, current) {
+        // The bundle settled meanwhile, or no longer waits for this
+        // hand-over: the return is moot, and the delegate still settles.
+        Error(DeskRefused(NotHandedOver(_))) -> Ok(Nil)
+        Error(failure) -> Error(handler_refusal(failure, ReturnFailed))
+        Ok(Nil) -> Ok(Nil)
+      }
+    None -> Ok(Nil)
+  }
 }
 
 fn waited_minutes(current: Occurrence(o), now: Timestamp) -> Int {
@@ -2888,7 +4369,7 @@ fn waited_minutes(current: Occurrence(o), now: Timestamp) -> Int {
 
 /// Read the policy over everything it may read, and act on its answer.
 fn settle(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
 ) -> Result(Occurrence(o), Refusal) {
@@ -2897,8 +4378,28 @@ fn settle(
   use Nil <- result.try(
     publishable(desk.point, published) |> result.map_error(Unpublishable),
   )
+  use pre <- result.try(prejudge(desk, tx, current))
+  // At its first answer a pre-judged bundle is read as it would be
+  // released, without the items just pre-denied, with the judgment counts
+  // of the pre-judgments. Every later answer reads the recommendation the
+  // policy judges (`judged`), which is also what a consulted point was
+  // sent: on an ordinary point the recommendation as it came, whatever a
+  // correction that still waits made of the output.
+  let #(judging, counts) = case pre {
+    Some(pre) -> #(
+      vocabulary.Recommendation(
+        ..current.recommendation,
+        output: result.unwrap(pre.standing, current.recommendation.output),
+      ),
+      occurrence.counts_of(
+        list.map(pre.items, fn(pair) { #(pair.0, occurrence.PreJudged(pair.1)) }),
+      ),
+    )
+    None -> #(judged(desk, current), occurrence.judgment_counts(current))
+  }
   let facts =
-    policy_facts(desk.point, current.recommendation, informed: current.informed)
+    facts_of(desk, current, judging)
+    |> list.append(count_facts(desk, counts))
   let #(outcome, later) =
     policy.timeline(
       published,
@@ -2915,7 +4416,151 @@ fn settle(
       }
     _ -> #(outcome, later)
   }
-  act_on(desk, tx, draft, policy.version(published), outcome, later)
+  let outcome =
+    unjudged_never_proceeds(outcome, counts, policy.otherwise(published))
+  // Every item denied, by the item policy now or by the delegates since: a
+  // bundle is never empty, so the list still names them, and nothing can
+  // proceed. A return rejects such a list at the bundle's wake-up; this is
+  // the same rule where a consulted point's answer asks the policy first.
+  let #(outcome, later) = case pre, every_item_rejected(desk, current) {
+    Some(Prejudged(standing: Error(Nil), ..)), _ | _, True -> #(
+      policy.Deny(vocabulary.Reason(every_item_denied, None)),
+      [],
+    )
+    _, False -> #(outcome, later)
+  }
+  use saved <- result.try(act_on(
+    desk,
+    tx,
+    draft,
+    policy.version(published),
+    outcome,
+    later,
+    pre,
+  ))
+  // The items the item policy hands over go to their delegate points once
+  // the answer is recorded, unless it rejected the bundle.
+  case pre, occurrence.is_settled(saved.status) {
+    Some(pre), False ->
+      hand_each(
+        desk,
+        tx,
+        saved,
+        list.filter_map(pre.items, fn(pair) {
+          case pair.1 {
+            item_policy.HandTo(point:) -> Ok(#(pair.0, point))
+            _ -> Error(Nil)
+          }
+        }),
+      )
+    _, _ -> Ok(saved)
+  }
+}
+
+/// The category of the denial a bundle gets when the item policy denied
+/// every item: nothing is left to release.
+pub const every_item_denied = "every_item_denied"
+
+/// The pre-judgments of a bundle's commands, at its first answer.
+type Prejudged(o) {
+  Prejudged(
+    items: List(#(String, item_policy.Answer)),
+    version: Int,
+    /// The list as it would be released, or `Error` when every item was
+    /// denied.
+    standing: Result(o, Nil),
+  )
+}
+
+/// The item policy's pre-judgment of each command, when the desk reads an
+/// item policy and the occurrence has none yet: only the first answer
+/// pre-judges.
+fn prejudge(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  current: Occurrence(o),
+) -> Result(Option(Prejudged(o)), Refusal) {
+  // Only the first answer pre-judges.
+  let already =
+    list.any(current.entries, fn(entry) {
+      case entry.event {
+        entry.PolicyApplied(..) -> True
+        _ -> False
+      }
+    })
+  case desk.items, desk.point.after_correction, already {
+    Some(read), AsksAgain(items: ops), False -> {
+      use items <- result.try(read(tx) |> result.map_error(NoPolicy))
+      use Nil <- result.try(
+        item_publishable(desk.point, items) |> result.map_error(Unpublishable),
+      )
+      let output = current.recommendation.output
+      let answers =
+        list.map(ops.names(output), fn(name) {
+          #(
+            name,
+            item_policy.evaluate(
+              items,
+              current.recommendation.by,
+              item_facts(desk.point, output, name),
+            ),
+          )
+        })
+      let denied =
+        list.filter_map(answers, fn(pair) {
+          case pair.1 {
+            item_policy.PreDeny(_) -> Ok(pair.0)
+            _ -> Error(Nil)
+          }
+        })
+      Ok(
+        Some(Prejudged(
+          items: answers,
+          version: item_policy.version(items),
+          standing: ops.without(output, denied),
+        )),
+      )
+    }
+    _, _, _ -> Ok(None)
+  }
+}
+
+/// The judgment counts as facts, on a bundle point.
+fn count_facts(
+  desk: Desk(o, k, tx),
+  counts: occurrence.JudgmentCounts,
+) -> Facts {
+  case desk.point.after_correction {
+    AsksAgain(_) ->
+      list.map(
+        [
+          #(fact.pending(), counts.pending),
+          #(fact.pre_approved(), counts.pre_approved),
+          #(fact.approved_by_person(), counts.approved_by_person),
+          #(fact.pre_denied(), counts.pre_denied),
+          #(fact.denied_by_person(), counts.denied_by_person),
+          #(fact.handed_over(), counts.handed_over),
+          #(fact.overridden(), counts.overridden),
+        ],
+        fn(pair) {
+          #(fact.name(pair.0), fact.wrap(pair.0, int.to_float(pair.1)))
+        },
+      )
+    KeepsTheAnswer -> []
+  }
+}
+
+/// While an item still needs a person, a proceeding answer asks `ask`
+/// instead, as an unknown condition does (ADR 0078).
+fn unjudged_never_proceeds(
+  outcome: policy.Outcome,
+  counts: occurrence.JudgmentCounts,
+  ask: Eligible,
+) -> policy.Outcome {
+  case outcome, counts.pending > 0 {
+    policy.Proceed(..), True -> policy.Ask(ask)
+    _, _ -> outcome
+  }
 }
 
 /// Act on one answer of the policy, the first or a later one: record it
@@ -2924,22 +4569,48 @@ fn settle(
 /// consulting answer drops the later steps: when the consulted point
 /// answers, the policy is read again.
 fn act_on(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
   version: Int,
   outcome: policy.Outcome,
   later: List(policy.Step),
+  pre: Option(Prejudged(o)),
 ) -> Result(Occurrence(o), Refusal) {
   let id = draft.occurrence.id
+  let #(items, item_version, standing) = case pre {
+    Some(pre) -> #(
+      pre.items,
+      Some(pre.version),
+      option.from_result(pre.standing),
+    )
+    None -> #([], None, None)
+  }
   let applied = fn(sampled, later) {
-    add(draft, entry.PolicyApplied(version:, outcome:, sampled:, later:))
+    add(
+      draft,
+      entry.PolicyApplied(
+        version:,
+        outcome:,
+        sampled:,
+        later:,
+        items:,
+        item_version:,
+        standing:,
+        deny_asks: None,
+      ),
+    )
   }
   case outcome {
-    policy.Proceed(sample:, hold:) ->
-      applied(is_sampled(sample, id), [])
-      |> accept(desk, tx, _, hold, None)
-      |> result.try(save(desk, tx, _))
+    policy.Proceed(sample:, hold:) -> {
+      let draft = applied(is_sampled(sample, id), [])
+      // While an item is out nothing is accepted: no hold, no release.
+      case draft.occurrence.status {
+        occurrence.Accepted(..) ->
+          accept(desk, tx, draft, hold, None) |> result.try(save(desk, tx, _))
+        _ -> save(desk, tx, applied(False, []))
+      }
+    }
     policy.Ask(_) -> {
       let draft = applied(False, later)
       case draft.occurrence.status {
@@ -2949,6 +4620,8 @@ fn act_on(
         _ -> save(desk, tx, draft)
       }
     }
+    // The fold rejects it by the policy; nothing is released.
+    policy.Deny(..) -> save(desk, tx, applied(False, []))
     policy.Consult(point:) -> {
       // The consulted point may inform this occurrence in this same
       // transaction, so the entries are appended before it is asked.
@@ -2961,7 +4634,7 @@ fn act_on(
             occurrence: saved.id,
             subject: saved.subject,
             context: saved.context,
-            recommendation: saved.recommendation,
+            recommendation: judged(desk, saved),
           ),
         )
         |> result.map_error(ConsultFailed(point:, reason: _)),
@@ -2969,6 +4642,93 @@ fn act_on(
       read(desk, tx, saved.id)
     }
   }
+}
+
+/// The facts the policy reads now: the facts of the recommendation it
+/// judges (`judged`) and the answers consulted points gave about it. On a
+/// bundle point whose list a verdict corrected, only the answers informed
+/// after the last correction are read: an earlier answer describes a list
+/// that no longer stands, so a rule that needs it finds it unknown and
+/// consults or asks the default. On any other occurrence, every answer.
+fn standing_facts(desk: Desk(o, k, tx), current: Occurrence(o)) -> Facts {
+  facts_of(desk, current, judged(desk, current))
+}
+
+/// The facts of `judging`, a recommendation the policy judges on this
+/// occurrence, with the answers of consulted points that still describe it.
+fn facts_of(
+  desk: Desk(o, k, tx),
+  current: Occurrence(o),
+  judging: vocabulary.Recommendation(o),
+) -> Facts {
+  let informed = case desk.point.after_correction, last_correction(current) {
+    AsksAgain(_), Some(corrected) ->
+      list.flat_map(current.entries, fn(entry) {
+        case entry.event {
+          entry.Informed(facts:, ..) if entry.seq > corrected -> facts
+          _ -> []
+        }
+      })
+    AsksAgain(_), None | KeepsTheAnswer, _ -> current.informed
+  }
+  policy_facts(desk.point, judging, informed:)
+}
+
+/// The recommendation the policy and a consulted point judge. On a bundle
+/// point whose list a verdict corrected, it is the standing list with no
+/// signals: the recommender's signals describe the list it recommended,
+/// not the one that would be released. On any other occurrence, the
+/// recommendation as it came.
+fn judged(
+  desk: Desk(o, k, tx),
+  current: Occurrence(o),
+) -> vocabulary.Recommendation(o) {
+  case desk.point.after_correction, last_correction(current) {
+    AsksAgain(_), Some(_) ->
+      vocabulary.Recommendation(
+        ..current.recommendation,
+        output: occurrence.standing(current).0,
+        signals: [],
+      )
+    // No person changed the list: it stands as recommended, without the
+    // items the item policy pre-denied, and the signals still describe it.
+    AsksAgain(_), None ->
+      vocabulary.Recommendation(
+        ..current.recommendation,
+        output: occurrence.standing(current).0,
+      )
+    KeepsTheAnswer, _ -> current.recommendation
+  }
+}
+
+/// The sequence number of the last act that changed the output while the
+/// occurrence waited: a correcting verdict, or on a bundle an operator's
+/// hand-over act or a delegate's return that left another list. `None`
+/// when the recommended output stands, with or without the items an item
+/// policy pre-denied.
+fn last_correction(current: Occurrence(o)) -> Option(Int) {
+  let #(last, _) =
+    list.fold(
+      current.entries,
+      #(None, current.recommendation.output),
+      fn(so_far, entry) {
+        let #(last, stood) = so_far
+        case entry.event {
+          entry.Decided(verdict: Correct(output:, ..), ..) -> #(
+            Some(entry.seq),
+            output,
+          )
+          entry.PolicyApplied(standing: Some(list), ..) -> #(last, list)
+          entry.HandedOver(standing:, ..) | entry.Returned(standing:, ..) ->
+            case standing == stood {
+              True -> so_far
+              False -> #(Some(entry.seq), standing)
+            }
+          _ -> so_far
+        }
+      },
+    )
+  last
 }
 
 fn was_consulted(current: Occurrence(o), point: String) -> Bool {
@@ -2986,7 +4746,7 @@ fn was_consulted(current: Occurrence(o), point: String) -> Bool {
 /// `policy_hold` is the hold of the `Proceed` that accepted it, which
 /// takes the place of the point's `with_hold` for that acceptance.
 fn accept(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
   policy_hold: Option(Duration),
@@ -3010,13 +4770,26 @@ fn accept(
 /// present: a refusal then fails the call so its transaction rolls back.
 /// With nobody waiting (`None`), a refusal ends the occurrence `Refused`.
 fn release(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
   on_refusal: Option(#(Validator, Int, Verdict(o), Option(String))),
 ) -> Result(Draft(o), Refusal) {
   let current = draft.occurrence
+  let returns = is_delegate(current)
   case current.status {
+    // A delegate occurrence's release is the return to its bundle: the
+    // command reaches a gated tool once, with the bundle's list, so no
+    // guard, check or executor runs here (ADR 0078).
+    occurrence.Accepted(..) | occurrence.Held(..) if returns ->
+      Ok(add(
+        draft,
+        entry.Released(
+          key: "release:" <> current.id,
+          tool: return_tool,
+          relied: [],
+        ),
+      ))
     occurrence.Accepted(final:, by:) | occurrence.Held(final:, by:, ..) -> {
       let tool = desk.tool(final)
       let key = "release:" <> current.id
@@ -3069,6 +4842,7 @@ fn release(
               seen:,
               verdict: value.to_string(encoded),
               reason:,
+              denied_by: None,
               surface:,
             ),
           ))
@@ -3092,7 +4866,7 @@ fn is_eligible(
 }
 
 fn allowed_verdict(
-  point: Point(o),
+  point: Point(o, k),
   current: Occurrence(o),
   validator: Validator,
   verdict: Verdict(o),

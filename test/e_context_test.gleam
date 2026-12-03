@@ -1,6 +1,6 @@
 //// Condition E: the same context, to a person or to another system.
 
-import decisions.{type Desk, type Point, Gated}
+import decisions.{type Desk, type Ordinary, type Point, Gated}
 import decisions/entry
 import decisions/learning.{Archive}
 import decisions/memory.{type Tx}
@@ -41,7 +41,7 @@ fn reader() -> Reader(Brief) {
         use standing <- result.try(sources.read("tax_standing", "clinica-x"))
         Ok(Brief(request:, standing: standing.body))
       }
-      [] -> Error(model.Declined("the context names no message"))
+      [] -> Error(model.failure(model.Declined("the context names no message")))
     }
   }
 }
@@ -63,12 +63,12 @@ fn accountant() -> Model(String) {
   })
 }
 
-fn point() -> Point(String) {
+fn point() -> Point(String, Ordinary) {
   decisions.point("billing.service_code", wire.text())
   |> decisions.allowing(ApproveRejectOrCorrect)
 }
 
-fn desk() -> Desk(String, Tx) {
+fn desk() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) {
@@ -111,6 +111,7 @@ fn content(w: World) -> fn(Ref) -> Result(String, Failure) {
       _ -> world.commit(w.db, memory.evidence().get(_, ref))
     }
     |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+    |> result.map_error(model.failure)
   }
 }
 
@@ -213,7 +214,9 @@ pub fn the_card_shows_what_the_model_read_after_the_world_has_changed_test() {
     Ok(#(brief, score.body))
   }
   assert view.context(decisions.shown(card), with: greedy, content: content(w))
-    == Error(NotRecorded(read: "credit_score", argument: "clinica-x"))
+    == Error(
+      model.failure(NotRecorded(read: "credit_score", argument: "clinica-x")),
+    )
 }
 
 /// E2. The card as a document, read by a client that has none of the

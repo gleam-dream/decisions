@@ -3,7 +3,7 @@
 //// contention, safe to send again at once and not counted, and not as a
 //// tool that could not tell.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/memory.{type Tx}
 import decisions/policy.{AnyoneHolding}
 import decisions/store
@@ -14,7 +14,9 @@ import decisions/wire
 import support/policies
 import support/world
 
-fn desk(guard: fn() -> Result(Nil, vocabulary.Stop)) -> Desk(String, Tx) {
+fn desk(
+  guard: fn() -> Result(Nil, vocabulary.Stop),
+) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     decisions.point("party.payout", wire.text()),
     drives: fn(_) {
@@ -42,7 +44,7 @@ fn desk(guard: fn() -> Result(Nil, vocabulary.Stop)) -> Desk(String, Tx) {
   )
 }
 
-fn waiting(w: world.World, desk: Desk(String, Tx)) -> String {
+fn waiting(w: world.World, desk: Desk(String, Ordinary, Tx)) -> String {
   let assert Ok(known) =
     world.in_tx(w, decisions.recommend(
       desk,

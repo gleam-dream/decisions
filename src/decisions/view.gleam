@@ -29,6 +29,8 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Card}
+import decisions/entry
+import decisions/item_policy
 import decisions/model.{type Failure, type Reader, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy
@@ -89,12 +91,62 @@ pub type View(output) {
     notes: List(#(String, String)),
     /// What the recommender proposed.
     recommendation: Recommendation(output),
-    /// The output a verdict on this card would be about: the
-    /// recommendation's, or the latest correction's. An approval approves
+    /// The output a verdict on this card would be about
+    /// (`occurrence.reviewed`): the recommendation's, or the latest
+    /// correction's, a review's correction included. An approval approves
     /// this output.
     standing: output,
     allowed: Verdicts,
+    /// On a bundle the item policy pre-judged, each item and where it
+    /// stands (ADR 0078); empty otherwise.
+    items: List(ItemMark),
   )
+}
+
+/// Where one item of a bundle stands on a card. `state` is
+/// `"pre_approved"`, `"pre_denied"` (with the item policy's `reason`),
+/// `"needs_you"` (with the delegate `point` and the `reason` it came back
+/// unjudged, when it did), `"handed_over"` (with the delegate `point`),
+/// `"kept"` or `"removed"` (with who judged it, `by`, and the delegate
+/// `point` when it was judged there).
+pub type ItemMark {
+  ItemMark(
+    item: String,
+    state: String,
+    by: Option(String),
+    reason: Option(String),
+    point: Option(String),
+  )
+}
+
+/// The marks of a bundle's items, from the record as the card showed it.
+pub fn marks(shown: occurrence.Occurrence(o)) -> List(ItemMark) {
+  list.map(occurrence.item_states(shown), fn(pair) {
+    let #(item, state) = pair
+    case state {
+      occurrence.PreJudged(item_policy.PreApprove) ->
+        ItemMark(item, "pre_approved", None, None, None)
+      occurrence.PreJudged(item_policy.PreDeny(reason:)) ->
+        ItemMark(item, "pre_denied", None, Some(reason.category), None)
+      occurrence.PreJudged(item_policy.NeedsOperator) ->
+        ItemMark(item, "needs_you", None, None, None)
+      occurrence.PreJudged(item_policy.HandTo(point:)) ->
+        ItemMark(item, "handed_over", None, None, Some(point))
+      occurrence.JudgedByPerson(by:, how: entry.Kept, ..)
+      | occurrence.JudgedByPerson(by:, how: entry.Changed, ..) ->
+        ItemMark(item, "kept", Some(by), None, None)
+      occurrence.JudgedByPerson(by:, how: entry.Removed, ..) ->
+        ItemMark(item, "removed", Some(by), None, None)
+      occurrence.Out(point:) ->
+        ItemMark(item, "handed_over", None, None, Some(point))
+      occurrence.ByDelegate(point:, by:, kept: True) ->
+        ItemMark(item, "kept", by, None, Some(point))
+      occurrence.ByDelegate(point:, by:, kept: False) ->
+        ItemMark(item, "removed", by, None, Some(point))
+      occurrence.ReturnedUnjudged(point:, cause:) ->
+        ItemMark(item, "needs_you", None, Some(cause), Some(point))
+    }
+  })
 }
 
 /// What a card shows. `content` resolves a reference to the evidence it
@@ -114,7 +166,8 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
         |> option.from_result,
     )
   }
-  let #(standing, approved) = occurrence.standing(shown)
+  let #(_, approved) = occurrence.standing(shown)
+  let standing = occurrence.reviewed(shown)
   let #(waiting_for, approvals) = case shown.status {
     occurrence.Awaiting(eligible:) -> #(
       policy.sets(eligible),
@@ -131,7 +184,8 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
     waiting_for:,
     approvals:,
     pushed: list.map(shown.context.refs, item),
-    pulled: list.map(shown.recommendation.reads, item),
+    // The record keeps a read made twice twice; the card shows it once.
+    pulled: list.map(list.unique(shown.recommendation.reads), item),
     opened: list.map(occurrence.expansions(shown), fn(expansion) {
       #(expansion.0, item(expansion.1))
     }),
@@ -139,6 +193,7 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
     recommendation: shown.recommendation,
     standing:,
     allowed: decisions.allowed(card),
+    items: marks(shown),
   )
 }
 
@@ -184,7 +239,8 @@ pub fn to_json(view: View(o), output: Codec(o)) -> Result(Json, String) {
 /// `opened`, each item with `ref`, `content`, `unavailable` and
 /// `changed_to`), `notes`, the `recommendation`, the `standing_output`,
 /// the allowed `verdicts`, and the output's `output_schema` (null for a
-/// `plain` codec). The recommender, its explanation and its signals keep
+/// `plain` codec), and on a pre-judged bundle the `items` with their
+/// marks. The recommender, its explanation and its signals keep
 /// the JSON form of `decisions/wire`.
 ///
 /// Decoding is faithful except for an input that could not be resolved:
@@ -296,6 +352,38 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
     verdicts_codec(),
     get: fn(v: View(o)) { v.allowed },
   )
+  use items <- blueprint.field(
+    "items",
+    blueprint.list({
+      use item <- blueprint.field(
+        "item",
+        blueprint.string(),
+        get: fn(m: ItemMark) { m.item },
+      )
+      use state <- blueprint.field(
+        "state",
+        blueprint.string(),
+        get: fn(m: ItemMark) { m.state },
+      )
+      use by <- blueprint.field(
+        "by",
+        blueprint.nullable(blueprint.string()),
+        get: fn(m: ItemMark) { m.by },
+      )
+      use reason <- blueprint.field(
+        "reason",
+        blueprint.nullable(blueprint.string()),
+        get: fn(m: ItemMark) { m.reason },
+      )
+      use point <- blueprint.field(
+        "point",
+        blueprint.nullable(blueprint.string()),
+        get: fn(m: ItemMark) { m.point },
+      )
+      blueprint.success(ItemMark(item:, state:, by:, reason:, point:))
+    }),
+    get: fn(v: View(o)) { v.items },
+  )
   use _schema <- blueprint.field(
     "output_schema",
     blueprint.nullable(blueprint.value()),
@@ -316,6 +404,7 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
     recommendation:,
     standing:,
     allowed:,
+    items:,
   ))
 }
 
@@ -416,7 +505,7 @@ fn item_codec() -> blueprint.Codec(Item) {
     get: fn(i: Item) {
       case i.content {
         Ok(_) -> None
-        Error(failure) -> Some(model.describe(failure))
+        Error(failure) -> Some(model.describe(failure.cause))
       }
     },
   )
@@ -430,11 +519,13 @@ fn item_codec() -> blueprint.Codec(Item) {
     content: case content {
       Some(body) -> Ok(body)
       None ->
-        Error(model.ReadFailed(
-          read: ref.kind,
-          argument: ref.id,
-          reason: option.unwrap(unavailable, ""),
-        ))
+        Error(
+          model.failure(model.ReadFailed(
+            read: ref.kind,
+            argument: ref.id,
+            reason: option.unwrap(unavailable, ""),
+          )),
+        )
     },
     now:,
   ))

@@ -1,9 +1,11 @@
 import decisions
-import decisions/learning.{Replay, Tally}
+import decisions/bundle as decisions_bundle
+import decisions/learning.{ReadTally, Replay, Tally}
 import decisions/view.{Item}
 import decisions/vocabulary.{Ref}
 import decisions_usage/autonomy_ladder
 import decisions_usage/bundle
+import decisions_usage/bundle_policies
 import decisions_usage/card_document
 import decisions_usage/deadline_per_occurrence
 import decisions_usage/expect_then_recommend
@@ -15,6 +17,8 @@ import decisions_usage/same_context.{Dossier}
 import decisions_usage/ticket
 import decisions_usage/two_or_one_senior
 import decisions_usage/undo_window
+import decisions_usage/what_a_point_reads
+import gleam/list
 import gleam/option.{Some}
 import gleeunit
 
@@ -99,6 +103,67 @@ pub fn a_card_is_served_and_read_back_typed_test() {
   assert card_document.run()
 }
 
-pub fn a_report_is_paid_once_after_its_last_line_settles_test() {
-  assert bundle.run() == #(False, True, ["30.00", "80.00"])
+pub fn one_operator_judges_a_list_of_commands_test() {
+  let #(diff, deployed, tally) = bundle.run()
+  assert list.map(diff, fn(item) { item.change })
+    == [
+      decisions_bundle.Kept(bundle.Migrate(2), moved: False),
+      decisions_bundle.Corrected(
+        from: bundle.Run("build"),
+        to: bundle.Run("build --release"),
+        moved: False,
+      ),
+      decisions_bundle.Added(bundle.Run("smoke")),
+      decisions_bundle.Removed(bundle.Run("deploy")),
+    ]
+  assert deployed == "migrate,build,smoke"
+  assert tally.modified == 1
+  assert tally.kept == 1
+  assert tally.added == 1
+}
+
+pub fn a_second_planner_is_scored_item_by_item_test() {
+  let #(recorded, candidate) = bundle.replay()
+  assert candidate.unanswered == []
+  // Recorded: migrate kept, build corrected, deploy removed, smoke added.
+  assert learning.bundle_precision(recorded) == Ok(1.0 /. 3.0)
+  // The candidate: migrate and build kept, deploy removed, smoke added.
+  assert candidate.tally.kept == 2
+  assert learning.bundle_precision(candidate.tally) == Ok(2.0 /. 3.0)
+  assert learning.bundle_recall(candidate.tally)
+    == learning.bundle_recall(recorded)
+}
+
+pub fn an_item_is_handed_to_finance_and_returns_test() {
+  let #(sent, tally, finance) = bundle_policies.run()
+  assert sent == "reply,invoice,followup"
+  // The reply was pre-approved and nobody judged it: automated.
+  assert tally.unverified == 1
+  // The follow-up was kept by the operator, the invoice corrected by
+  // finance.
+  assert tally.kept == 1
+  assert tally.corrected == 1
+  assert finance.handed == 1
+  assert finance.corrected == 1
+}
+
+pub fn the_reads_a_point_makes_are_counted_test() {
+  // fee-a read the balance on its failed try and on the one that answered;
+  // fee-b read it once and was corrected.
+  assert list.map(what_a_point_reads.run(), fn(pair) { learning.times(pair.1) })
+    == [3]
+  assert what_a_point_reads.run()
+    == [
+      #(
+        "balance",
+        ReadTally(
+          examples: 2,
+          agreed: 1,
+          corrected: 1,
+          rejected: 0,
+          unjudged: 0,
+          failed: 1,
+        ),
+      ),
+    ]
 }

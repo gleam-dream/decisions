@@ -16,7 +16,7 @@ import gleam/result
 
 pub const head_of_finance = Validator(subject: "lia", holds: ["head_of_finance"])
 
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point(),
     drives: fn(_) { clinic.refund_fee() },

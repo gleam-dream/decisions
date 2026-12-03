@@ -7,7 +7,8 @@
 # The positive controls under fixtures/negative/controls/ are the same shapes
 # written correctly. Each must compile, which shows that its negative fixture
 # fails for the reason its .expect file names and not for an unrelated
-# mistake.
+# mistake. A line of an .expect file is a fragment the compiler's output
+# must hold; one that starts with `!` is a fragment it must not hold.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -78,6 +79,16 @@ for fixture in "$FIXTURES_DIR"/*.gleam; do
   while IFS= read -r fragment; do
     case "$fragment" in
     "" | "#"*) continue ;;
+    "!"*)
+      # A line that starts with `!` names a diagnostic the fixture must not
+      # earn: it would fail for another reason than the one it is here for.
+      if grep -qF -- "${fragment#!}" <<<"$output"; then
+        echo "FAIL: $name also reported: ${fragment#!}" >&2
+        echo "$output" >&2
+        exit 1
+      fi
+      continue
+      ;;
     esac
     if ! grep -qF -- "$fragment" <<<"$output"; then
       echo "FAIL: $name did not report: $fragment" >&2

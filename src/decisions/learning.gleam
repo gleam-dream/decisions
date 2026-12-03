@@ -10,7 +10,10 @@
 ////   assessments.
 //// - **Replay** runs a candidate model on self-contained examples. Its
 ////   whole world is the example: the recorded context and the recorded
-////   reads, so it needs no network and calls no gated tool.
+////   reads, so it needs no network and calls no gated tool. On a bundle
+////   point, `bundle_replay` scores the candidate's lists item by item by
+////   the rules of `bundle_tally`, and `answer` returns the candidate's
+////   answer on one example for a metric of the application's own.
 ////
 //// ```gleam
 //// import decisions/learning
@@ -24,8 +27,11 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Point}
+import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/internal/exact
+import decisions/internal/received
+import decisions/item_policy
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
@@ -34,12 +40,13 @@ import decisions/vocabulary.{
   type Ref, type Verdict, Approve, Correct, Person, Ref, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
+import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/time/timestamp.{type Timestamp}
-import json/blueprint/value
+import json/blueprint/value.{type Value}
 
 /// Agreement is `agreed` of `judged`, from verdicts and reviews. Accuracy
 /// is `right` of `assessed`, from assessments.
@@ -125,6 +132,560 @@ fn add(a: Tally, b: Tally) -> Tally {
   )
 }
 
+/// What a recommender's bundles (`decisions/bundle`) came to. Proposals
+/// are counted per recommendation: `rejected` when a verdict, or a later
+/// review, rejected the list outright; `as_proposed` or `modified` when the
+/// list was accepted and a person judged it, and its final list equals or
+/// differs from the recommended one; `unchecked` when the list was
+/// accepted and no person judged any of it. A proposal still waiting, or
+/// one that expired or was withdrawn, counts only in `proposed`.
+///
+/// A person judged a list when one gave a verdict on it or reviewed it, or
+/// judged one of its items, on the bundle or at a delegate point. A list
+/// only policies let through (the bundle policy, the item policy, a
+/// delegate point's own policy) says nothing about whether it was right
+/// as proposed, so it counts in neither `as_proposed` nor `modified`
+/// (ADR 0080).
+///
+/// The final list is the output that stands after the verdicts, then
+/// changed by each review in order: a review's correction replaces it, an
+/// approval keeps it, and a rejection makes the proposal `rejected`. So a
+/// bundle the policy released on its own and a reviewer later corrected is
+/// counted as modified, from the reviewed list. `as_proposed` and
+/// `modified` compare whole lists: on a list a person judged in part, a
+/// difference in an item nobody judged still makes it `modified`, and the
+/// item counts below are the figures that leave such items out.
+///
+/// The item counts come only from accepted proposals, from
+/// `bundle.diff(recommended, final)`, and only for items a person judged:
+/// on the bundle, at a delegate point, or in a review. `items_proposed`
+/// such items were recommended, of which `kept` stayed as they were,
+/// `corrected` were changed and `removed` were taken out; `added` were
+/// missing; `moved` kept or corrected items changed place. An item no
+/// person judged counts in `unverified` instead, so a policy that agrees
+/// with the recommender never raises its score (ADR 0078). Without an item
+/// policy, a person's verdict judges every item, and a list the policy
+/// released with nobody's verdict or review is unverified whole. Items are
+/// matched by name, so a renamed item is one removed and one added. A
+/// proposal the policy denied counts in `denied`.
+///
+/// A verdict on a list with no item policy, and a review, judge the list
+/// whole: the person saw every item and could add one, so the list they
+/// left is also complete, and an item proposed that it lacks counts as
+/// `removed` even when nobody ever saw that item. On a list an item policy
+/// pre-judged, a person's act names items and the others stand as
+/// pre-judged, so nobody judged the list whole, and an item nobody saw is
+/// `unverified` (ADR 0080).
+pub type BundleTally {
+  BundleTally(
+    proposed: Int,
+    as_proposed: Int,
+    modified: Int,
+    rejected: Int,
+    /// Accepted proposals no person judged: no verdict, no review and no
+    /// item a person judged. Every item of such a list is `unverified`.
+    unchecked: Int,
+    items_proposed: Int,
+    kept: Int,
+    corrected: Int,
+    removed: Int,
+    added: Int,
+    moved: Int,
+    /// Recommended items of accepted proposals that no person judged: the
+    /// item policy pre-approved or pre-denied them, or the policy released
+    /// the list, and no review looked at them since (ADR 0078). They count
+    /// in none of `items_proposed`, `kept`, `corrected` or `removed`.
+    unverified: Int,
+    /// Proposals the policy denied (`policy.Deny`); not counted `rejected`.
+    denied: Int,
+  )
+}
+
+const no_bundles =
+  BundleTally(
+    proposed: 0,
+    as_proposed: 0,
+    modified: 0,
+    rejected: 0,
+    unchecked: 0,
+    items_proposed: 0,
+    kept: 0,
+    corrected: 0,
+    removed: 0,
+    added: 0,
+    moved: 0,
+    unverified: 0,
+    denied: 0,
+  )
+
+/// The bundle tally per recommender of the recommendation, by the rules of
+/// `BundleTally`. A proposal is accepted when its status is accepted, held,
+/// released, or refused by the tool after its acceptance. `tally` counts
+/// the same occurrences by its own rule, where a modified list is a
+/// correction, so a disagreement.
+pub fn bundle_tally(
+  occurrences: List(Occurrence(Bundle(o))),
+) -> List(#(Recommender, BundleTally)) {
+  list.fold(occurrences, [], fn(tallies, known) {
+    let by = known.recommendation.by
+    let so_far = list.key_find(tallies, by) |> result.unwrap(no_bundles)
+    let scored = bundle_score(known, known.recommendation.output)
+    list.key_set(tallies, by, add_bundles(so_far, scored))
+  })
+}
+
+/// One proposal's bundle tally: `proposed` scored against what the record
+/// says people let through, by the rules of `BundleTally`. The recorded
+/// tally scores the recommendation; `bundle_replay` scores a candidate's
+/// list against the same occurrence, so the judged items, the diff and the
+/// unverified items are found the same way for both.
+fn bundle_score(
+  known: Occurrence(Bundle(o)),
+  proposed: Bundle(o),
+) -> BundleTally {
+  let one = BundleTally(..no_bundles, proposed: 1)
+  case known.status, reviewed_final(known) {
+    occurrence.Rejected(by: occurrence.ByPolicy(_), ..), _ ->
+      BundleTally(..one, denied: 1)
+    occurrence.Rejected(..), _ -> BundleTally(..one, rejected: 1)
+    occurrence.Accepted(..), None
+    | occurrence.Held(..), None
+    | occurrence.Released(..), None
+    | occurrence.Refused(_), None
+    -> BundleTally(..one, rejected: 1)
+    occurrence.Accepted(..), Some(final)
+    | occurrence.Held(..), Some(final)
+    | occurrence.Released(..), Some(final)
+    | occurrence.Refused(_), Some(final)
+    -> {
+      let verified = verified_items(known)
+      let recommended =
+        list.map(bundle.items(known.recommendation.output), fn(item) {
+          vocabulary.item_name(item.0)
+        })
+      let #(changes, unchecked) =
+        bundle.diff(proposed, final)
+        |> list.partition(fn(one) {
+          let name = vocabulary.item_name(one.item)
+          case one.change {
+            // A person added an item the recommendation lacked. An item the
+            // recommendation held, missing from `proposed`, was judged only
+            // when a person judged it: a candidate that leaves out an item
+            // nobody judged is not marked down for it. The test by name
+            // stays beside `verified`: an item a person added and a later
+            // act handed to a delegate point whose own policy judged it
+            // stands as that policy's, and only its absence from the
+            // recommendation still says a person put it there.
+            bundle.Added(_) ->
+              !list.contains(recommended, name) || verified(name)
+            _ -> verified(name)
+          }
+        })
+      let changed = fn(holds: fn(bundle.Change(o)) -> Bool) {
+        list.count(changes, fn(one) { holds(one.change) })
+      }
+      let checked = is_checked(known)
+      let same = final == proposed
+      BundleTally(
+        ..one,
+        as_proposed: count(checked && same),
+        modified: count(checked && !same),
+        unchecked: count(!checked),
+        unverified: list.length(unchecked),
+        items_proposed: changed(fn(change) {
+          case change {
+            bundle.Added(_) -> False
+            _ -> True
+          }
+        }),
+        kept: changed(fn(change) {
+          case change {
+            bundle.Kept(..) -> True
+            _ -> False
+          }
+        }),
+        corrected: changed(fn(change) {
+          case change {
+            bundle.Corrected(..) -> True
+            _ -> False
+          }
+        }),
+        removed: changed(fn(change) {
+          case change {
+            bundle.Removed(_) -> True
+            _ -> False
+          }
+        }),
+        added: changed(fn(change) {
+          case change {
+            bundle.Added(_) -> True
+            _ -> False
+          }
+        }),
+        moved: changed(bundle.is_moved),
+      )
+    }
+    occurrence.Recommended(_), _
+    | occurrence.Awaiting(_), _
+    | occurrence.WaitingForReturns, _
+    | occurrence.Expired(_), _
+    | occurrence.Withdrawn(_), _
+    -> one
+  }
+}
+
+fn add_bundles(a: BundleTally, b: BundleTally) -> BundleTally {
+  BundleTally(
+    proposed: a.proposed + b.proposed,
+    as_proposed: a.as_proposed + b.as_proposed,
+    modified: a.modified + b.modified,
+    rejected: a.rejected + b.rejected,
+    unchecked: a.unchecked + b.unchecked,
+    items_proposed: a.items_proposed + b.items_proposed,
+    kept: a.kept + b.kept,
+    corrected: a.corrected + b.corrected,
+    removed: a.removed + b.removed,
+    added: a.added + b.added,
+    moved: a.moved + b.moved,
+    unverified: a.unverified + b.unverified,
+    denied: a.denied + b.denied,
+  )
+}
+
+/// Whether a person judged the list or any item of it: a verdict, a
+/// review, an act that handed items over and judged others, or a person's
+/// judgment at a delegate point. It reads the acts and not where each item
+/// stands, so an item a person added and a delegate point's own policy
+/// judged since still makes its list checked.
+fn is_checked(known: Occurrence(o)) -> Bool {
+  list.any(known.entries, fn(e) {
+    case e.event {
+      entry.Decided(..) | entry.Reviewed(..) -> True
+      entry.HandedOver(judged:, ..) -> judged != []
+      entry.Returned(by: Some(_), ..) -> True
+      _ -> False
+    }
+  })
+}
+
+/// Whether a person judged the item named: on the bundle or at its
+/// delegate point, or in a review of the whole list. Without an item
+/// policy, any person's verdict judged every item, and an act that only
+/// handed items over judged the items it named.
+fn verified_items(known: Occurrence(o)) -> fn(String) -> Bool {
+  let reviewed = occurrence.reviews(known) != []
+  let states = occurrence.item_states(known)
+  let prejudged = occurrence.is_prejudged(known)
+  let by_person = occurrence.verdicts(known) != []
+  fn(name) {
+    reviewed
+    || case prejudged, list.key_find(states, name) {
+      // Without an item policy a person's verdict judged every item, and a
+      // delegate's judgment its own item.
+      False, Ok(occurrence.ByDelegate(by: Some(_), ..))
+      | False, Ok(occurrence.JudgedByPerson(..))
+      -> True
+      False, Ok(occurrence.ByDelegate(by: None, ..)) -> False
+      False, _ -> by_person
+      // Judged by a person on the bundle, or by a person at the delegate
+      // point; one the delegate point's own policy judged is automated.
+      True, Ok(occurrence.JudgedByPerson(..))
+      | True, Ok(occurrence.ByDelegate(by: Some(_), ..))
+      -> True
+      True, _ -> False
+    }
+  }
+}
+
+/// What one item policy version's pre-judgments came to (ADR 0078), over
+/// settled bundles a person or a review checked: a pre-judgment is
+/// `upheld` when the person kept a pre-approved item unchanged or left a
+/// pre-denied one out; `too_permissive` when a pre-approved item was
+/// corrected or removed; `too_strict` when a pre-denied item was kept.
+/// Pre-judgments nobody checked count in `unchecked`.
+pub type PolicyTally {
+  PolicyTally(
+    pre_approved: Int,
+    pre_denied: Int,
+    upheld: Int,
+    too_permissive: Int,
+    too_strict: Int,
+    unchecked: Int,
+  )
+}
+
+/// The item policy tally per item policy version, over accepted bundles.
+pub fn policy_tally(
+  occurrences: List(Occurrence(Bundle(o))),
+) -> List(#(Int, PolicyTally)) {
+  list.fold(occurrences, [], fn(tallies, known) {
+    case item_version(known), reviewed_final(known), is_accepted(known) {
+      Some(version), Some(final), True -> {
+        let so_far =
+          list.key_find(tallies, version)
+          |> result.unwrap(PolicyTally(0, 0, 0, 0, 0, 0))
+        let verified = verified_items(known)
+        let diff = bundle.diff(known.recommendation.output, final)
+        let change_of = fn(name) {
+          list.find(diff, fn(one) { vocabulary.item_name(one.item) == name })
+          |> result.map(fn(one) { one.change })
+        }
+        let counted =
+          list.fold(pre_judgments(known), so_far, fn(tally, pair) {
+            let #(name, answer) = pair
+            case answer, verified(name), change_of(name) {
+              item_policy.PreApprove, False, _ ->
+                PolicyTally(
+                  ..tally,
+                  pre_approved: tally.pre_approved + 1,
+                  unchecked: tally.unchecked + 1,
+                )
+              item_policy.PreApprove, True, Ok(bundle.Kept(..)) ->
+                PolicyTally(
+                  ..tally,
+                  pre_approved: tally.pre_approved + 1,
+                  upheld: tally.upheld + 1,
+                )
+              item_policy.PreApprove, True, _ ->
+                PolicyTally(
+                  ..tally,
+                  pre_approved: tally.pre_approved + 1,
+                  too_permissive: tally.too_permissive + 1,
+                )
+              item_policy.PreDeny(_), _, Ok(bundle.Removed(_))
+              | item_policy.PreDeny(_), _, Error(_)
+              ->
+                case verified(name) {
+                  True ->
+                    PolicyTally(
+                      ..tally,
+                      pre_denied: tally.pre_denied + 1,
+                      upheld: tally.upheld + 1,
+                    )
+                  False ->
+                    PolicyTally(
+                      ..tally,
+                      pre_denied: tally.pre_denied + 1,
+                      unchecked: tally.unchecked + 1,
+                    )
+                }
+              item_policy.PreDeny(_), _, _ ->
+                PolicyTally(
+                  ..tally,
+                  pre_denied: tally.pre_denied + 1,
+                  too_strict: tally.too_strict + 1,
+                )
+              item_policy.NeedsOperator, _, _ | item_policy.HandTo(_), _, _ ->
+                tally
+            }
+          })
+        list.key_set(tallies, version, counted)
+      }
+      _, _, _ -> tallies
+    }
+  })
+}
+
+/// What a bundle policy's denials came to (ADR 0078), per the version
+/// that gave each: proposals it `rejected`, acts it refused and
+/// `record_refusal` kept (`refused_acts`), and bundles it sent back to its
+/// default set after a delegate's return (`sent_back`). A bundle rejected
+/// because the item policy or the delegates denied every item is not the
+/// bundle policy's deny and is not counted.
+pub type DenyTally {
+  DenyTally(rejected: Int, refused_acts: Int, sent_back: Int)
+}
+
+/// The deny tally per bundle policy version.
+pub fn deny_tally(occurrences: List(Occurrence(o))) -> List(#(Int, DenyTally)) {
+  list.fold(occurrences, [], fn(tallies, known) {
+    list.fold(known.entries, tallies, fn(tallies, e) {
+      case e.event {
+        entry.PolicyApplied(
+          version:,
+          outcome: policy.Deny(reason:),
+          deny_asks:,
+          ..,
+        ) ->
+          case reason.category == decisions.every_item_denied, deny_asks {
+            True, _ -> tallies
+            False, Some(_) ->
+              bump_deny(tallies, version, fn(t) {
+                DenyTally(..t, sent_back: t.sent_back + 1)
+              })
+            False, None ->
+              bump_deny(tallies, version, fn(t) {
+                DenyTally(..t, rejected: t.rejected + 1)
+              })
+          }
+        entry.VerdictRefused(denied_by: Some(version), ..) ->
+          bump_deny(tallies, version, fn(t) {
+            DenyTally(..t, refused_acts: t.refused_acts + 1)
+          })
+        _ -> tallies
+      }
+    })
+  })
+}
+
+fn bump_deny(
+  tallies: List(#(Int, DenyTally)),
+  version: Int,
+  change: fn(DenyTally) -> DenyTally,
+) -> List(#(Int, DenyTally)) {
+  let so_far =
+    list.key_find(tallies, version) |> result.unwrap(DenyTally(0, 0, 0))
+  list.key_set(tallies, version, change(so_far))
+}
+
+/// What one delegate point did with the items handed to it (ADR 0078):
+/// `handed` items, of which the delegate `approved`, `corrected` or
+/// `rejected` some, some came back `unjudged`, some are still `out`, and
+/// some were `recalled` when their bundle settled first.
+pub type Escalations {
+  Escalations(
+    handed: Int,
+    approved: Int,
+    corrected: Int,
+    rejected: Int,
+    unjudged: Int,
+    out: Int,
+    /// Out when the bundle settled: recalled, or never created because
+    /// the bundle was rejected at admission.
+    recalled: Int,
+  )
+}
+
+/// The escalations per delegate point, over bundles.
+pub fn escalations(
+  occurrences: List(Occurrence(o)),
+) -> List(#(String, Escalations)) {
+  list.fold(occurrences, [], fn(tallies, known) {
+    let bump = fn(tallies, point, change) {
+      let so_far =
+        list.key_find(tallies, point)
+        |> result.unwrap(Escalations(0, 0, 0, 0, 0, 0, 0))
+      list.key_set(tallies, point, change(so_far))
+    }
+    let tallies =
+      list.fold(known.entries, tallies, fn(tallies, e) {
+        case e.event {
+          entry.PolicyApplied(items:, item_version: Some(_), ..) ->
+            list.fold(items, tallies, fn(tallies, pair) {
+              case pair.1 {
+                item_policy.HandTo(point:) ->
+                  bump(tallies, point, fn(t: Escalations) {
+                    Escalations(..t, handed: t.handed + 1)
+                  })
+                _ -> tallies
+              }
+            })
+          entry.HandedOver(to:, ..) ->
+            list.fold(to, tallies, fn(tallies, pair) {
+              bump(tallies, pair.1, fn(t: Escalations) {
+                Escalations(..t, handed: t.handed + 1)
+              })
+            })
+          entry.Returned(from:, result:, ..) ->
+            bump(tallies, from, fn(t: Escalations) {
+              case result {
+                entry.DelegateApproved ->
+                  Escalations(..t, approved: t.approved + 1)
+                entry.DelegateCorrected(_) ->
+                  Escalations(..t, corrected: t.corrected + 1)
+                entry.DelegateRejected(_) ->
+                  Escalations(..t, rejected: t.rejected + 1)
+                entry.DelegateUnjudged(_) ->
+                  Escalations(..t, unjudged: t.unjudged + 1)
+              }
+            })
+          _ -> tallies
+        }
+      })
+    let settled = occurrence.is_settled(known.status)
+    list.fold(occurrence.outstanding(known), tallies, fn(tallies, pair) {
+      bump(tallies, pair.1, fn(t: Escalations) {
+        case settled {
+          True -> Escalations(..t, recalled: t.recalled + 1)
+          False -> Escalations(..t, out: t.out + 1)
+        }
+      })
+    })
+  })
+}
+
+fn item_version(known: Occurrence(o)) -> Option(Int) {
+  list.find_map(known.entries, fn(e) {
+    case e.event {
+      entry.PolicyApplied(item_version: Some(version), ..) -> Ok(version)
+      _ -> Error(Nil)
+    }
+  })
+  |> option.from_result
+}
+
+fn pre_judgments(known: Occurrence(o)) -> List(#(String, item_policy.Answer)) {
+  list.find_map(known.entries, fn(e) {
+    case e.event {
+      entry.PolicyApplied(items:, item_version: Some(_), ..) -> Ok(items)
+      _ -> Error(Nil)
+    }
+  })
+  |> result.unwrap([])
+}
+
+fn is_accepted(known: Occurrence(o)) -> Bool {
+  case known.status {
+    occurrence.Accepted(..)
+    | occurrence.Held(..)
+    | occurrence.Released(..)
+    | occurrence.Refused(_) -> True
+    _ -> False
+  }
+}
+
+/// The final list after the reviews (`occurrence.reviewed`), or `None`
+/// when a review rejected it.
+fn reviewed_final(known: Occurrence(Bundle(o))) -> Option(Bundle(o)) {
+  let rejected =
+    list.any(occurrence.reviews(known), fn(review) {
+      case review.1 {
+        Reject(_) -> True
+        Approve | Correct(..) -> False
+      }
+    })
+  case rejected {
+    True -> None
+    False -> Some(occurrence.reviewed(known))
+  }
+}
+
+/// Precision: of the items recommended in accepted proposals, the share
+/// kept unchanged, `kept / items_proposed`. It asks how much of what the
+/// recommender proposed was right as proposed. `Error(Nil)` when none was
+/// recommended.
+pub fn bundle_precision(tally: BundleTally) -> Result(Float, Nil) {
+  ratio(tally.kept, tally.items_proposed)
+}
+
+/// Recall: of the items the final lists hold, the share whose slot the
+/// recommender proposed, `(kept + corrected) / (kept + corrected + added)`.
+/// It asks how much of what was needed the recommender thought of, so a
+/// corrected item counts (its slot was proposed) where precision does not,
+/// and a removed item lowers precision but not recall. `Error(Nil)` when
+/// the final lists held none.
+pub fn bundle_recall(tally: BundleTally) -> Result(Float, Nil) {
+  let found = tally.kept + tally.corrected
+  ratio(found, found + tally.added)
+}
+
+fn ratio(part: Int, whole: Int) -> Result(Float, Nil) {
+  case whole {
+    0 -> Error(Nil)
+    _ -> Ok(int.to_float(part) /. int.to_float(whole))
+  }
+}
+
 /// A read a model made, with the evidence it returned.
 pub type Read {
   Read(name: String, argument: String, result: Ref)
@@ -140,8 +701,10 @@ pub type Archive {
     /// and return its content here through the same resolver.
     render: fn(Manifest) -> Result(String, String),
     /// Reads retained elsewhere, such as in the run an explanation points
-    /// into. Return `[]` when the recommendation's own reads are the whole
-    /// story.
+    /// into. It is given the explanation of the recommender that answered
+    /// (inside a `Cascaded` one). Return `[]` when the recommendation's own
+    /// reads are the whole story. A read it returns that the record already
+    /// holds is not added again.
     reads: fn(Explanation) -> List(Read),
     /// The content of a reference to immutable data or evidence: the same
     /// resolver a card uses.
@@ -196,13 +759,22 @@ pub fn example(
       resolve(ref) |> result.map(fn(content) { #(ref, content) })
     }),
   )
+  let explanation = known.recommendation.explanation
+  // Stages of a cascade that abstained read first; the answering stage's
+  // reads are on the recommendation. A read made twice is kept twice.
   let on_record =
-    list.map(known.recommendation.reads, fn(ref) {
-      Read(name: ref.kind, argument: ref.id, result: ref)
-    })
+    vocabulary.abstained(explanation)
+    |> list.flat_map(fn(stage) { stage.reads })
+    |> list.append(known.recommendation.reads)
+    |> list.map(read_of)
   let all_reads =
-    list.append(on_record, archive.reads(known.recommendation.explanation))
-    |> list.unique
+    list.append(
+      on_record,
+      received.without_each(
+        archive.reads(vocabulary.answering(explanation)),
+        on_record,
+      ),
+    )
   use reads <- result.try(
     list.try_map(all_reads, fn(read) {
       resolve(read.result) |> result.map(fn(content) { #(read, content) })
@@ -217,10 +789,149 @@ pub fn example(
   Ok(Example(as_of:, known:, prompt:, context:, reads:, expansions:))
 }
 
-/// The example as a versioned `"decision-example.v1"` document, as JSON
+fn read_of(ref: Ref) -> Read {
+  Read(name: ref.kind, argument: ref.id, result: ref)
+}
+
+/// Which reads a point's model makes, for one read name: what an
+/// application reads to decide which reads to fetch before its model runs.
+/// A read is counted each time it was made, and each time is counted in
+/// one of five places by how its occurrence was judged, by the rule
+/// `tally` states. `times` adds the five.
+pub type ReadTally {
+  ReadTally(
+    /// Examples that made the read at least once.
+    examples: Int,
+    /// Times made for a recommendation people let through as recommended.
+    agreed: Int,
+    /// Times made for a recommendation people let through corrected.
+    corrected: Int,
+    /// Times made for a recommendation people rejected.
+    rejected: Int,
+    /// Times made for a recommendation nobody judged: the policy accepted
+    /// it, or it is still waiting, expired or was withdrawn.
+    unjudged: Int,
+    /// Times made by a failed attempt before the recommendation.
+    failed: Int,
+  )
+}
+
+/// Times the read was made in all: the sum of the tally's five counts.
+pub fn times(tally: ReadTally) -> Int {
+  tally.agreed
+  + tally.corrected
+  + tally.rejected
+  + tally.unjudged
+  + tally.failed
+}
+
+type Judged {
+  Agreed
+  Corrected
+  Rejected
+  Unjudged
+  Failed
+}
+
+/// The read tally per read name, in the order the names first appear. An
+/// example's recommendation makes the reads the export holds
+/// (`Example.reads`: those of cascade stages that abstained, those on the
+/// recommendation, and those the archive returned), and each failed attempt
+/// before it makes the reads it received. A `widened` example also counts
+/// what validators opened, so tally the examples as `example` exports them.
+pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
+  list.fold(examples, [], fn(tallies, example) {
+    let known = example.known
+    let judged = case passed(known) {
+      Some(output) if output == known.recommendation.output -> Agreed
+      Some(_) -> Corrected
+      None ->
+        case is_rejected(known) {
+          True -> Rejected
+          False -> Unjudged
+        }
+    }
+    let made =
+      list.append(
+        list.flat_map(known.attempts, fn(attempt) {
+          list.map(attempt.failure.reads, fn(ref) { #(ref.kind, Failed) })
+        }),
+        list.map(example.reads, fn(pair) {
+          let read: Read = pair.0
+          #(read.name, judged)
+        }),
+      )
+    let tallies =
+      list.fold(made, tallies, fn(tallies, one) {
+        let #(name, judged) = one
+        use t <- bump_read(tallies, name)
+        case judged {
+          Agreed -> ReadTally(..t, agreed: t.agreed + 1)
+          Corrected -> ReadTally(..t, corrected: t.corrected + 1)
+          Rejected -> ReadTally(..t, rejected: t.rejected + 1)
+          Unjudged -> ReadTally(..t, unjudged: t.unjudged + 1)
+          Failed -> ReadTally(..t, failed: t.failed + 1)
+        }
+      })
+    list.map(made, fn(one) { one.0 })
+    |> list.unique
+    |> list.fold(tallies, fn(tallies, name) {
+      use t <- bump_read(tallies, name)
+      ReadTally(..t, examples: t.examples + 1)
+    })
+  })
+}
+
+fn bump_read(
+  tallies: List(#(String, ReadTally)),
+  name: String,
+  change: fn(ReadTally) -> ReadTally,
+) -> List(#(String, ReadTally)) {
+  let so_far =
+    list.key_find(tallies, name)
+    |> result.unwrap(ReadTally(0, 0, 0, 0, 0, 0))
+  list.key_set(tallies, name, change(so_far))
+}
+
+/// The example as a versioned `"decision-example.v2"` document, as JSON
 /// text, as a durable job appends it to a training lake. Outputs keep their
 /// numbers exact, as the point's codec writes them. An error means the
 /// codec cannot encode an output the example carries.
+///
+/// Every document has the same members. After those of the occurrence
+/// come the six of the per-item supervision of a bundle (ADR 0080), each
+/// fact written once:
+///
+/// - `item_policy_version`: the version of the item policy that pre-judged
+///   the bundle at admission, `null` when none did, which is the case of
+///   every occurrence that is not a bundle's.
+/// - `pre_judgments`: `{item, answer}`, the item policy's answer for each
+///   item. An item it handed to a delegate point has the answer `hand_to`
+///   and is not repeated in `hand_overs`.
+/// - `items`: `{item, state}`, where each item stands
+///   (`occurrence.item_states`). Without an item policy it holds only the
+///   items a person named or handed over; a verdict judged the others
+///   with the whole list.
+/// - `item_reasons`: `{by, item, reason}`, every reason a person gave for
+///   one item on the bundle, in a verdict, a hand-over or a review. A
+///   delegate's reason is in `returns`, not here.
+/// - `hand_overs`: `{item, point, by}`, each item a person handed to a
+///   delegate point.
+/// - `returns`: `{item, point, by, result}`, each delegate point's result
+///   for an item, in record order. A `corrected` result holds the reason
+///   and the `command` the delegate corrected the item to, as the point's
+///   codec writes it; a `rejected` one the reason; an `unjudged` one the
+///   cause.
+///
+/// A member with nothing to say is an empty array, so "the item policy
+/// said nothing" (`item_policy_version` set, `pre_judgments` empty) reads
+/// apart from "no item policy" (`item_policy_version` null).
+///
+/// `by` is a person's subject where only a person can act (`verdicts`,
+/// `notes`, `item_reasons`, `hand_overs`, the state `judged_by_person`).
+/// Where a delegate point's own policy may have judged with no person
+/// (`returns`, the state `by_delegate`), it is tagged:
+/// `{"t": "person", "subject": ..}` or `{"t": "point", "point": ..}`.
 pub fn example_to_json(
   example: Example(o),
   output: Codec(o),
@@ -243,8 +954,7 @@ pub fn example_to_json(
       |> result.map(fn(encoded) {
         value.Object(list.append(
           [#("by", value.String(by)), #("verdict", encoded)],
-          // Written only when the verdict has one, so an export of a
-          // verdict without one is the document it was before.
+          // Written only when the verdict has one.
           case surface {
             Some(surface) -> [#("surface", value.String(surface))]
             None -> []
@@ -256,13 +966,14 @@ pub fn example_to_json(
   use assessments <- result.try(
     list.try_map(occurrence.assessments(known), wire.assessment(_, output)),
   )
-  use final <- result.map(case occurrence.final(known) {
+  use final <- result.try(case occurrence.final(known) {
     Some(final) -> wire.encode(output, final)
     None -> Ok(value.Null)
   })
+  use items <- result.map(item_members(known, output))
   let plain = fn(name: String, item: Json) { #(name, exact.from_json(item)) }
   value.Object([
-    plain("format", json.string("decision-example.v1")),
+    plain("format", json.string("decision-example.v2")),
     plain("occurrence", json.string(known.id)),
     plain("point", json.string(known.point)),
     plain("as_of", wire.time(example.as_of)),
@@ -296,8 +1007,178 @@ pub fn example_to_json(
     #("verdicts", value.Array(verdicts)),
     #("assessments", value.Array(assessments)),
     #("final", final),
+    ..items
   ])
   |> value.to_string
+}
+
+/// The per-item supervision of a bundle, as the last six members of the
+/// export, always in this order (`example_to_json` says what each holds).
+/// An error means the codec cannot encode the list a return left.
+fn item_members(
+  known: Occurrence(o),
+  output: Codec(o),
+) -> Result(List(#(String, Value)), String) {
+  let pre =
+    list.find_map(known.entries, fn(e) {
+      case e.event {
+        entry.PolicyApplied(items:, item_version: Some(version), ..) ->
+          Ok(#(version, items))
+        _ -> Error(Nil)
+      }
+    })
+  let #(version, answers) = case pre {
+    Ok(#(version, answers)) -> #(json.int(version), answers)
+    Error(Nil) -> #(json.null(), [])
+  }
+  let pre_judgments =
+    json.array(answers, fn(pair) {
+      json.object([
+        #("item", json.string(pair.0)),
+        #("answer", item_policy.answer_to_json(pair.1)),
+      ])
+    })
+  let items =
+    json.array(occurrence.item_states(known), fn(pair) {
+      json.object([
+        #("item", json.string(pair.0)),
+        #("state", item_state_json(pair.1)),
+      ])
+    })
+  // What people did on the bundle. A delegate's reason and the item
+  // policy's hand-over are written where they were given: in `returns`
+  // and in `pre_judgments`.
+  let reasons =
+    list.flat_map(known.entries, fn(e) {
+      case e.event {
+        entry.Decided(by:, reasons:, ..)
+        | entry.Reviewed(by:, reasons:, ..)
+        | entry.HandedOver(by:, reasons:, ..) ->
+          list.map(reasons, fn(pair) {
+            json.object([
+              #("by", json.string(by)),
+              #("item", json.string(vocabulary.item_name(pair.0))),
+              #("reason", wire.reason(pair.1)),
+            ])
+          })
+        _ -> []
+      }
+    })
+  let hand_overs =
+    list.flat_map(known.entries, fn(e) {
+      case e.event {
+        entry.HandedOver(by:, to:, ..) ->
+          list.map(to, fn(pair) {
+            json.object([
+              #("item", json.string(pair.0)),
+              #("point", json.string(pair.1)),
+              #("by", json.string(by)),
+            ])
+          })
+        _ -> []
+      }
+    })
+  use returns <- result.map(
+    list.filter_map(known.entries, fn(e) {
+      case e.event {
+        entry.Returned(from:, item:, by:, result:, standing:) ->
+          Ok(return_value(from, item, by, result, standing, output))
+        _ -> Error(Nil)
+      }
+    })
+    |> result.all,
+  )
+  let plain = fn(name: String, item: Json) { #(name, exact.from_json(item)) }
+  [
+    plain("item_policy_version", version),
+    plain("pre_judgments", pre_judgments),
+    plain("items", items),
+    plain("item_reasons", json.preprocessed_array(reasons)),
+    plain("hand_overs", json.preprocessed_array(hand_overs)),
+    #("returns", value.Array(returns)),
+  ]
+}
+
+/// One delegate point's result for one item. A correction holds the
+/// command the item has in `standing`, the list as the return left it,
+/// taken from that list as `output` encodes it, so its numbers stay exact.
+fn return_value(
+  from: String,
+  item: vocabulary.Item,
+  by: Option(String),
+  result: entry.DelegateResult,
+  standing: o,
+  output: Codec(o),
+) -> Result(Value, String) {
+  let name = vocabulary.item_name(item)
+  let reason = fn(reason) { #("reason", exact.from_json(wire.reason(reason))) }
+  use result <- result.map(case result {
+    entry.DelegateApproved -> Ok(exact.tagged("approved", []))
+    entry.DelegateCorrected(reason: given) -> {
+      use encoded <- result.try(wire.encode(output, standing))
+      bundle.encoded_command(encoded, item: name)
+      |> result.replace_error(
+        "the list a return left does not hold the corrected item " <> name,
+      )
+      |> result.map(fn(command) {
+        exact.tagged("corrected", [reason(given), #("command", command)])
+      })
+    }
+    entry.DelegateRejected(reason: given) ->
+      Ok(exact.tagged("rejected", [reason(given)]))
+    entry.DelegateUnjudged(cause:) ->
+      Ok(exact.tagged("unjudged", [#("cause", value.String(cause))]))
+  })
+  value.Object([
+    #("item", value.String(name)),
+    #("point", value.String(from)),
+    #("by", exact.from_json(judge_json(by, from))),
+    #("result", result),
+  ])
+}
+
+/// Who judged an item at a delegate point: the person named, or the
+/// point's own policy when no person did.
+fn judge_json(by: Option(String), point: String) -> Json {
+  case by {
+    Some(subject) -> wire.tagged("person", [#("subject", json.string(subject))])
+    None -> wire.tagged("point", [#("point", json.string(point))])
+  }
+}
+
+fn item_state_json(state: occurrence.ItemState) -> Json {
+  case state {
+    occurrence.PreJudged(answer:) ->
+      wire.tagged("pre_judged", [
+        #("answer", item_policy.answer_to_json(answer)),
+      ])
+    occurrence.JudgedByPerson(by:, how:, pre:) ->
+      wire.tagged("judged_by_person", [
+        #("by", json.string(by)),
+        #(
+          "judged",
+          json.string(case how {
+            entry.Kept -> "kept"
+            entry.Changed -> "changed"
+            entry.Removed -> "removed"
+          }),
+        ),
+        #("pre", item_policy.answer_to_json(pre)),
+      ])
+    occurrence.Out(point:) ->
+      wire.tagged("out", [#("point", json.string(point))])
+    occurrence.ByDelegate(point:, by:, kept:) ->
+      wire.tagged("by_delegate", [
+        #("point", json.string(point)),
+        #("by", judge_json(by, point)),
+        #("kept", json.bool(kept)),
+      ])
+    occurrence.ReturnedUnjudged(point:, cause:) ->
+      wire.tagged("returned_unjudged", [
+        #("point", json.string(point)),
+        #("cause", json.string(cause)),
+      ])
+  }
 }
 
 fn verdicts(known: Occurrence(o)) -> List(#(String, Verdict(o))) {
@@ -319,7 +1200,8 @@ fn surfaced_verdicts(
   let reviewed =
     list.filter_map(known.entries, fn(entry) {
       case entry.event {
-        entry.Reviewed(by:, verdict:, surface:) -> Ok(#(by, verdict, surface))
+        entry.Reviewed(by:, verdict:, surface:, ..) ->
+          Ok(#(by, verdict, surface))
         _ -> Error(Nil)
       }
     })
@@ -363,7 +1245,7 @@ pub fn replay_one(
   candidate: Model(o),
   same same: fn(o, o) -> Bool,
 ) -> Replay {
-  case model.run(candidate, example.known.context, sources(example)) {
+  case answer(example, candidate) {
     Error(failure) ->
       Replay(tally: nothing, unanswered: [#(example.known.id, failure)])
     Ok(recommendation) ->
@@ -372,6 +1254,66 @@ pub fn replay_one(
         unanswered: [],
       )
   }
+}
+
+/// What `candidate` answers on one example, with the example as its whole
+/// world: the recorded context and the recorded reads (`sources`), through
+/// `decisions/model.run`, so a candidate that raises or asks for a read the
+/// record lacks is an `Error`. Every replay runs the candidate this way;
+/// call it to score a candidate by a metric of your own.
+pub fn answer(
+  example: Example(o),
+  candidate: Model(o),
+) -> Result(Recommendation(o), Failure) {
+  model.run(candidate, example.known.context, sources(example))
+}
+
+/// What a candidate model's lists would have scored on recorded bundles.
+pub type BundleReplay {
+  BundleReplay(
+    /// The candidate's lists counted by the rules of `BundleTally`, as
+    /// `bundle_tally` counts the recorded recommendations.
+    tally: BundleTally,
+    /// Occurrences the candidate could not answer, as in `Replay`. They
+    /// count nowhere in `tally`, not even in `proposed`.
+    unanswered: List(#(String, Failure)),
+  )
+}
+
+/// Run `candidate` over the examples of a bundle point, as `replay` does,
+/// and score each list it answers item by item against what people let
+/// through, by the rules `bundle_tally` uses for the recorded
+/// recommendation: the same final list (after the reviews), the same
+/// `bundle.diff`, and the same items judged by a person. An item of the
+/// candidate's list that no person judged, because the item policy or a
+/// delegate point's policy judged it or the policy released the list,
+/// counts in `unverified`; so does an item the candidate proposed that
+/// nobody saw, on a bundle an item policy pre-judged, and an item the
+/// recommendation held that the candidate left out and no person judged,
+/// so the candidate is neither credited nor marked down for what nobody
+/// checked. Where a person judged the list whole (a verdict with no item
+/// policy, or a review), an item the candidate proposed that the final
+/// list lacks counts as `removed`: that list is the one a person left as
+/// complete. So `bundle_precision` and `bundle_recall` of the candidate's
+/// tally compare with those of the recorded one over the same examples. A
+/// proposal rejected or denied is counted as the record says, whatever the
+/// candidate answered.
+pub fn bundle_replay(
+  examples: List(Example(Bundle(o))),
+  candidate: Model(Bundle(o)),
+) -> BundleReplay {
+  let #(tally, unanswered) =
+    list.fold(examples, #(no_bundles, []), fn(sum, example) {
+      let #(tally, unanswered) = sum
+      case answer(example, candidate) {
+        Ok(recommendation) -> #(
+          add_bundles(tally, bundle_score(example.known, recommendation.output)),
+          unanswered,
+        )
+        Error(failure) -> #(tally, [#(example.known.id, failure), ..unanswered])
+      }
+    })
+  BundleReplay(tally:, unanswered: list.reverse(unanswered))
 }
 
 /// What `policy` would have said about a recorded example when it was
@@ -384,7 +1326,7 @@ pub fn replay_one(
 pub fn answer_under(
   example: Example(o),
   policy candidate: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Outcome {
   let known = example.known
   let facts =
@@ -406,14 +1348,10 @@ pub fn candidate_under(
   example: Example(o),
   candidate candidate: Model(o),
   policy policy_version: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Result(#(Recommendation(o), Outcome), Failure) {
   let known = example.known
-  use recommendation <- result.map(model.run(
-    candidate,
-    known.context,
-    sources(example),
-  ))
+  use recommendation <- result.map(answer(example, candidate))
   let facts =
     decisions.policy_facts(point, recommendation, informed: known.informed)
   #(
@@ -461,7 +1399,7 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
         case pending.ended, pending.expected {
           Some(vocabulary.Superseded(_)), _ ->
             Coverage(..sum, superseded_before: sum.superseded_before + 1)
-          Some(vocabulary.DeadlinePassed), _ ->
+          Some(vocabulary.DeadlinePassed), _ | Some(vocabulary.Recalled), _ ->
             Coverage(..sum, lapsed_before: sum.lapsed_before + 1)
           None, True -> Coverage(..sum, still_expected: sum.still_expected + 1)
           None, False -> sum
@@ -482,7 +1420,11 @@ pub fn merge(replays: List(Replay)) -> Replay {
 }
 
 /// A candidate's whole world for one example: the recorded context and
-/// the recorded reads.
+/// the recorded reads. A read answers by its name and argument, the last
+/// recorded one every time (`model.recorded`), so a replay is exact
+/// unless the record holds one read twice with different content, made
+/// twice by one model or once each by two stages of a cascade: then every
+/// such read is answered with the later content.
 pub fn sources(example: Example(o)) -> model.Sources {
   model.recorded(
     context: example.context,
@@ -516,7 +1458,7 @@ pub fn widened(example: Example(o)) -> Example(o) {
 /// as a review, ended their judgment.
 fn is_rejected(known: Occurrence(o)) -> Bool {
   case known.status {
-    occurrence.Rejected(_) -> True
+    occurrence.Rejected(..) -> True
     occurrence.Released(..) ->
       passed(known) == None
       && list.any(occurrence.reviews(known), fn(review) {
@@ -538,7 +1480,8 @@ fn passed(known: Occurrence(o)) -> Option(o) {
     | occurrence.Refused(_) -> let_through(known)
     occurrence.Recommended(_)
     | occurrence.Awaiting(_)
-    | occurrence.Rejected(_)
+    | occurrence.WaitingForReturns
+    | occurrence.Rejected(..)
     | occurrence.Expired(_)
     | occurrence.Withdrawn(_) -> None
   }

@@ -78,6 +78,59 @@ pub fn waited_minutes() -> Key(Float) {
   number("waited_minutes")
 }
 
+/// On a bundle point, the number of items that still need a person: the
+/// item policy left them to the operators and nobody has judged them
+/// (ADR 0078). The library declares it, with the six counts below, on
+/// every bundle point and counts it from the record; a policy reads it as
+/// any number fact, and a bundle whose count is above zero never proceeds.
+pub fn pending() -> Key(Float) {
+  number("pending")
+}
+
+/// On a bundle point, the items the item policy pre-approved and nobody
+/// has judged since.
+pub fn pre_approved() -> Key(Float) {
+  number("pre_approved")
+}
+
+/// On a bundle point, the items a person judged and kept.
+pub fn approved_by_person() -> Key(Float) {
+  number("approved_by_person")
+}
+
+/// On a bundle point, the items the item policy pre-denied and nobody has
+/// judged since.
+pub fn pre_denied() -> Key(Float) {
+  number("pre_denied")
+}
+
+/// On a bundle point, the items a person judged and left out.
+pub fn denied_by_person() -> Key(Float) {
+  number("denied_by_person")
+}
+
+/// On a bundle point, the items handed to a delegate point, ever.
+pub fn handed_over() -> Key(Float) {
+  number("handed_over")
+}
+
+/// On a bundle point, the items whose person judgment overrides the item
+/// policy's pre-judgment: a pre-approved item left out, a pre-denied item
+/// kept.
+pub fn overridden() -> Key(Float) {
+  number("overridden")
+}
+
+/// The names of the seven judgment counts a bundle point declares, in the
+/// order above. An application fact of one of these names on a bundle
+/// point is refused by `decisions.publishable`.
+pub fn judgment_counts() -> List(String) {
+  [
+    "pending", "pre_approved", "approved_by_person", "pre_denied",
+    "denied_by_person", "handed_over", "overridden",
+  ]
+}
+
 /// The key's name.
 pub fn name(key: Key(a)) -> String {
   key.name

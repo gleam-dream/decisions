@@ -45,7 +45,7 @@ fn hold(env: kit.Env, id: String, seconds: Int) -> Nil {
 
 fn read_with(
   env: kit.Env,
-  desk: decisions.Desk(String, decisions_postgres.Tx),
+  desk: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),
   id: String,
   caller_timeout: option.Option(String),
 ) {

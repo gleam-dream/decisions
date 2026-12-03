@@ -148,7 +148,6 @@ pub fn port() -> Port(Tx) {
       raw_put(tx.memory, "next_id", int.to_string(next))
       "occ-" <> int.to_string(next)
     },
-    members: fn(tx: Tx, bundle) { Ok(members(tx.memory, bundle)) },
   )
 }
 
@@ -385,17 +384,6 @@ fn waiting(memory: Memory, point: String, subject: Subject) -> List(String) {
   |> list.sort(string.compare)
 }
 
-fn members(memory: Memory, bundle: String) -> List(#(String, Head)) {
-  heads(memory)
-  |> list.filter(fn(pair) {
-    case { pair.1 }.bundle {
-      Some(of) -> vocabulary.bundle_key(of) == bundle
-      None -> False
-    }
-  })
-  |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-}
-
 fn schedule(
   tx: Tx,
   point: String,
@@ -458,7 +446,6 @@ fn head_to_json(head: Head) -> Json {
     #("approved", json.array(head.approved, json.string)),
     #("may_not_decide", json.array(head.may_not_decide, json.string)),
     #("review_pending", json.bool(head.review_pending)),
-    #("bundle", wire.optional(head.bundle, wire.bundle)),
   ])
 }
 
@@ -481,11 +468,6 @@ fn head_decoder() -> Decoder(Head) {
     decode.list(decode.string),
   )
   use review_pending <- decode.field("review_pending", decode.bool)
-  use bundle <- decode.optional_field(
-    "bundle",
-    None,
-    decode.optional(wire.bundle_decoder()),
-  )
   decode.success(Head(
     point:,
     subject:,
@@ -496,7 +478,6 @@ fn head_decoder() -> Decoder(Head) {
     approved:,
     may_not_decide:,
     review_pending:,
-    bundle:,
   ))
 }
 

@@ -318,7 +318,7 @@ pub fn an_isolated_model_dies_with_its_caller_test() {
     model.new(fn(_, _) {
       process.send(started, process.self())
       process.sleep_forever()
-      Error(model.Declined("unreachable"))
+      Error(model.failure(model.Declined("unreachable")))
     })
   let caller =
     process.spawn_unlinked(fn() {

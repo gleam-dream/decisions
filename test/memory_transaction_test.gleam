@@ -1,7 +1,7 @@
 //// A verb on the in-memory store runs only in `memory.transaction`, so an
 //// error from its body puts every row back.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/memory.{type Tx}
 import decisions/policy.{AnyoneHolding, Never, Proceed, When}
 import decisions/store
@@ -16,7 +16,7 @@ import support/world
 /// A point that proceeds on its own and releases to a tool that records
 /// its effect. Its store refuses the settlement notice, the last write of
 /// a release.
-fn desk() -> Desk(String, Tx) {
+fn desk() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     decisions.point("mt.point", wire.text()),
     drives: fn(_) {

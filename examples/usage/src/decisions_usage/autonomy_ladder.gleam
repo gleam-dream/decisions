@@ -30,7 +30,7 @@ pub fn confidence_signal(value: Float) -> #(String, Fact) {
 }
 
 /// The point declares the signal, so a policy may read it.
-pub fn point() -> decisions.Point(Refund) {
+pub fn point() -> decisions.Point(Refund, decisions.Ordinary) {
   clinic.refund_point() |> decisions.signal(confidence())
 }
 
@@ -100,7 +100,7 @@ pub fn publish(
 
 /// The desk reads whichever version is published, in the caller's
 /// transaction.
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) { clinic.refund_fee() },

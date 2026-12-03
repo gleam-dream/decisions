@@ -82,6 +82,7 @@ fn archive(w: World) -> Archive {
     content: fn(ref: Ref) {
       platform(w)(ref)
       |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+      |> result.map_error(model.failure)
     },
   )
 }
@@ -198,7 +199,7 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
   assert occurrence.assessments(early.known) == []
   assert list.length(occurrence.assessments(late.known)) == 1
   let assert Ok(document) = learning.example_to_json(late, invoice.codec())
-  assert string.contains(document, "decision-example.v1")
+  assert string.contains(document, "decision-example.v2")
   assert string.contains(document, standing)
 
   // Before the recommendation, there is nothing to export.
@@ -219,7 +220,10 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
     == [
       #(
         recommended.id,
-        model.NotRecorded(read: "tax_standing", argument: "99.999.999/0001-99"),
+        model.failure(model.NotRecorded(
+          read: "tax_standing",
+          argument: "99.999.999/0001-99",
+        )),
       ),
     ]
   assert world.count(w.outside, "portal.calls") == 1

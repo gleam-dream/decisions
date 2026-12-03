@@ -1,5 +1,7 @@
 # Occurrences proposed together are a bundle, completed by a follower
 
+Superseded by [ADR-0077](0077-a-bundle-is-one-occurrence-whose-output-is-an-ordered-list-of-named-commands.md#adr-0077).
+
 <a id="adr-0058"></a>
 
 Recorded on 2026-11-27.

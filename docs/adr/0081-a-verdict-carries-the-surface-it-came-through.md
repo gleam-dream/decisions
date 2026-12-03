@@ -1,16 +1,16 @@
 # A verdict carries the surface it came through
 
-<a id="adr-0077"></a>
+<a id="adr-0081"></a>
 
-Recorded on 2026-12-02. Extends [ADR-0011](0011-a-verdict-is-bound-to-the-showing-it-was-given-on.md#adr-0011).
+Recorded on 2026-12-02, as ADR-0077 on its branch, and renumbered when the bundle decision took that number. Extends [ADR-0011](0011-a-verdict-is-bound-to-the-showing-it-was-given-on.md#adr-0011).
 
 ## Decision
 
 - A card can say what the verdict given on it comes through: `decisions.through(card, surface)` returns the card with the surface set, and `decisions.surface(card)` reads it back (`Option(String)`). A card from `open` or `resume` has none, and `expand` and `note` keep the card's surface.
-- `decide` records the card's surface on the `decided` entry, `review` on the `reviewed` entry, and a refusal at release carries it in the rollback token to the `verdict_refused` entry. `entry.Decided`, `entry.Reviewed` and `entry.VerdictRefused` gain a last field, `surface: Option(String)`.
+- `decide` and the bundle verdict verbs record the card's surface on the `decided` entry, `review` and the bundle review verbs on the `reviewed` entry, and a refused verdict, at release or by a policy's deny, carries it in the rollback token to the `verdict_refused` entry. `entry.Decided`, `entry.Reviewed` and `entry.VerdictRefused` gain a last field, `surface: Option(String)`.
 - The library stores the surface as given and never reads it. No check, policy, eligibility, tally, replay or invariant depends on it; what a surface means and how it is spelled (`"desk"`, `"mcp:claude-desktop"`) belong to the application.
 - The surface lives in the entry's stored text, as a `surface` member written only when there is one. A verdict without one is stored byte for byte as before; an entry stored before surfaces existed reads with `None`; a release that knows no surface reads a newer verdict, since its decoders leave unknown members out. The storage port and the PostgreSQL schema do not change, so `decisions_postgres` needs no migration.
-- The `decision-example.v1` export writes a verdict's `surface` member only when it has one, so an export of verdicts without one is the document it was before, and its format name does not change.
+- The `decision-example.v2` export writes a verdict's `surface` member only when it has one.
 - A verdict sent again on the same card stands as before, whatever surface it is sent through, and keeps the surface it was first recorded with.
 
 ## Why
@@ -32,6 +32,6 @@ Recorded on 2026-12-02. Extends [ADR-0011](0011-a-verdict-is-bound-to-the-showin
 
 ## What changes for consumers
 
-- `decisions` (next release): new `decisions.through` and `decisions.surface`.
+- `decisions` 0.4: new `decisions.through` and `decisions.surface`.
 - Source changes: `entry.Decided`, `entry.Reviewed` and `entry.VerdictRefused` gain a `surface` field, so a pattern that names every field, or a constructor, must add it (as `entry.Expected` gained `valid_until` in [ADR-0054](0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054)). A pattern with `..` compiles unchanged.
 - Stored records: none change, and none need a migration. `decisions_otp` and `decisions_postgres` keep their code.

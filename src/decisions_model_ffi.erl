@@ -9,13 +9,16 @@ with_cell(Body) ->
     Cell = ets:new(decisions_model_reads, [ordered_set, public]),
     try
         Value = Body(Cell),
-        Reads = [Ref || {_, Ref} <- ets:tab2list(Cell)],
-        {ok, {Value, Reads}}
+        {ok, {Value, reads(Cell)}}
     catch
-        Class:Reason -> {error, describe(Class, Reason)}
+        Class:Reason -> {error, {describe(Class, Reason), reads(Cell)}}
     after
         ets:delete(Cell)
     end.
+
+%% The reads pushed so far, in the order they were pushed.
+reads(Cell) ->
+    [Ref || {_, Ref} <- ets:tab2list(Cell)].
 
 push(Cell, Ref) ->
     try
