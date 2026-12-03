@@ -330,6 +330,109 @@ pub fn a_cascade_shows_the_stages_that_abstained_test() {
     == explanation
 }
 
+pub fn a_nested_cascade_keeps_abstaining_reads_off_the_recommendation_test() {
+  let inner = model.cascade([abstains, answers])
+  let expected =
+    Cascaded(
+      abstained: [Abstention(reads: [read("rule", "s1")], reason: None)],
+      answer: RuleFired("probe"),
+    )
+  // As a stage of another cascade, and run inside another model.
+  let assert Ok(staged) =
+    model.run(model.cascade([model.stage(inner)]), context(), sources())
+  assert staged.reads == [read("llm", "s3")]
+  assert staged.explanation == expected
+  let assert Ok(wrapped) =
+    model.run(
+      model.new(fn(c, s) { model.run(inner, c, s) }),
+      context(),
+      sources(),
+    )
+  assert wrapped.reads == [read("llm", "s3")]
+  assert wrapped.explanation == expected
+}
+
+pub fn a_reporting_stage_is_believed_test() {
+  // The tool read `lost` and failed; the agent received only `kept`.
+  let agent = fn(answering: Bool) {
+    model.stage(
+      model.reporting(fn(_, sources: model.Sources) {
+        let _ = sources.read("tool", "lost")
+        case answering {
+          True -> Ok(answer("x", [read("tool", "kept")]))
+          False ->
+            Error(
+              model.with_reads(model.Declined("no"), [read("tool", "kept")]),
+            )
+        }
+      }),
+    )
+  }
+  let assert Ok(abstained) =
+    model.run(model.cascade([agent(False), answers]), context(), sources())
+  let assert Cascaded(abstained: [Abstention(reads:, reason: Some("no"))], ..) =
+    abstained.explanation
+  assert reads == [read("tool", "kept")]
+  let assert Ok(answered) =
+    model.run(model.cascade([agent(True)]), context(), sources())
+  assert answered.reads == [read("tool", "kept")]
+}
+
+pub fn a_decline_backed_by_evidence_stops_the_cascade_test() {
+  let exchange = Ref("exchange", "x1", "1")
+  let backed = fn(_, sources: model.Sources) {
+    let _ = sources.read("classifier", "s2")
+    Error(model.with_evidence(model.Declined("unsure"), [exchange]))
+  }
+  let assert Error(failure) =
+    model.run(model.cascade([abstains, backed, answers]), context(), sources())
+  assert model.without_evidence(failure) == model.Declined("unsure")
+  assert model.evidence_of(failure) == [exchange]
+  assert model.reads_of(failure)
+    == [read("rule", "s1"), read("classifier", "s2")]
+}
+
+pub fn reads_keep_the_order_received_around_an_inner_run_test() {
+  let inner =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("x", "1")
+      Ok(answer("x", []))
+    })
+  let outer =
+    model.new(fn(c, sources: model.Sources) {
+      let _ = sources.read("a", "0")
+      model.run(inner, c, sources)
+    })
+  let assert Ok(recommended) = model.run(outer, context(), sources())
+  assert recommended.reads == [read("a", "0"), read("x", "1")]
+
+  let failing_inner =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("x", "1")
+      Error(model.Undecodable("no"))
+    })
+  let failing_outer =
+    model.new(fn(c, sources: model.Sources) {
+      let _ = sources.read("a", "0")
+      model.run(failing_inner, c, sources)
+    })
+  let assert Error(failure) = model.run(failing_outer, context(), sources())
+  assert model.reads_of(failure) == [read("a", "0"), read("x", "1")]
+}
+
+pub fn a_typed_reader_keeps_its_reads_when_decide_raises_test() {
+  let typed =
+    model.over_reporting(
+      fn(_, sources: model.Sources) {
+        sources.read("profile", "ana") |> result.map(fn(c) { c.body })
+      },
+      fn(_) { panic as "boom" },
+    )
+  let assert Error(failure) = model.run(typed, context(), sources())
+  let assert model.Raised(_) = model.without_evidence(failure)
+  assert model.reads_of(failure) == [read("profile", "ana")]
+}
+
 fn archive() -> learning.Archive {
   Archive(
     render: fn(_) { Ok("prompt") },

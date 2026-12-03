@@ -525,7 +525,7 @@
     [`model.over(reader, decide)`], [Observed.], [A model that decides from a typed context its reader builds.],
     [`model.reporting(call)`], [Reported: the reads on its recommendation, believed.], [An agent loop whose tool can read and then fail.],
     [`model.over_reporting(reader, decide)`], [The reader's reads observed, and the reads `decide` reports.], [An agent that starts from a typed context.],
-    [`model.cascade(stages)`], [The reads of the stage that answered. Each stage that abstained before it is in the explanation, `Cascaded(abstained, answer)`, with its reads and the reason it declined (#adr(79)).], [Cheap stages first; a stage abstains with `None` or by declining (`Declined`), and any other failure stops the cascade. No answer is `Declined`. `model.stage(model)` turns a model into a stage.],
+    [`model.cascade(stages)`], [The reads of the stage that answered. Each stage that abstained before it is in the explanation, `Cascaded(abstained, answer)`, with its reads and the reason it declined (#adr(79)).], [Cheap stages first; a stage abstains with `None` or by declining (`Declined`), and any other failure, or a decline backed by evidence, stops the cascade. No answer is `Declined`. `model.stage(model)` turns a model into a stage. A stage that names its reads is believed; the reads of one that names none are observed.],
   ))
   #points(
     [`model.run` is the only way to call a model; the fixture `call_a_model_without_run` fails to compile. It puts the reads the model received on the recommendation, contains a model that raises as `Raised`, leaves nothing it set up behind, and answers a read made after the model returned without recording it.],

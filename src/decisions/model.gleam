@@ -39,8 +39,8 @@
 //// foreign function on each for `run`.
 
 import decisions/vocabulary.{
-  type Abstention, type Manifest, type Recommendation, type Ref, Abstention,
-  Cascaded, Recommendation, Ref,
+  type Abstention, type Explanation, type Manifest, type Recommendation,
+  type Ref, Abstention, Cascaded, Recommendation, Ref,
 }
 import decisions/wire
 import gleam/bit_array
@@ -248,7 +248,9 @@ pub fn reporting(
 }
 
 /// One step of a cascade: it recommends, or abstains with `None` or by
-/// declining (`Declined`).
+/// declining (`Declined`). A stage whose recommendation or failure names
+/// its reads is believed, as `run` is for the model `stage` wraps; the
+/// reads of one that names none are observed.
 pub type Stage(output) =
   fn(Manifest, Sources) -> Result(Option(Recommendation(output)), Failure)
 
@@ -260,8 +262,9 @@ pub type Stage(output) =
 /// it declined, around the answering stage's own explanation. A cascade
 /// whose first stage answers has that stage's explanation unchanged. When
 /// no stage answers the failure is `Declined`, carrying every read the
-/// stages received; any other failure of a stage stops the cascade,
-/// carrying the reads received so far.
+/// stages received. Any other failure of a stage stops the cascade,
+/// carrying the reads received so far, and so does a decline backed by
+/// evidence (`with_evidence`), so that the evidence stays on the record.
 pub fn cascade(stages: List(Stage(output))) -> Model(output) {
   reporting(fn(context, sources) { first(stages, context, sources, [], []) })
 }
@@ -288,18 +291,32 @@ fn first(
     [stage, ..rest] ->
       case observing(sources, fn(observed) { stage(context, observed) }) {
         Error(failure) -> Error(after_reads(received, failure))
-        Ok(#(Error(failure), reads)) ->
-          case without_evidence(failure) {
-            Declined(reason:) -> abstain(rest, reads, Some(reason))
-            _ ->
-              Error(after_reads(
-                received,
-                with_reads(failure, without_each(reads, reads_of(failure))),
+        Ok(#(Error(failure), observed)) -> {
+          // A stage whose failure names its reads is believed, as `run` is
+          // for the model `stage` wraps; one that names none is observed.
+          let reads = case reads_of(failure) {
+            [] -> observed
+            named -> named
+          }
+          case without_evidence(failure), evidence_of(failure) {
+            // A decline the model backed with evidence stops the cascade,
+            // so the evidence stays on the record.
+            Declined(reason:), [] -> abstain(rest, reads, Some(reason))
+            _, _ ->
+              Error(with_reads(
+                without_reads(failure),
+                list.append(received, reads),
               ))
           }
+        }
         Ok(#(Ok(None), reads)) -> abstain(rest, reads, None)
-        Ok(#(Ok(Some(recommendation)), reads)) -> {
-          let recommendation = with_reads_on(recommendation, reads)
+        Ok(#(Ok(Some(recommendation)), observed)) -> {
+          // A stage that names its reads is believed, as `run` is for the
+          // model `stage` wraps; one that names none is observed.
+          let recommendation = case recommendation.reads {
+            [] -> with_reads_on(recommendation, observed)
+            _ -> recommendation
+          }
           Ok(case abstained {
             [] -> recommendation
             _ ->
@@ -345,15 +362,18 @@ pub fn over_reporting(
       Error(failure) -> Error(failure)
       Ok(#(Error(failure), read)) -> Error(after_reads(read, failure))
       Ok(#(Ok(context), read)) ->
-        case decide(context) {
-          Ok(recommendation) ->
+        // `decide` is observed only to keep the reader's reads when it
+        // raises; what it observed is not counted (it reports).
+        case observing(sources, fn(_) { decide(context) }) {
+          Ok(#(Ok(recommendation), _)) ->
             Ok(
               Recommendation(
                 ..recommendation,
                 reads: merged(read, recommendation.reads),
               ),
             )
-          Error(failure) -> Error(after_reads(read, failure))
+          Ok(#(Error(failure), _)) -> Error(after_reads(read, failure))
+          Error(raised) -> Error(after_reads(read, without_reads(raised)))
         }
     }
   })
@@ -384,7 +404,10 @@ pub fn run(
       Error(case model.counting {
         Reported -> failure
         Observed ->
-          with_reads(failure, without_each(observed, reads_of(failure)))
+          with_reads(
+            without_reads(failure),
+            in_order(named: reads_of(failure), observed:),
+          )
       })
     Ok(#(Ok(recommendation), observed)) ->
       Ok(case model.counting {
@@ -394,18 +417,38 @@ pub fn run(
   }
 }
 
-/// The recommendation with the observed reads after the reads it already
-/// names. A read it names and was also observed is one read, so a model
-/// that runs another model inside it, whose recommendation names its own
-/// reads, does not count them twice.
+/// The recommendation with the reads it names and the reads observed. A
+/// read it names and was also observed is one read, so a model that runs
+/// another model inside it, whose recommendation names its own reads, does
+/// not count them twice; and a read of a cascade stage that abstained,
+/// which its explanation holds, is not put on the recommendation.
 fn with_reads_on(
   recommendation: Recommendation(output),
   observed: List(Ref),
 ) -> Recommendation(output) {
+  let observed =
+    without_each(observed, abstained_reads(recommendation.explanation))
   Recommendation(
     ..recommendation,
-    reads: merged(recommendation.reads, observed),
+    reads: in_order(named: recommendation.reads, observed:),
   )
+}
+
+/// The reads named and not observed first, then every observed read in
+/// the order observed: a read named and observed counts once, in its
+/// observed place.
+fn in_order(named named: List(Ref), observed observed: List(Ref)) -> List(Ref) {
+  list.append(without_each(named, observed), observed)
+}
+
+/// The reads of the cascade stages that abstained, in the order received.
+fn abstained_reads(explanation: Explanation) -> List(Ref) {
+  case explanation {
+    Cascaded(abstained:, answer:) ->
+      list.flat_map(abstained, fn(stage) { stage.reads })
+      |> list.append(abstained_reads(answer))
+    _ -> []
+  }
 }
 
 /// `named`, then each of `observed` that `named` does not already account
@@ -542,7 +585,9 @@ pub fn digest(body: String) -> String {
 /// A model as one stage of a cascade: it answers with its recommendation,
 /// a model that declines (`Declined`) abstains with its reason on the
 /// record, and any other failure stops the cascade. Its reads are counted
-/// as the model's own are.
+/// as the model's own are: observed or reported. The stage returns the
+/// model's failure as `run` gave it, so outside a cascade a decline is
+/// `Error`, not `Ok(None)`.
 pub fn stage(model: Model(output)) -> Stage(output) {
   fn(context, sources) { run(model, context, sources) |> result.map(Some) }
 }

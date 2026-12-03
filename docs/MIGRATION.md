@@ -101,7 +101,13 @@ A model run keeps what it received (ADR-0079).
   list every field need it. Attempts written by 0.4 decode with none.
 - A recommendation's reads keep repeats, in the order received.
 - A cascade stage that fails with `Declined` abstains, and the next stage
-  runs; it used to stop the cascade.
+  runs; it used to stop the cascade. A decline backed by evidence still stops
+  it. `model.stage(model)` returns the model's decline as `Error`, where it
+  returned `Ok(None)`.
+- A cascade stage whose recommendation names its reads is believed; reads it
+  made and did not name are no longer added.
+- `model.evidence_of` returns the evidence of every nested `WithEvidence`,
+  not only the outermost.
 - `learning.read_tally` is new.
 
 ### Measurement
