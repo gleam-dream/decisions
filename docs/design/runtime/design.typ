@@ -71,7 +71,7 @@
     [*Handling*], [*Given for*], [*What the runtime does*],
     [`Redeliver`], [A desk refusal with disposition `Transient`: a contended or unavailable store], [Delivers the job again soon, not counted],
     [`Backoff`], [`ApplicationFailed` or a raise; a desk refusal with disposition `Retry`: `StoreFailed(Conflict)`, `NoPolicy`, `ConsultFailed`, `ToolUnsure`], [Delivers the job again after a backoff, counted; when the attempts are used, sets it aside],
-    [`SetAside`], [A desk refusal with disposition `Poisoned`: `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken`], [Sets the job aside at once for an operator],
+    [`SetAside`], [A desk refusal with disposition `Poisoned`: `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken`], [Sets the job aside at once for an operator],
     [`Drop`], [A desk refusal with disposition `Final`: the occurrence moved on or the job can never apply], [Treats the job as done],
   ))
   #points([A job for a point the runtime was not given, and a notice no follower serves, are set aside at once. The timing of each runtime is in "The two adapters compared".])

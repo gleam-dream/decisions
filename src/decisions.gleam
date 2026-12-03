@@ -1307,6 +1307,13 @@ pub type Refusal {
   /// a bundle (`vocabulary.ParentBundle`): the parent of a delegate
   /// occurrence, which only `take` recommends.
   ReservedParent(bundle: String)
+  /// `recommend`, `recommend_once` or `record_failure` was given reads
+  /// that give one read two contents: on the recommendation, across it and
+  /// the reads of the cascade stages that abstained before it, or on the
+  /// failure. No run makes such reads, and no replay could give each reader
+  /// what it received, so nothing was written. Only a record written before
+  /// 0.5 holds such reads, and the library reads it back as it was stored.
+  ContradictoryReads(two: vocabulary.TwoContents)
   /// The policy could not be read.
   NoPolicy(reason: String)
   /// The policy read for this point fails `publishable`.
@@ -1411,7 +1418,7 @@ pub type Disposition {
 /// | `StoreFailed(Contended)`, `StoreFailed(Unavailable)` | `Transient` | Nothing written, or the outcome is unknown; another try is the remedy |
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
 /// | `NoPolicy`, `ConsultFailed`, `HandOverFailed`, `ReturnFailed`, `RecallFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec or the key; the occurrence or its trigger still waits |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec or the key; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {
@@ -1427,6 +1434,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     Unreadable(_)
     | Unpublishable(_)
     | InvalidFacts(_)
+    | ContradictoryReads(_)
     | Unencodable(_)
     | KeyTaken(_)
     | ReservedParent(_) -> Poisoned
@@ -1548,6 +1556,8 @@ pub fn describe(refusal: Refusal) -> String {
     RecallFailed(point:, reason:) ->
       "recalling the item at " <> point <> " failed: " <> reason
     KeyTaken(point:) -> "the key is taken by an occurrence of " <> point
+    ContradictoryReads(two:) ->
+      "the reads give " <> two.name <> "(" <> two.argument <> ") two contents"
     ReservedParent(bundle:) ->
       "only a hand-over hangs an occurrence from the bundle " <> bundle
     SupersededBefore(event:) ->
@@ -1927,6 +1937,7 @@ pub fn record_failure_with(
   failure failure: Failure,
   evidence evidence: List(Ref),
 ) -> Result(List(Attempt), Refusal) {
+  use Nil <- result.try(one_content_each([failure.reads]))
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   let attempt =
     entry.AttemptFailed(
@@ -1952,6 +1963,17 @@ pub fn record_failure_with(
   }
 }
 
+/// `Ok(Nil)` when the reads, taken together, give each read one content;
+/// otherwise the first read they give two, as the refusal. A run's reads
+/// always pass; only reads a caller built through the library's stored
+/// form, or a record written before 0.5, can fail.
+fn one_content_each(all: List(vocabulary.Reads)) -> Result(Nil, Refusal) {
+  list.flat_map(all, vocabulary.received)
+  |> vocabulary.reads
+  |> result.replace(Nil)
+  |> result.map_error(ContradictoryReads)
+}
+
 /// Begin an occurrence under `id` with the proposal, after what the record
 /// already holds (`prior`, a record not begun when `pending` is given).
 /// The recommendation carries the effective deadline. When the
@@ -1968,6 +1990,14 @@ fn begin(
   pending: Option(occurrence.Pending),
   now: Timestamp,
 ) -> Result(Occurrence(o), Refusal) {
+  let recommendation = proposal.recommendation
+  use Nil <- result.try(
+    // The stages that abstained read first, as the export orders them.
+    vocabulary.abstained(recommendation.explanation)
+    |> list.map(fn(stage) { stage.reads })
+    |> list.append([recommendation.reads])
+    |> one_content_each,
+  )
   let faults =
     fact_faults(desk.point, proposal.recommendation.signals, from: fn(source) {
       case source {

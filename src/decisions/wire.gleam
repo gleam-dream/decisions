@@ -378,16 +378,34 @@ pub fn reads(received: Reads) -> Json {
   json.array(vocabulary.received(received), ref)
 }
 
-/// Decodes reads written by `reads`, as they were stored. A record written
-/// before 0.5 can hold a read twice, as received: the repeats of one
-/// content collapse into the first, and a read with two contents is kept
-/// as stored, for the export to refuse (`vocabulary.Reads`).
+/// Decodes reads written by `reads`, as `vocabulary.reads` builds them: a
+/// reference given twice is kept once, and two contents for one read do
+/// not decode.
 pub fn reads_decoder() -> Decoder(Reads) {
+  use refs <- decode.then(decode.list(ref_decoder()))
+  case vocabulary.reads(refs) {
+    Ok(reads) -> decode.success(reads)
+    Error(_) -> decode.failure(vocabulary.no_reads, "one content per read")
+  }
+}
+
+/// Decodes reads as the library stored them, for its own reading of its
+/// entries only: a reference given twice is kept once, and a read with two
+/// contents, which a record written before 0.5 can hold, is kept as it was
+/// received. Not for application use: what it decodes, no verb writes
+/// again (`decisions.ContradictoryReads`).
+@internal
+pub fn stored_reads_decoder() -> Decoder(Reads) {
   decode.list(ref_decoder()) |> decode.map(vocabulary.stored_reads)
 }
 
-/// Decodes an `Explanation` written by `explanation`.
+/// Decodes an `Explanation` written by `explanation`; the reads of each
+/// stage that abstained are decoded as `reads_decoder` decodes them.
 pub fn explanation_decoder() -> Decoder(Explanation) {
+  explanation_with(reads_decoder())
+}
+
+fn explanation_with(reads_decoder: Decoder(Reads)) -> Decoder(Explanation) {
   use tag <- decode.field("t", decode.string)
   case tag {
     "rule" -> {
@@ -412,12 +430,12 @@ pub fn explanation_decoder() -> Decoder(Explanation) {
       use abstained <- decode.field(
         "abstained",
         decode.list({
-          use reads <- decode.field("reads", reads_decoder())
+          use reads <- decode.field("reads", reads_decoder)
           use reason <- decode.field("reason", decode.string)
           decode.success(Abstention(reads:, reason:))
         }),
       )
-      use answer <- decode.field("answer", explanation_decoder())
+      use answer <- decode.field("answer", explanation_with(reads_decoder))
       case abstained {
         [first, ..rest] -> decode.success(Cascaded(first:, rest:, answer:))
         // A cascade whose first stage answered keeps that stage's
@@ -500,10 +518,31 @@ pub fn recommendation(
   ])
 }
 
-/// Decodes a recommendation written by `recommendation`.
+/// Decodes a recommendation written by `recommendation`; its reads, and
+/// those of each stage that abstained, are decoded as `reads_decoder`
+/// decodes them.
 pub fn decode_recommendation(
   raw: Value,
   output: Codec(o),
+) -> Result(Recommendation(o), String) {
+  recommendation_with(raw, output, reads_decoder())
+}
+
+/// Decodes a recommendation as the library stored it, for its own reading
+/// of its entries only: its reads are decoded as `stored_reads_decoder`
+/// decodes them. Not for application use.
+@internal
+pub fn decode_stored_recommendation(
+  raw: Value,
+  output: Codec(o),
+) -> Result(Recommendation(o), String) {
+  recommendation_with(raw, output, stored_reads_decoder())
+}
+
+fn recommendation_with(
+  raw: Value,
+  output: Codec(o),
+  reads_decoder: Decoder(Reads),
 ) -> Result(Recommendation(o), String) {
   use members <- result.try(exact.members(raw))
   use item <- result.try(
@@ -513,10 +552,10 @@ pub fn decode_recommendation(
   use explanation <- result.try(exact.member(
     members,
     "explanation",
-    explanation_decoder(),
+    explanation_with(reads_decoder),
   ))
   use signals <- result.try(exact.member(members, "signals", facts_decoder()))
-  use reads <- result.try(exact.member(members, "reads", reads_decoder()))
+  use reads <- result.try(exact.member(members, "reads", reads_decoder))
   Ok(Recommendation(output: item, by:, explanation:, signals:, reads:))
 }
 

@@ -99,6 +99,15 @@ refused. Read them with `vocabulary.received(reads)`. A run whose reads give
 one read two contents, which only a model that receives one read from two
 worlds can make, fails with the new cause `model.Contradicted(read, argument)`;
 add it where you match every `model.Cause`.
+
+`recommend`, `recommend_once` and `record_failure` refuse reads that give
+one read two contents, on the recommendation, across it and the stages
+that abstained, or on the failure, with the new refusal
+`ContradictoryReads(vocabulary.TwoContents)`, disposition `Poisoned`.
+`wire.reads_decoder`, `wire.explanation_decoder`, `wire.decode_recommendation`
+and the card codec decode such reads no more. A record written by 0.4 that
+holds them is still read back by the store as stored; it cannot be
+written again, and a card of it does not decode on a client.
 So a proposal built by hand is what the store gives back. `wire.reads` and
 `wire.reads_decoder` write and read `Reads`.
 

@@ -875,13 +875,29 @@ pub fn a_record_with_one_read_of_two_contents_is_not_exported_test() {
       from: archive,
     )
   }
+  // A 0.5 store refuses to write such reads, so the records here are
+  // written as 0.5 writes them and their stored text is then made what a
+  // 0.4 store wrote: the store reads it back as it was stored.
   let w = world.new()
+  // The recommendation's own reads end its stored text.
+  let reads_then = fn(revisions: String) {
+    "\"reads\":[" <> revisions <> "]},\"valid_until\""
+  }
+  let at = fn(revision) {
+    "{\"id\":\"brl\",\"kind\":\"rate\",\"revision\":\"" <> revision <> "\"}"
+  }
+  let as_stored = fn(key, from: String, to: String) {
+    let assert Ok(first) = list.first(memory.entries(w.db, key))
+    let text = string.replace(first.event, from, to)
+    assert text != first.event
+    memory.tamper(w.db, key, first.seq, text)
+  }
   let _ =
     recommend(
       w,
       "k5",
       Recommendation(
-        ..answer("x", [rate("2")]),
+        ..answer("x", [rate("1")]),
         explanation: Cascaded(
           first: Abstention(reads: held.reads([rate("1")]), reason: "no rule"),
           rest: [],
@@ -889,6 +905,10 @@ pub fn a_record_with_one_read_of_two_contents_is_not_exported_test() {
         ),
       ),
     )
+  // The stage that abstained keeps revision 1; the answer is made 2.
+  as_stored("k5", reads_then(at("1")), reads_then(at("2")))
+  let k5 = world.read(w, desk(), "k5")
+  assert vocabulary.received(k5.recommendation.reads) == [rate("2")]
   assert export(w, "k5")
     == Error(learning.TwoContents(
       name: "rate",
@@ -898,8 +918,7 @@ pub fn a_record_with_one_read_of_two_contents_is_not_exported_test() {
     ))
 
   // One model that read the rate twice and saw it change, the same way.
-  // Only a record stored before 0.5 holds such reads, so they come from
-  // the stored form: built by hand, they are refused.
+  // Built by hand, such reads are refused; a 0.4 store wrote them.
   assert vocabulary.reads([rate("1"), rate("2")])
     == Error(vocabulary.TwoContents(
       name: "rate",
@@ -907,18 +926,25 @@ pub fn a_record_with_one_read_of_two_contents_is_not_exported_test() {
       first: rate("1"),
       second: rate("2"),
     ))
-  let assert Ok(stored) =
-    json.parse(
-      json.to_string(json.array([rate("1"), rate("2")], wire.ref)),
-      wire.reads_decoder(),
-    )
-  assert vocabulary.received(stored) == [rate("1"), rate("2")]
-  let _ = recommend(w, "k6", Recommendation(..answer("x", []), reads: stored))
-  // It is recorded, read back and shown as stored; only its export is
-  // refused.
-  assert vocabulary.received(world.read(w, desk(), "k6").recommendation.reads)
-    == [rate("1"), rate("2")]
+  let _ = recommend(w, "k6", answer("x", [rate("1")]))
+  as_stored("k6", reads_then(at("1")), reads_then(at("1") <> "," <> at("2")))
+  // It is read back, folded and shown as stored; only its export is
+  // refused, and no verb writes those reads again.
+  let k6 = world.read(w, desk(), "k6")
+  assert vocabulary.received(k6.recommendation.reads) == [rate("1"), rate("2")]
   let assert Error(learning.TwoContents(name: "rate", ..)) = export(w, "k6")
+  let assert Error(decisions.ContradictoryReads(_)) =
+    world.in_tx(w, decisions.recommend_once(
+      desk(),
+      _,
+      key: "k6-again",
+      proposal: decisions.proposal(
+        trigger: Trigger("probe", "k6-again"),
+        about: world.clinica,
+        context: context(),
+        recommending: k6.recommendation,
+      ),
+    ))
 
   // A read made twice with one content is kept, and replays exactly.
   let _ = recommend(w, "k7", answer("x", [rate("1"), rate("1")]))
@@ -1107,4 +1133,68 @@ pub fn a_run_that_received_one_read_from_two_worlds_fails_test() {
     })
   assert model.run(outer, context(), sources())
     == Error(model.failure(model.Contradicted(read: "balance", argument: "a")))
+}
+
+pub fn two_contents_for_one_read_are_refused_at_write_test() {
+  // The public decoders read reads strictly, so a caller cannot decode two
+  // contents for one read; and whatever path builds such reads, the store
+  // refuses to write them, on a recommendation, across its abstentions, or
+  // on a failed attempt.
+  let one = Ref("rate", "brl", "1")
+  let two = Ref("rate", "brl", "2")
+  let both = json.to_string(json.array([one, two], wire.ref))
+  let assert Error(_) = json.parse(both, wire.reads_decoder())
+  let conflict =
+    vocabulary.TwoContents(
+      name: "rate",
+      argument: "brl",
+      first: one,
+      second: two,
+    )
+  // The library's own door to stored reads, which a caller should not use.
+  let stored = vocabulary.stored_reads([one, two])
+  let w = world.new()
+  let proposal = fn(recommendation) {
+    decisions.proposal(
+      trigger: Trigger("probe", "k-two"),
+      about: world.clinica,
+      context: context(),
+      recommending: recommendation,
+    )
+  }
+  assert world.in_tx(w, decisions.recommend_once(
+      desk(),
+      _,
+      key: "k-two",
+      proposal: proposal(Recommendation(..answer("x", []), reads: stored)),
+    ))
+    == Error(decisions.ContradictoryReads(conflict))
+  let across =
+    Recommendation(
+      ..answer("x", [two]),
+      explanation: Cascaded(
+        first: Abstention(reads: held.reads([one]), reason: "no rule"),
+        rest: [],
+        answer: RuleFired("probe"),
+      ),
+    )
+  assert world.in_tx(w, decisions.recommend(desk(), _, proposal(across)))
+    == Error(decisions.ContradictoryReads(
+      vocabulary.TwoContents(..conflict, first: one, second: two),
+    ))
+  assert world.in_tx(w, decisions.record_failure(
+      desk(),
+      _,
+      key: "k-two",
+      trigger: Trigger("probe", "k-two"),
+      about: world.clinica,
+      failure: model.Failure(
+        ..model.failure(model.Undecodable("x")),
+        reads: stored,
+      ),
+    ))
+    == Error(decisions.ContradictoryReads(conflict))
+  // Nothing was written.
+  let assert Error(decisions.UnknownOccurrence) =
+    world.in_tx(w, decisions.read(desk(), _, occurrence: "k-two"))
 }

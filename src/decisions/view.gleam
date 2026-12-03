@@ -555,11 +555,13 @@ fn recommendation_codec(
   )
   use reads <- blueprint.field(
     "reads",
-    // As stored: a card of a record written before 0.5 shows its reads as
-    // the record holds them (`vocabulary.Reads`).
+    // Read from a client: one content per read, as `wire.reads_decoder`.
     blueprint.try_map(
       blueprint.list(ref_codec()),
-      decode: fn(refs) { Ok(vocabulary.stored_reads(refs)) },
+      decode: fn(refs) {
+        vocabulary.reads(refs)
+        |> result.replace_error("one content per read")
+      },
       encode: fn(reads) { Ok(vocabulary.received(reads)) },
       placeholder: vocabulary.no_reads,
     ),
