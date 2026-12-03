@@ -489,6 +489,67 @@ pub fn a_reporting_stage_that_reports_no_reads_has_none_test() {
     == Error(model.failure(model.ProviderFailed("llm", "503")))
 }
 
+pub fn a_reporting_model_keeps_its_count_inside_an_observed_one_test() {
+  // The tool read `lost` and failed; the agent received only `kept`, or
+  // nothing. An observed model that runs the agent, alone or as a stage
+  // of a cascade, must not put `lost` on its own record: the read is the
+  // agent's to count, and the agent did not count it (ADR 0009).
+  let agent = fn(reports: List(Ref), answering: Bool) {
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("tool", "lost")
+      case answering {
+        True -> Ok(answer("x", reports))
+        False ->
+          Error(model.Failure(
+            cause: model.Declined("no"),
+            evidence: [],
+            reads: reports,
+          ))
+      }
+    })
+  }
+  let around = fn(inner: model.Model(String)) {
+    model.new(fn(c, sources: model.Sources) {
+      let _ = sources.read("a", "0")
+      let ran = model.run(inner, c, sources)
+      let _ = sources.read("z", "9")
+      ran
+    })
+  }
+  let kept = read("tool", "kept")
+  // Alone: what the agent reported, in the place it ran.
+  let assert Ok(alone) =
+    model.run(around(agent([kept], True)), context(), sources())
+  assert alone.reads == [read("a", "0"), kept, read("z", "9")]
+  let assert Ok(silent) =
+    model.run(around(agent([], True)), context(), sources())
+  assert silent.reads == [read("a", "0"), read("z", "9")]
+  // Failing: the same on the failure.
+  let assert Error(failed) =
+    model.run(around(agent([kept], False)), context(), sources())
+  assert failed.reads == [read("a", "0"), kept, read("z", "9")]
+  // As a stage that abstains: its reads are in its abstention, and the
+  // read it did not report is nowhere.
+  let assert Ok(staged) =
+    model.run(
+      around(model.cascade([agent([], False), answers()])),
+      context(),
+      sources(),
+    )
+  assert staged.reads == [read("a", "0"), read("llm", "s3"), read("z", "9")]
+  assert vocabulary.abstained(staged.explanation)
+    == [Abstention(reads: [], reason: "no")]
+  // A read the enclosing model made itself stays its own, also when a
+  // stage that abstained made the same read.
+  let same =
+    model.new(fn(c, sources: model.Sources) {
+      let _ = sources.read("rule", "s1")
+      model.run(model.cascade([abstains(), answers()]), c, sources)
+    })
+  let assert Ok(shared) = model.run(same, context(), sources())
+  assert shared.reads == [read("rule", "s1"), read("llm", "s3")]
+}
+
 pub fn an_abstention_keeps_a_bounded_reason_test() {
   // The reason is the model's text and is stored with every answer of the
   // cascade, so it is cut as a raise's reason is.

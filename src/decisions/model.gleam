@@ -323,50 +323,51 @@ pub fn run(
   context: Manifest,
   sources: Sources,
 ) -> Result(Recommendation(output), Failure) {
-  case observing(sources, fn(observed) { model.call(context, observed) }) {
-    Error(failure) ->
-      Error(case model.counting {
+  let call = fn(observed) { model.call(context, observed) }
+  case model.counting {
+    Observed ->
+      case observing(sources, call) {
+        Error(failure) -> Error(failure)
+        Ok(#(Error(failure), observed)) ->
+          Error(
+            Failure(..failure, reads: in_order(named: failure.reads, observed:)),
+          )
+        Ok(#(Ok(recommendation), observed)) ->
+          Ok(
+            Recommendation(
+              ..recommendation,
+              reads: in_order(named: recommendation.reads, observed:),
+            ),
+          )
+      }
+    // A reporting model owns the count of what it reads, also when a model
+    // that is observed runs it: the models around it stop observing while
+    // it runs, and receive what it reports, in the place it ran. A read it
+    // asked for and did not report is then on no record, as when it runs
+    // alone (ADR 0009), and a cascade inside another model gives that
+    // model the answering stage's reads only.
+    Reported -> {
+      let around = suspend()
+      let ran = case observing(sources, call) {
         // A reporting model that raised reported nothing, and what it
-        // observed may hold reads it never received (ADR 0009).
-        Reported -> Failure(..failure, reads: [])
-        Observed -> failure
+        // observed may hold reads it never received.
+        Error(failure) -> Error(Failure(..failure, reads: []))
+        Ok(#(ran, _)) -> ran
+      }
+      resume(around, case ran {
+        Ok(recommendation) -> recommendation.reads
+        Error(failure) -> failure.reads
       })
-    Ok(#(Error(failure), observed)) ->
-      Error(case model.counting {
-        Reported -> failure
-        Observed ->
-          Failure(..failure, reads: in_order(named: failure.reads, observed:))
-      })
-    Ok(#(Ok(recommendation), observed)) ->
-      Ok(case model.counting {
-        Reported -> recommendation
-        Observed -> with_reads_on(recommendation, observed)
-      })
+      ran
+    }
   }
-}
-
-/// The recommendation with the reads it names and the reads observed. A
-/// read it names and was also observed is one read, so a model that runs
-/// another model inside it, whose recommendation names its own reads, does
-/// not count them twice; and a read of a cascade stage that abstained,
-/// which its explanation holds, is not put on the recommendation.
-fn with_reads_on(
-  recommendation: Recommendation(output),
-  observed: List(Ref),
-) -> Recommendation(output) {
-  let abstained =
-    vocabulary.abstained(recommendation.explanation)
-    |> list.flat_map(fn(stage) { stage.reads })
-  let observed = received.without_each(observed, abstained)
-  Recommendation(
-    ..recommendation,
-    reads: in_order(named: recommendation.reads, observed:),
-  )
 }
 
 /// The reads named and not observed first, then every observed read in
 /// the order observed: a read named and observed counts once, in its
-/// observed place.
+/// observed place. So a model that runs another model inside it and
+/// passes its recommendation on, which names that model's reads, does not
+/// count them twice.
 fn in_order(named named: List(Ref), observed observed: List(Ref)) -> List(Ref) {
   list.append(received.without_each(named, observed), observed)
 }
@@ -516,6 +517,18 @@ fn with_cell(
 @external(erlang, "decisions_model_ffi", "push")
 @external(javascript, "../decisions_model_ffi.mjs", "push")
 fn push(cell: Cell, ref: Ref) -> Nil
+
+/// The cells open around the caller, which stop counting until `resume`.
+type Around
+
+@external(erlang, "decisions_model_ffi", "suspend")
+@external(javascript, "../decisions_model_ffi.mjs", "suspend")
+fn suspend() -> Around
+
+/// Let the cells count again, after giving each of them `reads`.
+@external(erlang, "decisions_model_ffi", "resume")
+@external(javascript, "../decisions_model_ffi.mjs", "resume")
+fn resume(around: Around, reads: List(Ref)) -> Nil
 
 // -- As data ----------------------------------------------------------------------
 
