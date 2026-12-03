@@ -4,8 +4,9 @@
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
 > **Breaking:** decisions_postgres 0.5.0 (unreleased) requires decisions 0.4,
-> whose port has no `members`. Its migration 3 drops the head's bundle columns;
-> apply it once every node runs 0.5.0. See the
+> whose port has no `members`. Its migration 3 drops the head's bundle columns
+> and its migration 4 admits the bundle's `handed_over` and `returned` entry
+> kinds; apply both once every node runs 0.5.0. See the
 > [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
 
 The PostgreSQL store for [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): the storage port over
@@ -221,12 +222,21 @@ such as `decisions.report`, the application's own writes, a follow-up
 
 - Take decisions 0.4 (`decisions = ">= 0.4.0 and < 0.5.0"`) and follow its
   part of the migration guide.
-- Upgrade every node, then apply this package's migration 3: `migrate(db)`,
-  or `priv/migrations/20261203000000-decisions_postgres_v3.sql` with the
-  application's tool. It drops the head's bundle columns, their check, their
-  index and the `decisions_append` of seventeen arguments. 0.5.0 writes at
-  schema version 2 and 3; a 0.4.0 node calls the append this migration
-  drops, so applying it first would refuse that node's every append.
+- Upgrade every node, then apply this package's migrations 3 and 4:
+  `migrate(db)`, or `priv/migrations/20261203000000-decisions_postgres_v3.sql`
+  and `priv/migrations/20261203010000-decisions_postgres_v4.sql` with the
+  application's tool. Migration 3 drops the head's bundle columns, their
+  check, their index and the `decisions_append` of seventeen arguments. 0.5.0
+  writes at schema version 2, 3 and 4; a 0.4.0 node calls the append this
+  migration drops, so applying it first would refuse that node's every append.
+  Migration 4 lets `decisions_entries_kind` admit the bundle's `handed_over`
+  and `returned` entries, rewriting no row. It leaves the new check `NOT
+VALID`: every earlier row passed the narrower check, and every new row is
+  checked all the same. To have it marked valid, run `ALTER TABLE
+decisions_entries VALIDATE CONSTRAINT decisions_entries_kind` in a
+  transaction of its own at any time; it blocks no write. Until it is applied an append that
+  holds either kind is refused, so apply it before a bundle desk hands an item
+  over (`handing_over`, or an item policy that answers `HandTo`).
 - Give a bundle's verdict with `decide_with(db, desk, give)`; `decide` takes
   an ordinary point's desk.
 

@@ -5,7 +5,8 @@
 
 > **Breaking:** decisions_otp 0.4.0 (unreleased) requires decisions 0.4, whose
 > port has no `members` and whose head has no bundle; the store drops its bundle
-> index and the bundle stress scenario. See the
+> index and the bundle stress scenario, and keeps the bundle's `handed_over`
+> and `returned` entries as any entry. See the
 > [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
 
 The BEAM around [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): everything that needs

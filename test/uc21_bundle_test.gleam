@@ -284,8 +284,7 @@ fn decide_on(
     d,
     _,
     card,
-    final:,
-    reasons: reasons_of(reasons),
+    bundle.whole(decisions.judging(card), final:, reasons: reasons_of(reasons)),
   ))
 }
 
@@ -419,6 +418,8 @@ pub fn a_list_rejected_outright_releases_nothing_test() {
       removed: 0,
       added: 0,
       moved: 0,
+      unverified: 0,
+      denied: 0,
     )
 }
 
@@ -593,6 +594,7 @@ pub fn an_item_reason_that_names_no_item_does_not_decode_test() {
         seen: 3,
         holds: ["operators"],
         reasons:,
+        judged: [],
       ),
     ),
     entry.Entry(
@@ -650,15 +652,19 @@ pub fn the_tally_over_three_proposals_test() {
       as_proposed: 1,
       modified: 1,
       rejected: 1,
-      items_proposed: 6,
-      kept: 4,
+      items_proposed: 3,
+      kept: 1,
       corrected: 1,
       removed: 1,
       added: 1,
       moved: 0,
+      // deploy-11 was released by the policy with nobody's verdict: its
+      // three items are unverified, not kept (ADR 0078).
+      unverified: 3,
+      denied: 0,
     )
-  assert learning.bundle_precision(tally) == Ok(4.0 /. 6.0)
-  assert learning.bundle_recall(tally) == Ok(5.0 /. 6.0)
+  assert learning.bundle_precision(tally) == Ok(1.0 /. 3.0)
+  assert learning.bundle_recall(tally) == Ok(2.0 /. 3.0)
   // A waiting proposal counts only as proposed.
   let waiting = recommend(w, desk(), "deploy-16", deploy_9())
   let assert [#(_, more)] = learning.bundle_tally([nine, eleven, ten, waiting])
@@ -986,6 +992,8 @@ pub fn a_reviewer_rejection_reaches_the_tally_test() {
       removed: 0,
       added: 0,
       moved: 0,
+      unverified: 0,
+      denied: 0,
     )
 }
 

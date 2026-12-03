@@ -35,6 +35,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/entry.{type Entry, type Event}
+import decisions/item_policy
 import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
@@ -65,6 +66,12 @@ pub type Status(output) {
   Recommended(consulting: Option(String))
   /// Waiting for verdicts from whoever `eligible` admits.
   Awaiting(eligible: Eligible)
+  /// A bundle waits for the items it handed to delegate points
+  /// (`outstanding`): the operators have acted on the rest, or nothing else
+  /// needed them. Once the last item has returned it waits for the wake-up
+  /// that asks the policy again (`returned_at`). Nobody is asked meanwhile
+  /// (ADR 0078).
+  WaitingForReturns
   /// Accepted and not yet held or released. A verb never ends here.
   Accepted(final: output, by: Decider)
   /// Accepted, and waiting until `until` before release.
@@ -72,7 +79,7 @@ pub type Status(output) {
   /// The final output reached the gated tool under `key`.
   Released(final: output, key: String, by: Decider)
   /// A validator rejected it, for `reason`. Nothing is released.
-  Rejected(reason: Reason)
+  Rejected(reason: Reason, by: Decider)
   /// It can no longer be decided or released: its validity passed while it
   /// waited, or an event superseded it, while it waited or was held.
   Expired(cause: ExpiryCause)
@@ -398,7 +405,7 @@ fn apply_all(begun: Occurrence(o), later: List(Entry(o))) -> Occurrence(o) {
       let #(occurrence, seen) = acc
       let seen = [entry, ..seen]
       let occurrence = case entry.event {
-        entry.PolicyApplied(..) | entry.Decided(..) ->
+        entry.PolicyApplied(..) | entry.Decided(..) | entry.Returned(..) ->
           transition(
             Occurrence(..occurrence, entries: list.reverse(seen)),
             entry,
@@ -410,8 +417,8 @@ fn apply_all(begun: Occurrence(o), later: List(Entry(o))) -> Occurrence(o) {
   Occurrence(..folded, entries: list.reverse(newest_first))
 }
 
-/// The status and the facts an entry changes. A policy answer and a
-/// verdict read `occurrence.entries`, which already end with `entry`.
+/// The status and the facts an entry changes. A policy answer, a verdict
+/// and a return read `occurrence.entries`, which already end with `entry`.
 fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
   case entry.event, occurrence.status {
     entry.Informed(facts:, ..), _ ->
@@ -421,8 +428,12 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
       )
     // The policy answers a fresh recommendation, and answers again when
     // waiting changes what it says.
-    entry.PolicyApplied(version:, outcome:, sampled:, later:), Recommended(_)
-    | entry.PolicyApplied(version:, outcome:, sampled:, later:), Awaiting(_)
+    entry.PolicyApplied(version:, outcome:, sampled:, later:, deny_asks:, ..),
+      Recommended(_)
+    | entry.PolicyApplied(version:, outcome:, sampled:, later:, deny_asks:, ..),
+      Awaiting(_)
+    | entry.PolicyApplied(version:, outcome:, sampled:, later:, deny_asks:, ..),
+      WaitingForReturns
     ->
       Occurrence(
         ..occurrence,
@@ -430,20 +441,36 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
         later:,
         sampled: sampled || occurrence.sampled,
         status: case outcome {
+          // While an item is out the bundle waits for its return.
           policy.Proceed(..) ->
-            Accepted(standing(occurrence).0, ByPolicy(version))
+            case outstanding(occurrence), has_unjudged(occurrence) {
+              [], False -> Accepted(standing(occurrence).0, ByPolicy(version))
+              [], True -> occurrence.status
+              _, _ -> WaitingForReturns
+            }
           // A later answer that asks may already be met by the approvals
-          // given under the earlier one.
+          // given under the earlier one, unless an item still needs a
+          // person. While an item is out even that accepts nothing: the
+          // bundle waits for its return, as under an answer that proceeds.
           policy.Ask(eligible:) ->
             case
-              is_met(occurrence, eligible),
-              list.last(approvals(occurrence))
+              is_met(occurrence, eligible) && !has_unjudged(occurrence),
+              list.last(approvals(occurrence)),
+              outstanding(occurrence)
             {
-              True, Ok(#(last, _)) ->
+              True, Ok(#(last, _)), [] ->
                 Accepted(standing(occurrence).0, ByValidator(last))
-              _, _ -> Awaiting(eligible:)
+              True, Ok(_), [_, ..] -> WaitingForReturns
+              _, _, _ -> Awaiting(eligible:)
             }
           policy.Consult(point:) -> Recommended(consulting: Some(point))
+          // A deny that answered a delegate's return can refuse nobody's
+          // act: the bundle waits for the eligibility it names instead.
+          policy.Deny(reason:) ->
+            case deny_asks {
+              Some(eligible) -> Awaiting(eligible:)
+              None -> Rejected(reason:, by: ByPolicy(version))
+            }
         },
       )
     // The policy asked again on a bundle's corrected list
@@ -454,7 +481,8 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
     // when the new answer proceeds or its eligibility is met by the
     // approvals of the corrected list; otherwise the occurrence waits for
     // whoever the new eligibility admits.
-    entry.PolicyApplied(version:, outcome:, sampled:, later:), Accepted(by:, ..)
+    entry.PolicyApplied(version:, outcome:, sampled:, later:, ..),
+      Accepted(by:, ..)
     ->
       Occurrence(
         ..occurrence,
@@ -465,25 +493,41 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
           policy.Proceed(..) -> Accepted(standing(occurrence).0, by)
           policy.Ask(eligible:) ->
             case
-              is_met(occurrence, eligible),
+              is_met(occurrence, eligible) && !has_unjudged(occurrence),
               list.last(approvals(occurrence))
             {
               True, Ok(#(last, _)) ->
                 Accepted(standing(occurrence).0, ByValidator(last))
               _, _ -> Awaiting(eligible:)
             }
-          policy.Consult(..) -> occurrence.status
+          // The verb refuses a verdict a deny forbids before it appends
+          // anything, so no deny is recorded on an acceptance.
+          policy.Consult(..) | policy.Deny(..) -> occurrence.status
         },
       )
     entry.Decided(by:, verdict:, ..), Awaiting(eligible:) ->
-      Occurrence(..occurrence, status: case verdict {
-        Reject(reason:) -> Rejected(reason:)
-        Approve | Correct(..) ->
-          case is_met(occurrence, eligible) {
+      Occurrence(..occurrence, status: case verdict, outstanding(occurrence) {
+        Reject(reason:), _ -> Rejected(reason:, by: ByValidator(by))
+        // The operator judged the rest while an item is out: the bundle
+        // waits for the returns (ADR 0078).
+        Approve, [_, ..] | Correct(..), [_, ..] -> WaitingForReturns
+        Approve, [] | Correct(..), [] ->
+          case is_met(occurrence, eligible) && !has_unjudged(occurrence) {
             True -> Accepted(standing(occurrence).0, ByValidator(by))
             False -> Awaiting(eligible:)
           }
       })
+    entry.HandedOver(..), Awaiting(_) ->
+      Occurrence(..occurrence, status: WaitingForReturns)
+    // The last item out returned before the operators acted: no approval
+    // given before a return counts after it, so nobody is asked until the
+    // policy answers again, at the bundle's next wake-up (ADR 0078). While
+    // another item is still out the operators go on judging the rest.
+    entry.Returned(..), Awaiting(_) ->
+      case outstanding(occurrence) {
+        [] -> Occurrence(..occurrence, status: WaitingForReturns)
+        _ -> occurrence
+      }
     entry.Held(until:), Accepted(final:, by:) ->
       Occurrence(..occurrence, status: Held(final:, until:, by:))
     entry.Withdrawn(by:), Held(..) ->
@@ -495,6 +539,7 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
       Occurrence(..occurrence, status: Refused(reason:))
     entry.Expired(cause:), Recommended(_)
     | entry.Expired(cause:), Awaiting(_)
+    | entry.Expired(cause:), WaitingForReturns
     | entry.Expired(cause:), Held(..)
     -> Occurrence(..occurrence, status: Expired(cause:))
     _, _ -> occurrence
@@ -649,6 +694,11 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
           False -> list.append(given, [#(by, holds)])
         }
       entry.Decided(by:, verdict: Correct(..), holds:, ..) -> [#(by, holds)]
+      // The list or its judgments changed: no earlier approval counts, as
+      // `standing` says (ADR 0078).
+      entry.HandedOver(..)
+      | entry.Returned(..)
+      | entry.PolicyApplied(standing: Some(_), ..) -> []
       _ -> given
     }
   })
@@ -658,11 +708,15 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
 pub fn head_status(status: Status(o)) -> store.Status {
   case status {
     Recommended(_) -> store.Recommended
+    // A head keeps no status of its own for it: like a recommended
+    // occurrence it is undecided and nobody is asked, so every queue and
+    // index that reads a head treats the two alike.
+    WaitingForReturns -> store.Recommended
     Awaiting(_) -> store.Awaiting
     Accepted(..) -> store.Accepted
     Held(..) -> store.Held
     Released(..) -> store.Released
-    Rejected(_) -> store.Rejected
+    Rejected(..) -> store.Rejected
     Expired(_) -> store.Expired
     Withdrawn(_) -> store.Withdrawn
     Refused(_) -> store.Refused
@@ -672,19 +726,24 @@ pub fn head_status(status: Status(o)) -> store.Status {
 /// Nothing further can happen to the outcome.
 pub fn is_settled(status: Status(o)) -> Bool {
   case status {
-    Recommended(_) | Awaiting(_) | Accepted(..) | Held(..) -> False
-    Released(..) | Rejected(_) | Expired(_) | Withdrawn(_) | Refused(_) -> True
+    Recommended(_)
+    | Awaiting(_)
+    | WaitingForReturns
+    | Accepted(..)
+    | Held(..) -> False
+    Released(..) | Rejected(..) | Expired(_) | Withdrawn(_) | Refused(_) -> True
   }
 }
 
-/// Still waiting for the policy, a consulted point, or verdicts.
+/// Still waiting for the policy, a consulted point, verdicts, or the
+/// items a bundle handed over.
 pub fn is_undecided(status: Status(o)) -> Bool {
   case status {
-    Recommended(_) | Awaiting(_) -> True
+    Recommended(_) | Awaiting(_) | WaitingForReturns -> True
     Accepted(..)
     | Held(..)
     | Released(..)
-    | Rejected(_)
+    | Rejected(..)
     | Expired(_)
     | Withdrawn(_)
     | Refused(_) -> False
@@ -705,25 +764,63 @@ pub fn has_lapsed(occurrence: Occurrence(o), now: Timestamp) -> Bool {
 /// it waits, the end of its hold while it is held.
 pub fn due(occurrence: Occurrence(o)) -> Option(Timestamp) {
   case occurrence.status {
-    Recommended(_) | Awaiting(_) -> occurrence.valid_until
+    Recommended(_) | Awaiting(_) | WaitingForReturns -> occurrence.valid_until
     Held(until:, ..) -> Some(until)
     _ -> None
   }
 }
 
+/// The set a bundle waits for because the policy's latest answer was a
+/// deny that could refuse nobody's act: it answered a delegate's return,
+/// and sent the bundle to the policy's default set (`deny_asks`, ADR
+/// 0078). The deny stands until an act changes the list or rejects it, so
+/// every act on the bundle asks the policy again meanwhile. `None` once a
+/// later answer replaced it.
+pub fn sent_back_to(occurrence: Occurrence(o)) -> Option(Eligible) {
+  list.fold(occurrence.entries, None, fn(sent, entry) {
+    case entry.event {
+      entry.PolicyApplied(deny_asks:, ..) -> deny_asks
+      _ -> sent
+    }
+  })
+}
+
+/// When a bundle's last handed-over item returned, if the policy has not
+/// answered since: the policy is asked again on the list as it stands at
+/// the bundle's next wake-up, which is due from that time (ADR 0078).
+/// `None` while an item is still out, while the bundle waits for a
+/// consulted point (whose answer asks the policy again), and once the
+/// policy answered or the bundle settled.
+pub fn returned_at(occurrence: Occurrence(o)) -> Option(Timestamp) {
+  let last =
+    list.fold(occurrence.entries, None, fn(last, entry) {
+      case entry.event {
+        entry.Returned(..) -> Some(entry.at)
+        entry.PolicyApplied(..) -> None
+        _ -> last
+      }
+    })
+  case occurrence.status, outstanding(occurrence) {
+    WaitingForReturns, [] -> last
+    _, _ -> None
+  }
+}
+
 /// Every time at which a wake-up must be delivered for the occurrence as
 /// it stands: the end of a hold, or the end of validity and each later
-/// policy answer while it waits. Empty once it settles.
+/// policy answer while it waits, and on a bundle the return that the
+/// policy has yet to answer. Empty once it settles.
 pub fn wake_times(occurrence: Occurrence(o)) -> List(Timestamp) {
   case occurrence.status {
     Held(until:, ..) -> [until]
-    Recommended(_) | Awaiting(_) -> {
+    Recommended(_) | Awaiting(_) | WaitingForReturns -> {
       let started = recommended_at(occurrence)
       let steps =
         list.map(occurrence.later, fn(step: Step) {
           timestamp.add(started, duration.minutes(step.after))
         })
-      list.append(option.values([occurrence.valid_until]), steps)
+      option.values([occurrence.valid_until, returned_at(occurrence)])
+      |> list.append(steps)
       |> list.filter(fn(at) {
         case occurrence.valid_until {
           // A step after the deadline never applies.
@@ -768,11 +865,315 @@ pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
             False -> #(standing.0, list.append(standing.1, [by]))
           }
         entry.Decided(by:, verdict: Correct(output:, ..), ..) -> #(output, [by])
+        // The item policy left out the items it pre-denied.
+        entry.PolicyApplied(standing: Some(output), ..) -> #(output, [])
+        // A hand-over and a return change the list or its judgments: no
+        // approval given before counts after (ADR 0078).
+        entry.HandedOver(standing: output, ..)
+        | entry.Returned(standing: output, ..) -> #(output, [])
         _ -> standing
       }
     },
   )
 }
+
+/// Where one item of a bundle stands, as the record says.
+pub type ItemState {
+  /// The item policy's pre-judgment stands: no person has judged the
+  /// item.
+  PreJudged(answer: item_policy.Answer)
+  /// A person on the bundle judged it explicitly: `how` says whether they
+  /// kept it, changed its command or removed it. An item one person changed
+  /// and a later one kept stays changed: it stands with another command
+  /// than was recommended.
+  /// `pre` is the item policy's pre-judgment, `NeedsOperator` for an item
+  /// a person added.
+  JudgedByPerson(by: String, how: entry.Judged, pre: item_policy.Answer)
+  /// With the delegate point named, not yet returned.
+  Out(point: String)
+  /// Returned from the delegate point named: judged there, by a person
+  /// when `by` names one; `kept` unless it was rejected.
+  ByDelegate(point: String, by: Option(String), kept: Bool)
+  /// Returned from the delegate point named without a verdict, for
+  /// `cause`: it needs a person on the bundle again.
+  ReturnedUnjudged(point: String, cause: String)
+}
+
+/// Each item of a bundle with an item policy, by name, and where it
+/// stands: its pre-judgment, or the latest explicit judgment of a person,
+/// in the order the item policy pre-judged them and then the items people
+/// added. Empty when no item policy pre-judged the bundle.
+pub fn item_states(occurrence: Occurrence(o)) -> List(#(String, ItemState)) {
+  let pre =
+    list.find_map(events(occurrence), fn(event) {
+      case event {
+        entry.PolicyApplied(items:, item_version: Some(_), ..) -> Ok(items)
+        _ -> Error(Nil)
+      }
+    })
+    |> result.unwrap([])
+  let initial =
+    list.map(pre, fn(pair) {
+      case pair.1 {
+        item_policy.HandTo(point:) -> #(pair.0, Out(point))
+        answer -> #(pair.0, PreJudged(answer))
+      }
+    })
+  list.fold(events(occurrence), initial, fn(states, event) {
+    case event {
+      entry.Decided(by:, judged:, ..) ->
+        list.fold(judged, states, fn(states, one) {
+          upsert(states, one.item, judged_by(states, by, one))
+        })
+      entry.HandedOver(by:, judged:, to:, ..) -> {
+        let states =
+          list.fold(judged, states, fn(states, one) {
+            upsert(states, one.item, judged_by(states, by, one))
+          })
+        list.fold(to, states, fn(states, pair) {
+          upsert(states, pair.0, Out(pair.1))
+        })
+      }
+      entry.Returned(from:, item:, by:, result:, ..) ->
+        upsert(states, vocabulary.item_name(item), case result {
+          entry.DelegateApproved | entry.DelegateCorrected(_) ->
+            ByDelegate(point: from, by:, kept: True)
+          entry.DelegateRejected(_) -> ByDelegate(point: from, by:, kept: False)
+          entry.DelegateUnjudged(cause:) ->
+            ReturnedUnjudged(point: from, cause:)
+        })
+      _ -> states
+    }
+  })
+}
+
+/// The state a person's explicit judgment leaves an item in. Keeping an
+/// item an earlier person changed leaves it changed.
+fn judged_by(
+  states: List(#(String, ItemState)),
+  by: String,
+  one: entry.JudgedItem,
+) -> ItemState {
+  let how = case list.key_find(states, one.item), one.how {
+    Ok(JudgedByPerson(how: entry.Changed, ..)), entry.Kept -> entry.Changed
+    _, how -> how
+  }
+  JudgedByPerson(by:, how:, pre: pre_of(states, one.item))
+}
+
+/// The pre-judgment an item had, `NeedsOperator` for one a person added or
+/// one handed over.
+fn pre_of(
+  states: List(#(String, ItemState)),
+  item: String,
+) -> item_policy.Answer {
+  case list.key_find(states, item) {
+    Ok(PreJudged(answer)) -> answer
+    Ok(JudgedByPerson(pre:, ..)) -> pre
+    _ -> item_policy.NeedsOperator
+  }
+}
+
+/// How many times the item named was handed to a delegate point, this
+/// time included: the hand-overs of one item get keys of their own.
+pub fn hand_overs(occurrence: Occurrence(o), item: String) -> Int {
+  list.fold(events(occurrence), 0, fn(count, event) {
+    case event {
+      entry.PolicyApplied(items:, item_version: Some(_), ..) ->
+        case list.key_find(items, item) {
+          Ok(item_policy.HandTo(_)) -> count + 1
+          _ -> count
+        }
+      entry.HandedOver(to:, ..) ->
+        case list.key_find(to, item) {
+          Ok(_) -> count + 1
+          Error(Nil) -> count
+        }
+      _ -> count
+    }
+  })
+}
+
+/// The items of a bundle that are out with a delegate point, each with
+/// its point, in item order.
+pub fn outstanding(occurrence: Occurrence(o)) -> List(#(String, String)) {
+  list.filter_map(item_states(occurrence), fn(pair) {
+    case pair.1 {
+      Out(point:) -> Ok(#(pair.0, point))
+      _ -> Error(Nil)
+    }
+  })
+}
+
+fn upsert(
+  pairs: List(#(String, ItemState)),
+  name: String,
+  state: ItemState,
+) -> List(#(String, ItemState)) {
+  case list.key_find(pairs, name) {
+    Ok(_) ->
+      list.map(pairs, fn(pair) {
+        case pair.0 == name {
+          True -> #(name, state)
+          False -> pair
+        }
+      })
+    Error(Nil) -> list.append(pairs, [#(name, state)])
+  }
+}
+
+/// Whether an item policy pre-judged this bundle: its first answer kept
+/// the pre-judgments (ADR 0078). A bundle without them is judged whole by
+/// any person's verdict, hand-overs or not.
+pub fn is_prejudged(occurrence: Occurrence(o)) -> Bool {
+  list.any(events(occurrence), fn(event) {
+    case event {
+      entry.PolicyApplied(item_version: Some(_), ..) -> True
+      _ -> False
+    }
+  })
+}
+
+/// Whether an item of a pre-judged bundle still needs a person: the fold
+/// never accepts such a bundle, whatever approved it (ADR 0078).
+pub fn has_unjudged(occurrence: Occurrence(o)) -> Bool {
+  judgment_counts(occurrence).pending > 0
+}
+
+/// The judgment counts a bundle policy reads (ADR 0078), from the item
+/// states: items still needing a person, pre-approved, approved by a
+/// person, pre-denied, denied by a person, handed over, and the person
+/// judgments that differ from the pre-judgment (a pre-approved item
+/// changed or removed, a pre-denied one kept). All zero without an item
+/// policy.
+///
+/// `handed_over` is read from the record and not from the states: it
+/// counts the items ever handed to a delegate point, and an item that came
+/// back unjudged and that an operator then judged no longer shows it in
+/// its state.
+pub fn judgment_counts(occurrence: Occurrence(o)) -> JudgmentCounts {
+  JudgmentCounts(
+    ..counts_of(item_states(occurrence)),
+    handed_over: list.length(ever_handed_over(occurrence)),
+  )
+}
+
+/// The names of the items ever handed to a delegate point, by the item
+/// policy at admission or by an operator's act, each once however often it
+/// was handed over.
+fn ever_handed_over(occurrence: Occurrence(o)) -> List(String) {
+  list.flat_map(events(occurrence), fn(event) {
+    case event {
+      entry.PolicyApplied(items:, item_version: Some(_), ..) ->
+        list.filter_map(items, fn(pair) {
+          case pair.1 {
+            item_policy.HandTo(_) -> Ok(pair.0)
+            _ -> Error(Nil)
+          }
+        })
+      entry.HandedOver(to:, ..) -> list.map(to, fn(pair) { pair.0 })
+      _ -> []
+    }
+  })
+  |> list.unique
+}
+
+/// The judgment counts of these item states. Its `handed_over` counts the
+/// items whose state shows a hand-over, which is every such item until a
+/// person judges one that returned unjudged; `judgment_counts` takes that
+/// count from the record instead.
+pub fn counts_of(states: List(#(String, ItemState))) -> JudgmentCounts {
+  list.fold(states, no_counts, fn(counts, pair) {
+    case pair.1 {
+      PreJudged(item_policy.NeedsOperator) ->
+        JudgmentCounts(..counts, pending: counts.pending + 1)
+      PreJudged(item_policy.PreApprove) ->
+        JudgmentCounts(..counts, pre_approved: counts.pre_approved + 1)
+      PreJudged(item_policy.PreDeny(_)) ->
+        JudgmentCounts(..counts, pre_denied: counts.pre_denied + 1)
+      // An item is out only through `Out`; a `HandTo` pre-judgment never
+      // stands.
+      PreJudged(item_policy.HandTo(_)) | Out(_) ->
+        JudgmentCounts(..counts, handed_over: counts.handed_over + 1)
+      // A delegate point's own policy judged it when no person did: that
+      // is automation, not a person's judgment.
+      ByDelegate(kept: True, by: Some(_), ..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          approved_by_person: counts.approved_by_person + 1,
+        )
+      ByDelegate(kept: False, by: Some(_), ..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          denied_by_person: counts.denied_by_person + 1,
+        )
+      ByDelegate(kept: True, by: None, ..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          pre_approved: counts.pre_approved + 1,
+        )
+      ByDelegate(kept: False, by: None, ..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          pre_denied: counts.pre_denied + 1,
+        )
+      ReturnedUnjudged(..) ->
+        JudgmentCounts(
+          ..counts,
+          handed_over: counts.handed_over + 1,
+          pending: counts.pending + 1,
+        )
+      JudgedByPerson(how:, pre:, ..) -> {
+        let counts = case entry.is_kept(how) {
+          True ->
+            JudgmentCounts(
+              ..counts,
+              approved_by_person: counts.approved_by_person + 1,
+            )
+          False ->
+            JudgmentCounts(
+              ..counts,
+              denied_by_person: counts.denied_by_person + 1,
+            )
+        }
+        // Judged against the pre-judgment: a pre-approved item changed or
+        // removed (the item policy was too permissive), or a pre-denied
+        // one kept (too strict). `learning.policy_tally` counts the same.
+        let overrides = case pre, how {
+          item_policy.PreApprove, entry.Changed
+          | item_policy.PreApprove, entry.Removed
+          | item_policy.PreDeny(_), entry.Kept
+          | item_policy.PreDeny(_), entry.Changed
+          -> True
+          _, _ -> False
+        }
+        case overrides {
+          True -> JudgmentCounts(..counts, overridden: counts.overridden + 1)
+          False -> counts
+        }
+      }
+    }
+  })
+}
+
+/// See `judgment_counts`.
+pub type JudgmentCounts {
+  JudgmentCounts(
+    pending: Int,
+    pre_approved: Int,
+    approved_by_person: Int,
+    pre_denied: Int,
+    denied_by_person: Int,
+    handed_over: Int,
+    overridden: Int,
+  )
+}
+
+const no_counts = JudgmentCounts(0, 0, 0, 0, 0, 0, 0)
 
 /// A reason one validator gave for one item of a bundle.
 pub type ItemReason {
@@ -789,10 +1190,21 @@ pub type ItemReason {
 pub fn item_reasons(occurrence: Occurrence(o)) -> List(ItemReason) {
   list.flat_map(events(occurrence), fn(event) {
     case event {
-      entry.Decided(by:, reasons:, ..) | entry.Reviewed(by:, reasons:, ..) ->
+      entry.Decided(by:, reasons:, ..)
+      | entry.Reviewed(by:, reasons:, ..)
+      | entry.HandedOver(by:, reasons:, ..) ->
         list.map(reasons, fn(pair) {
           ItemReason(by:, item: pair.0, reason: pair.1)
         })
+      // A delegate's reason, by the person who gave it, or by the delegate
+      // point when its policy did.
+      entry.Returned(from:, item:, by:, result:, ..) ->
+        case result {
+          entry.DelegateCorrected(reason:) | entry.DelegateRejected(reason:) -> [
+            ItemReason(by: option.unwrap(by, from), item:, reason:),
+          ]
+          entry.DelegateApproved | entry.DelegateUnjudged(_) -> []
+        }
       _ -> []
     }
   })
@@ -968,6 +1380,8 @@ pub type Account(output) {
   Done(final: output, key: String, effect: Option(Effect))
   /// A validator rejected it.
   TurnedDown(by: String, reason: Reason)
+  /// The policy denied it, under the version named (`policy.Deny`).
+  Denied(version: Int, reason: Reason)
   /// It can no longer be decided: the validity passed or an event
   /// superseded it.
   Lapsed(cause: ExpiryCause)
@@ -980,19 +1394,19 @@ pub type Account(output) {
 /// What really happened, by status: see `Account`.
 pub fn account(occurrence: Occurrence(o)) -> Account(o) {
   case occurrence.status {
-    Recommended(_) | Awaiting(_) | Accepted(..) | Held(..) -> Undecided
+    Recommended(_)
+    | Awaiting(_)
+    | WaitingForReturns
+    | Accepted(..)
+    | Held(..) -> Undecided
     Released(final:, key:, ..) ->
       Done(final:, key:, effect: case effect(occurrence) {
         Some(vocabulary.Uncertain(_)) | None -> None
         Some(known) -> Some(known)
       })
-    Rejected(reason:) ->
-      TurnedDown(
-        by: list.last(verdicts(occurrence))
-          |> result.map(fn(given) { given.0 })
-          |> result.unwrap(""),
-        reason:,
-      )
+    Rejected(reason:, by: ByValidator(subject:)) ->
+      TurnedDown(by: subject, reason:)
+    Rejected(reason:, by: ByPolicy(version:)) -> Denied(version:, reason:)
     Expired(cause:) -> Lapsed(cause:)
     Withdrawn(by:) -> TakenBack(by:)
     Refused(reason:) -> Blocked(reason:)
@@ -1023,10 +1437,7 @@ pub fn decided_by(occurrence: Occurrence(o)) -> Option(Responsible) {
   }
   case occurrence.status {
     Accepted(by:, ..) | Held(by:, ..) | Released(by:, ..) -> from_decider(by)
-    Rejected(_) ->
-      list.last(verdicts(occurrence))
-      |> result.map(fn(given) { APerson(given.0) })
-      |> option.from_result
+    Rejected(by:, ..) -> from_decider(by)
     Withdrawn(by:) -> Some(APerson(by))
     Refused(_) ->
       // Who accepted the output the tool then refused.
@@ -1045,6 +1456,6 @@ pub fn decided_by(occurrence: Occurrence(o)) -> Option(Responsible) {
         | Ok(Occurrence(status: Held(by:, ..), ..)) -> from_decider(by)
         _ -> None
       }
-    Recommended(_) | Awaiting(_) | Expired(_) -> None
+    Recommended(_) | Awaiting(_) | WaitingForReturns | Expired(_) -> None
   }
 }

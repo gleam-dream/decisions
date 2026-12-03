@@ -5,8 +5,8 @@ import decisions/vocabulary.{Reason}
 import decisions_usage/bundle as plan
 import gleam/option.{None}
 
-pub fn judge(tx, card, final, reasons) {
-  decisions.decide_bundle(plan.plans(), tx, card, final:, reasons:)
+pub fn judge(tx, card) {
+  decisions.decide_bundle(plan.plans(), tx, card, decisions.judging(card))
 }
 
 pub fn reject(tx, card) {

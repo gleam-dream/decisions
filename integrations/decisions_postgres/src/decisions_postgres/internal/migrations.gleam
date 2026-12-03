@@ -18,6 +18,10 @@
 //// | 1 | The record, the queues, wake-ups, notices, `decisions_load` and `decisions_append` |
 //// | 2 | The bundle columns of a head, their check and index, and a `decisions_append` that writes them |
 //// | 3 | Removes what version 2 added: since core 0.4 a bundle is one occurrence, and no head has one |
+//// | 4 | The entry kinds of the bundle's hand-over: `decisions_entries_kind` admits `handed_over` and `returned` |
+
+import gleam/list
+import gleam/string
 
 pub type Migration {
   Migration(version: Int, file: String, up: List(String), down: List(String))
@@ -42,6 +46,26 @@ pub const kinds_v1 = [
   "opened", "expanded", "noted", "decided", "verdict_refused", "reviewed",
   "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
 ]
+
+/// Every entry kind the version 4 schema accepts: version 1's and the
+/// bundle's hand-over and return (ADR 0078). `migrations_test` checks it
+/// against `decisions/entry.kinds`.
+pub const kinds_v4 = [
+  "attempt_failed", "expected", "recommended", "informed", "policy_applied",
+  "opened", "expanded", "noted", "decided", "verdict_refused", "reviewed",
+  "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
+  "handed_over", "returned",
+]
+
+/// The entry-kind check over `kinds`, added `NOT VALID`, and left so on
+/// purpose (see version 4): every row already written holds a kind the
+/// narrower check admitted, so nothing is read or rewritten, and every new
+/// row is checked.
+fn kind_check(kinds: List(String)) -> String {
+  "ALTER TABLE decisions_entries ADD CONSTRAINT decisions_entries_kind CHECK (kind IN ("
+  <> string.join(list.map(kinds, fn(kind) { "'" <> kind <> "'" }), ", ")
+  <> ")) NOT VALID"
+}
 
 // The statements of version 2, which version 3 undoes: each is run once
 // going up in one of them and once coming down in the other.
@@ -177,6 +201,41 @@ pub fn all() -> List(Migration) {
         add_bundle_index,
         add_bundle_append,
         "DELETE FROM decisions_schema_migrations WHERE version = 3",
+      ],
+    ),
+    // Version 4: the entry kinds of the bundle's hand-over and return (ADR
+    // 0078). The check is replaced by one over the twenty kinds; no row is
+    // read or rewritten.
+    //
+    // The new check is added `NOT VALID` and this step does not validate
+    // it. That is safe: `NOT VALID` only says that PostgreSQL has not
+    // scanned the rows already there, and every one of them passed the
+    // check this step drops, which admitted a subset of the same kinds, so
+    // none can fail the wider one. Every row written from now on is checked
+    // as under a validated constraint. Validating here would scan the whole
+    // of `decisions_entries`, the largest table, in this transaction, which
+    // still holds the `ACCESS EXCLUSIVE` lock its `DROP CONSTRAINT` took:
+    // no append could run until the scan ended. Nothing reads the
+    // constraint's validity; an operator who wants it marked valid runs
+    // `ALTER TABLE decisions_entries VALIDATE CONSTRAINT
+    // decisions_entries_kind` in a transaction of its own, where it takes
+    // only `SHARE UPDATE EXCLUSIVE` and blocks no write.
+    // `the_widened_kind_check_holds_without_being_validated_test` shows
+    // each of these.
+    Migration(
+      version: 4,
+      file: "20261203010000-decisions_postgres_v4.sql",
+      up: [
+        lock,
+        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
+        kind_check(kinds_v4),
+        "INSERT INTO decisions_schema_migrations (version) VALUES (4)",
+      ],
+      down: [
+        lock,
+        "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
+        kind_check(kinds_v1),
+        "DELETE FROM decisions_schema_migrations WHERE version = 4",
       ],
     ),
   ]

@@ -2740,6 +2740,7 @@ fn handed(record: decisions.Record(String)) -> String {
     case cause {
       vocabulary.Superseded(_) -> "superseded"
       vocabulary.DeadlinePassed -> "deadline passed"
+      vocabulary.Recalled -> "recalled"
     }
   }
   case record {
