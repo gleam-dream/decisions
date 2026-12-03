@@ -1312,7 +1312,9 @@ pub type Refusal {
   /// the reads of the cascade stages that abstained before it, or on the
   /// failure. No run makes such reads, and no replay could give each reader
   /// what it received, so nothing was written. Only a record written before
-  /// 0.5 holds such reads, and the library reads it back as it was stored.
+  /// 0.5 holds such reads; the library reads it back as it was stored, and
+  /// no verb on it refuses them: `take` hands a delegate the bundle's
+  /// stored recommendation unchecked.
   ContradictoryReads(two: vocabulary.TwoContents)
   /// The policy could not be read.
   NoPolicy(reason: String)
@@ -1588,10 +1590,25 @@ pub fn recommend(
   tx: tx,
   proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(own_parent(proposal))
+  use Nil <- result.try(own_proposal(proposal))
   let id = desk.port.new_id(tx)
   use now <- result.try(clock(desk, tx))
   begin(desk, tx, id, proposal, [], None, now)
+}
+
+/// A proposal an application recommends hangs from no bundle, and its
+/// reads give each read one content. The library's own proposals (`take`,
+/// which hands a delegate the bundle's stored recommendation) are not
+/// checked: what the store already holds, a record written before 0.5
+/// included, keeps working.
+fn own_proposal(proposal: Proposal(o)) -> Result(Nil, Refusal) {
+  use Nil <- result.try(own_parent(proposal))
+  let recommendation = proposal.recommendation
+  // The stages that abstained read first, as the export orders them.
+  vocabulary.abstained(recommendation.explanation)
+  |> list.map(fn(stage) { stage.reads })
+  |> list.append([recommendation.reads])
+  |> one_content_each
 }
 
 /// A proposal an application recommends hangs from no bundle: that parent
@@ -1639,7 +1656,7 @@ pub fn recommend_once(
   key key: String,
   proposal proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(own_parent(proposal))
+  use Nil <- result.try(own_proposal(proposal))
   recommend_keyed(desk, tx, key, proposal)
 }
 
@@ -1990,14 +2007,6 @@ fn begin(
   pending: Option(occurrence.Pending),
   now: Timestamp,
 ) -> Result(Occurrence(o), Refusal) {
-  let recommendation = proposal.recommendation
-  use Nil <- result.try(
-    // The stages that abstained read first, as the export orders them.
-    vocabulary.abstained(recommendation.explanation)
-    |> list.map(fn(stage) { stage.reads })
-    |> list.append([recommendation.reads])
-    |> one_content_each,
-  )
   let faults =
     fact_faults(desk.point, proposal.recommendation.signals, from: fn(source) {
       case source {

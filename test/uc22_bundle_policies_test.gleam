@@ -33,6 +33,7 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration
+import gleam/time/timestamp
 import json/blueprint/codec
 import support/held
 import support/policies
@@ -3933,4 +3934,122 @@ pub fn an_approval_of_a_list_a_policy_changed_is_not_agreement_test() {
     == #(1, 0, 0)
   assert tally(reviewed_after_release(w, "order-172", with_refund, False))
     == #(0, 0, 1)
+}
+
+// -- A 0.4 record with two contents for one read -----------------------------------
+
+/// The read a 0.4 store could hold twice, with two contents.
+fn rate(revision: String) -> vocabulary.Ref {
+  vocabulary.Ref("rate", "brl", revision)
+}
+
+/// Rewrite the stored recommendation of `key` as a 0.4 store wrote it: its
+/// reads hold the rate at two revisions.
+fn as_written_by_0_4(w: World, key: String) -> Nil {
+  let assert Ok(first) = list.first(memory.entries(w.db, key))
+  let two = json.to_string(json.array([rate("1"), rate("2")], wire.ref))
+  let text =
+    string.replace(
+      first.event,
+      "\"reads\":[]},\"valid_until\"",
+      "\"reads\":" <> two <> "},\"valid_until\"",
+    )
+  assert text != first.event
+  memory.tamper(w.db, key, first.seq, text)
+}
+
+pub fn every_verb_works_on_a_04_record_with_two_contents_for_one_read_test() {
+  // Data stored by 0.4.0 keeps working: no verb refuses an occurrence for
+  // the reads the store already holds. Only the application's own
+  // proposals are checked (`ContradictoryReads`).
+  let w = world.new()
+  let both = [rate("1"), rate("2")]
+  let d = order_desk(False)
+
+  // Decide a bundle, hand an item over (the delegate is taken with the
+  // bundle's stored reads), decide the delegate, return, wake, release.
+  let _ = recommend(w, d, "order-04", order_77())
+  as_written_by_0_4(w, "order-04")
+  let c = card(w, d, "order-04", ana)
+  assert vocabulary.received(decisions.shown(c).recommendation.reads) == both
+  let assert Ok(handed) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  assert handed.status == occurrence.WaitingForReturns
+  let taken = world.read(w, review_desk(False), "order-04/invoice/1")
+  assert vocabulary.received(taken.recommendation.reads) == both
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide(
+      review_desk(False),
+      _,
+      open_review(w, False, "order-04/invoice/1"),
+      Approve,
+    ))
+  let assert Ok(decisions.Woken(_)) =
+    world.in_tx(w, decisions.wake(d, _, occurrence: "order-04"))
+  let assert occurrence.Released(..) = world.read(w, d, "order-04").status
+
+  // An item policy hands an item over at admission; the bundle is then
+  // rejected, which recalls the delegate.
+  let held_over = order_desk(True)
+  let _ = recommend(w, held_over, "order-05", order_77())
+  as_written_by_0_4(w, "order-05")
+  let assert Ok(_) =
+    world.in_tx(
+      w,
+      decisions.reject_bundle(
+        held_over,
+        _,
+        card(w, held_over, "order-05", ana),
+        reason: Reason("wrong customer", None),
+        reasons: [],
+      ),
+    )
+  assert world.read(w, review_desk(True), "order-05/invoice/1").status
+    == occurrence.Expired(vocabulary.Recalled)
+
+  // A sampled bundle is reviewed after its release.
+  let sampled = sampled_desk()
+  let _ =
+    recommend(
+      w,
+      sampled,
+      "order-06",
+      order([#("reply", Reply("thanks")), #("followup", ScheduleFollowup(7))]),
+    )
+  as_written_by_0_4(w, "order-06")
+  let assert Ok(_) =
+    world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled,
+        _,
+        card(w, sampled, "order-06", rhea),
+        final: order([#("reply", Reply("thanks"))]),
+        reasons: [#(named("followup"), Reason("already booked", None))],
+      ),
+    )
+
+  // A bundle whose deadline passes expires at its wake-up.
+  let deadline = timestamp.add(memory.now(w.db), duration.minutes(5))
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_once(
+      d,
+      _,
+      key: "order-07",
+      proposal: proposal("order-07", order_77())
+        |> decisions.valid_until(at: deadline),
+    ))
+  as_written_by_0_4(w, "order-07")
+  world.at(w, duration.hours(24 * 400))
+  let assert Ok(_) =
+    world.in_tx(w, decisions.wake(d, _, occurrence: "order-07"))
+  let assert occurrence.Expired(vocabulary.DeadlinePassed) =
+    world.read(w, d, "order-07").status
 }
