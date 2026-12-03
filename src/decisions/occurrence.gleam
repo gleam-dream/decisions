@@ -1046,11 +1046,42 @@ pub fn has_unjudged(occurrence: Occurrence(o)) -> Bool {
 /// judgments that differ from the pre-judgment (a pre-approved item
 /// changed or removed, a pre-denied one kept). All zero without an item
 /// policy.
+///
+/// `handed_over` is read from the record and not from the states: it
+/// counts the items ever handed to a delegate point, and an item that came
+/// back unjudged and that an operator then judged no longer shows it in
+/// its state.
 pub fn judgment_counts(occurrence: Occurrence(o)) -> JudgmentCounts {
-  counts_of(item_states(occurrence))
+  JudgmentCounts(
+    ..counts_of(item_states(occurrence)),
+    handed_over: list.length(ever_handed_over(occurrence)),
+  )
 }
 
-/// The judgment counts of these item states.
+/// The names of the items ever handed to a delegate point, by the item
+/// policy at admission or by an operator's act, each once however often it
+/// was handed over.
+fn ever_handed_over(occurrence: Occurrence(o)) -> List(String) {
+  list.flat_map(events(occurrence), fn(event) {
+    case event {
+      entry.PolicyApplied(items:, item_version: Some(_), ..) ->
+        list.filter_map(items, fn(pair) {
+          case pair.1 {
+            item_policy.HandTo(_) -> Ok(pair.0)
+            _ -> Error(Nil)
+          }
+        })
+      entry.HandedOver(to:, ..) -> list.map(to, fn(pair) { pair.0 })
+      _ -> []
+    }
+  })
+  |> list.unique
+}
+
+/// The judgment counts of these item states. Its `handed_over` counts the
+/// items whose state shows a hand-over, which is every such item until a
+/// person judges one that returned unjudged; `judgment_counts` takes that
+/// count from the record instead.
 pub fn counts_of(states: List(#(String, ItemState))) -> JudgmentCounts {
   list.fold(states, no_counts, fn(counts, pair) {
     case pair.1 {

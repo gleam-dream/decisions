@@ -2513,3 +2513,40 @@ pub fn the_fold_accepts_nothing_while_an_item_is_out_test() {
   assert answer(policy.Ask(AnyoneHolding("ops")))
     == occurrence.WaitingForReturns
 }
+
+/// `handed_over` counts the items ever handed to a delegate point. An item
+/// that came back unjudged and that an operator then judged was still
+/// handed over.
+pub fn an_item_handed_over_stays_counted_after_an_operator_judges_it_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  let known = recommend(w, d, "order-157", order_77())
+  assert occurrence.judgment_counts(known).handed_over == 1
+  // Nobody judges the invoice at finance: it comes back unjudged.
+  world.at(w, duration.hours(25))
+  let assert Ok(_) =
+    world.in_tx(w, decisions.wake(
+      review_desk(True),
+      _,
+      occurrence: "order-157/invoice/1",
+    ))
+  wake_bundle(w, d, "order-157")
+  assert occurrence.judgment_counts(world.read(w, d, "order-157")).handed_over
+    == 1
+  // An operator judges it on the bundle.
+  let c = card(w, d, "order-157", ana)
+  let assert Ok(released) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("invoice"), reason: None)
+        |> bundle.keep(named("followup"), reason: None),
+    ))
+  let assert occurrence.Released(..) = released.status
+  let counts = occurrence.judgment_counts(released)
+  assert counts.handed_over == 1
+  assert counts.approved_by_person == 2
+  assert counts.pending == 0
+}
