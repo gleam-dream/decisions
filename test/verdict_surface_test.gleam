@@ -203,6 +203,17 @@ pub fn a_verdict_stored_before_surfaces_reads_without_one_test() {
     ))
 }
 
+/// The encoder writes a surface as a text or leaves the member out, so a
+/// stored `null` is no entry this library wrote, and it does not decode.
+pub fn a_null_surface_does_not_decode_test() {
+  let at = timestamp.from_unix_seconds(1_800_000_000)
+  let event =
+    "{\"by\":\"bia\",\"verdict\":{\"t\":\"approve\"},\"seen\":3,\"holds\":[],\"surface\":null}"
+  let read: Result(Entry(String), String) =
+    entry.from_stored(Stored(seq: 4, at:, kind: "decided", event:), wire.text())
+  assert result.is_error(read)
+}
+
 /// A verdict refused at release keeps its surface on the `verdict_refused`
 /// entry.
 pub fn a_refused_verdict_keeps_its_surface_test() {

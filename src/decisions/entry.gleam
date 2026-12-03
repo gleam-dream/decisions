@@ -955,11 +955,12 @@ fn surface_member(surface: Option(String)) -> List(#(String, Json)) {
   }
 }
 
-/// A verdict's surface, absent on a verdict stored without one.
+/// A verdict's surface, as `surface_member` writes it: a text, or no
+/// member. A `null` is neither, so an entry that holds one does not decode.
 fn surface_decoder(
   next: fn(Option(String)) -> Decoder(Event(o)),
 ) -> Decoder(Event(o)) {
-  decode.optional_field("surface", None, decode.optional(decode.string), next)
+  decode.optional_field("surface", None, decode.map(decode.string, Some), next)
 }
 
 fn item_reason(pair: #(Item, Reason)) -> Json {
