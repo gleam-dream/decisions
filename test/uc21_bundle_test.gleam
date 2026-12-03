@@ -1462,3 +1462,31 @@ pub fn a_reask_that_makes_an_acceptance_wait_replays_test() {
     occurrence.as_of(corrected, timestamp.add(world.t0(), duration.minutes(5)))
   assert since == corrected
 }
+
+/// A bundle point narrowed to approve and reject takes the list as shown
+/// or not at all: `decide_bundle` with a changed list is a correction, and
+/// the point does not allow one.
+pub fn a_point_that_allows_no_correction_refuses_a_changed_list_test() {
+  let d =
+    desk_over(
+      point() |> decisions.allowing(vocabulary.ApproveOrReject),
+      policy_of(AnyoneHolding("operators")),
+    )
+  let w = world.new()
+  let _ = recommend(w, d, "deploy-60", deploy_9())
+  let shown = card(w, d, "deploy-60", oscar)
+  assert decide_on(w, d, shown, deploy_9_final(), [
+      #("build", "needs the release flag"),
+      #("deploy", "deploys tomorrow"),
+      #("smoke", "missed the smoke test"),
+    ])
+    |> result.replace(Nil)
+    == Error(decisions.VerdictNotAllowed)
+  // Nothing was written, and the list as shown is still approved.
+  let assert Ok(waiting) = world.in_tx(w, decisions.read(d, _, "deploy-60"))
+  assert occurrence.verdicts(waiting) == []
+  assert world.all(w.db, "deployed") == []
+  let assert Ok(approved) = decide_on(w, d, shown, deploy_9(), [])
+  let assert occurrence.Released(final:, ..) = approved.status
+  assert final == deploy_9()
+}
