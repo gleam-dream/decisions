@@ -245,6 +245,20 @@ its items. Code that builds a `BundleTally` names `unchecked`. A proposal the
 policy denied counts in `denied`, not `rejected`. `learning.policy_tally`,
 `learning.deny_tally` and `learning.escalations` are new.
 
+`learning.bundle_replay(examples, candidate)` scores a candidate's lists by
+the rules of `bundle_tally`, and `learning.answer(example, candidate)`
+returns a candidate's answer on one example; both are new.
+
+### The export is `decision-example.v2`
+
+`learning.example_to_json` writes `"format": "decision-example.v2"`, and
+`v1` is not written any more. Every member of `v1` is there unchanged. Six
+members follow them on every document: `item_policy_version` (`null`
+without an item policy), `pre_judgments`, `items`, `item_reasons`,
+`hand_overs` and `returns`, each an empty array when there is nothing to
+say. A reader that matched the format name accepts the new one; a reader
+that refuses unknown members accepts these six.
+
 ## decisions_otp and decisions_postgres
 
 - An adapter of your own drops `members` from its `Port` and `bundle` from

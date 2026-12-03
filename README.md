@@ -1995,12 +1995,13 @@ pub fn score(
 `learning.answer(example, candidate)` returns what the candidate answered on
 one example, in that same world, for a metric of your own.
 
-`learning.example_to_json` writes `decision-example.v1`. For a bundle it also
-writes the per-item supervision, each member only when the record holds some:
-the item policy's pre-judgments, where each item stands, every item reason
-with who gave it, the hand-overs and the delegates' returns (ADR-0080).
-Every earlier member is unchanged, so a reader that skips members it does
-not know reads the new document as before.
+`learning.example_to_json` writes `decision-example.v2`. Every document has
+the same members; the last six hold a bundle's per-item supervision: the
+item policy's version (`null` when none pre-judged the list) and its
+pre-judgments, where each item stands, every reason a person gave for an
+item, the hand-overs people made and the delegates' returns (ADR-0080). A
+member with nothing to say is an empty array, each fact is written once,
+and who judged at a delegate point is tagged as a person or as the point.
 
 ## Run it on the BEAM
 

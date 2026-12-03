@@ -26,8 +26,8 @@ ADR 0080 records the decisions and the alternatives. In short:
 `learning.bundle_replay` scores a candidate's lists by the rules
 `bundle_tally` uses, in the same function; `learning.answer` returns a
 candidate's answer on one example, for a metric of the application's own;
-and the `decision-example.v1` export gains the item supervision as members
-written only when the record holds some.
+and the export, now `decision-example.v2`, holds the item supervision in
+six members every document has, each fact written once.
 
 ## Out of scope
 

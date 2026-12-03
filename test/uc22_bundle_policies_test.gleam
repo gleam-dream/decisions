@@ -2995,9 +2995,7 @@ pub fn the_export_keeps_the_item_supervision_test() {
     )
   let text = document(exported(w, world.read(w, d, "order-136")))
   let string_at = fn(path) { decode.at(path, decode.string) }
-  let by = decode.at(["by"], decode.optional(decode.string))
-  // The same document format, with more members.
-  assert json.parse(text, string_at(["format"])) == Ok("decision-example.v1")
+  assert json.parse(text, string_at(["format"])) == Ok("decision-example.v2")
   // The item policy's answers at admission.
   assert json.parse(text, decode.at(["item_policy_version"], decode.int))
     == Ok(8)
@@ -3022,35 +3020,55 @@ pub fn the_export_keeps_the_item_supervision_test() {
       #("invoice", "by_delegate"),
       #("followup", "judged_by_person"),
     ]
-  // Every item reason, with who gave it: the operator's and finance's.
+  // The reasons people gave on the bundle. Finance's reason is written
+  // once, with its return.
   assert list_at(text, "item_reasons", {
       use who <- decode.then(string_at(["by"]))
       use item <- decode.then(string_at(["item"]))
       use category <- decode.then(string_at(["reason", "category"]))
       decode.success(#(who, item, category))
     })
-    == [
-      #("ana", "followup", "already booked"),
-      #("bo", "invoice", "contract discount"),
-    ]
-  // The hand-over the item policy made, and how the item came back.
-  assert list_at(text, "hand_overs", {
-      use item <- decode.then(string_at(["item"]))
-      use point <- decode.then(string_at(["point"]))
-      use who <- decode.then(by)
-      decode.success(#(item, point, who))
-    })
-    == [#("invoice", "invoice-review", None)]
+    == [#("ana", "followup", "already booked")]
+  // The item policy's hand-over is its pre-judgment, written once: no
+  // person handed an item over.
+  assert list_at(text, "hand_overs", decode.dynamic) == []
+  // How the item came back, and from whom.
   assert list_at(text, "returns", {
       use item <- decode.then(string_at(["item"]))
-      use who <- decode.then(by)
+      use point <- decode.then(string_at(["point"]))
+      use who <- decode.then(string_at(["by", "t"]))
+      use subject <- decode.then(string_at(["by", "subject"]))
       use result <- decode.then(string_at(["result", "t"]))
-      decode.success(#(item, who, result))
+      use category <- decode.then(string_at(["result", "reason", "category"]))
+      decode.success(#(item, point, who, subject, result, category))
     })
-    == [#("invoice", Some("bo"), "corrected")]
+    == [
+      #(
+        "invoice",
+        "invoice-review",
+        "person",
+        "bo",
+        "corrected",
+        "contract discount",
+      ),
+    ]
 }
 
-pub fn a_list_judged_whole_without_reasons_exports_as_before_test() {
+/// The members of every `decision-example.v2` document.
+const members = [
+  "format", "occurrence", "point", "as_of", "renderer", "prompt", "context",
+  "reads", "recommendation", "policy_version", "expansions", "notes", "verdicts",
+  "assessments", "final", "item_policy_version", "pre_judgments", "items",
+  "item_reasons", "hand_overs", "returns",
+]
+
+fn member_names(text: String) -> List(String) {
+  let assert Ok(object) =
+    json.parse(text, decode.dict(decode.string, decode.dynamic))
+  list.sort(dict.keys(object), string.compare)
+}
+
+pub fn a_list_judged_whole_has_every_member_and_says_no_item_policy_test() {
   let w = world.new()
   let asks =
     desk_under(policies.checked(
@@ -3062,39 +3080,59 @@ pub fn a_list_judged_whole_without_reasons_exports_as_before_test() {
   let c = card(w, asks, "order-137", ana)
   let assert Ok(approved) =
     world.in_tx(w, decisions.decide_bundle(asks, _, c, decisions.judging(c)))
-  let assert Ok(object) =
-    json.parse(
-      document(exported(w, approved)),
-      decode.dict(decode.string, decode.dynamic),
+  let text = document(exported(w, approved))
+  assert member_names(text) == list.sort(members, string.compare)
+  // No item policy pre-judged the list, and there is nothing to say about
+  // an item: the version is null and the lists are empty, not missing.
+  assert json.parse(
+      text,
+      decode.at(["item_policy_version"], decode.optional(decode.int)),
     )
-  assert list.sort(dict.keys(object), string.compare)
-    == list.sort(
-      [
-        "format", "occurrence", "point", "as_of", "renderer", "prompt",
-        "context", "reads", "recommendation", "policy_version", "expansions",
-        "notes", "verdicts", "assessments", "final",
-      ],
-      string.compare,
+    == Ok(None)
+  assert list.map(
+      ["pre_judgments", "items", "item_reasons", "hand_overs", "returns"],
+      fn(name) { list_at(text, name, decode.dynamic) },
     )
-  // Without an item policy a verdict judges the whole list: the reasons
-  // are written, and no item states, which would hold only the items the
-  // verdict named.
-  let assert Ok(object) =
-    json.parse(
-      document(exported(w, corrected_order(w))),
-      decode.dict(decode.string, decode.dynamic),
+    == [[], [], [], [], []]
+  // A verdict that names an item: its reason is written, and the item
+  // states hold that item only, since the verdict judged the others with
+  // the whole list.
+  let text = document(exported(w, corrected_order(w)))
+  assert member_names(text) == list.sort(members, string.compare)
+  assert list_at(text, "items", decode.at(["item"], decode.string))
+    == ["followup"]
+  assert list_at(text, "item_reasons", decode.at(["item"], decode.string))
+    == ["followup"]
+  // An item policy that pre-judged the list says so, whatever it answered.
+  let routine =
+    recommend(
+      w,
+      itemised_desk(bundle_rules()),
+      "order-142",
+      order([#("reply", Reply("thanks"))]),
     )
-  assert dict.has_key(object, "item_reasons")
-  assert !dict.has_key(object, "items")
-  assert !dict.has_key(object, "pre_judgments")
+  let text = document(exported(w, routine))
+  assert json.parse(text, decode.at(["item_policy_version"], decode.int))
+    == Ok(7)
 }
 
 // -- Review of item-level learning ------------------------------------------------------
 
+/// Who judges at the delegate point of `plain_order_desk`.
+type Finance {
+  /// The people of finance.
+  Asked
+  /// The point's own policy, which approves with no person.
+  Approving
+  /// The point's own policy, which denies with no person.
+  Denying
+}
+
+const no_invoices = Reason(category: "no invoices today", note: None)
+
 /// A bundle point with no item policy that hands invoices to
-/// `invoice-review` and proceeds once an item was handed over; `automatic`
-/// makes the delegate point's own policy approve with no person.
-fn plain_order_desk(automatic: Bool) -> Desk(Bundle(Command), Bundled, Tx) {
+/// `invoice-review` and proceeds once an item was handed over.
+fn plain_order_desk(finance: Finance) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     point()
       |> decisions.hands_to("invoice-review")
@@ -3117,27 +3155,28 @@ fn plain_order_desk(automatic: Bool) -> Desk(Bundle(Command), Bundled, Tx) {
   )
   |> decisions.handing_over(
     hand: fn(tx, h) {
-      decisions.take(plain_review_desk(automatic), tx, h)
+      decisions.take(plain_review_desk(finance), tx, h)
       |> result.map(fn(_) { Nil })
       |> result.map_error(decisions.DeskRefused)
     },
     recall: fn(tx, r) {
-      decisions.recall(plain_review_desk(automatic), tx, r)
+      decisions.recall(plain_review_desk(finance), tx, r)
       |> result.map_error(decisions.DeskRefused)
     },
   )
 }
 
-fn plain_review_desk(automatic: Bool) -> Desk(Command, Ordinary, Tx) {
+fn plain_review_desk(finance: Finance) -> Desk(Command, Ordinary, Tx) {
   decisions.desk(
     review_point(),
     drives: invoicer,
     under: fn(_) {
       Ok(policies.checked(
         version: 1,
-        rules: case automatic {
-          True -> [When(Always, Proceed(Never, None))]
-          False -> []
+        rules: case finance {
+          Asked -> []
+          Approving -> [When(Always, Proceed(Never, None))]
+          Denying -> [When(Always, Deny(no_invoices))]
         },
         otherwise: AnyoneHolding("finance"),
       ))
@@ -3145,7 +3184,7 @@ fn plain_review_desk(automatic: Bool) -> Desk(Command, Ordinary, Tx) {
     over: memory.port(),
   )
   |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(plain_order_desk(automatic), tx, sent)
+    decisions.returned(plain_order_desk(finance), tx, sent)
     |> result.map(fn(_) { Nil })
     |> result.map_error(decisions.DeskRefused)
   })
@@ -3156,11 +3195,11 @@ fn plain_review_desk(automatic: Bool) -> Desk(Command, Ordinary, Tx) {
 /// at the wake-up the return makes due, with no verdict on the list.
 fn handed_plain_order(
   w: World,
-  automatic: Bool,
+  finance: Finance,
   key: String,
   judge: fn(bundle.Judgment(Command)) -> bundle.Judgment(Command),
 ) -> Occurrence(Bundle(Command)) {
-  let d = plain_order_desk(automatic)
+  let d = plain_order_desk(finance)
   let _ = recommend(w, d, key, order_77())
   let c = card(w, d, key, ana)
   let assert Ok(_) =
@@ -3172,13 +3211,13 @@ fn handed_plain_order(
         |> judge
         |> bundle.hand_over(named("invoice"), to: "invoice-review"),
     ))
-  case automatic {
-    True -> Nil
-    False -> {
+  case finance {
+    Approving | Denying -> Nil
+    Asked -> {
       let assert Ok(_) =
         review_by_bo(
           w,
-          plain_review_desk(automatic),
+          plain_review_desk(finance),
           key <> "/invoice/1",
           vocabulary.Approve,
         )
@@ -3195,7 +3234,7 @@ fn handed_plain_order(
 pub fn an_act_that_only_hands_over_judges_the_items_it_names_test() {
   let w = world.new()
   let released =
-    handed_plain_order(w, False, "order-140", bundle.keep(
+    handed_plain_order(w, Asked, "order-140", bundle.keep(
       _,
       named("followup"),
       reason: None,
@@ -3213,8 +3252,85 @@ pub fn a_list_only_policies_let_through_is_unchecked_test() {
   // The operator hands the invoice over and names nothing else, and the
   // delegate point's own policy approves it: no person judged an item.
   let released =
-    handed_plain_order(w, True, "order-141", fn(judgment) { judgment })
+    handed_plain_order(w, Approving, "order-141", fn(judgment) { judgment })
   let assert [#(_, tally)] = learning.bundle_tally([released])
   assert #(tally.as_proposed, tally.modified, tally.unchecked) == #(0, 0, 1)
   assert #(tally.items_proposed, tally.unverified) == #(0, 3)
+}
+
+pub fn a_delegate_points_own_policy_is_not_exported_as_a_person_test() {
+  let w = world.new()
+  // The operator hands the invoice over, and the delegate point's own
+  // policy denies it with no person.
+  let released =
+    handed_plain_order(w, Denying, "order-143", fn(judgment) { judgment })
+  let text = document(exported(w, released))
+  let string_at = fn(path) { decode.at(path, decode.string) }
+  // The hand-over is the operator's.
+  assert list_at(text, "hand_overs", {
+      use item <- decode.then(string_at(["item"]))
+      use point <- decode.then(string_at(["point"]))
+      use who <- decode.then(string_at(["by"]))
+      decode.success(#(item, point, who))
+    })
+    == [#("invoice", "invoice-review", "ana")]
+  // The return is the point's: no person is named, and the policy's
+  // reason is written once, here and not among the reasons people gave.
+  assert list_at(text, "returns", {
+      use item <- decode.then(string_at(["item"]))
+      use who <- decode.then(string_at(["by", "t"]))
+      use point <- decode.then(string_at(["by", "point"]))
+      use result <- decode.then(string_at(["result", "t"]))
+      use category <- decode.then(string_at(["result", "reason", "category"]))
+      decode.success(#(item, who, point, result, category))
+    })
+    == [
+      #("invoice", "point", "invoice-review", "rejected", "no invoices today"),
+    ]
+  assert list_at(text, "item_reasons", decode.dynamic) == []
+  assert list_at(text, "items", {
+      use item <- decode.then(string_at(["item"]))
+      use state <- decode.then(string_at(["state", "t"]))
+      use who <- decode.then(string_at(["state", "by", "t"]))
+      decode.success(#(item, state, who))
+    })
+    == [#("invoice", "by_delegate", "point")]
+}
+
+pub fn a_bundle_with_only_a_hand_over_exports_the_same_members_test() {
+  let w = world.new()
+  // Nothing but a hand-over is on the record: no item policy, no reason,
+  // no verdict, and the item still out.
+  let d = plain_order_desk(Asked)
+  let _ = recommend(w, d, "order-144", order_77())
+  let c = card(w, d, "order-144", ana)
+  let assert Ok(handed) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  assert handed.status == occurrence.WaitingForReturns
+  let text = document(exported(w, handed))
+  assert member_names(text) == list.sort(members, string.compare)
+  assert list_at(text, "hand_overs", decode.at(["item"], decode.string))
+    == ["invoice"]
+  assert list_at(text, "items", decode.at(["state", "t"], decode.string))
+    == ["out"]
+  assert list.map(["pre_judgments", "item_reasons", "returns"], fn(name) {
+      list_at(text, name, decode.dynamic)
+    })
+    == [[], [], []]
+  // Once the item returns, the document has the same members.
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      plain_review_desk(Asked),
+      "order-144/invoice/1",
+      vocabulary.Approve,
+    )
+  assert member_names(document(exported(w, world.read(w, d, "order-144"))))
+    == list.sort(members, string.compare)
 }

@@ -46,7 +46,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/time/timestamp.{type Timestamp}
-import json/blueprint/value
+import json/blueprint/value.{type Value}
 
 /// Agreement is `agreed` of `judged`, from verdicts and reviews. Accuracy
 /// is `right` of `assessed`, from assessments.
@@ -883,20 +883,44 @@ fn bump_read(
   list.key_set(tallies, name, change(so_far))
 }
 
-/// The example as a versioned `"decision-example.v1"` document, as JSON
+/// The example as a versioned `"decision-example.v2"` document, as JSON
 /// text, as a durable job appends it to a training lake. Outputs keep their
 /// numbers exact, as the point's codec writes them. An error means the
 /// codec cannot encode an output the example carries.
 ///
-/// For a bundle the document also holds the per-item supervision, each
-/// member only when the record holds some of it (ADR 0080):
-/// `item_policy_version` and `pre_judgments` (`{item, answer}`), `items`
-/// (`{item, state}`, from `occurrence.item_states`, on a bundle an item
-/// policy pre-judged), `item_reasons`
-/// (`{by, item, reason}`), `hand_overs` (`{item, point, by}`, `by` null
-/// when the item policy handed the item over) and `returns`
-/// (`{item, point, by, result}`). The members of an earlier document are
-/// unchanged, so it stays `decision-example.v1`.
+/// Every document has the same members. After those of the occurrence
+/// come the six of the per-item supervision of a bundle (ADR 0080), each
+/// fact written once:
+///
+/// - `item_policy_version`: the version of the item policy that pre-judged
+///   the bundle at admission, `null` when none did, which is the case of
+///   every occurrence that is not a bundle's.
+/// - `pre_judgments`: `{item, answer}`, the item policy's answer for each
+///   item. An item it handed to a delegate point has the answer `hand_to`
+///   and is not repeated in `hand_overs`.
+/// - `items`: `{item, state}`, where each item stands
+///   (`occurrence.item_states`). Without an item policy it holds only the
+///   items a person named or handed over; a verdict judged the others
+///   with the whole list.
+/// - `item_reasons`: `{by, item, reason}`, every reason a person gave for
+///   one item on the bundle, in a verdict, a hand-over or a review. A
+///   delegate's reason is in `returns`, not here.
+/// - `hand_overs`: `{item, point, by}`, each item a person handed to a
+///   delegate point.
+/// - `returns`: `{item, point, by, result}`, each delegate point's result
+///   for an item, in record order. A `corrected` result holds the reason
+///   and the `command` the item holds after it; a `rejected` one the
+///   reason; an `unjudged` one the cause.
+///
+/// A member with nothing to say is an empty array, so "the item policy
+/// said nothing" (`item_policy_version` set, `pre_judgments` empty) reads
+/// apart from "no item policy" (`item_policy_version` null).
+///
+/// `by` is a person's subject where only a person can act (`verdicts`,
+/// `notes`, `item_reasons`, `hand_overs`, the state `judged_by_person`).
+/// Where a delegate point's own policy may have judged with no person
+/// (`returns`, the state `by_delegate`), it is tagged:
+/// `{"t": "person", "subject": ..}` or `{"t": "point", "point": ..}`.
 pub fn example_to_json(
   example: Example(o),
   output: Codec(o),
@@ -932,7 +956,7 @@ pub fn example_to_json(
   })
   let plain = fn(name: String, item: Json) { #(name, exact.from_json(item)) }
   value.Object([
-    plain("format", json.string("decision-example.v1")),
+    plain("format", json.string("decision-example.v2")),
     plain("occurrence", json.string(known.id)),
     plain("point", json.string(known.point)),
     plain("as_of", wire.time(example.as_of)),
@@ -966,47 +990,70 @@ pub fn example_to_json(
     #("verdicts", value.Array(verdicts)),
     #("assessments", value.Array(assessments)),
     #("final", final),
-    ..list.map(item_members(known), fn(member) { plain(member.0, member.1) })
+    ..item_members(known)
   ])
   |> value.to_string
 }
 
-/// The per-item supervision of a bundle, as members of the export
-/// (ADR 0080). Each member is written only when the record holds some of
-/// it, so the document of an occurrence that is not a bundle's, or of a
-/// bundle with no item policy whose verdicts named no item, is as it was.
-///
-/// - `item_policy_version` and `pre_judgments`: the item policy's answer
-///   for each item at admission.
-/// - `items`: where each item stands (`occurrence.item_states`), on a
-///   bundle an item policy pre-judged.
-/// - `item_reasons`: every reason given for one item, with who gave it
-///   (`occurrence.item_reasons`).
-/// - `hand_overs`: each item handed to a delegate point, with the person
-///   who handed it, `null` when the item policy did.
-/// - `returns`: each delegate point's result for an item, in record order.
-fn item_members(known: Occurrence(o)) -> List(#(String, Json)) {
+/// The per-item supervision of a bundle, as the last six members of the
+/// export, always in this order (`example_to_json` says what each holds).
+fn item_members(known: Occurrence(o)) -> List(#(String, Value)) {
   let pre =
-    list.filter_map(known.entries, fn(e) {
+    list.find_map(known.entries, fn(e) {
       case e.event {
         entry.PolicyApplied(items:, item_version: Some(version), ..) ->
           Ok(#(version, items))
         _ -> Error(Nil)
       }
     })
+  let #(version, answers) = case pre {
+    Ok(#(version, answers)) -> #(json.int(version), answers)
+    Error(Nil) -> #(json.null(), [])
+  }
+  let pre_judgments =
+    json.array(answers, fn(pair) {
+      json.object([
+        #("item", json.string(pair.0)),
+        #("answer", item_policy.answer_to_json(pair.1)),
+      ])
+    })
+  let items =
+    json.array(occurrence.item_states(known), fn(pair) {
+      json.object([
+        #("item", json.string(pair.0)),
+        #("state", item_state_json(pair.1)),
+      ])
+    })
+  // What people did on the bundle. A delegate's reason and the item
+  // policy's hand-over are written where they were given: in `returns`
+  // and in `pre_judgments`.
+  let reasons =
+    list.flat_map(known.entries, fn(e) {
+      case e.event {
+        entry.Decided(by:, reasons:, ..)
+        | entry.Reviewed(by:, reasons:, ..)
+        | entry.HandedOver(by:, reasons:, ..) ->
+          list.map(reasons, fn(pair) {
+            json.object([
+              #("by", json.string(by)),
+              #("item", json.string(vocabulary.item_name(pair.0))),
+              #("reason", wire.reason(pair.1)),
+            ])
+          })
+        _ -> []
+      }
+    })
   let hand_overs =
     list.flat_map(known.entries, fn(e) {
       case e.event {
-        entry.PolicyApplied(items:, item_version: Some(_), ..) ->
-          list.filter_map(items, fn(pair) {
-            case pair.1 {
-              item_policy.HandTo(point:) ->
-                Ok(hand_over_json(pair.0, point, None))
-              _ -> Error(Nil)
-            }
-          })
         entry.HandedOver(by:, to:, ..) ->
-          list.map(to, fn(pair) { hand_over_json(pair.0, pair.1, Some(by)) })
+          list.map(to, fn(pair) {
+            json.object([
+              #("item", json.string(pair.0)),
+              #("point", json.string(pair.1)),
+              #("by", json.string(by)),
+            ])
+          })
         _ -> []
       }
     })
@@ -1014,85 +1061,51 @@ fn item_members(known: Occurrence(o)) -> List(#(String, Json)) {
     list.filter_map(known.entries, fn(e) {
       case e.event {
         entry.Returned(from:, item:, by:, result:, ..) ->
-          Ok(
-            json.object([
-              #("item", json.string(vocabulary.item_name(item))),
-              #("point", json.string(from)),
-              #("by", json.nullable(by, json.string)),
-              #("result", delegate_result_json(result)),
-            ]),
-          )
+          Ok(return_value(from, item, by, result))
         _ -> Error(Nil)
       }
     })
-  // Item states are complete only when an item policy pre-judged every
-  // item; without one, a person's verdict judged the whole list and the
-  // states would hold only the items the verdict named.
-  let states = case occurrence.is_prejudged(known) {
-    True -> occurrence.item_states(known)
-    False -> []
-  }
-  let items =
-    list.map(states, fn(pair) {
-      json.object([
-        #("item", json.string(pair.0)),
-        #("state", item_state_json(pair.1)),
-      ])
-    })
-  let reasons =
-    list.map(occurrence.item_reasons(known), fn(given) {
-      json.object([
-        #("by", json.string(given.by)),
-        #("item", json.string(vocabulary.item_name(given.item))),
-        #("reason", wire.reason(given.reason)),
-      ])
-    })
-  let when_any = fn(name: String, members: List(Json)) {
-    case members {
-      [] -> []
-      _ -> [#(name, json.preprocessed_array(members))]
-    }
-  }
-  list.flatten([
-    case pre {
-      [#(version, answers), ..] -> [
-        #("item_policy_version", json.int(version)),
-        #(
-          "pre_judgments",
-          json.array(answers, fn(pair) {
-            json.object([
-              #("item", json.string(pair.0)),
-              #("answer", item_policy.answer_to_json(pair.1)),
-            ])
-          }),
-        ),
-      ]
-      [] -> []
-    },
-    when_any("items", items),
-    when_any("item_reasons", reasons),
-    when_any("hand_overs", hand_overs),
-    when_any("returns", returns),
+  let plain = fn(name: String, item: Json) { #(name, exact.from_json(item)) }
+  [
+    plain("item_policy_version", version),
+    plain("pre_judgments", pre_judgments),
+    plain("items", items),
+    plain("item_reasons", json.preprocessed_array(reasons)),
+    plain("hand_overs", json.preprocessed_array(hand_overs)),
+    #("returns", value.Array(returns)),
+  ]
+}
+
+/// One delegate point's result for one item.
+fn return_value(
+  from: String,
+  item: vocabulary.Item,
+  by: Option(String),
+  result: entry.DelegateResult,
+) -> Value {
+  let reason = fn(reason) { #("reason", exact.from_json(wire.reason(reason))) }
+  value.Object([
+    #("item", value.String(vocabulary.item_name(item))),
+    #("point", value.String(from)),
+    #("by", exact.from_json(judge_json(by, from))),
+    #("result", case result {
+      entry.DelegateApproved -> exact.tagged("approved", [])
+      entry.DelegateCorrected(reason: given) ->
+        exact.tagged("corrected", [reason(given)])
+      entry.DelegateRejected(reason: given) ->
+        exact.tagged("rejected", [reason(given)])
+      entry.DelegateUnjudged(cause:) ->
+        exact.tagged("unjudged", [#("cause", value.String(cause))])
+    }),
   ])
 }
 
-fn hand_over_json(item: String, point: String, by: Option(String)) -> Json {
-  json.object([
-    #("item", json.string(item)),
-    #("point", json.string(point)),
-    #("by", json.nullable(by, json.string)),
-  ])
-}
-
-fn delegate_result_json(result: entry.DelegateResult) -> Json {
-  case result {
-    entry.DelegateApproved -> wire.tagged("approved", [])
-    entry.DelegateCorrected(reason:) ->
-      wire.tagged("corrected", [#("reason", wire.reason(reason))])
-    entry.DelegateRejected(reason:) ->
-      wire.tagged("rejected", [#("reason", wire.reason(reason))])
-    entry.DelegateUnjudged(cause:) ->
-      wire.tagged("unjudged", [#("cause", json.string(cause))])
+/// Who judged an item at a delegate point: the person named, or the
+/// point's own policy when no person did.
+fn judge_json(by: Option(String), point: String) -> Json {
+  case by {
+    Some(subject) -> wire.tagged("person", [#("subject", json.string(subject))])
+    None -> wire.tagged("point", [#("point", json.string(point))])
   }
 }
 
@@ -1120,7 +1133,7 @@ fn item_state_json(state: occurrence.ItemState) -> Json {
     occurrence.ByDelegate(point:, by:, kept:) ->
       wire.tagged("by_delegate", [
         #("point", json.string(point)),
-        #("by", json.nullable(by, json.string)),
+        #("by", judge_json(by, point)),
         #("kept", json.bool(kept)),
       ])
     occurrence.ReturnedUnjudged(point:, cause:) ->
