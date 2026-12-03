@@ -74,6 +74,11 @@ type Answer(output) {
 /// `Raised`, so a model that allocates without bound cannot exhaust the
 /// node within its deadline.
 ///
+/// The model's process counts its reads in the caller's run as they
+/// arrive (`model.carried`), so a killed model's failure has the reads an
+/// observed model received before it was killed. A reporting model that
+/// was killed reported nothing, so its failure has none.
+///
 /// The model's process dies with its caller: a watcher process kills it
 /// when the caller exits, so a worker killed while its model hangs leaves
 /// no model running. The model's process is not linked to the caller, so
@@ -91,9 +96,10 @@ pub fn model(
   within within: Duration,
   heap heap: HeapLimit,
 ) -> Model(output) {
-  model.reporting(fn(context, sources) {
-    call(inner, context, sources, within, heap)
-  })
+  // Observed in the caller: the child's run counts what `inner` received
+  // in the caller's cells, as its constructor says, so whatever the child
+  // received before a kill is already there.
+  model.new(fn(context, sources) { call(inner, context, sources, within, heap) })
 }
 
 /// Spawn `body`, unlinked, in a process the runtime kills once its heap
@@ -110,6 +116,7 @@ fn call(
 ) -> Result(Recommendation(output), Failure) {
   let reply = process.new_subject()
   let caller = process.self()
+  let run = model.carried(fn() { model.run(inner, context, sources) })
   // The model's process waits for `go` before it runs, and gives up if its
   // caller dies first; the watcher is in place before `go`, so the model
   // can never outlive its caller.
@@ -127,7 +134,7 @@ fn call(
         case started {
           True -> {
             process.demonitor_process(on_caller)
-            process.send(reply, Ran(model.run(inner, context, sources)))
+            process.send(reply, Ran(run()))
           }
           False -> Nil
         }

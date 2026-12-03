@@ -6,11 +6,11 @@ example replays exactly (ADR-0083), and each read is kept once (ADR-0084). The i
 the core's types, so each accepts only core 0.5; they are tagged once core
 0.5.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                                                                |
-| -------------------- | ----- | ----- | ----------------------------------------------------------------------------------------------- |
-| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once |
-| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot                                          |
-| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                |
+| Package              | From  | To    | What changes for the application                                                                                 |
+| -------------------- | ----- | ----- | ---------------------------------------------------------------------------------------------------------------- |
+| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once; `model.carried` |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                           |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                                 |
 
 ```toml
 [dependencies]
@@ -85,6 +85,24 @@ decodes, with the repeat collapsed into the first; nothing is migrated.
 that made it and once for each failed attempt that made it, so its counts
 drop for a model that read one value several times in a run.
 `wire.reads` and `wire.reads_decoder` write and read such a list.
+
+### A model run in another process can count as if it ran here
+
+`model.carried(body)` returns `body` as a function that, called in another
+process, runs inside the runs under way around the caller: what a model
+run there receives is counted by them, a reporting model there stops them
+counting what it does not report, and its reads go through their snapshot.
+Use it when you run a model in a process of your own, as `isolated.model`
+does.
+
+## decisions_otp
+
+- `isolated.model` runs its child inside the caller's run
+  (`model.carried`) and is observed there. A model killed at its deadline
+  or for its heap now has on its failure the reads an observed model
+  received before the kill, and `isolated.recommend` records them on the
+  failed attempt. A killed reporting model reported nothing and has none.
+  What a model that answers or fails in its process records is unchanged.
 
 # Migrating to decisions 0.4
 
