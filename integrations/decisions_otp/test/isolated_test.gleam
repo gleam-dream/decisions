@@ -183,6 +183,68 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
     == Error(model.failure(model.Deadline(duration.milliseconds(30))))
 }
 
+pub fn an_isolated_child_reads_the_snapshot_of_the_run_around_it_test() {
+  // A source whose content changes on every call. The model reads the rate
+  // in its own process, runs an isolated child that reads it too, and reads
+  // it again: all three receive the first content (ADR 0082).
+  let calls = process.new_subject()
+  let moving =
+    model.Sources(resolve: fn(_) { Ok("") }, read: fn(name, argument) {
+      process.send(calls, Nil)
+      let n = int.to_string(unique())
+      Ok(model.Captured(ref: Ref(name, argument, n), body: "rate " <> n))
+    })
+  let rate = fn(sources: model.Sources) {
+    sources.read("rate", "brl")
+    |> result.map(fn(captured) { captured.body })
+  }
+  let child =
+    isolated.model(
+      model.new(fn(_, sources) {
+        use body <- result.map(rate(sources))
+        Recommendation(
+          output: body,
+          by: Rules("r", "1"),
+          explanation: RuleFired("r"),
+          signals: [],
+          reads: [],
+        )
+      }),
+      within: duration.seconds(1),
+      heap: lab.heap(),
+    )
+  let outer =
+    model.new(fn(context, sources) {
+      use before <- result.try(rate(sources))
+      use inner <- result.try(model.run(child, context, sources))
+      use after <- result.map(rate(sources))
+      Recommendation(
+        ..inner,
+        output: before <> " | " <> inner.output <> " | " <> after,
+      )
+    })
+  let assert Ok(recommendation) = model.run(outer, context(), moving)
+  let assert [one, two, three] = string.split(recommendation.output, " | ")
+  assert one == two && two == three
+  // The source was asked once.
+  assert process.receive(calls, 0) == Ok(Nil)
+  assert process.receive(calls, 0) == Error(Nil)
+
+  // The child reads first, and the model after it.
+  let child_first =
+    model.new(fn(context, sources) {
+      use inner <- result.try(model.run(child, context, sources))
+      use after <- result.map(rate(sources))
+      Recommendation(..inner, output: inner.output <> " | " <> after)
+    })
+  let assert Ok(recommendation) = model.run(child_first, context(), moving)
+  let assert [one, two] = string.split(recommendation.output, " | ")
+  assert one == two
+}
+
+@external(erlang, "erlang", "unique_integer")
+fn unique() -> Int
+
 pub fn a_failed_isolated_model_records_what_it_received_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("lab.received", None), lab.proceeding())
