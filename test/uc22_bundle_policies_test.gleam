@@ -2421,3 +2421,52 @@ pub fn an_answer_is_read_with_the_output_the_consulted_point_was_sent_test() {
     )
   assert answered.status == occurrence.Awaiting(AnyoneHolding("audit"))
 }
+
+/// A bundle of one item waits for a consulted point while that item is
+/// out, and the delegate rejects it. The list keeps the item, since a
+/// bundle is never empty, but nothing is left to release: when the
+/// consulted point answers, the bundle is rejected whatever the policy
+/// says, and the rejected command never reaches the tool.
+pub fn a_consulted_answer_does_not_release_what_the_delegates_rejected_test() {
+  let w = world.new()
+  let consults =
+    policies.checked(
+      version: 1,
+      rules: [
+        When(
+          policy.Not(policy.known(credit_ok())),
+          policy.Consult("credit.check"),
+        ),
+        When(policy.is(credit_ok(), True), Proceed(Never, None)),
+      ],
+      otherwise: AnyoneHolding("ops"),
+    )
+  let d = order_desk_under(fn(_) { Ok(consults) })
+  let known =
+    recommend(w, d, "order-155", order([#("invoice", IssueInvoice(1200))]))
+  assert known.status
+    == occurrence.Recommended(consulting: Some("credit.check"))
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk_to(fn() { d }),
+      "order-155/invoice/1",
+      vocabulary.Reject(Reason("billed already", None)),
+    )
+  let assert Ok(answered) =
+    world.in_tx(
+      w,
+      decisions.inform(
+        d,
+        _,
+        occurrence: "order-155",
+        from: "credit.check",
+        facts: [fact.set(credit_ok(), True)],
+      ),
+    )
+  let assert occurrence.Rejected(reason:, by: occurrence.ByPolicy(1)) =
+    answered.status
+  assert reason.category == decisions.every_item_denied
+  assert world.all(w.db, "sent") == []
+  world.invariants_hold(w, [testing.audit_record(d)])
+}

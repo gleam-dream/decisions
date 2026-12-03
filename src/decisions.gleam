@@ -4364,13 +4364,16 @@ fn settle(
   }
   let outcome =
     unjudged_never_proceeds(outcome, counts, policy.otherwise(published))
-  // Every item denied: a bundle is never empty, so nothing can proceed.
-  let #(outcome, later) = case pre {
-    Some(Prejudged(standing: Error(Nil), ..)) -> #(
+  // Every item denied, by the item policy now or by the delegates since: a
+  // bundle is never empty, so the list still names them, and nothing can
+  // proceed. A return rejects such a list at the bundle's wake-up; this is
+  // the same rule where a consulted point's answer asks the policy first.
+  let #(outcome, later) = case pre, every_item_rejected(desk, current) {
+    Some(Prejudged(standing: Error(Nil), ..)), _ | _, True -> #(
       policy.Deny(vocabulary.Reason(every_item_denied, None)),
       [],
     )
-    _ -> #(outcome, later)
+    _, False -> #(outcome, later)
   }
   use saved <- result.try(act_on(
     desk,
