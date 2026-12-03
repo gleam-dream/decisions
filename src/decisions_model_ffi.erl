@@ -9,8 +9,23 @@
 %% (`suspend`) and hand them what it reports when it ends (`resume`). The
 %% count of suspensions lives in the cell, so a read made in another
 %% process meanwhile is not counted either.
+%%
+%% A run's snapshot is a public table too, keyed by a read's name and
+%% argument, so that a tool's process or an isolated child reading through
+%% the run's sources receives the content the run received first. It is
+%% deleted when the run ends, or with its owner, and a read after that falls
+%% through to the sources.
 -module(decisions_model_ffi).
--export([with_cell/1, push/2, suspend/0, resume/2]).
+-export([
+    with_cell/1,
+    push/2,
+    suspend/0,
+    resume/2,
+    inside_run/0,
+    with_snapshot/1,
+    remembered/3,
+    remember/4
+]).
 
 -define(OPEN, decisions_model_open_cells).
 
@@ -71,6 +86,36 @@ suspended(Cell, By) ->
         ets:update_counter(Cell, suspended, By, {suspended, 0})
     catch
         error:badarg -> 0
+    end.
+
+inside_run() -> open_cells() =/= [].
+
+with_snapshot(Body) ->
+    Snapshot = ets:new(decisions_model_snapshot, [set, public]),
+    try
+        Body(Snapshot)
+    after
+        ets:delete(Snapshot)
+    end.
+
+remembered(Snapshot, Name, Argument) ->
+    try ets:lookup(Snapshot, {Name, Argument}) of
+        [{_, Captured}] -> {ok, Captured};
+        [] -> {error, nil}
+    catch
+        error:badarg -> {error, nil}
+    end.
+
+%% The first content remembered wins: of two reads that missed at once, the
+%% later one receives what the earlier one remembered.
+remember(Snapshot, Name, Argument, Captured) ->
+    try
+        case ets:insert_new(Snapshot, {{Name, Argument}, Captured}) of
+            true -> Captured;
+            false -> ets:lookup_element(Snapshot, {Name, Argument}, 2)
+        end
+    catch
+        error:badarg -> Captured
     end.
 
 describe(_Class, #{message := Message}) when is_binary(Message) ->

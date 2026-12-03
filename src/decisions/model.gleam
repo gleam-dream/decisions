@@ -22,6 +22,17 @@
 //// failure (`Failure.reads`), so a failed attempt's record says what it
 //// had.
 ////
+//// A run reads a snapshot. Within one `run`, a read of a name and argument
+//// that already answered answers again with the content it gave first,
+//// wherever it is made: in a later stage of a cascade, in a model run
+//// inside the model, in a tool's process or in an isolated child that
+//// calls the same `Sources`. A read that failed is not remembered, so a
+//// retry receives what the source answers then. A model that must see a
+//// value change within one run reads it under another argument, such as
+//// `read("job", id <> "#3")`. So one run never receives two contents for
+//// one read, and a replay that answers a read by its name and argument
+//// gives every reader what it received.
+////
 //// `run` also contains a model that raises: the caller gets a failure
 //// whose cause is `Raised`, nothing the run set up is left behind, and a read
 //// made after the model returned answers without being recorded.
@@ -318,7 +329,50 @@ pub fn over_reporting(
 /// failure has the reads it named there. A model that raises gives a
 /// failure whose cause is `Raised(reason)`, with the reads an observed
 /// model received before it raised. Decide on `failure.cause`.
+///
+/// The model reads a snapshot of `sources`: a read that answered once
+/// answers with the same content for the rest of the run, from any process
+/// that holds the `Sources` the model was handed. A read that failed is
+/// not remembered. A read made after the run ended is answered by
+/// `sources` and is neither remembered nor recorded.
 pub fn run(
+  model: Model(output),
+  context: Manifest,
+  sources: Sources,
+) -> Result(Recommendation(output), Failure) {
+  // The outermost run takes a snapshot of the sources it is handed, under
+  // every model that observes them, so an observer still sees a read the
+  // snapshot answers. A run inside it in the same process is handed
+  // sources that read through that snapshot, and takes none of its own. A
+  // run in another process, such as an isolated child, takes its own over
+  // sources that read through the outer snapshot, so it answers with what
+  // the outer one answered.
+  case inside_run() {
+    True -> counted(model, context, sources)
+    False -> {
+      use snapshot <- with_snapshot
+      counted(model, context, snapshot_of(sources, snapshot))
+    }
+  }
+}
+
+/// `sources` whose `read` answers a name and argument that already answered
+/// with the content it gave first. Two reads that miss at once, in two
+/// processes, both reach `sources`; the first to be remembered answers
+/// both.
+fn snapshot_of(sources: Sources, snapshot: Snapshot) -> Sources {
+  Sources(..sources, read: fn(name, argument) {
+    case remembered(snapshot, name, argument) {
+      Ok(captured) -> Ok(captured)
+      Error(Nil) -> {
+        use captured <- result.map(sources.read(name, argument))
+        remember(snapshot, name, argument, captured)
+      }
+    }
+  })
+}
+
+fn counted(
   model: Model(output),
   context: Manifest,
   sources: Sources,
@@ -439,13 +493,10 @@ fn take(graphemes: List(String), budget: Int, kept: String) -> String {
 }
 
 /// Sources that answer from a record and from nothing else. A reference or
-/// a read the record does not hold is `NotRecorded`. When the record holds
-/// several reads of one name and argument, the last one answers every
-/// time: it is the latest the model received. So a model that read the
-/// same thing twice and saw it change replays with the later content both
-/// times, and so do two stages of a cascade that made the same read and
-/// received different content: the earlier stage replays on what the
-/// later one received.
+/// a read the record does not hold is `NotRecorded`. A read answers with
+/// the content the record holds for its name and argument. A run reads a
+/// snapshot, so a record it wrote holds one content for each; when a record
+/// written before 0.5 holds several, the last one answers every time.
 pub fn recorded(
   context context: List(#(Ref, String)),
   reads reads: List(#(Ref, String)),
@@ -517,6 +568,43 @@ fn with_cell(
 @external(erlang, "decisions_model_ffi", "push")
 @external(javascript, "../decisions_model_ffi.mjs", "push")
 fn push(cell: Cell, ref: Ref) -> Nil
+
+/// What one run has read: the first content each name and argument
+/// answered with, shared by every process that holds the run's `Sources`,
+/// until the run ends.
+type Snapshot
+
+/// Whether a run is under way in this process: a model's cell is open.
+@external(erlang, "decisions_model_ffi", "inside_run")
+@external(javascript, "../decisions_model_ffi.mjs", "inside_run")
+fn inside_run() -> Bool
+
+/// Run `body` with a new snapshot, and forget the snapshot however `body`
+/// ends.
+@external(erlang, "decisions_model_ffi", "with_snapshot")
+@external(javascript, "../decisions_model_ffi.mjs", "with_snapshot")
+fn with_snapshot(body: fn(Snapshot) -> a) -> a
+
+/// The content the snapshot holds for this read; `Error(Nil)` when it holds
+/// none or the run has ended.
+@external(erlang, "decisions_model_ffi", "remembered")
+@external(javascript, "../decisions_model_ffi.mjs", "remembered")
+fn remembered(
+  snapshot: Snapshot,
+  name: String,
+  argument: String,
+) -> Result(Captured, Nil)
+
+/// Remember `captured` for this read unless the snapshot already holds one,
+/// and return the one it holds; after the run ended, `captured`.
+@external(erlang, "decisions_model_ffi", "remember")
+@external(javascript, "../decisions_model_ffi.mjs", "remember")
+fn remember(
+  snapshot: Snapshot,
+  name: String,
+  argument: String,
+  captured: Captured,
+) -> Captured
 
 /// The cells open around the caller, which stop counting until `resume`.
 type Around

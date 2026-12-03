@@ -5,7 +5,8 @@
 # treated as errors. When Node.js is on PATH, it also runs a scenario on the
 # JavaScript target: a json_blueprint codec, recommend, open, decide and
 # release, the card document with its schema, a model that raises, a read
-# made after the model returned, replay, the invariant checker, the whole
+# made after the model returned, a cascade whose stages read one snapshot,
+# replay, the invariant checker, the whole
 # conformance suite (which includes a savepoint whose body raises), and a
 # bundle: bundle.new, its codec, decide_bundle with item reasons and diff,
 # and an item policy.
@@ -50,6 +51,7 @@ import decisions/testing
 import decisions/view
 import decisions/vocabulary
 import decisions/wire
+import gleam/int
 import gleam/io
 import gleam/json
 import gleam/list
@@ -57,6 +59,9 @@ import gleam/option
 import gleam/result
 import gleam/string
 import json/blueprint/codec
+
+@external(javascript, "./check_counter.mjs", "next")
+fn next() -> Int
 
 pub type Reply {
   Reply(text: String, urgent: Bool)
@@ -128,6 +133,26 @@ pub fn main() -> Nil {
     )
   let assert [] = leaked.reads
   let assert Ok(model.Captured(body: "balance", ..)) = leaked.output("balance", "late")
+  // A run reads a snapshot: two cascade stages that read the rate from a
+  // source that moves on every call both receive its first content.
+  let moving =
+    model.Sources(resolve: fn(_) { Ok("") }, read: fn(name, argument) {
+      let n = int.to_string(next())
+      Ok(model.Captured(vocabulary.Ref(name, argument, n), "rate " <> n))
+    })
+  let abstaining =
+    model.new(fn(_, sources: model.Sources) {
+      use rate <- result.try(sources.read("rate", "brl"))
+      Error(model.failure(model.Declined(rate.body)))
+    })
+  let answering =
+    model.new(fn(_, sources: model.Sources) {
+      use rate <- result.map(sources.read("rate", "brl"))
+      vocabulary.Recommendation(rate.body, vocabulary.Rules("rate", "1"), vocabulary.RuleFired("r"), [], [])
+    })
+  let assert Ok(cascaded) = model.run(model.cascade([abstaining, answering]), context, moving)
+  let assert "rate 1" = cascaded.output
+  let assert [vocabulary.Abstention(reason: "rate 1", ..)] = vocabulary.abstained(cascaded.explanation)
   let assert Ok(waiting) =
     memory.transaction(store, decisions.recommend(
       desk,
@@ -210,6 +235,14 @@ pub fn main() -> Nil {
 GLEAM
 
 cd "$CHECK"
+cat >"$CHECK/src/check_counter.mjs" <<'MJS'
+let count = 0;
+export function next() {
+  count += 1;
+  return count;
+}
+MJS
+
 gleam build --target javascript --warnings-as-errors
 if command -v node >/dev/null 2>&1; then
   gleam run --target javascript

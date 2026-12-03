@@ -1,3 +1,51 @@
+# Migrating to decisions 0.5
+
+decisions 0.5.0, decisions_otp 0.5.0 and decisions_postgres 0.6.0 are
+breaking releases. A run reads a snapshot (ADR-0082). The integrations expose
+the core's types, so each accepts only core 0.5; they are tagged once core
+0.5.0 is on Hex.
+
+| Package              | From  | To    | What changes for the application                       |
+| -------------------- | ----- | ----- | ------------------------------------------------------ |
+| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot                                 |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                       |
+
+```toml
+[dependencies]
+decisions = ">= 0.5.0 and < 0.6.0"
+decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.5.0", path = "integrations/decisions_otp" }
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.6.0", path = "integrations/decisions_postgres" }
+```
+
+## decisions
+
+### A run reads a snapshot
+
+Within one `model.run`, a read of a name and argument that already answered
+answers again with the content it gave first, whoever makes it: a later
+stage of a cascade, a model the model runs, a tool reading through the
+`Sources` from a process of its own, or an `isolated.model` child. A read
+that failed is not remembered, so a retry receives what the source answers
+then. A read made after the run ended is answered by the source and neither
+remembered nor recorded, as before.
+
+A model that reads one value twice in a run to see it change, such as a
+model that polls a job until it finishes, now receives the first content
+every time. Give each poll its own argument:
+
+```gleam
+// Before
+let status = sources.read("job", id)
+
+// After
+let status = sources.read("job", id <> "#" <> int.to_string(attempt))
+```
+
+No type changes. Because one run never receives two contents for one read,
+a replay of a record written by 0.5 gives every reader, every stage of a
+cascade included, the content it received.
+
 # Migrating to decisions 0.4
 
 decisions 0.4.0, decisions_otp 0.4.0 and decisions_postgres 0.5.0 are breaking

@@ -17,6 +17,7 @@ import decisions/vocabulary.{
   Ref, Reject, RuleFired, Rules, Trigger,
 }
 import decisions/wire
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None}
@@ -704,11 +705,86 @@ pub fn an_archive_read_the_record_holds_is_not_added_again_test() {
   assert #(learning.times(balances), learning.times(ledgers)) == #(1, 2)
 }
 
-pub fn a_read_two_stages_received_differently_replays_as_the_later_test() {
-  // The stage that abstained read the rate at revision 1 and the stage
-  // that answered read it at revision 2. The export keeps both, and a
-  // replay answers the read by name and argument with the later one, for
-  // every stage: the stated limit of a replay from the record.
+type Counter
+
+@external(erlang, "decisions_test_ffi", "new_counter")
+fn new_counter() -> Counter
+
+@external(erlang, "decisions_test_ffi", "next")
+fn next(counter: Counter) -> Int
+
+pub fn a_read_two_stages_made_replays_as_both_received_it_test() {
+  // The rate moves between the two stages' reads, but a run reads a
+  // snapshot: the stage that abstained and the stage that answered both
+  // received revision 1. So the export holds one content for the read, and
+  // a replay of the same cascade gives each stage what it received.
+  let rate = fn(revision) { Ref(kind: "rate", id: "brl", revision:) }
+  let moving = fn() {
+    let counter = new_counter()
+    model.Sources(..sources(), read: fn(name, argument) {
+      let revision = int.to_string(next(counter))
+      Ok(model.Captured(
+        ref: Ref(kind: name, id: argument, revision:),
+        body: "rate at revision " <> revision,
+      ))
+    })
+  }
+  let abstaining =
+    model.new(fn(_, sources: model.Sources) {
+      use captured <- result.try(sources.read("rate", "brl"))
+      Error(model.failure(model.Declined(captured.body)))
+    })
+  let answering =
+    model.new(fn(_, sources: model.Sources) {
+      use captured <- result.map(sources.read("rate", "brl"))
+      answer(captured.body, [])
+    })
+  let cascade = model.cascade([abstaining, answering])
+  let assert Ok(recommended) = model.run(cascade, context(), moving())
+  assert recommended.reads == [rate("1")]
+  let assert Cascaded(
+    first: Abstention(reads: [abstained], reason: "rate at revision 1"),
+    ..,
+  ) = recommended.explanation
+  assert abstained == rate("1")
+
+  let w = world.new()
+  let _ = recommend(w, "k5", recommended)
+  let content = fn(ref: Ref) { Ok("rate at revision " <> ref.revision) }
+  let assert Ok(example) =
+    learning.example(
+      world.read(w, desk(), "k5"),
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { [] },
+        content:,
+      ),
+    )
+  assert list.map(example.reads, fn(pair) { pair.1 })
+    == ["rate at revision 1", "rate at revision 1"]
+  let assert Ok(replayed) = learning.answer(example, cascade)
+  assert replayed == recommended
+
+  // A model that reads the rate itself and then runs the cascade: the
+  // stages receive the model's content, so the record holds one content.
+  let outer =
+    model.new(fn(context, sources: model.Sources) {
+      use _ <- result.try(sources.read("rate", "brl"))
+      model.run(cascade, context, sources)
+    })
+  let assert Ok(recommended) = model.run(outer, context(), moving())
+  let assert Cascaded(first: Abstention(reads: [abstained], ..), ..) =
+    recommended.explanation
+  // The model's own read and the answering stage's, one content.
+  assert #(abstained, recommended.reads) == #(rate("1"), [rate("1"), rate("1")])
+}
+
+pub fn a_record_written_before_0_5_replays_a_read_as_the_last_content_test() {
+  // Before 0.5 a run did not read a snapshot, so a record can hold one
+  // read twice with different content: here the stage that abstained read
+  // the rate at revision 1 and the stage that answered at revision 2. A
+  // replay answers the read by name and argument with the last one.
   let rate = fn(revision) { Ref(kind: "rate", id: "brl", revision:) }
   let w = world.new()
   let _ =
@@ -738,40 +814,6 @@ pub fn a_read_two_stages_received_differently_replays_as_the_later_test() {
     == ["rate at revision 1", "rate at revision 2"]
   assert learning.sources(example).read("rate", "brl")
     == Ok(model.Captured(ref: rate("2"), body: "rate at revision 2"))
-
-  // The same limit from the other side. A model read the rate at revision
-  // 1 itself and then ran a cascade whose first stage read it at revision
-  // 2 and abstained. The record keeps the stage's read in its abstention
-  // and the model's on the recommendation, and no order between the two
-  // lists, so the export puts the model's own read last and a replay
-  // answers with it, though it was received first.
-  let _ =
-    recommend(
-      w,
-      "k7",
-      Recommendation(
-        ..answer("x", [rate("1")]),
-        explanation: Cascaded(
-          first: Abstention(reads: [rate("2")], reason: "no rule"),
-          rest: [],
-          answer: RuleFired("probe"),
-        ),
-      ),
-    )
-  let assert Ok(example) =
-    learning.example(
-      world.read(w, desk(), "k7"),
-      as_of: memory.now(w.db),
-      from: Archive(
-        render: fn(_) { Ok("prompt") },
-        reads: fn(_) { [] },
-        content: fn(ref: Ref) { Ok("rate at revision " <> ref.revision) },
-      ),
-    )
-  assert list.map(example.reads, fn(pair) { pair.1 })
-    == ["rate at revision 2", "rate at revision 1"]
-  assert learning.sources(example).read("rate", "brl")
-    == Ok(model.Captured(ref: rate("1"), body: "rate at revision 1"))
 }
 
 // -- Which reads a point makes -----------------------------------------------------
