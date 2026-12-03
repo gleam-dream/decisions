@@ -122,6 +122,18 @@ pub fn one_operator_judges_a_list_of_commands_test() {
   assert tally.added == 1
 }
 
+pub fn a_second_planner_is_scored_item_by_item_test() {
+  let #(recorded, candidate) = bundle.replay()
+  assert candidate.unanswered == []
+  // Recorded: migrate kept, build corrected, deploy removed, smoke added.
+  assert learning.bundle_precision(recorded) == Ok(1.0 /. 3.0)
+  // The candidate: migrate and build kept, deploy removed, smoke added.
+  assert candidate.tally.kept == 2
+  assert learning.bundle_precision(candidate.tally) == Ok(2.0 /. 3.0)
+  assert learning.bundle_recall(candidate.tally)
+    == learning.bundle_recall(recorded)
+}
+
 pub fn an_item_is_handed_to_finance_and_returns_test() {
   let #(sent, tally, finance) = bundle_policies.run()
   assert sent == "reply,invoice,followup"

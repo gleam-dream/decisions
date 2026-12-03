@@ -12,6 +12,7 @@ import decisions/fact.{type Key}
 import decisions/item_policy
 import decisions/learning
 import decisions/memory.{type Tx}
+import decisions/model
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{
   type Policy, Always, AnyoneHolding, Deny, Never, Proceed, When,
@@ -23,6 +24,8 @@ import decisions/vocabulary.{
   RuleFired, Rules, Trigger, Validator,
 }
 import decisions/wire
+import gleam/dict
+import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
@@ -1460,4 +1463,358 @@ pub fn a_return_to_a_lapsed_bundle_is_kept_on_the_record_test() {
     == ["recommended", "policy_applied", "returned", "expired"]
   assert learning.escalations([lapsed])
     == [#("invoice-review", learning.Escalations(1, 0, 0, 0, 1, 0, 0))]
+}
+
+// -- Learning from items (ADR 0080) -----------------------------------------------------
+
+fn archive() -> learning.Archive {
+  learning.Archive(
+    render: fn(_) { Ok("prompt") },
+    reads: fn(_) { [] },
+    content: fn(_) { Ok("content") },
+  )
+}
+
+fn exported(
+  w: World,
+  known: Occurrence(Bundle(Command)),
+) -> learning.Example(Bundle(Command)) {
+  let assert Ok(example) =
+    learning.example(known, as_of: memory.now(w.db), from: archive())
+  example
+}
+
+/// A candidate that answers each order with the list `lists` names for
+/// it, by the message the context refers to.
+fn answering(
+  lists: List(#(String, Bundle(Command))),
+) -> model.Model(Bundle(Command)) {
+  model.new(fn(context, _) {
+    let assert [ref, ..] = context.refs
+    case list.key_find(lists, ref.id) {
+      Ok(output) ->
+        Ok(
+          Recommendation(
+            output:,
+            by: Rules("candidate", "2"),
+            explanation: RuleFired("candidate"),
+            signals: [],
+            reads: [],
+          ),
+        )
+      Error(Nil) -> Error(model.Declined("no list for " <> ref.id))
+    }
+  })
+}
+
+/// An operator takes the follow-up out of a list judged whole, with no
+/// item policy: their verdict judges every item.
+fn corrected_order(w: World) -> Occurrence(Bundle(Command)) {
+  let asks =
+    desk_under(policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: AnyoneHolding("ops"),
+    ))
+  let _ =
+    recommend(
+      w,
+      asks,
+      "order-130",
+      order([
+        #("reply", Reply("thanks")),
+        #("invoice", IssueInvoice(10)),
+        #("followup", ScheduleFollowup(7)),
+      ]),
+    )
+  let c = card(w, asks, "order-130", ana)
+  let assert Ok(judged) =
+    world.in_tx(w, decisions.decide_bundle(
+      asks,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.remove(
+          named("followup"),
+          reason: Reason("already booked", None),
+        ),
+    ))
+  judged
+}
+
+pub fn a_candidate_list_is_scored_item_by_item_test() {
+  let w = world.new()
+  let judged = corrected_order(w)
+  let examples = [exported(w, judged)]
+  // The recorded recommendation: two of three items kept, one removed.
+  let assert [#(_, recorded)] = learning.bundle_tally([judged])
+  assert #(recorded.items_proposed, recorded.kept, recorded.removed)
+    == #(3, 2, 1)
+  // A candidate that proposes the two right items, in another order, is
+  // right on every item it proposed, though its list is not the final one.
+  let near =
+    learning.bundle_replay(
+      examples,
+      answering([
+        #(
+          "order-130",
+          order([#("invoice", IssueInvoice(10)), #("reply", Reply("thanks"))]),
+        ),
+      ]),
+    )
+  assert near.unanswered == []
+  assert near.tally.items_proposed == 2
+  assert near.tally.kept == 2
+  assert near.tally.moved == 1
+  assert near.tally.modified == 1
+  assert learning.bundle_precision(near.tally) == Ok(1.0)
+  assert learning.bundle_recall(near.tally) == Ok(1.0)
+  // A candidate that proposes none of it scores nothing, where the whole
+  // list scores both candidates alike: neither is the final list.
+  let far =
+    learning.bundle_replay(
+      examples,
+      answering([#("order-130", order([#("refund", Refund(80))]))]),
+    )
+  assert #(far.tally.items_proposed, far.tally.removed, far.tally.added)
+    == #(1, 1, 2)
+  assert learning.bundle_precision(far.tally) == Ok(0.0)
+  assert learning.bundle_recall(far.tally) == Ok(0.0)
+  let whole = fn(lists) {
+    learning.replay(examples, answering(lists), same: fn(a, b) { a == b }).tally
+  }
+  assert whole([
+      #(
+        "order-130",
+        order([#("invoice", IssueInvoice(10)), #("reply", Reply("thanks"))]),
+      ),
+    ])
+    == whole([#("order-130", order([#("refund", Refund(80))]))])
+}
+
+pub fn a_candidate_that_repeats_the_record_scores_what_the_record_scores_test() {
+  let w = world.new()
+  // Automation, a pre-denial kept by a person, an escalation corrected at
+  // the delegate point, a denial, and a list judged whole.
+  let routine =
+    recommend(
+      w,
+      itemised_desk(bundle_rules()),
+      "order-131",
+      order([#("reply", Reply("thanks")), #("followup", ScheduleFollowup(7))]),
+    )
+  let asks =
+    itemised_desk(policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: AnyoneHolding("ops"),
+    ))
+  let _ =
+    recommend(
+      w,
+      asks,
+      "order-132",
+      order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
+    )
+  let c = card(w, asks, "order-132", ana)
+  let assert Ok(kept) =
+    world.in_tx(w, decisions.decide_bundle(
+      asks,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("refund"), reason: Some(Reason("ticket", None))),
+    ))
+  let d = order_desk(False)
+  let _ = recommend(w, d, "order-133", order_77())
+  let c = card(w, d, "order-133", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk(False),
+      "order-133/invoice/1",
+      Correct(IssueInvoice(1150), Reason("contract discount", None)),
+    )
+  let escalated = world.read(w, d, "order-133")
+  let denied =
+    recommend(
+      w,
+      desk_under(deny_policy()),
+      "order-134",
+      order([#("invoice", IssueInvoice(10)), #("refund", Refund(80))]),
+    )
+  let all = [routine, kept, escalated, denied, corrected_order(w)]
+  let repeat =
+    answering(
+      list.map(all, fn(known) {
+        let assert [ref, ..] = known.context.refs
+        #(ref.id, known.recommendation.output)
+      }),
+    )
+  let replayed = learning.bundle_replay(list.map(all, exported(w, _)), repeat)
+  assert replayed.unanswered == []
+  assert learning.bundle_tally(all)
+    == [#(Rules("order-model", "1"), replayed.tally)]
+}
+
+pub fn an_item_nobody_saw_is_not_counted_against_a_candidate_test() {
+  let w = world.new()
+  // Every item pre-approved and released: nobody judged any of them.
+  let routine =
+    recommend(
+      w,
+      itemised_desk(bundle_rules()),
+      "order-135",
+      order([#("reply", Reply("thanks")), #("followup", ScheduleFollowup(7))]),
+    )
+  let replayed =
+    learning.bundle_replay(
+      [exported(w, routine)],
+      answering([
+        #(
+          "order-135",
+          order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
+        ),
+      ]),
+    )
+  assert replayed.tally.unverified == 2
+  assert replayed.tally.items_proposed == 0
+  assert replayed.tally.added == 1
+  // A candidate that cannot answer is reported, and counts nowhere.
+  let silent = learning.bundle_replay([exported(w, routine)], answering([]))
+  assert silent.tally.proposed == 0
+  let assert [#(id, _)] = silent.unanswered
+  assert id == routine.id
+}
+
+fn document(example: learning.Example(Bundle(Command))) -> String {
+  let assert Ok(document) =
+    learning.example_to_json(example, bundle.codec(of: command_codec()))
+  document
+}
+
+fn list_at(text: String, name: String, decoder: decode.Decoder(a)) -> List(a) {
+  let assert Ok(found) =
+    json.parse(text, decode.at([name], decode.list(decoder)))
+  found
+}
+
+pub fn the_export_keeps_the_item_supervision_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  // The invoice of 1200 goes to finance by the item policy; the operator
+  // takes the follow-up out with a reason, and finance corrects the
+  // invoice.
+  let _ = recommend(w, d, "order-136", order_77())
+  let c = card(w, d, "order-136", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.remove(
+          named("followup"),
+          reason: Reason("already booked", None),
+        ),
+    ))
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk(True),
+      "order-136/invoice/1",
+      Correct(IssueInvoice(1150), Reason("contract discount", None)),
+    )
+  let text = document(exported(w, world.read(w, d, "order-136")))
+  let string_at = fn(path) { decode.at(path, decode.string) }
+  let by = decode.at(["by"], decode.optional(decode.string))
+  // The same document format, with more members.
+  assert json.parse(text, string_at(["format"])) == Ok("decision-example.v1")
+  // The item policy's answers at admission.
+  assert json.parse(text, decode.at(["item_policy_version"], decode.int))
+    == Ok(8)
+  assert list_at(text, "pre_judgments", {
+      use item <- decode.then(string_at(["item"]))
+      use answer <- decode.then(string_at(["answer", "t"]))
+      decode.success(#(item, answer))
+    })
+    == [
+      #("reply", "pre_approve"),
+      #("invoice", "hand_to"),
+      #("followup", "needs_operator"),
+    ]
+  // Where each item stands.
+  assert list_at(text, "items", {
+      use item <- decode.then(string_at(["item"]))
+      use state <- decode.then(string_at(["state", "t"]))
+      decode.success(#(item, state))
+    })
+    == [
+      #("reply", "pre_judged"),
+      #("invoice", "by_delegate"),
+      #("followup", "judged_by_person"),
+    ]
+  // Every item reason, with who gave it: the operator's and finance's.
+  assert list_at(text, "item_reasons", {
+      use who <- decode.then(string_at(["by"]))
+      use item <- decode.then(string_at(["item"]))
+      use category <- decode.then(string_at(["reason", "category"]))
+      decode.success(#(who, item, category))
+    })
+    == [
+      #("ana", "followup", "already booked"),
+      #("bo", "invoice", "contract discount"),
+    ]
+  // The hand-over the item policy made, and how the item came back.
+  assert list_at(text, "hand_overs", {
+      use item <- decode.then(string_at(["item"]))
+      use point <- decode.then(string_at(["point"]))
+      use who <- decode.then(by)
+      decode.success(#(item, point, who))
+    })
+    == [#("invoice", "invoice-review", None)]
+  assert list_at(text, "returns", {
+      use item <- decode.then(string_at(["item"]))
+      use who <- decode.then(by)
+      use result <- decode.then(string_at(["result", "t"]))
+      decode.success(#(item, who, result))
+    })
+    == [#("invoice", Some("bo"), "corrected")]
+}
+
+pub fn a_list_judged_whole_without_reasons_exports_as_before_test() {
+  let w = world.new()
+  let asks =
+    desk_under(policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: AnyoneHolding("ops"),
+    ))
+  let _ = recommend(w, asks, "order-137", order([#("reply", Reply("thanks"))]))
+  let c = card(w, asks, "order-137", ana)
+  let assert Ok(approved) =
+    world.in_tx(w, decisions.decide(asks, _, c, vocabulary.Approve))
+  let assert Ok(object) =
+    json.parse(
+      document(exported(w, approved)),
+      decode.dict(decode.string, decode.dynamic),
+    )
+  assert list.sort(dict.keys(object), string.compare)
+    == list.sort(
+      [
+        "format", "occurrence", "point", "as_of", "renderer", "prompt",
+        "context", "reads", "recommendation", "policy_version", "expansions",
+        "notes", "verdicts", "assessments", "final",
+      ],
+      string.compare,
+    )
 }
