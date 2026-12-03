@@ -1,6 +1,6 @@
 //// Test support: `treasury.payout` and its gated tool `pay`.
 
-import decisions.{type Desk, type Gated, type Point, Gated}
+import decisions.{type Desk, type Gated, type Ordinary, type Point, Gated}
 import decisions/fact.{type Key}
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
@@ -32,7 +32,7 @@ pub fn codec() -> Codec(Payout) {
   })
 }
 
-pub fn point() -> Point(Payout) {
+pub fn point() -> Point(Payout, Ordinary) {
   decisions.point("treasury.payout", codec())
   |> decisions.allowing(ApproveRejectOrCorrect)
   |> decisions.fact(amount(), fn(payout: Payout) {
@@ -51,7 +51,10 @@ pub fn pay() -> Gated(Payout, Tx) {
   })
 }
 
-pub fn desk_of(point: Point(Payout), policy: Policy) -> Desk(Payout, Tx) {
+pub fn desk_of(
+  point: Point(Payout, Ordinary),
+  policy: Policy,
+) -> Desk(Payout, Ordinary, Tx) {
   decisions.desk(
     point,
     drives: fn(_) { pay() },
@@ -60,14 +63,14 @@ pub fn desk_of(point: Point(Payout), policy: Policy) -> Desk(Payout, Tx) {
   )
 }
 
-pub fn desk(policy: Policy) -> Desk(Payout, Tx) {
+pub fn desk(policy: Policy) -> Desk(Payout, Ordinary, Tx) {
   desk_of(point(), policy)
 }
 
 /// A payout a person asked for and the treasury agent recommends. `key`
 /// names the request, so a request delivered twice is one occurrence.
 pub fn request(
-  desk: Desk(Payout, tx),
+  desk: Desk(Payout, Ordinary, tx),
   tx: tx,
   key key: String,
   by requester: String,

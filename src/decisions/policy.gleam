@@ -181,6 +181,9 @@ pub type Fault {
   /// On a bundle point, the application declares a fact under a name the
   /// library keeps for a judgment count (`fact.judgment_counts`).
   ReservedFact(fact: String)
+  /// An item policy hands a command to a point the bundle point does not
+  /// declare as a delegate (`decisions.hands_to`).
+  UndeclaredDelegate(point: String)
 }
 
 /// Why `new` refuses a policy, whatever the point.
@@ -436,6 +439,8 @@ pub fn describe(fault: Fault) -> String {
       <> kind_name(declared)
     ReservedFact(fact:) ->
       "declares \"" <> fact <> "\", a name kept for a bundle's judgment count"
+    UndeclaredDelegate(point:) ->
+      "hands a command to \"" <> point <> "\", which the point does not declare"
   }
 }
 

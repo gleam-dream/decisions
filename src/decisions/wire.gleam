@@ -55,10 +55,10 @@ import decisions/vocabulary.{
   type Subject, type Trigger, type Validator, type Verdict, type Verdicts,
   Abstention, Agent, Approve, ApproveOrReject, ApproveRejectOrCorrect,
   Assessment, Cascaded, Classifier, Correct, DeadlinePassed, Flag, Manifest,
-  ModelCall, NotPerformed, Number, OwnAct, ParentOccurrence, ParentRun,
-  Performed, Person, Reason, Recalled, Receipt, Recommendation, Ref, Reject,
-  Right, RuleFired, Rules, RunAction, RunAnswer, Subject, Superseded, Text,
-  Trigger, Uncertain, Validator, Wrong,
+  ModelCall, NotPerformed, Number, OwnAct, ParentBundle, ParentOccurrence,
+  ParentRun, Performed, Person, Reason, Recalled, Receipt, Recommendation, Ref,
+  Reject, Right, RuleFired, Rules, RunAction, RunAnswer, Subject, Superseded,
+  Text, Trigger, Uncertain, Validator, Wrong,
 }
 import gleam/dynamic/decode.{type Decoder}
 import gleam/int
@@ -297,6 +297,7 @@ pub fn parent(parent: Parent) -> Json {
   case parent {
     ParentRun(run:) -> tagged("run", [#("id", json.string(run))])
     ParentOccurrence(id:) -> tagged("occurrence", [#("id", json.string(id))])
+    ParentBundle(id:) -> tagged("bundle", [#("id", json.string(id))])
   }
 }
 
@@ -307,6 +308,7 @@ pub fn parent_decoder() -> Decoder(Parent) {
   case tag {
     "run" -> decode.success(ParentRun(id))
     "occurrence" -> decode.success(ParentOccurrence(id))
+    "bundle" -> decode.success(ParentBundle(id))
     _ -> decode.failure(ParentRun(id), "Parent")
   }
 }
@@ -354,14 +356,14 @@ pub fn explanation(given: Explanation) -> Json {
         #("action", json.string(action)),
       ])
     OwnAct -> tagged("own_act", [])
-    Cascaded(abstained:, answer:) ->
+    Cascaded(first:, rest:, answer:) ->
       tagged("cascaded", [
         #(
           "abstained",
-          json.array(abstained, fn(stage: Abstention) {
+          json.array([first, ..rest], fn(stage: Abstention) {
             json.object([
               #("reads", json.array(stage.reads, ref)),
-              #("reason", optional(stage.reason, json.string)),
+              #("reason", json.string(stage.reason)),
             ])
           }),
         ),
@@ -397,16 +399,17 @@ pub fn explanation_decoder() -> Decoder(Explanation) {
         "abstained",
         decode.list({
           use reads <- decode.field("reads", decode.list(ref_decoder()))
-          use reason <- decode.optional_field(
-            "reason",
-            None,
-            decode.optional(decode.string),
-          )
+          use reason <- decode.field("reason", decode.string)
           decode.success(Abstention(reads:, reason:))
         }),
       )
       use answer <- decode.field("answer", explanation_decoder())
-      decode.success(Cascaded(abstained:, answer:))
+      case abstained {
+        [first, ..rest] -> decode.success(Cascaded(first:, rest:, answer:))
+        // A cascade whose first stage answered keeps that stage's
+        // explanation, so no stored `cascaded` names no abstention.
+        [] -> decode.failure(OwnAct, "a cascade with a stage that abstained")
+      }
     }
     _ -> decode.failure(OwnAct, "Explanation")
   }

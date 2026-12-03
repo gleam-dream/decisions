@@ -107,7 +107,7 @@
 //// `search_path` and are named without a schema, so every connection that
 //// uses the port must resolve them through its `search_path`.
 
-import decisions.{type Card, type Desk, type Refusal}
+import decisions.{type Card, type Desk, type Ordinary, type Refusal}
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Port, type StoreError,
@@ -325,9 +325,8 @@ fn in_transaction(
 ///   release, which the port reports as `store.Conflict`. An occurrence id
 ///   or point name longer than `max_name_bytes` (255) is refused at once
 ///   with a `store.Conflict` that says so. With no entries, the head is
-///   replaced. The head's `bundle_key` and `bundle_size` columns, which
-///   schema version 2 added for the 0.3 member bundles, are written NULL
-///   and never read.
+///   replaced. It is the append of fifteen arguments that schema version
+///   1 defines, so it runs at every schema version.
 /// - `schedule` keeps the pending wake-ups whose time is still wanted,
 ///   removes the others, and admits a Grind job for each new one.
 /// - `settled` admits the notice, and a Grind job for it when the point
@@ -418,7 +417,7 @@ fn append(
     False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
-        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
       )
       |> pog.parameter(pog.text(id))
       |> pog.parameter(pog.text(head.point))
@@ -435,9 +434,6 @@ fn append(
       |> pog.parameter(pog.array(sql.at, list.map(entries, fn(e) { e.at })))
       |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.kind })))
       |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.event })))
-      // The bundle key and size of schema version 2, unused since 0.4.
-      |> pog.parameter(pog.null())
-      |> pog.parameter(pog.null())
       |> sql.run(tx)
       |> result.replace(Nil)
   }
@@ -973,18 +969,38 @@ pub fn refusing(
 /// Resume the card from a `Ticket` (`decisions.resume`) where the card was
 /// opened in an earlier request: a card opened inside the transaction that
 /// rolled back names a showing the record no longer holds.
+///
+/// It takes an ordinary point's desk, as `decisions.decide` does. For a
+/// bundle point, give the bundle verb to `decide_with`.
 pub fn decide(
   db: Pool,
-  desk: Desk(o, Tx),
+  desk: Desk(o, Ordinary, Tx),
   card: fn(Tx) -> Result(Card(o), Refusal),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Failure) {
-  let ran =
-    in_transaction(db, fn(tx) {
-      use card <- result.try(card(tx))
-      decisions.decide(desk, tx, card, verdict)
-    })
-  case ran {
+  decide_with(db, desk, fn(tx) {
+    use card <- result.try(card(tx))
+    decisions.decide(desk, tx, card, verdict)
+  })
+}
+
+/// `decide` for any verdict verb of the desk: `give` runs in a transaction
+/// of its own, and a refusal by the gated tool or its guard is kept on the
+/// record in a second one, as `decide` keeps it. It is how a bundle's
+/// verdict is given:
+///
+/// ```gleam
+/// decisions_postgres.decide_with(db, desk, fn(tx) {
+///   use card <- result.try(decisions.resume(desk, tx, ticket, by: operator))
+///   decisions.decide_bundle(desk, tx, card, final:, reasons:)
+/// })
+/// ```
+pub fn decide_with(
+  db: Pool,
+  desk: Desk(o, k, Tx),
+  give: fn(Tx) -> Result(Occurrence(o), Refusal),
+) -> Result(Occurrence(o), Failure) {
+  case in_transaction(db, give) {
     Ok(decided) -> Ok(decided)
     Error(pog.TransactionRolledBack(
       decisions.ToolRefused(rollback:, ..) as refusal,

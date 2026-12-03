@@ -25,11 +25,11 @@ which reads to fetch before its model runs.
 ## The model
 
 ADR 0079 records the decisions and the alternatives. In short: a failure
-carries its reads (`Failure.WithReads`) and the failed attempt stores them
-apart from its evidence; reads are kept as received; a cascade puts its
-abstaining stages in the explanation (`Cascaded`, `Abstention`); and
-`learning.read_tally` counts reads per name by how each occurrence was
-judged.
+is one record of its cause, its evidence and the reads the model received
+before it, and the failed attempt stores it whole; reads are kept as
+received; a cascade runs models and puts its abstaining stages in the
+explanation (`Cascaded`, `Abstention`); and `learning.read_tally` counts
+reads per name by how each occurrence was judged.
 
 ## Out of scope
 

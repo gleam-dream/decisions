@@ -67,9 +67,10 @@ fn kind() -> fact.Key(String) {
 /// The order point: replies are pre-approved, everything else is the
 /// operators'; the list proceeds once nothing needs a person, and an
 /// operator may hand an item to `invoice-review`.
-pub fn orders() -> decisions.Desk(Bundle(Command), Tx) {
+pub fn orders() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
   decisions.desk(
     decisions.bundle_point("order.reply", of: command())
+      |> decisions.hands_to("invoice-review")
       |> decisions.item_fact(kind(), fn(command) {
         case command {
           Reply(_) -> "reply"
@@ -112,12 +113,7 @@ pub fn orders() -> decisions.Desk(Bundle(Command), Tx) {
   })
   |> decisions.handing_over(
     hand: fn(tx, hand_over) {
-      decisions.recommend_once(
-        invoice_review(),
-        tx,
-        key: hand_over.key,
-        proposal: decisions.delegated(hand_over),
-      )
+      decisions.take(invoice_review(), tx, hand_over)
       |> result.replace(Nil)
       |> result.map_error(decisions.DeskRefused)
     },
@@ -130,12 +126,23 @@ pub fn orders() -> decisions.Desk(Bundle(Command), Tx) {
 
 /// The delegate point: finance judges one command, and its result returns
 /// to the order in the same transaction.
-pub fn invoice_review() -> decisions.Desk(Command, Tx) {
+pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
   decisions.desk(
     decisions.point("invoice-review", command())
       |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
-    // Its release is the return to the order: it runs nothing itself.
-    drives: decisions.returns_only(),
+    // The tool of an invoice recommended at this point directly. The
+    // release of a handed-over item is its return to the order, and runs
+    // no tool here: the order's tool runs the command, once.
+    drives: fn(_) {
+      decisions.Gated(
+        name: "invoicer",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(tx, released) {
+          memory.put(tx, "invoiced", decisions.occurrence_of(released))
+          Ok(Nil)
+        },
+      )
+    },
     under: fn(_) {
       Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("finance"))))
     },
@@ -225,7 +232,8 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
         Correct(IssueInvoice(1150), Reason("contract discount", None)),
       )
     })
-  // The return accepted the order; its next wake-up releases it, outside
+  // The return only recorded finance's answer. The order is due at once:
+  // its next wake-up asks the policy again and releases it, outside
   // finance's transaction.
   let assert Ok(_) =
     memory.transaction(store, decisions.wake(

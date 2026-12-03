@@ -27,11 +27,13 @@ pub fn from_balance(provider_up: Bool) -> Model(Refund) {
   model.new(fn(context: vocabulary.Manifest, sources: model.Sources) {
     use line <- result.try(
       list.first(context.refs)
-      |> result.replace_error(model.Declined("no statement line")),
+      |> result.replace_error(
+        model.failure(model.Declined("no statement line")),
+      ),
     )
     use balance <- result.try(sources.read("balance", line.id))
     case provider_up {
-      False -> Error(model.ProviderFailed("ledger", "503"))
+      False -> Error(model.failure(model.ProviderFailed("ledger", "503")))
       True ->
         Ok(
           Recommendation(
@@ -102,7 +104,9 @@ pub fn reads_made(
 
 fn balances() -> model.Sources {
   model.Sources(
-    resolve: fn(ref: Ref) { Error(model.NotRecorded(ref.kind, ref.id)) },
+    resolve: fn(ref: Ref) {
+      Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
+    },
     read: fn(name, argument) {
       Ok(model.Captured(ref: Ref(name, argument, "1"), body: "8000"))
     },

@@ -1,7 +1,7 @@
 //// Test support: `tax.invoice`, the tax context's executor, and the
 //// municipality.
 
-import decisions.{type Desk, type Gated, type Point, Gated}
+import decisions.{type Desk, type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
@@ -40,7 +40,7 @@ pub fn codec() -> Codec(Invoice) {
   })
 }
 
-pub fn point() -> Point(Invoice) {
+pub fn point() -> Point(Invoice, Ordinary) {
   decisions.point("tax.invoice", codec())
   |> decisions.allowing(ApproveRejectOrCorrect)
   |> decisions.fact(fact.number("amount"), fn(invoice: Invoice) {
@@ -70,7 +70,7 @@ pub fn issue_nfse() -> Gated(Invoice, Tx) {
   )
 }
 
-pub fn desk() -> Desk(Invoice, Tx) {
+pub fn desk() -> Desk(Invoice, Ordinary, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) { issue_nfse() },

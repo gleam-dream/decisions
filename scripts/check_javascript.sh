@@ -114,8 +114,8 @@ pub fn main() -> Nil {
       context,
       sources,
     )
-  let assert model.Raised(_) = model.without_evidence(raised)
-  let assert [vocabulary.Ref(kind: "balance", id: "before", ..)] = model.reads_of(raised)
+  let assert model.Raised(_) = raised.cause
+  let assert [vocabulary.Ref(kind: "balance", id: "before", ..)] = raised.reads
   // A model that hands its read function out; reading after it returned
   // answers and is not recorded.
   let assert Ok(leaked) =
@@ -160,13 +160,14 @@ pub fn main() -> Nil {
   let assert Ok(proposed) = bundle.new([#(build, "build")])
   let assert Ok(final) = bundle.new([#(build, "build --release"), #(smoke, "smoke")])
   let assert Error(bundle.Empty) = bundle.new([])
-  let plans = bundle.codec(wire.text())
+  let plan_point = decisions.bundle_point("check.plan", of: wire.text())
+  let plans = decisions.codec(plan_point)
   let assert Ok(encoded) = wire.encode(plans, final)
   let assert Ok(decoded) = wire.decode(plans, encoded)
   let assert True = decoded == final
   let plan_desk =
     decisions.desk(
-      decisions.bundle_point("check.plan", of: wire.text()),
+      plan_point,
       drives: fn(_) {
         decisions.Gated(name: "deploy", guard: fn(_, _) { Ok([]) }, execute: fn(tx, released) {
           let received = list.map(bundle.items(decisions.output(released)), fn(item) { vocabulary.item_name(item.0) <> "=" <> item.1 })

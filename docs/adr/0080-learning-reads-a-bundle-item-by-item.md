@@ -35,4 +35,4 @@ Recorded on 2026-12-03. Builds on [ADR-0077](0077-a-bundle-is-one-occurrence-who
 
 ## What changes for consumers
 
-- `decisions` 0.5: `learning.answer`, `learning.bundle_replay`, `learning.BundleReplay`. The export of a bundle gains the members above. Nothing existing changes signature or behaviour; no migration.
+- `decisions` 0.4: `learning.answer`, `learning.bundle_replay`, `learning.BundleReplay`. The export of a bundle gains the members above. Nothing existing changes signature or behaviour; no migration.

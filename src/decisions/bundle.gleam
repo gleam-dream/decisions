@@ -8,7 +8,8 @@
 //// one card, one verdict, the point's policy over facts of the whole list,
 //// and one release that hands the approved list, as proposed or as
 //// modified, to the gated tool. `decisions.decide_bundle` gives that
-//// verdict with a reason per changed item, and `diff` and
+//// verdict with a reason per changed item (a bundle point's desk takes no
+//// plain `decisions.decide`), and `diff` and
 //// `decisions/learning.bundle_tally` measure what changed.
 ////
 //// Every item is named by a `vocabulary.Item`, and no name appears twice;
@@ -28,6 +29,7 @@
 
 import decisions/vocabulary.{type Item, type Reason}
 import decisions/wire.{type Codec}
+import gleam/bool
 import gleam/dict
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -35,8 +37,9 @@ import gleam/result
 import gleam/set
 import json/blueprint/codec as blueprint
 
-/// An ordered list of named commands, no name twice. Build it with `new`
-/// or decode it with `codec`.
+/// An ordered list of named commands, no name twice. Build it with `new`,
+/// or decode it with the codec of its point (`decisions.codec` of a
+/// `decisions.bundle_point`).
 pub opaque type Bundle(o) {
   Bundle(items: List(#(Item, o)))
 }
@@ -84,6 +87,11 @@ pub fn items(bundle: Bundle(o)) -> List(#(Item, o)) {
 /// written exactly by `of`. Decoding refuses a name that `vocabulary.item`
 /// refuses and a name given twice. The schema is an array of such objects,
 /// with the command's schema from `of`.
+///
+/// Internal: `decisions.bundle_point` is its one caller, so the only point
+/// over this codec is a bundle point. An application reads the codec back
+/// with `decisions.codec(point)`.
+@internal
 pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
   let command = wire.blueprint(command)
   let assert Ok(placeholder_item) = vocabulary.item(name: "item")
@@ -92,9 +100,7 @@ pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
       blueprint.string(),
       decode: fn(name) {
         vocabulary.item(name:)
-        |> result.replace_error(
-          "an item name must be non-empty and hold no slash",
-        )
+        |> result.replace_error("an item name must be non-empty")
       },
       encode: fn(item) { Ok(vocabulary.item_name(item)) },
       placeholder: placeholder_item,
@@ -282,15 +288,43 @@ fn int_max(a: Int, b: Int) -> Int {
 
 // -- An operator's judgment ------------------------------------------------------
 
-/// One operator's judgment of a bundle, item by item, built from the list
-/// a card showed (`decisions.judging(card)`) and given in one atomic act
-/// with `decisions.decide_bundle` (ADR 0078). Each function names one item
-/// and says what the operator did with it; an item the judgment never
-/// names stands as the item policy pre-judged it. A mistake (an item the
-/// list does not hold, or one added twice) is kept in the judgment and
-/// refused when it is given.
+/// One operator's judgment of a bundle, item by item, started from a card
+/// (`decisions.judging(card)`) and given in one atomic act with
+/// `decisions.decide_bundle` (ADR 0078). Each function names one item and
+/// says what the operator did with it; an item the judgment never names
+/// stands as the item policy pre-judged it.
+///
+/// A judgment holds only what the operator did, in order, and which showing
+/// it answers. It holds nothing about the bundle: the list shown, the items
+/// the item policy set aside and the items out with a delegate point are
+/// read from the record when the judgment is given or previewed, so none of
+/// them can be invented. A mistake (an item the list does not hold, or one
+/// added twice) is found then, and refused.
 pub opaque type Judgment(o) {
   Judgment(
+    occurrence: String,
+    seen: Int,
+    /// What the operator did, the latest first.
+    acts: List(Act(o)),
+  )
+}
+
+type Act(o) {
+  Keep(item: Item, reason: Option(Reason))
+  Change(item: Item, command: o, reason: Reason)
+  Remove(item: Item, reason: Reason)
+  Add(item: Item, command: o, after: Option(Item), reason: Reason)
+  Move(item: Item, after: Option(Item))
+  HandOver(item: Item, point: String)
+  Whole(final: Bundle(o), reasons: List(#(Item, Reason)))
+}
+
+/// A judgment applied to the bundle its card showed (`apply`): the list it
+/// leaves, the items it judged, its reasons, the items it hands over and
+/// its mistakes. The library builds one when a judgment is given or
+/// previewed.
+pub opaque type Applied(o) {
+  Applied(
     shown: Bundle(o),
     /// Items the item policy pre-denied, in the recommended order, each
     /// with the name of the item it followed there.
@@ -301,6 +335,8 @@ pub opaque type Judgment(o) {
     hand_over: List(#(Item, String)),
     /// Items out with a delegate point: only their delegate judges them.
     out: List(String),
+    /// The points an item may be handed to.
+    delegates: List(String),
     faults: List(JudgmentFault),
   )
 }
@@ -316,29 +352,26 @@ pub type JudgmentFault {
   ItemIsOut(item: String)
   /// The judgment both hands an item over and judges it.
   HandedAndJudged(item: String)
+  /// The judgment hands an item to a point the bundle point does not
+  /// declare as a delegate (`decisions.hands_to`).
+  NotADelegate(point: String)
 }
 
-/// A judgment of `shown`, the list a card showed, naming nothing yet.
-/// `set_aside` holds the items the item policy pre-denied, each with the
-/// names of the recommended items before it, so keeping one puts it back
-/// where it was recommended; `out` names the items out with a delegate
-/// point, which the judgment may not name. `decisions.judging(card)` builds
-/// it from the card.
-pub fn judging(
-  shown shown: Bundle(o),
-  set_aside set_aside: List(#(#(Item, o), List(String))),
-  out out: List(String),
-) -> Judgment(o) {
-  Judgment(
-    shown:,
-    set_aside:,
-    items: shown.items,
-    judged: [],
-    reasons: [],
-    hand_over: [],
-    out:,
-    faults: [],
-  )
+/// A judgment that names nothing yet, answering the showing numbered
+/// `seen` of the occurrence named. `decisions.judging(card)` starts one
+/// from a card; given with another card it is refused.
+pub fn judging(occurrence occurrence: String, seen seen: Int) -> Judgment(o) {
+  Judgment(occurrence:, seen:, acts: [])
+}
+
+/// The showing a judgment answers: the occurrence and the sequence number
+/// of the card's `opened` entry.
+pub fn showing(judgment: Judgment(o)) -> #(String, Int) {
+  #(judgment.occurrence, judgment.seen)
+}
+
+fn then(judgment: Judgment(o), act: Act(o)) -> Judgment(o) {
+  Judgment(..judgment, acts: [act, ..judgment.acts])
 }
 
 /// Keep `item` as it is. Keeping an item the item policy pre-denied puts
@@ -348,6 +381,121 @@ pub fn keep(
   item: Item,
   reason reason: Option(Reason),
 ) -> Judgment(o) {
+  then(judgment, Keep(item:, reason:))
+}
+
+/// Replace the command of `item` with `command`, for `reason`.
+pub fn change(
+  judgment: Judgment(o),
+  item: Item,
+  to command: o,
+  reason reason: Reason,
+) -> Judgment(o) {
+  then(judgment, Change(item:, command:, reason:))
+}
+
+/// Take `item` out of the list, for `reason`.
+pub fn remove(
+  judgment: Judgment(o),
+  item: Item,
+  reason reason: Reason,
+) -> Judgment(o) {
+  then(judgment, Remove(item:, reason:))
+}
+
+/// Add `command` named `item` after the item `after`, or first when
+/// `after` is `None`, for `reason`: a command the recommender missed.
+pub fn add(
+  judgment: Judgment(o),
+  item: Item,
+  command: o,
+  after after: Option(Item),
+  reason reason: Reason,
+) -> Judgment(o) {
+  then(judgment, Add(item:, command:, after:, reason:))
+}
+
+/// Move `item` after the item `after`, or first when `after` is `None`. A
+/// move alone needs no reason.
+pub fn move(
+  judgment: Judgment(o),
+  item: Item,
+  after after: Option(Item),
+) -> Judgment(o) {
+  then(judgment, Move(item:, after:))
+}
+
+/// Hand `item` to the delegate point named `point`, where someone judges
+/// it alone; it stays in the list as it is until it returns.
+pub fn hand_over(
+  judgment: Judgment(o),
+  item: Item,
+  to point: String,
+) -> Judgment(o) {
+  then(judgment, HandOver(item:, point:))
+}
+
+/// Judge every item at once: the list becomes `final`, and every item of
+/// the list shown or of `final` counts as judged, with `reasons` given by
+/// item. For an interface that edits the whole list rather than item by
+/// item; the reason rules are the same. An item out with a delegate point
+/// is left unjudged, and must stand in `final` as it is.
+pub fn whole(
+  judgment: Judgment(o),
+  final final: Bundle(o),
+  reasons reasons: List(#(Item, Reason)),
+) -> Judgment(o) {
+  then(judgment, Whole(final:, reasons:))
+}
+
+/// The judgment applied to `shown`, the list its card showed. `set_aside`
+/// holds the items the item policy pre-denied, each with the names of the
+/// recommended items before it, so keeping one puts it back where it was
+/// recommended; `out` names the items out with a delegate point, which a
+/// judgment may not name; `delegates` names the points an item may be
+/// handed to. `decisions.decide_bundle` and `decisions.preview` read the
+/// first three from the record and the last from the point; a caller that
+/// supplies its own learns what the judgment would do to that list, and
+/// decides nothing.
+pub fn apply(
+  judgment: Judgment(o),
+  to shown: Bundle(o),
+  set_aside set_aside: List(#(#(Item, o), List(String))),
+  out out: List(String),
+  delegates delegates: List(String),
+) -> Applied(o) {
+  let start =
+    Applied(
+      shown:,
+      set_aside:,
+      items: shown.items,
+      judged: [],
+      reasons: [],
+      hand_over: [],
+      out:,
+      delegates:,
+      faults: [],
+    )
+  list.fold(list.reverse(judgment.acts), start, fn(applied, act) {
+    case act {
+      Keep(item:, reason:) -> apply_keep(applied, item, reason)
+      Change(item:, command:, reason:) ->
+        apply_change(applied, item, command, reason)
+      Remove(item:, reason:) -> apply_remove(applied, item, reason)
+      Add(item:, command:, after:, reason:) ->
+        apply_add(applied, item, command, after, reason)
+      Move(item:, after:) -> apply_move(applied, item, after)
+      HandOver(item:, point:) -> apply_hand_over(applied, item, point)
+      Whole(final:, reasons:) -> apply_whole(applied, final, reasons)
+    }
+  })
+}
+
+fn apply_keep(
+  judgment: Applied(o),
+  item: Item,
+  reason: Option(Reason),
+) -> Applied(o) {
   let name = vocabulary.item_name(item)
   let judgment = with_reason(judgment, item, reason)
   case holds(judgment.items, name) {
@@ -359,7 +507,7 @@ pub fn keep(
         })
       {
         Ok(#(command, before)) ->
-          Judgment(
+          Applied(
             ..judged(judgment, name),
             items: insert_after_any(judgment.items, before, command),
           )
@@ -368,17 +516,16 @@ pub fn keep(
   }
 }
 
-/// Replace the command of `item` with `command`, for `reason`.
-pub fn change(
-  judgment: Judgment(o),
+fn apply_change(
+  judgment: Applied(o),
   item: Item,
-  to command: o,
-  reason reason: Reason,
-) -> Judgment(o) {
+  command: o,
+  reason: Reason,
+) -> Applied(o) {
   let name = vocabulary.item_name(item)
   case holds(judgment.items, name) {
     True ->
-      Judgment(
+      Applied(
         ..judged(with_reason(judgment, item, Some(reason)), name),
         items: list.map(judgment.items, fn(one) {
           case vocabulary.item_name(one.0) == name {
@@ -391,16 +538,15 @@ pub fn change(
   }
 }
 
-/// Take `item` out of the list, for `reason`.
-pub fn remove(
-  judgment: Judgment(o),
+fn apply_remove(
+  judgment: Applied(o),
   item: Item,
-  reason reason: Reason,
-) -> Judgment(o) {
+  reason: Reason,
+) -> Applied(o) {
   let name = vocabulary.item_name(item)
   case holds(judgment.items, name) {
     True ->
-      Judgment(
+      Applied(
         ..judged(with_reason(judgment, item, Some(reason)), name),
         items: list.filter(judgment.items, fn(one) {
           vocabulary.item_name(one.0) != name
@@ -410,22 +556,20 @@ pub fn remove(
   }
 }
 
-/// Add `command` named `item` after the item `after`, or first when
-/// `after` is `None`, for `reason`: a command the recommender missed.
-pub fn add(
-  judgment: Judgment(o),
+fn apply_add(
+  judgment: Applied(o),
   item: Item,
   command: o,
-  after after: Option(Item),
-  reason reason: Reason,
-) -> Judgment(o) {
+  after: Option(Item),
+  reason: Reason,
+) -> Applied(o) {
   let name = vocabulary.item_name(item)
   case holds(judgment.items, name), after {
     True, _ -> fault(judgment, AlreadyInList(name))
     False, Some(before) ->
       case holds(judgment.items, vocabulary.item_name(before)) {
         True ->
-          Judgment(
+          Applied(
             ..judged(with_reason(judgment, item, Some(reason)), name),
             items: insert_after_any(
               judgment.items,
@@ -436,20 +580,18 @@ pub fn add(
         False -> fault(judgment, NotInList(vocabulary.item_name(before)))
       }
     False, None ->
-      Judgment(
-        ..judged(with_reason(judgment, item, Some(reason)), name),
-        items: [#(item, command), ..judgment.items],
-      )
+      Applied(..judged(with_reason(judgment, item, Some(reason)), name), items: [
+        #(item, command),
+        ..judgment.items
+      ])
   }
 }
 
-/// Move `item` after the item `after`, or first when `after` is `None`. A
-/// move alone needs no reason.
-pub fn move(
-  judgment: Judgment(o),
+fn apply_move(
+  judgment: Applied(o),
   item: Item,
-  after after: Option(Item),
-) -> Judgment(o) {
+  after: Option(Item),
+) -> Applied(o) {
   let name = vocabulary.item_name(item)
   case
     list.find(judgment.items, fn(one) { vocabulary.item_name(one.0) == name })
@@ -461,11 +603,11 @@ pub fn move(
           vocabulary.item_name(one.0) != name
         })
       case after {
-        None -> Judgment(..judged(judgment, name), items: [moving, ..rest])
+        None -> Applied(..judged(judgment, name), items: [moving, ..rest])
         Some(before) ->
           case holds(rest, vocabulary.item_name(before)) {
             True ->
-              Judgment(
+              Applied(
                 ..judged(judgment, name),
                 items: insert_after_any(
                   rest,
@@ -480,14 +622,15 @@ pub fn move(
   }
 }
 
-/// Hand `item` to the delegate point named `point`, where someone judges
-/// it alone; it stays in the list as it is until it returns.
-pub fn hand_over(
-  judgment: Judgment(o),
+fn apply_hand_over(
+  judgment: Applied(o),
   item: Item,
-  to point: String,
-) -> Judgment(o) {
+  point: String,
+) -> Applied(o) {
   let name = vocabulary.item_name(item)
+  use <- bool.lazy_guard(!list.contains(judgment.delegates, point), fn() {
+    fault(judgment, NotADelegate(point))
+  })
   case
     holds(judgment.items, name),
     list.contains(judgment.out, name),
@@ -496,7 +639,7 @@ pub fn hand_over(
     True, True, _ -> fault(judgment, ItemIsOut(name))
     True, False, True -> fault(judgment, HandedAndJudged(name))
     True, False, False ->
-      Judgment(
+      Applied(
         ..judgment,
         hand_over: list.append(
           list.filter(judgment.hand_over, fn(one) {
@@ -511,33 +654,28 @@ pub fn hand_over(
 
 /// The list as the judgment leaves it, or why it cannot be a bundle (every
 /// item removed: reject the list instead).
-pub fn outcome(judgment: Judgment(o)) -> Result(Bundle(o), Fault) {
+pub fn outcome(judgment: Applied(o)) -> Result(Bundle(o), Fault) {
   new(judgment.items)
-}
-
-/// The list the judgment was built from.
-pub fn shown(judgment: Judgment(o)) -> Bundle(o) {
-  judgment.shown
 }
 
 /// Every item the judgment named, in the order first named, and whether it
 /// is in the list the judgment leaves.
-pub fn judged_items(judgment: Judgment(o)) -> List(#(String, Bool)) {
+pub fn judged_items(judgment: Applied(o)) -> List(#(String, Bool)) {
   list.map(judgment.judged, fn(name) { #(name, holds(judgment.items, name)) })
 }
 
 /// The reasons the judgment gave, by item, in the order given.
-pub fn reasons(judgment: Judgment(o)) -> List(#(Item, Reason)) {
+pub fn reasons(judgment: Applied(o)) -> List(#(Item, Reason)) {
   judgment.reasons
 }
 
 /// The items handed over, each with its delegate point.
-pub fn handed_over(judgment: Judgment(o)) -> List(#(Item, String)) {
+pub fn handed_over(judgment: Applied(o)) -> List(#(Item, String)) {
   judgment.hand_over
 }
 
 /// The mistakes in the judgment, in the order made.
-pub fn faults(judgment: Judgment(o)) -> List(JudgmentFault) {
+pub fn faults(judgment: Applied(o)) -> List(JudgmentFault) {
   judgment.faults
 }
 
@@ -545,7 +683,7 @@ fn holds(items: List(#(Item, o)), name: String) -> Bool {
   list.any(items, fn(one) { vocabulary.item_name(one.0) == name })
 }
 
-fn judged(judgment: Judgment(o), name: String) -> Judgment(o) {
+fn judged(judgment: Applied(o), name: String) -> Applied(o) {
   let handed =
     list.any(judgment.hand_over, fn(one) { vocabulary.item_name(one.0) == name })
   case
@@ -557,18 +695,18 @@ fn judged(judgment: Judgment(o), name: String) -> Judgment(o) {
     _, True, _ -> fault(judgment, HandedAndJudged(name))
     False, False, True -> judgment
     False, False, False ->
-      Judgment(..judgment, judged: list.append(judgment.judged, [name]))
+      Applied(..judgment, judged: list.append(judgment.judged, [name]))
   }
 }
 
 fn with_reason(
-  judgment: Judgment(o),
+  judgment: Applied(o),
   item: Item,
   reason: Option(Reason),
-) -> Judgment(o) {
+) -> Applied(o) {
   case reason {
     Some(reason) ->
-      Judgment(
+      Applied(
         ..judgment,
         reasons: list.append(judgment.reasons, [#(item, reason)]),
       )
@@ -576,8 +714,8 @@ fn with_reason(
   }
 }
 
-fn fault(judgment: Judgment(o), fault: JudgmentFault) -> Judgment(o) {
-  Judgment(..judgment, faults: list.append(judgment.faults, [fault]))
+fn fault(judgment: Applied(o), fault: JudgmentFault) -> Applied(o) {
+  Applied(..judgment, faults: list.append(judgment.faults, [fault]))
 }
 
 /// `item` placed after the last item of `items` whose name is in `before`,
@@ -598,15 +736,11 @@ fn insert_after_any(
   list.flatten([head, [item], tail])
 }
 
-/// Judge every item at once: the list becomes `final`, and every item of
-/// the list shown or of `final` counts as judged, with `reasons` given by
-/// item. For an interface that edits the whole list rather than item by
-/// item; the reason rules are the same.
-pub fn whole(
-  judgment: Judgment(o),
-  final final: Bundle(o),
-  reasons reasons: List(#(Item, Reason)),
-) -> Judgment(o) {
+fn apply_whole(
+  judgment: Applied(o),
+  final: Bundle(o),
+  reasons: List(#(Item, Reason)),
+) -> Applied(o) {
   let names =
     list.append(judgment.items, final.items)
     |> list.map(fn(one) { vocabulary.item_name(one.0) })
@@ -628,7 +762,7 @@ pub fn whole(
         False -> judged(judgment, name)
       }
     })
-  Judgment(
+  Applied(
     ..judgment,
     items: final.items,
     reasons: list.append(judgment.reasons, reasons),

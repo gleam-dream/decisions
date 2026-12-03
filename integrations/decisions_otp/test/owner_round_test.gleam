@@ -142,7 +142,13 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
   let exchange = Ref("provider.exchange", "e-1", "1")
   let undecodable =
     model.new(fn(_, _) {
-      Error(model.with_evidence(model.Undecodable("not json"), [exchange]))
+      Error(
+        model.Failure(
+          cause: model.Undecodable("not json"),
+          evidence: [exchange],
+          reads: [],
+        ),
+      )
     })
   let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =
     isolated.recommend(
@@ -155,11 +161,11 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
         heap: lab.heap(),
       ),
     )
-  assert model.evidence_of(failure) == [exchange]
-  assert attempt.evidence == [exchange]
+  assert failure.evidence == [exchange]
+  assert attempt.failure.evidence == [exchange]
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
     store.transaction(s, decisions.read(desk, _, occurrence: "ev-1"))
-  assert recorded.evidence == [exchange]
+  assert recorded.failure.evidence == [exchange]
 }
 
 /// `expect` with `isolated.recommend`: a key superseded before its model
@@ -212,7 +218,8 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
   })
   store.advance(s, duration.minutes(2))
   let before = store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
-  let failing = model.new(fn(_, _) { Error(model.Raised("down")) })
+  let failing =
+    model.new(fn(_, _) { Error(model.failure(model.Raised("down"))) })
   let assert Ok(isolated.Lapsed(deadline: at)) =
     isolated.recommend(
       desk,

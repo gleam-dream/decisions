@@ -7,7 +7,7 @@
 //// list to the gated tool, and the system learns from the difference
 //// between the recommended and the released list.
 
-import decisions.{type Desk, type Point, Gated}
+import decisions.{type Bundled, type Desk, type Point, Gated}
 import decisions/bundle.{
   type Bundle, Added, Corrected, Empty, ItemDiff, Kept, Removed, RepeatedItem,
 }
@@ -33,6 +33,7 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration
+import gleam/time/timestamp
 import json/blueprint/codec
 import json/blueprint/number.{type Number}
 import json/blueprint/value
@@ -79,7 +80,7 @@ fn largest_invoice() -> Key(Float) {
 
 /// The deployment point: its output is a bundle of commands, and the
 /// policy may read the largest invoice the list would issue.
-fn point() -> Point(Bundle(Command)) {
+fn point() -> Point(Bundle(Command), Bundled) {
   decisions.bundle_point("deploy.plan", of: command_codec())
   |> decisions.fact(largest_invoice(), fn(plan: Bundle(Command)) {
     bundle.items(plan)
@@ -117,9 +118,9 @@ fn policy_of(otherwise) -> Policy {
 }
 
 fn desk_over(
-  point: Point(Bundle(Command)),
+  point: Point(Bundle(Command), Bundled),
   policy: Policy,
-) -> Desk(Bundle(Command), Tx) {
+) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     point,
     drives: fn(_) {
@@ -143,17 +144,17 @@ fn desk_over(
 
 /// Any invoice of 1000 or more asks finance; every other plan asks the
 /// operators.
-fn desk() -> Desk(Bundle(Command), Tx) {
+fn desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(point(), policy_of(AnyoneHolding("operators")))
 }
 
 /// Two operators approve a plan without a large invoice.
-fn two_operators() -> Desk(Bundle(Command), Tx) {
+fn two_operators() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(point(), policy_of(Several(2, AnyoneHolding("operators"))))
 }
 
 /// The same point, with a policy that proceeds without a person.
-fn proceeding_desk() -> Desk(Bundle(Command), Tx) {
+fn proceeding_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(
     point(),
     policies.checked(
@@ -166,7 +167,7 @@ fn proceeding_desk() -> Desk(Bundle(Command), Tx) {
 
 /// A point the policy releases on its own, every release sampled for a
 /// review by the auditors.
-fn sampled_desk() -> Desk(Bundle(Command), Tx) {
+fn sampled_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(
     point() |> decisions.reviewed_by("auditors"),
     policies.checked(
@@ -250,7 +251,7 @@ fn recommend(w: World, d, key: String, output) -> Occurrence(Bundle(Command)) {
 
 fn card(
   w: World,
-  d: Desk(Bundle(Command), Tx),
+  d: Desk(Bundle(Command), Bundled, Tx),
   key: String,
   by: Validator,
 ) -> decisions.Card(Bundle(Command)) {
@@ -274,7 +275,7 @@ fn reasons_of(
 
 fn decide_on(
   w: World,
-  d: Desk(Bundle(Command), Tx),
+  d: Desk(Bundle(Command), Bundled, Tx),
   card: decisions.Card(Bundle(Command)),
   final: Bundle(Command),
   reasons: List(#(String, String)),
@@ -308,11 +309,12 @@ fn reject(w: World, key: String) -> Occurrence(Bundle(Command)) {
           latest: fn(ref) { ref.revision },
         ),
       )
-      decisions.decide(
+      decisions.reject_bundle(
         desk(),
         tx,
         card,
-        Reject(Reason(category: "wrong_approach", note: None)),
+        reason: Reason(category: "wrong_approach", note: None),
+        reasons: [],
       )
     })
   known
@@ -342,10 +344,10 @@ pub fn the_worked_example_test() {
     })
   assert decided
     == [
-      #(Correct(deploy_9_final(), Reason("revised", None)), [
-        #("build", Reason("needs the release flag", None)),
-        #("deploy", Reason("deploys tomorrow", None)),
-        #("smoke", Reason("missed the smoke test", None)),
+      #(Correct(deploy_9_final(), Reason(decisions.revised, None)), [
+        #(named("build"), Reason("needs the release flag", None)),
+        #(named("deploy"), Reason("deploys tomorrow", None)),
+        #(named("smoke"), Reason("missed the smoke test", None)),
       ]),
     ]
   assert list.count(judged.entries, fn(e) { entry.kind(e.event) == "released" })
@@ -498,32 +500,6 @@ pub fn a_reason_given_twice_is_refused_test() {
     == Error(decisions.ReasonGivenTwice("build"))
 }
 
-pub fn a_raw_correction_is_still_allowed_test() {
-  let w = world.new()
-  let _ = recommend(w, desk(), "deploy-15", deploy_9())
-  let assert Ok(judged) =
-    world.in_tx(w, fn(tx) {
-      use card <- result.try(
-        decisions.open(
-          desk(),
-          tx,
-          occurrence: "deploy-15",
-          by: world.felipe,
-          latest: fn(ref) { ref.revision },
-        ),
-      )
-      decisions.decide(
-        desk(),
-        tx,
-        card,
-        Correct(deploy_9_final(), Reason("revised", None)),
-      )
-    })
-  let assert occurrence.Released(final:, ..) = judged.status
-  assert final == deploy_9_final()
-  assert occurrence.item_reasons(judged) == []
-}
-
 // -- The value -------------------------------------------------------------------
 
 pub fn new_refuses_a_repeated_name_test() {
@@ -533,7 +509,7 @@ pub fn new_refuses_a_repeated_name_test() {
 }
 
 pub fn the_codec_keeps_order_and_exact_numbers_test() {
-  let of = bundle.codec(command_codec())
+  let of = decisions.codec(point())
   let original =
     plan([
       #("zeta", Run("first")),
@@ -548,8 +524,8 @@ pub fn the_codec_keeps_order_and_exact_numbers_test() {
   assert wire.decode(of, written) == Ok(original)
 }
 
-pub fn the_codec_refuses_a_repeated_or_invalid_name_test() {
-  let of = bundle.codec(command_codec())
+pub fn the_codec_refuses_a_repeated_or_empty_name_test() {
+  let of = decisions.codec(point())
   let read = fn(text) {
     let assert Ok(raw) = value.parse(text, value.unlimited())
     wire.decode(of, raw)
@@ -558,7 +534,8 @@ pub fn the_codec_refuses_a_repeated_or_invalid_name_test() {
     read(
       "[{\"item\":\"a\",\"command\":{\"tag\":\"run\",\"value\":\"x\"}},{\"item\":\"a\",\"command\":{\"tag\":\"run\",\"value\":\"y\"}}]",
     )
-  let assert Error(_) =
+  // A slash is an ordinary character of a name.
+  let assert Ok(_) =
     read("[{\"item\":\"a/b\",\"command\":{\"tag\":\"run\",\"value\":\"x\"}}]")
   let assert Error(_) =
     read("[{\"item\":\"\",\"command\":{\"tag\":\"run\",\"value\":\"x\"}}]")
@@ -599,6 +576,48 @@ pub fn a_recommended_entry_written_by_0_3_still_decodes_test() {
     )
   assert string.contains(old.event, "\"bundle\"")
   assert entry.from_stored(old, codec) == Ok(written)
+}
+
+/// An item reason is stored under its item's name and read back through
+/// `vocabulary.item`: a `decided` or `reviewed` entry whose reason names
+/// no item does not decode, so no reason is dropped in silence.
+pub fn an_item_reason_that_names_no_item_does_not_decode_test() {
+  let codec = decisions.codec(point())
+  let reasons = [#(named("build"), Reason("needs the release flag", None))]
+  let entries = [
+    entry.Entry(
+      seq: 4,
+      at: world.t0(),
+      event: entry.Decided(
+        by: "oscar",
+        verdict: Approve,
+        seen: 3,
+        holds: ["operators"],
+        reasons:,
+        judged: [],
+      ),
+    ),
+    entry.Entry(
+      seq: 7,
+      at: world.t0(),
+      event: entry.Reviewed(by: "rhea", verdict: Approve, reasons:),
+    ),
+  ]
+  list.each(entries, fn(written) {
+    let assert Ok(stored) = entry.to_stored(written, codec)
+    assert string.contains(stored.event, "\"item\":\"build\"")
+    assert entry.from_stored(stored, codec) == Ok(written)
+    let unnamed =
+      store.Stored(
+        ..stored,
+        event: string.replace(
+          stored.event,
+          "\"item\":\"build\"",
+          "\"item\":\"\"",
+        ),
+      )
+    let assert Error(_) = entry.from_stored(unnamed, codec)
+  })
 }
 
 // -- The tally -------------------------------------------------------------------
@@ -835,6 +854,18 @@ pub fn a_reviewer_correction_reaches_the_tally_test() {
   assert before.as_proposed == 1
   let reviewed_list =
     plan([#("migrate", Run("migrate")), #("build", Run("build"))])
+  // A review needs a reason for every change too.
+  assert world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled_desk(),
+        _,
+        card(w, sampled_desk(), "deploy-25", rhea),
+        final: reviewed_list,
+        reasons: [],
+      ),
+    )
+    == Error(decisions.ReasonMissing("deploy"))
   let assert Ok(reviewed) =
     world.in_tx(w, decisions.review_bundle(
       sampled_desk(),
@@ -846,25 +877,13 @@ pub fn a_reviewer_correction_reaches_the_tally_test() {
   let assert [#("rhea", Correct(..))] = occurrence.reviews(reviewed)
   let assert Ok(entry.Entry(event: entry.Reviewed(reasons:, ..), ..)) =
     list.last(reviewed.entries)
-  assert reasons == [#("deploy", Reason("should not have run", None))]
+  assert reasons == [#(named("deploy"), Reason("should not have run", None))]
   let assert [#(_, after)] = learning.bundle_tally([reviewed])
   assert after.as_proposed == 0
   assert after.modified == 1
   assert after.kept == 2
   assert after.removed == 1
   assert learning.bundle_precision(after) == Ok(2.0 /. 3.0)
-  // A review needs a reason for every change too.
-  assert world.in_tx(
-      w,
-      decisions.review_bundle(
-        sampled_desk(),
-        _,
-        card(w, sampled_desk(), "deploy-25", Validator("ruth", ["auditors"])),
-        final: reviewed_list,
-        reasons: [],
-      ),
-    )
-    == Error(decisions.ReasonMissing("deploy"))
 }
 
 pub fn a_rename_reads_as_removed_and_added_test() {
@@ -886,18 +905,96 @@ pub fn a_rename_reads_as_removed_and_added_test() {
     ]
 }
 
-pub fn a_plain_correction_asks_the_policy_again_too_test() {
+pub fn a_second_reviewer_judges_the_list_the_first_left_test() {
   let w = world.new()
-  let _ = recommend(w, desk(), "reply-2", reply_only())
-  let assert Ok(corrected) =
-    world.in_tx(w, decisions.decide(
-      desk(),
+  let ruth = Validator("ruth", ["auditors"])
+  let _ = recommend(w, sampled_desk(), "deploy-28", deploy_9())
+  let without_deploy =
+    plan([#("migrate", Run("migrate")), #("build", Run("build"))])
+  // Ruth's first card shows the released list.
+  let early = card(w, sampled_desk(), "deploy-28", ruth)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.review_bundle(
+      sampled_desk(),
       _,
-      card(w, desk(), "reply-2", oscar),
-      Correct(reply_and_bill(), Reason("revised", None)),
+      card(w, sampled_desk(), "deploy-28", rhea),
+      final: without_deploy,
+      reasons: reasons_of([#("deploy", "should not have run")]),
     ))
-  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
-  assert occurrence.item_reasons(corrected) == []
+  // It no longer shows the list that stands.
+  assert world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled_desk(),
+        _,
+        early,
+        final: deploy_9(),
+        reasons: [],
+      ),
+    )
+    == Error(decisions.OutputChanged)
+  // A fresh card shows the list Rhea left, so giving back the released
+  // list is a correction, which needs its reason.
+  let fresh = card(w, sampled_desk(), "deploy-28", ruth)
+  assert occurrence.reviewed(decisions.shown(fresh)) == without_deploy
+  let restore = fn(reasons) {
+    world.in_tx(w, decisions.review_bundle(
+      sampled_desk(),
+      _,
+      fresh,
+      final: deploy_9(),
+      reasons: reasons_of(reasons),
+    ))
+  }
+  assert restore([]) == Error(decisions.ReasonMissing("deploy"))
+  let assert Ok(reviewed) = restore([#("deploy", "it was due")])
+  let assert [#("rhea", Correct(..)), #("ruth", Correct(output:, ..))] =
+    occurrence.reviews(reviewed)
+  assert output == deploy_9()
+  // The tally reads the list the last reviewer left.
+  let assert [#(_, tally)] = learning.bundle_tally([reviewed])
+  assert #(tally.as_proposed, tally.modified, tally.kept, tally.removed)
+    == #(1, 0, 3, 0)
+}
+
+pub fn a_reviewer_rejection_reaches_the_tally_test() {
+  let w = world.new()
+  let released = recommend(w, sampled_desk(), "deploy-27", deploy_9())
+  let assert occurrence.Released(..) = released.status
+  let reject_with = fn(reasons) {
+    world.in_tx(w, decisions.reject_reviewed_bundle(
+      sampled_desk(),
+      _,
+      card(w, sampled_desk(), "deploy-27", rhea),
+      reason: Reason("wrong_approach", None),
+      reasons: reasons_of(reasons),
+    ))
+  }
+  assert reject_with([#("smoke", "not in the list")])
+    == Error(decisions.UnknownItem("smoke"))
+  let assert Ok(reviewed) = reject_with([#("deploy", "the freeze was on")])
+  // A review changes no outcome: the list stays released.
+  let assert occurrence.Released(..) = reviewed.status
+  let assert [#("rhea", Reject(..))] = occurrence.reviews(reviewed)
+  assert occurrence.item_reasons(reviewed)
+    == [ItemReason("rhea", named("deploy"), Reason("the freeze was on", None))]
+  // The rejected proposal counts none of its items.
+  let assert [#(_, tally)] = learning.bundle_tally([reviewed])
+  assert tally
+    == BundleTally(
+      proposed: 1,
+      as_proposed: 0,
+      modified: 0,
+      rejected: 1,
+      items_proposed: 0,
+      kept: 0,
+      corrected: 0,
+      removed: 0,
+      added: 0,
+      moved: 0,
+      unverified: 0,
+      denied: 0,
+    )
 }
 
 // -- Round three: retries, holds, consults and stale reviews -----------------------
@@ -968,7 +1065,7 @@ pub fn a_corrector_waiting_for_another_set_may_resume_test() {
 
 /// Finance approves plans with a large invoice; any other plan proceeds
 /// after a thirty-minute undo window.
-fn holding_desk() -> Desk(Bundle(Command), Tx) {
+fn holding_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(
     point(),
     policies.checked(
@@ -1003,7 +1100,7 @@ pub fn a_reask_that_proceeds_with_a_hold_holds_test() {
 
 /// The plan is checked by another point once it has waited an hour; until
 /// then a large invoice asks finance and any other plan two operators.
-fn check_desk() -> Desk(Bundle(Command), Tx) {
+fn check_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   desk_over(
     decisions.bundle_point("deploy.check", of: command_codec()),
     policies.checked(
@@ -1104,6 +1201,56 @@ pub fn a_review_on_a_showing_before_a_correction_is_refused_test() {
 
 // -- Round four ------------------------------------------------------------------
 
+pub fn a_retry_after_a_review_correction_is_refused_test() {
+  let w = world.new()
+  let d =
+    desk_over(
+      point() |> decisions.reviewed_by("auditors"),
+      policies.checked(
+        version: 1,
+        rules: [
+          When(
+            policy.at_least(largest_invoice(), 1000.0),
+            Ask(AnyoneHolding("finance")),
+          ),
+          When(Always, Proceed(PerCent(100), None)),
+        ],
+        otherwise: AnyoneHolding("nobody"),
+      ),
+    )
+  let _ = recommend(w, d, "deploy-41", reply_and_bill())
+  // Fiona removes the invoice; the policy asked again proceeds, sampled.
+  let hers = card(w, d, "deploy-41", fiona)
+  let correct = fn() {
+    decide_on(w, d, hers, reply_only(), [#("bill", "not owed")])
+  }
+  let assert Ok(released) = correct()
+  let assert occurrence.Released(..) = released.status
+  // The same verdict sent again on the same card stands and writes nothing.
+  let assert Ok(again) = correct()
+  assert again.entries == released.entries
+  // Rhea's review puts the invoice back.
+  let assert Ok(_) =
+    world.in_tx(w, decisions.review_bundle(
+      d,
+      _,
+      card(w, d, "deploy-41", rhea),
+      final: reply_and_bill(),
+      reasons: reasons_of([#("bill", "it was owed")]),
+    ))
+  // Fiona's card no longer shows the list that stands: sent again or
+  // resumed from its ticket, it is refused the same way.
+  assert correct() == Error(decisions.OutputChanged)
+  assert world.in_tx(w, decisions.resume(
+      d,
+      _,
+      decisions.ticket(hers),
+      by: fiona,
+    ))
+    |> result.map(fn(_) { Nil })
+    == Error(decisions.OutputChanged)
+}
+
 pub fn a_retry_on_a_superseded_showing_is_refused_test() {
   let d = desk_over(point(), policy_of(Several(3, AnyoneHolding("operators"))))
   let w = world.new()
@@ -1140,12 +1287,17 @@ pub fn a_reask_that_falls_back_from_a_consult_keeps_its_later_steps_test() {
             policy.at_least(largest_invoice(), 1000.0),
             policy.Consult("deploy.check"),
           ),
+          // The recommended list asks three; only the policy asked again,
+          // falling back from the consult, asks the default's two.
+          When(Always, Ask(Several(3, AnyoneHolding("finance")))),
         ],
         otherwise: Several(2, AnyoneHolding("finance")),
       ),
     )
   let w = world.new()
-  let _ = recommend(w, d, "reply-40", reply_only())
+  let waiting = recommend(w, d, "reply-40", reply_only())
+  assert waiting.status
+    == occurrence.Awaiting(Several(3, AnyoneHolding("finance")))
   let assert Ok(corrected) =
     decide_on(w, d, card(w, d, "reply-40", fiona), reply_and_bill(), [
       #("bill", "owed"),
@@ -1160,4 +1312,189 @@ pub fn a_reask_that_falls_back_from_a_consult_keeps_its_later_steps_test() {
   let assert Ok(after) = world.in_tx(w, decisions.read(d, _, "reply-40"))
   let assert occurrence.Released(final:, ..) = after.status
   assert final == reply_and_bill()
+}
+
+// -- What the policy reads after a correction -----------------------------------
+
+fn credit_ok() -> Key(Bool) {
+  fact.flag("credit_ok")
+}
+
+fn score() -> Key(Float) {
+  fact.number("score")
+}
+
+fn small_bill() -> Bundle(Command) {
+  plan([#("bill", IssueInvoice("clinica-x", amount("100")))])
+}
+
+fn large_bill() -> Bundle(Command) {
+  plan([#("bill", IssueInvoice("clinica-x", amount("50000")))])
+}
+
+/// The credit check is consulted while its answer is unknown; with a good
+/// answer the operators may approve, and anything else asks finance.
+fn credit_desk() -> Desk(Bundle(Command), Bundled, Tx) {
+  desk_over(
+    point() |> decisions.answer(credit_ok(), from: "deploy.check"),
+    policies.checked(
+      version: 1,
+      rules: [
+        When(
+          policy.Not(policy.known(credit_ok())),
+          policy.Consult("deploy.check"),
+        ),
+        When(policy.is(credit_ok(), True), Ask(AnyoneHolding("operators"))),
+      ],
+      otherwise: AnyoneHolding("finance"),
+    ),
+  )
+  |> decisions.consulting(fn(tx, consultation: decisions.Consultation(_)) {
+    decisions.recommend_once(
+      check_desk(),
+      tx,
+      key: "check:" <> consultation.occurrence,
+      proposal: proposal("check", consultation.recommendation.output),
+    )
+    |> result.replace(Nil)
+    |> result.map_error(decisions.describe)
+  })
+}
+
+pub fn a_correction_after_a_consultation_drops_the_answer_test() {
+  let w = world.new()
+  let d = credit_desk()
+  // An invoice of 100 is consulted, and the credit check clears it.
+  let consulting = recommend(w, d, "bill-1", small_bill())
+  assert consulting.status
+    == occurrence.Recommended(consulting: Some("deploy.check"))
+  let assert Ok(cleared) =
+    world.in_tx(
+      w,
+      decisions.inform(d, _, occurrence: "bill-1", from: "deploy.check", facts: [
+        fact.set(credit_ok(), True),
+      ]),
+    )
+  assert cleared.status == occurrence.Awaiting(AnyoneHolding("operators"))
+  // An operator corrects it to 50 000. The answer cleared the invoice of
+  // 100, not this one: the policy asked again finds it unknown, and its
+  // consult asks the default. Read with the stale answer, the rule would
+  // have asked the operators, and the corrector's own approval released.
+  let assert Ok(corrected) =
+    decide_on(w, d, card(w, d, "bill-1", oscar), large_bill(), [
+      #("bill", "the contract says 50 000"),
+    ])
+  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  assert world.all(w.db, "deployed") == []
+  let assert Ok(entry.Entry(
+    event: entry.PolicyApplied(outcome: Ask(AnyoneHolding("finance")), ..),
+    ..,
+  )) = list.last(corrected.entries)
+  // The answer stays on the record; it is only no longer read.
+  assert corrected.informed == [fact.set(credit_ok(), True)]
+  world.invariants_hold(w, [testing.audit_record(d)])
+}
+
+pub fn a_correction_drops_the_recommenders_signals_test() {
+  // A confident recommendation asks the operators; anything else finance.
+  let d =
+    desk_over(
+      point() |> decisions.signal(score()),
+      policies.checked(
+        version: 1,
+        rules: [
+          When(policy.at_least(score(), 0.9), Ask(AnyoneHolding("operators"))),
+        ],
+        otherwise: AnyoneHolding("finance"),
+      ),
+    )
+  let w = world.new()
+  let confident =
+    decisions.proposal(
+      trigger: Trigger(kind: "build", id: "bill-2"),
+      about: world.ana,
+      context: Manifest(refs: [], renderer: "deploy-1"),
+      recommending: Recommendation(
+        output: small_bill(),
+        by: Rules("deploy-model", "1"),
+        explanation: RuleFired("plan"),
+        signals: [fact.set(score(), 0.95)],
+        reads: [],
+      ),
+    )
+  let assert Ok(waiting) =
+    world.in_tx(w, decisions.recommend_once(
+      d,
+      _,
+      key: "bill-2",
+      proposal: confident,
+    ))
+  assert waiting.status == occurrence.Awaiting(AnyoneHolding("operators"))
+  // The score was the model's confidence in the list it recommended.
+  let assert Ok(corrected) =
+    decide_on(w, d, card(w, d, "bill-2", oscar), large_bill(), [
+      #("bill", "the contract says 50 000"),
+    ])
+  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  assert world.all(w.db, "deployed") == []
+}
+
+pub fn a_reask_that_makes_an_acceptance_wait_replays_test() {
+  let w = world.new()
+  let _ = recommend(w, desk(), "reply-50", reply_only())
+  world.at(w, duration.minutes(5))
+  let assert Ok(corrected) =
+    decide_on(w, desk(), card(w, desk(), "reply-50", oscar), reply_and_bill(), [
+      #("bill", "owed"),
+    ])
+  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  // The record alone folds to the same occurrence.
+  assert occurrence.fold("reply-50", corrected.entries) == Ok(corrected)
+  // Up to the correction, the operator's verdict met the eligibility that
+  // stood: the record folds as accepted, and the policy answer that
+  // follows is what makes it wait.
+  let assert [
+    entry.Entry(event: entry.PolicyApplied(outcome: Ask(_), ..), ..),
+    ..before
+  ] = list.reverse(corrected.entries)
+  let assert Ok(accepted) = occurrence.fold("reply-50", list.reverse(before))
+  let assert occurrence.Accepted(final:, by: occurrence.ByValidator("oscar")) =
+    accepted.status
+  assert final == reply_and_bill()
+  // Before the correction it waited for the operators; from the moment of
+  // the correction, for finance.
+  let assert Ok(earlier) =
+    occurrence.as_of(corrected, timestamp.add(world.t0(), duration.minutes(4)))
+  assert earlier.status == occurrence.Awaiting(AnyoneHolding("operators"))
+  let assert Ok(since) =
+    occurrence.as_of(corrected, timestamp.add(world.t0(), duration.minutes(5)))
+  assert since == corrected
+}
+
+/// A bundle point narrowed to approve and reject takes the list as shown
+/// or not at all: `decide_bundle` with a changed list is a correction, and
+/// the point does not allow one.
+pub fn a_point_that_allows_no_correction_refuses_a_changed_list_test() {
+  let d =
+    desk_over(
+      point() |> decisions.allowing(vocabulary.ApproveOrReject),
+      policy_of(AnyoneHolding("operators")),
+    )
+  let w = world.new()
+  let _ = recommend(w, d, "deploy-60", deploy_9())
+  let shown = card(w, d, "deploy-60", oscar)
+  assert decide_on(w, d, shown, deploy_9_final(), [
+      #("build", "needs the release flag"),
+      #("deploy", "deploys tomorrow"),
+      #("smoke", "missed the smoke test"),
+    ])
+    |> result.replace(Nil)
+    == Error(decisions.VerdictNotAllowed)
+  // Nothing was written, and the list as shown is still approved.
+  let assert Ok(waiting) = world.in_tx(w, decisions.read(d, _, "deploy-60"))
+  assert occurrence.verdicts(waiting) == []
+  assert world.all(w.db, "deployed") == []
+  let assert Ok(approved) = decide_on(w, d, shown, deploy_9(), [])
+  let assert occurrence.Released(final:, ..) = approved.status
+  assert final == deploy_9()
 }

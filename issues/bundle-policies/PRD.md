@@ -58,8 +58,10 @@ the delegate judged it.
   judgments. The delegate judges with the ordinary verbs. The result returns
   as one entry: approve keeps the item, correct replaces it, reject removes
   it, each with the delegate's reason. A second return is refused. The bundle
-  policy is then asked again: proceed releases, ask queues that set, deny
-  sends the bundle back to the operator set. A delegate occurrence that
+  policy is then asked again, at the bundle's next wake-up, which the
+  return makes due (the return itself only records): proceed releases, ask
+  queues that set, deny sends the bundle back to the operator set. A
+  delegate occurrence that
   settles without a verdict returns "unjudged (cause)": the item needs the
   operator again. A bundle that settles first withdraws its open delegate
   occurrence.
@@ -95,24 +97,27 @@ ADR 0078 records the model in full.
 
 ## Decisions
 
-| #   | Decision                                              | State                                                                                                                            |
-| --- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Where is a handed-over item judged?                   | Settled 2026-11-29: a delegate occurrence at a delegate point, after the consult pattern; not inside the bundle's record         |
-| 2   | What is an item policy?                               | Settled 2026-11-29: its own `ItemPolicy` sharing `Condition`; `PreApprove`, `PreDeny`, `NeedsOperator`, `HandTo`                 |
-| 3   | What can the bundle policy read?                      | Settled 2026-11-29: application list facts plus fixed judgment-count facts the library declares                                  |
-| 4   | What does `Deny` do?                                  | Settled 2026-11-29: absolute; a first answer rejects, after a person's act the verdict is refused `PolicyDenies`                 |
-| 5   | Must every needs-you item be judged?                  | Settled 2026-11-29: yes, or `ItemUnjudged`; the preview is a pure function, nothing recorded before submit                       |
-| 6   | Does overriding a pre-judgment need a reason?         | Settled 2026-11-29: yes, keeping a pre-denied item included                                                                      |
-| 7   | What happens when the delegate's result returns?      | Settled 2026-11-29: straight to the bundle policy; deny goes back to the operator set                                            |
-| 8   | Where does an item's context live?                    | Settled 2026-11-29: nowhere per item; the context is the decision's, and the delegate gets the whole manifest                    |
-| 9   | Does the delegate see the rest of the bundle?         | Settled 2026-11-29: the other commands as recommended, read-only; not the operator's judgments                                   |
-| 10  | How does a policy-only item count in the model tally? | Settled 2026-11-29: apart, as unverified; precision over person-judged items                                                     |
-| 11  | What if the delegate never judges?                    | Settled 2026-11-29: the item returns unjudged to the operator; a bundle that settles first withdraws its delegate                |
-| 12  | How does it ship?                                     | Settled 2026-11-29: one PR stacked on #42's branch and merged with it; core 0.5.0, decisions_otp 0.5.0, decisions_postgres 0.6.0 |
-| 13  | New entry kinds with a migration, or reuse existing?  | Settled 2026-11-30: `handed_over` and `returned`, with PostgreSQL migration 3 widening the kind constraint                       |
-| 14  | May the operator judge the rest while an item is out? | Settled 2026-12-01: yes, in parallel; an out item is refused `ItemHandedOver`; after the last return the policy is asked again   |
-| 15  | What does a deny after a return record?               | Settled 2026-12-01 (review round 1): the deny itself, with the default set it sends the bundle to; not an `Ask`                  |
-| 16  | Where is a list a return lets through released?       | Settled 2026-12-01 (review round 2): at the bundle's next wake-up, outside the delegate's transaction                            |
+| #   | Decision                                              | State                                                                                                                                            |
+| --- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Where is a handed-over item judged?                   | Settled 2026-11-29: a delegate occurrence at a delegate point, after the consult pattern; not inside the bundle's record                         |
+| 2   | What is an item policy?                               | Settled 2026-11-29: its own `ItemPolicy` sharing `Condition`; `PreApprove`, `PreDeny`, `NeedsOperator`, `HandTo`                                 |
+| 3   | What can the bundle policy read?                      | Settled 2026-11-29: application list facts plus fixed judgment-count facts the library declares                                                  |
+| 4   | What does `Deny` do?                                  | Settled 2026-11-29: absolute; a first answer rejects, after a person's act the verdict is refused `PolicyDenies`                                 |
+| 5   | Must every needs-you item be judged?                  | Settled 2026-11-29: yes, or `ItemUnjudged`; the preview is a pure function, nothing recorded before submit                                       |
+| 6   | Does overriding a pre-judgment need a reason?         | Settled 2026-11-29: yes, keeping a pre-denied item included                                                                                      |
+| 7   | What happens when the delegate's result returns?      | Settled 2026-11-29: straight to the bundle policy; deny goes back to the operator set                                                            |
+| 8   | Where does an item's context live?                    | Settled 2026-11-29: nowhere per item; the context is the decision's, and the delegate gets the whole manifest                                    |
+| 9   | Does the delegate see the rest of the bundle?         | Settled 2026-11-29: the other commands as recommended, read-only; not the operator's judgments                                                   |
+| 10  | How does a policy-only item count in the model tally? | Settled 2026-11-29: apart, as unverified; precision over person-judged items                                                                     |
+| 11  | What if the delegate never judges?                    | Settled 2026-11-29: the item returns unjudged to the operator; a bundle that settles first withdraws its delegate                                |
+| 12  | How does it ship?                                     | Settled 2026-12-03: one PR stacked on #42's branch and shipped with it as one release; core 0.4.0, decisions_otp 0.4.0, decisions_postgres 0.5.0 |
+| 13  | New entry kinds with a migration, or reuse existing?  | Settled 2026-11-30: `handed_over` and `returned`, with PostgreSQL migration 4 widening the kind constraint                                       |
+| 14  | May the operator judge the rest while an item is out? | Settled 2026-12-01: yes, in parallel; an out item is refused `ItemHandedOver`; after the last return the policy is asked again                   |
+| 15  | What does a deny after a return record?               | Settled 2026-12-01 (review round 1): the deny itself, with the default set it sends the bundle to; not an `Ask`                                  |
+| 16  | Where is a list a return lets through released?       | Settled 2026-12-03: a return only records; the policy is asked again and the list released at the bundle's next wake-up, due at once             |
+| 17  | Who creates and releases the delegate occurrence?     | Settled 2026-12-03: the library (`take`), with no tool at its release; delegate points are declared on the bundle point (`hands_to`)             |
+| 18  | What is a bundle that waits for its items?            | Settled 2026-12-03: its own status, `WaitingForReturns`; a store's head keeps it as `recommended`                                                |
+| 19  | What does a judgment hold?                            | Settled 2026-12-03: the operator's acts and the showing; the list, the items set aside and the items out come from the record                    |
 
 ## What done looks like
 
@@ -122,9 +127,9 @@ ADR 0078 records the model in full.
   expires with a delegate open, and the tally are tests, against
   `decisions/memory`, `decisions_otp` and `decisions_postgres`; the usage
   example shows them.
-- PostgreSQL migration 3 widens the entry-kind constraint and rewrites no row.
+- PostgreSQL migration 4 widens the entry-kind constraint and rewrites no row.
 - A fresh independent review of the design and the code finds no defect the
   design admits.
 - An ADR records the decisions; the design layer, the README (through snips)
-  and the 0.5.0 migration guide show the final interface; the full gate
+  and the 0.4 migration guide show the final interface; the full gate
   passes with `--require-all`.

@@ -82,7 +82,7 @@ pub fn a_large_raise_is_recorded_within_a_bound_test() {
     world.capturing(world.new(), "run-l4", fn(_) { Error("none") }, fn(_, _) {
       Error("none")
     })
-  let assert Error(model.Raised(reason)) =
+  let assert Error(model.Failure(cause: model.Raised(reason), ..)) =
     model.run(raising, Manifest(refs: [], renderer: "r"), sources)
   assert string.byte_size(reason) <= 1024
   assert string.starts_with(reason, "provider body")

@@ -1,7 +1,7 @@
 //// What writing the design layer showed: repeating a recorded refusal, an
 //// assessment before settlement, and one rule for what is judged.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/learning.{Archive}
 import decisions/memory.{type Memory, type Tx}
 import decisions/model
@@ -23,7 +23,7 @@ import support/world
 
 const bia = Validator("bia", ["finance"])
 
-fn desk(execute) -> Desk(String, Tx) {
+fn desk(execute) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     decisions.point("design.point", wire.text())
       |> decisions.allowing(ApproveRejectOrCorrect)
@@ -51,7 +51,7 @@ fn echoing() -> model.Model(String) {
     case context.refs {
       [ref] ->
         Ok(Recommendation(ref.id, Rules("echo", "1"), RuleFired("r"), [], []))
-      _ -> Error(model.Declined("no ref"))
+      _ -> Error(model.failure(model.Declined("no ref")))
     }
   })
 }
@@ -97,7 +97,7 @@ pub fn record_refusal_is_safe_to_repeat_test() {
       key: "design-k",
       trigger: Trigger("t", "k"),
       about: Subject("company", "x"),
-      failure: model.Raised("crashed"),
+      failure: model.failure(model.Raised("crashed")),
     ))
   }
   let assert Ok([_]) = attempt()

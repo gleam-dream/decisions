@@ -30,14 +30,14 @@ import decisions.{type Point}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/internal/exact
+import decisions/internal/received
 import decisions/item_policy
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
 import decisions/vocabulary.{
   type Explanation, type Manifest, type Recommendation, type Recommender,
-  type Ref, type Verdict, Approve, Cascaded, Correct, Person, Ref, Reject, Right,
-  Wrong,
+  type Ref, type Verdict, Approve, Correct, Person, Ref, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
 import gleam/int
@@ -298,6 +298,7 @@ fn bundle_score(
     }
     occurrence.Recommended(_), _
     | occurrence.Awaiting(_), _
+    | occurrence.WaitingForReturns, _
     | occurrence.Expired(_), _
     | occurrence.Withdrawn(_), _
     -> one
@@ -594,20 +595,20 @@ fn is_accepted(known: Occurrence(o)) -> Bool {
   }
 }
 
-/// The final list after the reviews, or `None` when a review rejected it.
+/// The final list after the reviews (`occurrence.reviewed`), or `None`
+/// when a review rejected it.
 fn reviewed_final(known: Occurrence(Bundle(o))) -> Option(Bundle(o)) {
-  list.fold(
-    occurrence.reviews(known),
-    Some(occurrence.standing(known).0),
-    fn(final, review) {
-      case final, review.1 {
-        None, _ -> None
-        Some(_), Reject(_) -> None
-        Some(_), Correct(output:, ..) -> Some(output)
-        Some(_), Approve -> final
+  let rejected =
+    list.any(occurrence.reviews(known), fn(review) {
+      case review.1 {
+        Reject(_) -> True
+        Approve | Correct(..) -> False
       }
-    },
-  )
+    })
+  case rejected {
+    True -> None
+    False -> Some(occurrence.reviewed(known))
+  }
 }
 
 /// Precision: of the items recommended in accepted proposals, the share
@@ -713,12 +714,17 @@ pub fn example(
   // Stages of a cascade that abstained read first; the answering stage's
   // reads are on the recommendation. A read made twice is kept twice.
   let on_record =
-    list.append(abstained_reads(explanation), known.recommendation.reads)
+    vocabulary.abstained(explanation)
+    |> list.flat_map(fn(stage) { stage.reads })
+    |> list.append(known.recommendation.reads)
     |> list.map(read_of)
   let all_reads =
     list.append(
       on_record,
-      without_each(archive.reads(answering(explanation)), on_record),
+      received.without_each(
+        archive.reads(vocabulary.answering(explanation)),
+        on_record,
+      ),
     )
   use reads <- result.try(
     list.try_map(all_reads, fn(read) {
@@ -738,47 +744,15 @@ fn read_of(ref: Ref) -> Read {
   Read(name: ref.kind, argument: ref.id, result: ref)
 }
 
-/// The reads of the cascade stages that abstained before the answer, in
-/// the order they were received.
-fn abstained_reads(explanation: Explanation) -> List(Ref) {
-  case explanation {
-    Cascaded(abstained:, answer:) ->
-      list.flat_map(abstained, fn(stage) { stage.reads })
-      |> list.append(abstained_reads(answer))
-    _ -> []
-  }
-}
-
-/// The explanation of the stage that answered.
-fn answering(explanation: Explanation) -> Explanation {
-  case explanation {
-    Cascaded(answer:, ..) -> answering(answer)
-    _ -> explanation
-  }
-}
-
-/// `from` without one occurrence of each of `taken`: what `from` adds to
-/// `taken`, counting repeats.
-fn without_each(from: List(Read), taken: List(Read)) -> List(Read) {
-  list.fold(taken, from, fn(left, read) {
-    case list.split_while(left, fn(one) { one != read }) {
-      #(before, [_, ..after]) -> list.append(before, after)
-      #(_, []) -> left
-    }
-  })
-}
-
 /// Which reads a point's model makes, for one read name: what an
 /// application reads to decide which reads to fetch before its model runs.
 /// A read is counted each time it was made, and each time is counted in
 /// one of five places by how its occurrence was judged, by the rule
-/// `tally` states.
+/// `tally` states. `times` adds the five.
 pub type ReadTally {
   ReadTally(
     /// Examples that made the read at least once.
     examples: Int,
-    /// Times the read was made in all: the sum of the five counts below.
-    times: Int,
     /// Times made for a recommendation people let through as recommended.
     agreed: Int,
     /// Times made for a recommendation people let through corrected.
@@ -791,6 +765,15 @@ pub type ReadTally {
     /// Times made by a failed attempt before the recommendation.
     failed: Int,
   )
+}
+
+/// Times the read was made in all: the sum of the tally's five counts.
+pub fn times(tally: ReadTally) -> Int {
+  tally.agreed
+  + tally.corrected
+  + tally.rejected
+  + tally.unjudged
+  + tally.failed
 }
 
 type Judged {
@@ -822,7 +805,7 @@ pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
     let made =
       list.append(
         list.flat_map(known.attempts, fn(attempt) {
-          list.map(attempt.reads, fn(ref) { #(ref.kind, Failed) })
+          list.map(attempt.failure.reads, fn(ref) { #(ref.kind, Failed) })
         }),
         list.map(example.reads, fn(pair) {
           let read: Read = pair.0
@@ -833,7 +816,6 @@ pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
       list.fold(made, tallies, fn(tallies, one) {
         let #(name, judged) = one
         use t <- bump_read(tallies, name)
-        let t = ReadTally(..t, times: t.times + 1)
         case judged {
           Agreed -> ReadTally(..t, agreed: t.agreed + 1)
           Corrected -> ReadTally(..t, corrected: t.corrected + 1)
@@ -858,7 +840,7 @@ fn bump_read(
 ) -> List(#(String, ReadTally)) {
   let so_far =
     list.key_find(tallies, name)
-    |> result.unwrap(ReadTally(0, 0, 0, 0, 0, 0, 0))
+    |> result.unwrap(ReadTally(0, 0, 0, 0, 0, 0))
   list.key_set(tallies, name, change(so_far))
 }
 
@@ -995,7 +977,7 @@ fn item_members(known: Occurrence(o)) -> List(#(String, Json)) {
         entry.Returned(from:, item:, by:, result:, ..) ->
           Ok(
             json.object([
-              #("item", json.string(item)),
+              #("item", json.string(vocabulary.item_name(item))),
               #("point", json.string(from)),
               #("by", json.nullable(by, json.string)),
               #("result", delegate_result_json(result)),
@@ -1081,10 +1063,17 @@ fn item_state_json(state: occurrence.ItemState) -> Json {
       wire.tagged("pre_judged", [
         #("answer", item_policy.answer_to_json(answer)),
       ])
-    occurrence.JudgedByPerson(by:, kept:, pre:) ->
+    occurrence.JudgedByPerson(by:, how:, pre:) ->
       wire.tagged("judged_by_person", [
         #("by", json.string(by)),
-        #("kept", json.bool(kept)),
+        #(
+          "judged",
+          json.string(case how {
+            entry.Kept -> "kept"
+            entry.Changed -> "changed"
+            entry.Removed -> "removed"
+          }),
+        ),
         #("pre", item_policy.answer_to_json(pre)),
       ])
     occurrence.Out(point:) ->
@@ -1222,7 +1211,7 @@ pub fn bundle_replay(
 pub fn answer_under(
   example: Example(o),
   policy candidate: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Outcome {
   let known = example.known
   let facts =
@@ -1244,7 +1233,7 @@ pub fn candidate_under(
   example: Example(o),
   candidate candidate: Model(o),
   policy policy_version: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Result(#(Recommendation(o), Outcome), Failure) {
   let known = example.known
   use recommendation <- result.map(answer(example, candidate))
@@ -1316,7 +1305,11 @@ pub fn merge(replays: List(Replay)) -> Replay {
 }
 
 /// A candidate's whole world for one example: the recorded context and
-/// the recorded reads.
+/// the recorded reads. A read answers by its name and argument, the last
+/// recorded one every time (`model.recorded`), so a replay is exact
+/// unless the record holds one read twice with different content, made
+/// twice by one model or once each by two stages of a cascade: then every
+/// such read is answered with the later content.
 pub fn sources(example: Example(o)) -> model.Sources {
   model.recorded(
     context: example.context,
@@ -1372,6 +1365,7 @@ fn passed(known: Occurrence(o)) -> Option(o) {
     | occurrence.Refused(_) -> let_through(known)
     occurrence.Recommended(_)
     | occurrence.Awaiting(_)
+    | occurrence.WaitingForReturns
     | occurrence.Rejected(..)
     | occurrence.Expired(_)
     | occurrence.Withdrawn(_) -> None

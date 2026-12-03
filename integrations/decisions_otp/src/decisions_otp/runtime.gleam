@@ -141,7 +141,7 @@ pub opaque type Wired(tx) {
 /// `DeskRefused(refusal)` from `work` and the trigger is dropped with the
 /// refusal as its reason.
 pub fn point(
-  desk: Desk(o, tx),
+  desk: Desk(o, k, tx),
   settled settled: fn(tx, Record(o)) -> Result(Nil, HandlerFailure),
 ) -> Wired(tx) {
   let #(name, wake) = decisions.waker(desk)

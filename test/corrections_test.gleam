@@ -2,7 +2,7 @@
 //// each the reviewer's probe scenario turned around: it fails without the
 //// correction.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/entry
 import decisions/fact
 import decisions/learning
@@ -53,7 +53,7 @@ fn tool() {
   )
 }
 
-fn desk_with(point, p) -> Desk(String, Tx) {
+fn desk_with(point, p) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point,
     drives: fn(_) { tool() },
@@ -648,19 +648,21 @@ pub fn c14_interface_corrections_test() {
   // recommendation; its reads are in the explanation (ADR 0079).
   let sources =
     model.Sources(
-      resolve: fn(_) { Error(model.Declined("none")) },
+      resolve: fn(_) { Error(model.failure(model.Declined("none"))) },
       read: fn(name, argument) {
         Ok(model.Captured(Ref(name, argument, "1"), "body"))
       },
     )
-  let abstains = fn(_, sources: model.Sources) {
-    let _ = sources.read("balance", "abstained")
-    Ok(None)
-  }
-  let answers = fn(_, sources: model.Sources) {
-    use read <- result.map(sources.read("balance", "answered"))
-    Some(Recommendation("1", Rules("r", "1"), RuleFired("r"), [], [read.ref]))
-  }
+  let abstains =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("balance", "abstained")
+      Error(model.failure(model.Declined("no rule")))
+    })
+  let answers =
+    model.new(fn(_, sources: model.Sources) {
+      use read <- result.map(sources.read("balance", "answered"))
+      Recommendation("1", Rules("r", "1"), RuleFired("r"), [], [read.ref])
+    })
   let assert Ok(recommended) =
     model.run(model.cascade([abstains, answers]), Manifest([], "r"), sources)
   assert list.map(recommended.reads, fn(ref) { ref.id }) == ["answered"]

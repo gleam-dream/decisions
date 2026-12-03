@@ -15,8 +15,8 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import gleam/list
 import gleam/option.{type Option}
-import gleam/string
 import gleam/time/timestamp.{type Timestamp}
 
 /// A reference to immutable data. `id` names the thing and `revision`
@@ -45,17 +45,23 @@ pub type Trigger {
 }
 
 /// What an occurrence hangs from, so that settling it can start what
-/// follows: the run to follow on, or the occurrence that consulted this
-/// one.
+/// follows: the run to follow on, the occurrence that consulted this one,
+/// or the bundle that handed this one an item.
 pub type Parent {
   ParentRun(run: String)
   ParentOccurrence(id: String)
+  /// The bundle occurrence that handed one of its items to this delegate
+  /// occurrence (ADR 0078). Only `decisions.take` records it: it is what
+  /// makes an occurrence a delegate, whose release runs no tool and returns
+  /// to the bundle. `decisions.recommend` and `recommend_once` refuse a
+  /// proposal that hangs from one.
+  ParentBundle(id: String)
 }
 
 /// The name of one command in a bundle (`decisions/bundle`), such as
-/// `"build"`. `item` guarantees only that a name is not empty and holds no
-/// slash; a caller that puts a name in a file path or a URL validates it
-/// for that use (`".."`, for one, is a valid name). Build it with `item`.
+/// `"build"`. `item` guarantees only that a name is not empty; a caller
+/// that puts a name in a file path or a URL validates it for that use
+/// (`".."` and `"a/b"`, for two, are valid names). Build it with `item`.
 pub opaque type Item {
   Item(name: String)
 }
@@ -64,17 +70,13 @@ pub opaque type Item {
 pub type MalformedItem {
   /// The item's name is empty.
   NoItemName
-  /// The item's name holds a slash.
-  SlashInItem
 }
 
-/// The item named `name`; refused when the name is empty or holds a
-/// slash.
+/// The item named `name`; refused when the name is empty.
 pub fn item(name name: String) -> Result(Item, MalformedItem) {
-  case name, string.contains(name, "/") {
-    "", _ -> Error(NoItemName)
-    _, True -> Error(SlashInItem)
-    _, False -> Ok(Item(name:))
+  case name {
+    "" -> Error(NoItemName)
+    _ -> Ok(Item(name:))
   }
 }
 
@@ -105,17 +107,38 @@ pub type Explanation {
   RunAction(run: String, action: String)
   OwnAct
   /// A cascade's answer (`decisions/model.cascade`) after earlier stages
-  /// abstained: each abstaining stage in order, then the explanation of
-  /// the stage that answered. A cascade whose first stage answers keeps
-  /// that stage's explanation as it is.
-  Cascaded(abstained: List(Abstention), answer: Explanation)
+  /// abstained: the first stage that abstained, the stages that abstained
+  /// after it in order, then the explanation of the stage that answered.
+  /// At least one stage abstained: a cascade whose first stage answers
+  /// keeps that stage's explanation as it is.
+  Cascaded(first: Abstention, rest: List(Abstention), answer: Explanation)
 }
 
 /// A cascade stage that abstained: the reads it received, in order, and
-/// the reason it gave when it declined (`None` when it abstained without
-/// one).
+/// the reason it gave when it declined.
 pub type Abstention {
-  Abstention(reads: List(Ref), reason: Option(String))
+  Abstention(reads: List(Ref), reason: String)
+}
+
+/// The cascade stages that abstained before the recommender answered, in
+/// the order they ran, through a cascade inside a cascade; empty for an
+/// explanation that is not `Cascaded`.
+pub fn abstained(explanation: Explanation) -> List(Abstention) {
+  case explanation {
+    Cascaded(first:, rest:, answer:) ->
+      list.append([first, ..rest], abstained(answer))
+    RuleFired(_) | Receipt(_) | RunAnswer(_) | RunAction(..) | OwnAct -> []
+  }
+}
+
+/// The explanation of the recommender that answered: the explanation
+/// itself, or the one inside a `Cascaded` one.
+pub fn answering(explanation: Explanation) -> Explanation {
+  case explanation {
+    Cascaded(answer:, ..) -> answering(answer)
+    RuleFired(_) | Receipt(_) | RunAnswer(_) | RunAction(..) | OwnAct ->
+      explanation
+  }
 }
 
 /// A value a policy may read. A policy reads nothing but named facts and

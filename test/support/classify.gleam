@@ -1,9 +1,9 @@
 //// Test support: `finance.classify`, its cascade and its gated tool.
 
-import decisions.{type Desk, type Gated, type Point, Gated}
+import decisions.{type Desk, type Gated, type Ordinary, type Point, Gated}
 import decisions/fact.{type Key}
 import decisions/memory.{type Tx}
-import decisions/model.{type Model, type Sources, type Stage, Sources}
+import decisions/model.{type Model, type Sources, Sources}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Policy, AnyoneHolding, PerCent, Proceed, When}
 import decisions/vocabulary.{
@@ -23,7 +23,7 @@ pub fn score() -> Key(Float) {
   fact.number("score")
 }
 
-pub fn point() -> Point(String) {
+pub fn point() -> Point(String, Ordinary) {
   decisions.point("finance.classify", wire.text())
   |> decisions.allowing(ApproveRejectOrCorrect)
   |> decisions.signal(score())
@@ -57,7 +57,7 @@ pub fn always_ask() -> Policy {
   policies.checked(version: 0, rules: [], otherwise: AnyoneHolding("finance"))
 }
 
-pub fn desk(policy: Policy) -> Desk(String, Tx) {
+pub fn desk(policy: Policy) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) { store_class() },
@@ -84,16 +84,26 @@ pub fn books(ref: Ref) -> Result(String, String) {
 
 /// The books as a resolver, for the export and the card.
 pub fn resolver(ref: Ref) -> Result(String, model.Failure) {
-  books(ref) |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+  books(ref)
+  |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+  |> result.map_error(model.failure)
 }
 
 pub fn sources() -> Sources {
   Sources(
     resolve: fn(ref: Ref) {
-      books(ref) |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+      books(ref)
+      |> result.map_error(model.ReadFailed(ref.kind, ref.id, _))
+      |> result.map_error(model.failure)
     },
     read: fn(name, argument) {
-      Error(model.ReadFailed(name, argument, "the cascade makes no read"))
+      Error(
+        model.failure(model.ReadFailed(
+          name,
+          argument,
+          "the cascade makes no read",
+        )),
+      )
     },
   )
 }
@@ -104,14 +114,22 @@ fn number(context: Manifest, sources: Sources) -> Result(Int, model.Failure) {
       sources.resolve(ref)
       |> result.try(fn(content) {
         int.parse(content)
-        |> result.replace_error(model.Undecodable("not a number: " <> content))
+        |> result.replace_error(
+          model.failure(model.Undecodable("not a number: " <> content)),
+        )
       })
-    [] -> Error(model.Declined("the context names no transaction"))
+    [] ->
+      Error(model.failure(model.Declined("the context names no transaction")))
   }
 }
 
-fn stage(answer: fn(Int) -> Option(Recommendation(String))) -> Stage(String) {
-  fn(context, sources) { number(context, sources) |> result.map(answer) }
+/// A cascade stage over the transaction's number: it answers, or
+/// declines so that the next stage runs.
+fn stage(answer: fn(Int) -> Option(Recommendation(String))) -> Model(String) {
+  model.over(number, fn(n) {
+    answer(n)
+    |> option.to_result(model.failure(model.Declined("not this stage's")))
+  })
 }
 
 /// Rules, then a classifier, then one model call.

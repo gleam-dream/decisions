@@ -3,7 +3,7 @@
 //// bundle's release in the delegate's transaction, written and read back
 //// through the OTP store.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Bundled, type Desk, type Ordinary, Gated}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/fact
@@ -37,7 +37,7 @@ fn kind() -> fact.Key(String) {
   fact.text("kind")
 }
 
-fn review() -> Desk(String, Tx) {
+fn review() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     decisions.point("invoice-review", wire.text())
       |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
@@ -56,7 +56,7 @@ fn review() -> Desk(String, Tx) {
   })
 }
 
-fn orders() -> Desk(Bundle(String), Tx) {
+fn orders() -> Desk(Bundle(String), Bundled, Tx) {
   let assert Ok(items) =
     item_policy.new(
       version: 1,
@@ -71,6 +71,7 @@ fn orders() -> Desk(Bundle(String), Tx) {
     )
   decisions.desk(
     decisions.bundle_point("orders", of: wire.text())
+      |> decisions.hands_to("invoice-review")
       |> decisions.item_fact(kind(), fn(command) {
         string.split(command, " ") |> list.first |> result.unwrap("")
       }),
@@ -93,12 +94,7 @@ fn orders() -> Desk(Bundle(String), Tx) {
   |> decisions.item_policy(under: fn(_) { Ok(items) })
   |> decisions.handing_over(
     hand: fn(tx, h) {
-      decisions.recommend_once(
-        review(),
-        tx,
-        key: h.key,
-        proposal: decisions.delegated(h),
-      )
+      decisions.take(review(), tx, h)
       |> result.map(fn(_) { Nil })
       |> result.map_error(decisions.DeskRefused)
     },
@@ -109,7 +105,11 @@ fn orders() -> Desk(Bundle(String), Tx) {
   )
 }
 
-fn read(s: Store, desk: Desk(o, Tx), id: String) -> occurrence.Occurrence(o) {
+fn read(
+  s: Store,
+  desk: Desk(o, k, Tx),
+  id: String,
+) -> occurrence.Occurrence(o) {
   let assert Ok(known) = store.transaction(s, decisions.read(desk, _, id))
   known
 }
@@ -140,7 +140,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
   // The item policy handed the invoice over at admission; the policy
   // proceeds, so the bundle waits only for its return.
   let waiting = read(s, orders(), "order-1")
-  assert waiting.status == occurrence.Recommended(consulting: None)
+  assert waiting.status == occurrence.WaitingForReturns
   assert occurrence.outstanding(waiting) == [#("invoice", "invoice-review")]
   let assert Ok(_) =
     store.transaction(s, fn(tx) {
@@ -160,7 +160,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
         vocabulary.Reject(Reason("billed already", None)),
       )
     })
-  // The return accepted the list; its next wake-up releases it.
+  // The return only recorded; the bundle's next wake-up asks and releases.
   let assert Ok(_) =
     store.transaction(s, decisions.wake(orders(), _, occurrence: "order-1"))
   let known = read(s, orders(), "order-1")
@@ -172,7 +172,6 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
       "policy_applied",
       "returned",
       "policy_applied",
-      "held",
       "released",
     ]
   assert occurrence.item_states(known)
