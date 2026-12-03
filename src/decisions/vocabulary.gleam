@@ -44,11 +44,17 @@ pub type Trigger {
 }
 
 /// What an occurrence hangs from, so that settling it can start what
-/// follows: the run to follow on, or the occurrence that consulted this
-/// one.
+/// follows: the run to follow on, the occurrence that consulted this one,
+/// or the bundle that handed this one an item.
 pub type Parent {
   ParentRun(run: String)
   ParentOccurrence(id: String)
+  /// The bundle occurrence that handed one of its items to this delegate
+  /// occurrence (ADR 0078). Only `decisions.take` records it: it is what
+  /// makes an occurrence a delegate, whose release runs no tool and returns
+  /// to the bundle. `decisions.recommend` and `recommend_once` refuse a
+  /// proposal that hangs from one.
+  ParentBundle(id: String)
 }
 
 /// The name of one command in a bundle (`decisions/bundle`), such as

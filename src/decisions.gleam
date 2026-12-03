@@ -846,10 +846,10 @@ fn delegate_key(bundle: String, item: String, n: Int) -> String {
   bundle <> "/" <> escaped <> "/" <> int.to_string(n)
 }
 
-/// The trigger kind of a delegate occurrence's proposal. Only `take`
-/// recommends with it: `recommend` and `recommend_once` refuse it
-/// (`ReservedTrigger`), because the release of a delegate occurrence runs
-/// no tool.
+/// The trigger kind of a delegate occurrence's proposal. It only names the
+/// trigger: an application may use the same kind for its own proposals,
+/// and a record of an earlier release may hold it. What makes an
+/// occurrence a delegate is its parent (`is_delegate`).
 const hand_over_kind = "hand_over"
 
 /// The name a delegate occurrence's `released` entry gives in place of a
@@ -857,11 +857,17 @@ const hand_over_kind = "hand_over"
 pub const return_tool = "return"
 
 /// Whether the occurrence is a delegate occurrence: one `take` recommended
-/// for an item a bundle handed over.
+/// for an item a bundle handed over. Its parent says so, and nothing else
+/// does: only `take` records `ParentBundle`, which `recommend` and
+/// `recommend_once` refuse and which no record written before hand-overs
+/// existed can hold. So no occurrence an application recommended, under
+/// whatever trigger kind and parent, is released without its tool.
 fn is_delegate(current: Occurrence(o)) -> Bool {
-  case current.parent, current.trigger.kind == hand_over_kind {
-    Some(vocabulary.ParentOccurrence(_)), True -> True
-    _, _ -> False
+  case current.parent {
+    Some(vocabulary.ParentBundle(_)) -> True
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> False
   }
 }
 
@@ -960,7 +966,7 @@ pub fn take(
     ),
   ))
   let trigger = vocabulary.Trigger(kind: hand_over_kind, id: hand_over.key)
-  let parent = vocabulary.ParentOccurrence(hand_over.bundle)
+  let parent = vocabulary.ParentBundle(hand_over.bundle)
   use taken <- result.try(recommend_keyed(
     desk,
     tx,
@@ -1003,8 +1009,8 @@ pub fn returning(
 /// settled, or was recalled. Only the library builds a `Return`, from the
 /// record, so none can be forged.
 pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
-  case current.parent, current.trigger.kind == hand_over_kind {
-    Some(vocabulary.ParentOccurrence(id: bundle)), True -> {
+  case current.parent {
+    Some(vocabulary.ParentBundle(id: bundle)) -> {
       let by = case occurrence.decided_by(current) {
         Some(occurrence.APerson(subject:)) -> Some(subject)
         _ -> None
@@ -1039,7 +1045,9 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
         _ -> None
       }
     }
-    _, _ -> None
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> None
   }
 }
 
@@ -1273,10 +1281,10 @@ pub type Refusal {
   /// across every point of a store. `take` refuses with it a key whose
   /// occurrence is not the hand-over's own.
   KeyTaken(point: String)
-  /// `recommend` or `recommend_once` was given a proposal whose trigger
-  /// has a kind the library keeps for itself: `hand_over`, the trigger of
-  /// a delegate occurrence, which only `take` recommends.
-  ReservedTrigger(kind: String)
+  /// `recommend` or `recommend_once` was given a proposal that hangs from
+  /// a bundle (`vocabulary.ParentBundle`): the parent of a delegate
+  /// occurrence, which only `take` recommends.
+  ReservedParent(bundle: String)
   /// The policy could not be read.
   NoPolicy(reason: String)
   /// The policy read for this point fails `publishable`.
@@ -1398,7 +1406,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | InvalidFacts(_)
     | Unencodable(_)
     | KeyTaken(_)
-    | ReservedTrigger(_) -> Poisoned
+    | ReservedParent(_) -> Poisoned
     UnknownOccurrence
     | NotRecommended(_)
     | NotAwaiting
@@ -1517,8 +1525,8 @@ pub fn describe(refusal: Refusal) -> String {
     RecallFailed(point:, reason:) ->
       "recalling the item at " <> point <> " failed: " <> reason
     KeyTaken(point:) -> "the key is taken by an occurrence of " <> point
-    ReservedTrigger(kind:) ->
-      "the trigger kind " <> kind <> " is the library's own"
+    ReservedParent(bundle:) ->
+      "only a hand-over hangs an occurrence from the bundle " <> bundle
     SupersededBefore(event:) ->
       "superseded by " <> event <> " before it was recommended"
     DeadlinePassedBefore(deadline:) ->
@@ -1547,19 +1555,21 @@ pub fn recommend(
   tx: tx,
   proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(own_trigger(proposal))
+  use Nil <- result.try(own_parent(proposal))
   let id = desk.port.new_id(tx)
   use now <- result.try(clock(desk, tx))
   begin(desk, tx, id, proposal, [], None, now)
 }
 
-/// A proposal an application recommends carries no trigger kind the
-/// library keeps for itself.
-fn own_trigger(proposal: Proposal(o)) -> Result(Nil, Refusal) {
-  check(
-    proposal.trigger.kind != hand_over_kind,
-    ReservedTrigger(kind: hand_over_kind),
-  )
+/// A proposal an application recommends hangs from no bundle: that parent
+/// makes a delegate occurrence, which is the library's to recommend.
+fn own_parent(proposal: Proposal(o)) -> Result(Nil, Refusal) {
+  case proposal.parent {
+    Some(vocabulary.ParentBundle(id:)) -> Error(ReservedParent(bundle: id))
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> Ok(Nil)
+  }
 }
 
 /// `recommend`, at most once per `key`, which becomes the occurrence's id.
@@ -1596,7 +1606,7 @@ pub fn recommend_once(
   key key: String,
   proposal proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(own_trigger(proposal))
+  use Nil <- result.try(own_parent(proposal))
   recommend_keyed(desk, tx, key, proposal)
 }
 

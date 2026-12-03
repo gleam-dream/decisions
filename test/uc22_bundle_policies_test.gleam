@@ -1978,7 +1978,7 @@ pub fn a_hand_over_taken_again_makes_no_second_delegate_test() {
   assert world.all(w.db, "taken") == ["order-136/invoice/1"]
   let taken = world.read(w, finance, "order-136/invoice/1")
   assert kinds(taken) == ["recommended", "policy_applied"]
-  assert taken.parent == Some(vocabulary.ParentOccurrence("order-136"))
+  assert taken.parent == Some(vocabulary.ParentBundle("order-136"))
   assert taken.recommendation.output == IssueInvoice(1200)
 }
 
@@ -2034,14 +2034,17 @@ pub fn a_hand_over_is_taken_only_at_its_point_and_key_test() {
     == Error(decisions.KeyTaken("invoice-review"))
 }
 
-/// Only `take` recommends a delegate occurrence: an application's proposal
-/// with the library's trigger kind is refused, since its release would run
-/// no tool.
-pub fn an_application_cannot_recommend_a_delegate_occurrence_test() {
+/// What makes an occurrence a delegate is its parent, `ParentBundle`,
+/// which only `take` records. An application's own occurrence is never
+/// one, whatever its trigger kind and whatever occurrence it hangs from:
+/// a record an earlier release wrote with the trigger kind `hand_over`
+/// still runs its tool and returns nothing.
+pub fn an_occurrence_of_the_applications_own_is_never_a_delegate_test() {
   let w = world.new()
-  let forged =
+  let finance = review_desk(True)
+  let own =
     decisions.proposal(
-      trigger: Trigger(kind: "hand_over", id: "order-1/invoice/1"),
+      trigger: Trigger(kind: "hand_over", id: "shift-change-7"),
       about: world.ana,
       context: Manifest(refs: [], renderer: "invoice-1"),
       recommending: Recommendation(
@@ -2053,15 +2056,45 @@ pub fn an_application_cannot_recommend_a_delegate_occurrence_test() {
       ),
     )
     |> decisions.hanging_from(vocabulary.ParentOccurrence("order-1"))
-  assert world.in_tx(w, decisions.recommend(review_desk(True), _, forged))
-    == Error(decisions.ReservedTrigger("hand_over"))
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_once(
+      finance,
+      _,
+      key: "shift-change-7",
+      proposal: own,
+    ))
+  let assert Ok(judged) =
+    review_by_bo(w, finance, "shift-change-7", vocabulary.Approve)
+  let assert Ok(entry.Entry(event: entry.Released(tool:, ..), ..)) =
+    list.last(judged.entries)
+  assert tool == "invoicer"
+  assert world.all(w.db, "invoiced") == ["invoice 30"]
+  assert decisions.return_of(judged) == None
+  // And an application cannot make a delegate: a proposal that hangs from
+  // a bundle is refused, since its release would run no tool.
+  let forged =
+    decisions.proposal(
+      trigger: Trigger(kind: "message", id: "order-1/invoice/1"),
+      about: world.ana,
+      context: Manifest(refs: [], renderer: "invoice-1"),
+      recommending: Recommendation(
+        output: IssueInvoice(30),
+        by: Rules("order-model", "1"),
+        explanation: RuleFired("order"),
+        signals: [],
+        reads: [],
+      ),
+    )
+    |> decisions.hanging_from(vocabulary.ParentBundle("order-1"))
+  assert world.in_tx(w, decisions.recommend(finance, _, forged))
+    == Error(decisions.ReservedParent("order-1"))
   assert world.in_tx(w, decisions.recommend_once(
-      review_desk(True),
+      finance,
       _,
       key: "order-1/invoice/1",
       proposal: forged,
     ))
-    == Error(decisions.ReservedTrigger("hand_over"))
+    == Error(decisions.ReservedParent("order-1"))
 }
 
 /// An item goes only to a delegate point the bundle point declares: an

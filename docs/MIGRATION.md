@@ -152,8 +152,10 @@ refusal in `DeskRefused`). `HandOver`, `Return` and `Recall` are opaque:
 pass them to `take`, `returned` and `recall` as the handlers receive them.
 `take` recommends the delegate occurrence itself, and its release runs no
 tool: a delegate desk drives whatever tool its point has for occurrences
-recommended at it directly. `recommend` and `recommend_once` refuse the
-trigger kind `hand_over` (`ReservedTrigger`). A return only records:
+recommended at it directly. A delegate occurrence hangs from its bundle
+with the new `vocabulary.ParentBundle`, which `recommend` and
+`recommend_once` refuse (`ReservedParent`); a `case` over `Parent` that
+lists every variant needs it. A return only records:
 the bundle is then due at once, and its next wake-up asks the policy again
 and releases the list it lets through, so deliver wake-ups.
 
@@ -168,7 +170,7 @@ and releases the list it lets through, so deliver wake-ups.
 - `vocabulary.ExpiryCause` gains `Recalled`.
 - `Refusal` gains `PolicyDenies`, `ItemUnjudged`, `BadJudgment`, `NothingLeft`,
   `ItemHandedOver`, `NotHandedOver`, `HandOverFailed`, `ReturnFailed`,
-  `RecallFailed` and `ReservedTrigger`; `disposition` classifies each.
+  `RecallFailed` and `ReservedParent`; `disposition` classifies each.
 - `occurrence.Status` gains `WaitingForReturns`, for a bundle that waits
   for the items it handed over (a head keeps it as `recommended`), and
   `ItemState` is as ADR-0078 describes; the card
