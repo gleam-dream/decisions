@@ -138,13 +138,14 @@ pub fn an_item_is_handed_to_finance_and_returns_test() {
 pub fn the_reads_a_point_makes_are_counted_test() {
   // fee-a read the balance on its failed try and on the one that answered;
   // fee-b read it once and was corrected.
+  assert list.map(what_a_point_reads.run(), fn(pair) { learning.times(pair.1) })
+    == [3]
   assert what_a_point_reads.run()
     == [
       #(
         "balance",
         ReadTally(
           examples: 2,
-          times: 3,
           agreed: 1,
           corrected: 1,
           rejected: 0,

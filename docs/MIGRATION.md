@@ -227,7 +227,7 @@ A model run keeps what it received (ADR-0079).
   stage that returned `Ok(None)` returns
   `Error(model.failure(model.Declined(reason)))`, and the reason is kept on
   the record. A decline that names evidence still stops the cascade.
-- `learning.read_tally` is new.
+- `learning.read_tally` and `learning.times` are new.
 
 ### Measurement
 

@@ -626,7 +626,6 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
         "balance",
         ReadTally(
           examples: 2,
-          times: 4,
           agreed: 2,
           corrected: 1,
           rejected: 0,
@@ -638,7 +637,6 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
         "ledger",
         ReadTally(
           examples: 2,
-          times: 2,
           agreed: 1,
           corrected: 0,
           rejected: 1,
@@ -650,7 +648,6 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
         "fx",
         ReadTally(
           examples: 1,
-          times: 1,
           agreed: 0,
           corrected: 0,
           rejected: 0,
@@ -659,5 +656,10 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
         ),
       ),
     ]
+  // The times a read was made are the sum of its five counts.
+  assert list.map(learning.read_tally(examples), fn(pair) {
+      learning.times(pair.1)
+    })
+    == [4, 2, 1]
   assert learning.read_tally([]) == []
 }

@@ -738,13 +738,11 @@ fn without_each(from: List(Read), taken: List(Read)) -> List(Read) {
 /// application reads to decide which reads to fetch before its model runs.
 /// A read is counted each time it was made, and each time is counted in
 /// one of five places by how its occurrence was judged, by the rule
-/// `tally` states.
+/// `tally` states. `times` adds the five.
 pub type ReadTally {
   ReadTally(
     /// Examples that made the read at least once.
     examples: Int,
-    /// Times the read was made in all: the sum of the five counts below.
-    times: Int,
     /// Times made for a recommendation people let through as recommended.
     agreed: Int,
     /// Times made for a recommendation people let through corrected.
@@ -757,6 +755,15 @@ pub type ReadTally {
     /// Times made by a failed attempt before the recommendation.
     failed: Int,
   )
+}
+
+/// Times the read was made in all: the sum of the tally's five counts.
+pub fn times(tally: ReadTally) -> Int {
+  tally.agreed
+  + tally.corrected
+  + tally.rejected
+  + tally.unjudged
+  + tally.failed
 }
 
 type Judged {
@@ -799,7 +806,6 @@ pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
       list.fold(made, tallies, fn(tallies, one) {
         let #(name, judged) = one
         use t <- bump_read(tallies, name)
-        let t = ReadTally(..t, times: t.times + 1)
         case judged {
           Agreed -> ReadTally(..t, agreed: t.agreed + 1)
           Corrected -> ReadTally(..t, corrected: t.corrected + 1)
@@ -824,7 +830,7 @@ fn bump_read(
 ) -> List(#(String, ReadTally)) {
   let so_far =
     list.key_find(tallies, name)
-    |> result.unwrap(ReadTally(0, 0, 0, 0, 0, 0, 0))
+    |> result.unwrap(ReadTally(0, 0, 0, 0, 0, 0))
   list.key_set(tallies, name, change(so_far))
 }
 
