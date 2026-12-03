@@ -29,6 +29,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Card}
+import decisions/entry
 import decisions/item_policy
 import decisions/model.{type Failure, type Reader, type Resolver}
 import decisions/occurrence.{type Occurrence}
@@ -131,9 +132,10 @@ pub fn marks(shown: occurrence.Occurrence(o)) -> List(ItemMark) {
         ItemMark(item, "needs_you", None, None, None)
       occurrence.PreJudged(item_policy.HandTo(point:)) ->
         ItemMark(item, "handed_over", None, None, Some(point))
-      occurrence.JudgedByPerson(by:, kept: True, ..) ->
+      occurrence.JudgedByPerson(by:, how: entry.Kept, ..)
+      | occurrence.JudgedByPerson(by:, how: entry.Changed, ..) ->
         ItemMark(item, "kept", Some(by), None, None)
-      occurrence.JudgedByPerson(by:, kept: False, ..) ->
+      occurrence.JudgedByPerson(by:, how: entry.Removed, ..) ->
         ItemMark(item, "removed", Some(by), None, None)
       occurrence.Out(point:) ->
         ItemMark(item, "handed_over", None, None, Some(point))

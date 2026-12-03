@@ -517,7 +517,7 @@ pub fn approving_the_last_item_that_needs_a_person_releases_test() {
         _ -> Error(Nil)
       }
     })
-  assert judged == [entry.JudgedItem("invoice", True)]
+  assert judged == [entry.JudgedItem("invoice", entry.Kept)]
   assert occurrence.judgment_counts(released).approved_by_person == 1
   assert world.all(w.db, "sent") == ["reply,invoice"]
 }
@@ -1784,6 +1784,101 @@ pub fn several_approvals_are_counted_afresh_after_a_return_test() {
   assert world.all(w.db, "sent")
     == ["reply=thanks,invoice=invoice 1200,followup=followup 7"]
   world.invariants_hold(w, [testing.audit_record(d)])
+}
+
+// -- Overrides ----------------------------------------------------------------------
+
+/// `overridden` counts what `learning.policy_tally` counts against the
+/// item policy: a pre-approved item a person changed is overridden, as one
+/// they removed is, and it stays so when the next person keeps it.
+pub fn a_pre_approved_item_a_person_changed_is_overridden_test() {
+  let w = world.new()
+  let two_operators =
+    policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: Several(2, AnyoneHolding("ops")),
+    )
+  let d = itemised_desk(two_operators)
+  let _ =
+    recommend(
+      w,
+      d,
+      "order-141",
+      order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(400))]),
+    )
+  // The reply was pre-approved; Ana rewrites it.
+  let c = card(w, d, "order-141", ana)
+  let assert Ok(changed) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.change(
+          named("reply"),
+          to: Reply("thank you"),
+          reason: Reason("too curt", None),
+        )
+        |> bundle.keep(named("invoice"), reason: None),
+    ))
+  let assert [decided] =
+    list.filter_map(changed.entries, fn(e) {
+      case e.event {
+        entry.Decided(judged:, ..) -> Ok(judged)
+        _ -> Error(Nil)
+      }
+    })
+  assert decided
+    == [
+      entry.JudgedItem("reply", entry.Changed),
+      entry.JudgedItem("invoice", entry.Kept),
+    ]
+  assert occurrence.judgment_counts(changed).overridden == 1
+  // Cy keeps both as Ana left them: the reply still stands changed.
+  let c2 = card(w, d, "order-141", cy)
+  let assert Ok(released) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c2,
+      decisions.judging(c2)
+        |> bundle.keep(named("reply"), reason: None)
+        |> bundle.keep(named("invoice"), reason: None),
+    ))
+  let assert occurrence.Released(..) = released.status
+  let counts = occurrence.judgment_counts(released)
+  assert counts.overridden == 1
+  assert counts.approved_by_person == 2
+  // The policy tally reads the same record the same way.
+  assert learning.policy_tally([released])
+    == [
+      #(
+        7,
+        learning.PolicyTally(
+          pre_approved: 1,
+          pre_denied: 0,
+          upheld: 0,
+          too_permissive: 1,
+          too_strict: 0,
+          unchecked: 0,
+        ),
+      ),
+    ]
+}
+
+pub fn overridden_counts_each_judgment_against_a_pre_judgment_test() {
+  let judged = fn(how, pre) {
+    occurrence.counts_of([
+      #("a", occurrence.JudgedByPerson(by: "ana", how:, pre:)),
+    ]).overridden
+  }
+  assert judged(entry.Kept, item_policy.PreApprove) == 0
+  assert judged(entry.Changed, item_policy.PreApprove) == 1
+  assert judged(entry.Removed, item_policy.PreApprove) == 1
+  assert judged(entry.Kept, item_policy.PreDeny(refund_rule)) == 1
+  assert judged(entry.Removed, item_policy.PreDeny(refund_rule)) == 0
+  assert judged(entry.Changed, item_policy.NeedsOperator) == 0
 }
 
 // -- The library owns the delegate ----------------------------------------------------

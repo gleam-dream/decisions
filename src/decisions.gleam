@@ -2586,9 +2586,26 @@ fn judgment_verdict(
       #(vocabulary.item_name(pair.0), pair.1)
     })
   let verdict = bundle_verdict(shown, final)
+  // An item they kept with another command than the card showed is
+  // changed: on a pre-approved item that overrides the pre-judgment.
+  let command_in = fn(list: Bundle(o), name: String) {
+    list.find(bundle.items(list), fn(one) {
+      vocabulary.item_name(one.0) == name
+    })
+    |> result.map(fn(one) { one.1 })
+  }
   let judged =
     list.map(bundle.judged_items(judgment), fn(pair) {
-      entry.JudgedItem(item: pair.0, kept: pair.1)
+      let #(name, kept) = pair
+      entry.JudgedItem(item: name, how: case kept, command_in(shown, name) {
+        False, _ -> entry.Removed
+        True, Ok(was) ->
+          case command_in(final, name) == Ok(was) {
+            True -> entry.Kept
+            False -> entry.Changed
+          }
+        True, Error(Nil) -> entry.Kept
+      })
     })
   let reasons = bundle.reasons(judgment)
   let reasons_checked =
@@ -2631,7 +2648,7 @@ fn judgment_verdict(
     // Keeping what the item policy pre-denied overrides it, with a reason.
     let overridden =
       list.find(judged, fn(one) {
-        one.kept
+        entry.is_kept(one.how)
         && case list.key_find(states, one.item) {
           Ok(occurrence.PreJudged(item_policy.PreDeny(_))) -> True
           _ -> False

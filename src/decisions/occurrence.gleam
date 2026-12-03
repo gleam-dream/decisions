@@ -864,11 +864,13 @@ pub type ItemState {
   /// The item policy's pre-judgment stands: no person has judged the
   /// item.
   PreJudged(answer: item_policy.Answer)
-  /// A person on the bundle judged it explicitly; `kept` when it is in
-  /// the list they left standing.
+  /// A person on the bundle judged it explicitly: `how` says whether they
+  /// kept it, changed its command or removed it. An item one person changed
+  /// and a later one kept stays changed: it stands with another command
+  /// than was recommended.
   /// `pre` is the item policy's pre-judgment, `NeedsOperator` for an item
   /// a person added.
-  JudgedByPerson(by: String, kept: Bool, pre: item_policy.Answer)
+  JudgedByPerson(by: String, how: entry.Judged, pre: item_policy.Answer)
   /// With the delegate point named, not yet returned.
   Out(point: String)
   /// Returned from the delegate point named: judged there, by a person
@@ -903,17 +905,12 @@ pub fn item_states(occurrence: Occurrence(o)) -> List(#(String, ItemState)) {
     case event {
       entry.Decided(by:, judged:, ..) ->
         list.fold(judged, states, fn(states, one) {
-          let pre = pre_of(states, one.item)
-          upsert(states, one.item, JudgedByPerson(by:, kept: one.kept, pre:))
+          upsert(states, one.item, judged_by(states, by, one))
         })
       entry.HandedOver(by:, judged:, to:, ..) -> {
         let states =
           list.fold(judged, states, fn(states, one) {
-            upsert(
-              states,
-              one.item,
-              JudgedByPerson(by:, kept: one.kept, pre: pre_of(states, one.item)),
-            )
+            upsert(states, one.item, judged_by(states, by, one))
           })
         list.fold(to, states, fn(states, pair) {
           upsert(states, pair.0, Out(pair.1))
@@ -930,6 +927,20 @@ pub fn item_states(occurrence: Occurrence(o)) -> List(#(String, ItemState)) {
       _ -> states
     }
   })
+}
+
+/// The state a person's explicit judgment leaves an item in. Keeping an
+/// item an earlier person changed leaves it changed.
+fn judged_by(
+  states: List(#(String, ItemState)),
+  by: String,
+  one: entry.JudgedItem,
+) -> ItemState {
+  let how = case list.key_find(states, one.item), one.how {
+    Ok(JudgedByPerson(how: entry.Changed, ..)), entry.Kept -> entry.Changed
+    _, how -> how
+  }
+  JudgedByPerson(by:, how:, pre: pre_of(states, one.item))
 }
 
 /// The pre-judgment an item had, `NeedsOperator` for one a person added or
@@ -1014,7 +1025,8 @@ pub fn has_unjudged(occurrence: Occurrence(o)) -> Bool {
 /// The judgment counts a bundle policy reads (ADR 0078), from the item
 /// states: items still needing a person, pre-approved, approved by a
 /// person, pre-denied, denied by a person, handed over, and the person
-/// judgments that differ from the pre-judgment. All zero without an item
+/// judgments that differ from the pre-judgment (a pre-approved item
+/// changed or removed, a pre-denied one kept). All zero without an item
 /// policy.
 pub fn judgment_counts(occurrence: Occurrence(o)) -> JudgmentCounts {
   counts_of(item_states(occurrence))
@@ -1066,8 +1078,8 @@ pub fn counts_of(states: List(#(String, ItemState))) -> JudgmentCounts {
           handed_over: counts.handed_over + 1,
           pending: counts.pending + 1,
         )
-      JudgedByPerson(kept:, pre:, ..) -> {
-        let counts = case kept {
+      JudgedByPerson(how:, pre:, ..) -> {
+        let counts = case entry.is_kept(how) {
           True ->
             JudgmentCounts(
               ..counts,
@@ -1079,8 +1091,15 @@ pub fn counts_of(states: List(#(String, ItemState))) -> JudgmentCounts {
               denied_by_person: counts.denied_by_person + 1,
             )
         }
-        let overrides = case pre, kept {
-          item_policy.PreApprove, False | item_policy.PreDeny(_), True -> True
+        // Judged against the pre-judgment: a pre-approved item changed or
+        // removed (the item policy was too permissive), or a pre-denied
+        // one kept (too strict). `learning.policy_tally` counts the same.
+        let overrides = case pre, how {
+          item_policy.PreApprove, entry.Changed
+          | item_policy.PreApprove, entry.Removed
+          | item_policy.PreDeny(_), entry.Kept
+          | item_policy.PreDeny(_), entry.Changed
+          -> True
           _, _ -> False
         }
         case overrides {

@@ -217,7 +217,27 @@ pub type DelegateResult {
 /// One item a person judged explicitly on a bundle, by name: `kept` when
 /// it is in the list they left standing.
 pub type JudgedItem {
-  JudgedItem(item: String, kept: Bool)
+  JudgedItem(item: String, how: Judged)
+}
+
+/// What a person did with one item of a bundle they judged explicitly.
+pub type Judged {
+  /// It is in the list they left as the card showed it; or they added it,
+  /// or put back an item the item policy had pre-denied.
+  Kept
+  /// It is in the list they left, with another command than the card
+  /// showed.
+  Changed
+  /// It is not in the list they left.
+  Removed
+}
+
+/// Whether the item is in the list the person left.
+pub fn is_kept(how: Judged) -> Bool {
+  case how {
+    Kept | Changed -> True
+    Removed -> False
+  }
 }
 
 /// The stable name of an entry's kind, as a store keeps it.
@@ -790,13 +810,31 @@ fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
 }
 
 fn judged_item(one: JudgedItem) -> Json {
-  json.object([#("item", json.string(one.item)), #("kept", json.bool(one.kept))])
+  json.object([
+    #("item", json.string(one.item)),
+    #(
+      "judged",
+      json.string(case one.how {
+        Kept -> "kept"
+        Changed -> "changed"
+        Removed -> "removed"
+      }),
+    ),
+  ])
 }
 
 fn judged_item_decoder() -> Decoder(JudgedItem) {
   use item <- decode.field("item", decode.string)
-  use kept <- decode.field("kept", decode.bool)
-  decode.success(JudgedItem(item:, kept:))
+  use how <- decode.field("judged", {
+    use name <- decode.then(decode.string)
+    case name {
+      "kept" -> decode.success(Kept)
+      "changed" -> decode.success(Changed)
+      "removed" -> decode.success(Removed)
+      _ -> decode.failure(Kept, "kept, changed or removed")
+    }
+  })
+  decode.success(JudgedItem(item:, how:))
 }
 
 fn delegate_result(result: DelegateResult) -> Json {
