@@ -2192,3 +2192,89 @@ pub fn a_delegate_key_is_bounded_whatever_it_names_test() {
   wake_bundle(w, d, long)
   assert world.all(w.db, "sent") == ["reply=thanks,invoice=invoice 1200"]
 }
+
+/// A bundle desk with no item policy, whose policy denies a total under
+/// 500 and otherwise asks the operators.
+fn unitemised_strict_desk() -> Desk(Bundle(Command), Bundled, Tx) {
+  decisions.desk(
+    itemised()
+      |> decisions.hands_to("invoice-review")
+      |> decisions.valid_for(duration.hours(72)),
+    drives: sender,
+    under: fn(_) {
+      Ok(policies.checked(
+        version: 5,
+        rules: [
+          When(policy.below(total(), 500.0), Deny(Reason("too small", None))),
+        ],
+        otherwise: AnyoneHolding("ops"),
+      ))
+    },
+    over: memory.port(),
+  )
+  |> decisions.handing_over(
+    hand: fn(tx, h) {
+      decisions.take(review_desk_to(unitemised_strict_desk), tx, h)
+      |> result.replace(Nil)
+      |> result.map_error(decisions.DeskRefused)
+    },
+    recall: fn(_, _) { Ok(Nil) },
+  )
+}
+
+/// A deny that answered a return sent the bundle back to the operators.
+/// Their act on that list is refused until it changes the list or rejects
+/// it, on a bundle with no item policy as on any other: an approval of the
+/// denied list does not release it.
+pub fn an_approval_of_a_list_a_return_left_denied_is_refused_test() {
+  let w = world.new()
+  let d = unitemised_strict_desk()
+  let _ = recommend(w, d, "order-152", order_77())
+  let c = card(w, d, "order-152", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  // Finance cuts the invoice to 100: the total falls under 500.
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk_to(unitemised_strict_desk),
+      "order-152/invoice/1",
+      Correct(IssueInvoice(100), Reason("goodwill", None)),
+    )
+  wake_bundle(w, d, "order-152")
+  let back = world.read(w, d, "order-152")
+  assert back.status == occurrence.Awaiting(AnyoneHolding("ops"))
+  // Approving the list as it stands would release what the policy denies.
+  let again = card(w, d, "order-152", ana)
+  let assert Error(decisions.PolicyDenies(reason: Reason("too small", None), ..)) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      again,
+      decisions.judging(again),
+    ))
+  assert world.all(w.db, "sent") == []
+  // Changing the list lifts the deny.
+  let fresh = card(w, d, "order-152", ana)
+  let assert Ok(released) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      fresh,
+      decisions.judging(fresh)
+        |> bundle.change(
+          named("invoice"),
+          to: IssueInvoice(600),
+          reason: Reason("agreed minimum", None),
+        ),
+    ))
+  let assert occurrence.Released(..) = released.status
+  assert world.all(w.db, "sent")
+    == ["reply=thanks,invoice=invoice 600,followup=followup 7"]
+}

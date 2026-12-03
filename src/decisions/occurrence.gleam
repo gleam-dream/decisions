@@ -767,6 +767,21 @@ pub fn due(occurrence: Occurrence(o)) -> Option(Timestamp) {
   }
 }
 
+/// The set a bundle waits for because the policy's latest answer was a
+/// deny that could refuse nobody's act: it answered a delegate's return,
+/// and sent the bundle to the policy's default set (`deny_asks`, ADR
+/// 0078). The deny stands until an act changes the list or rejects it, so
+/// every act on the bundle asks the policy again meanwhile. `None` once a
+/// later answer replaced it.
+pub fn sent_back_to(occurrence: Occurrence(o)) -> Option(Eligible) {
+  list.fold(occurrence.entries, None, fn(sent, entry) {
+    case entry.event {
+      entry.PolicyApplied(deny_asks:, ..) -> deny_asks
+      _ -> sent
+    }
+  })
+}
+
 /// When a bundle's last handed-over item returned, if the policy has not
 /// answered since: the policy is asked again on the list as it stands at
 /// the bundle's next wake-up, which is due from that time (ADR 0078).

@@ -3078,9 +3078,15 @@ fn judge(
       // On a bundle point, a correction asks the policy again on the new
       // list before anything is accepted, and so does any approval of a
       // bundle the item policy pre-judged, whose judgment counts changed.
+      // An approval of a list the policy denied after a return asks it
+      // again too: that deny refuses every act on the list until one
+      // changes or rejects it, item policy or none.
       let asks_again = case verdict {
         Correct(..) -> True
-        Approve -> occurrence.is_prejudged(waiting) || to != []
+        Approve ->
+          occurrence.is_prejudged(waiting)
+          || to != []
+          || option.is_some(occurrence.sent_back_to(waiting))
         Reject(_) -> False
       }
       use #(asked, hold) <- result.try(
