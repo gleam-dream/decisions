@@ -821,7 +821,10 @@ does not. A list equal to the one shown is an `Approve`; any other is a
 are kept on the `decided` entry (`occurrence.item_reasons`, with who gave
 each). A correction asks the policy again on the facts of the final list:
 an operator who adds a large invoice to a reply releases nothing until the
-holder the policy now asks for approves. Reject the list outright with
+holder the policy now asks for approves. The policy then reads only the
+facts computed from the list; the recommender's signals and a consulted
+point's answer describe the list that was replaced, so a rule that needs
+one asks the policy's default. Reject the list outright with
 `decisions.reject_bundle(desk, tx, card, reason:, reasons:)`, and review a
 sampled release with `decisions.review_bundle` or
 `decisions.reject_reviewed_bundle`.

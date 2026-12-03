@@ -94,7 +94,10 @@ decisions.decide_bundle(desk, tx, card, final: edited, reasons: [
   accept, so a list is never corrected without its item reasons. The
   bundle's codec is the point's: read it with `decisions.codec(point)`.
 - A correction on a bundle point asks the policy again on the facts of the
-  final list. The corrected list is released only when that answer proceeds
+  final list: the facts computed from the list, and neither the
+  recommender's signals nor a consulted point's answer, which describe the
+  list that was replaced. A rule that needs one of those asks the policy's
+  default. The corrected list is released only when that answer proceeds
   or the corrected list's approvals meet it; otherwise it waits for whoever
   the new answer asks.
 - A bundle is never empty: `bundle.new([])` is `Error(Empty)`. Model

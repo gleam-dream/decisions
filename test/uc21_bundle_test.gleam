@@ -33,6 +33,7 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration
+import gleam/time/timestamp
 import json/blueprint/codec
 import json/blueprint/number.{type Number}
 import json/blueprint/value
@@ -1262,4 +1263,161 @@ pub fn a_reask_that_falls_back_from_a_consult_keeps_its_later_steps_test() {
   let assert Ok(after) = world.in_tx(w, decisions.read(d, _, "reply-40"))
   let assert occurrence.Released(final:, ..) = after.status
   assert final == reply_and_bill()
+}
+
+// -- What the policy reads after a correction -----------------------------------
+
+fn credit_ok() -> Key(Bool) {
+  fact.flag("credit_ok")
+}
+
+fn score() -> Key(Float) {
+  fact.number("score")
+}
+
+fn small_bill() -> Bundle(Command) {
+  plan([#("bill", IssueInvoice("clinica-x", amount("100")))])
+}
+
+fn large_bill() -> Bundle(Command) {
+  plan([#("bill", IssueInvoice("clinica-x", amount("50000")))])
+}
+
+/// The credit check is consulted while its answer is unknown; with a good
+/// answer the operators may approve, and anything else asks finance.
+fn credit_desk() -> Desk(Bundle(Command), Bundled, Tx) {
+  desk_over(
+    point() |> decisions.answer(credit_ok(), from: "deploy.check"),
+    policies.checked(
+      version: 1,
+      rules: [
+        When(
+          policy.Not(policy.known(credit_ok())),
+          policy.Consult("deploy.check"),
+        ),
+        When(policy.is(credit_ok(), True), Ask(AnyoneHolding("operators"))),
+      ],
+      otherwise: AnyoneHolding("finance"),
+    ),
+  )
+  |> decisions.consulting(fn(tx, consultation: decisions.Consultation(_)) {
+    decisions.recommend_once(
+      check_desk(),
+      tx,
+      key: "check:" <> consultation.occurrence,
+      proposal: proposal("check", consultation.recommendation.output),
+    )
+    |> result.replace(Nil)
+    |> result.map_error(decisions.describe)
+  })
+}
+
+pub fn a_correction_after_a_consultation_drops_the_answer_test() {
+  let w = world.new()
+  let d = credit_desk()
+  // An invoice of 100 is consulted, and the credit check clears it.
+  let consulting = recommend(w, d, "bill-1", small_bill())
+  assert consulting.status
+    == occurrence.Recommended(consulting: Some("deploy.check"))
+  let assert Ok(cleared) =
+    world.in_tx(
+      w,
+      decisions.inform(d, _, occurrence: "bill-1", from: "deploy.check", facts: [
+        fact.set(credit_ok(), True),
+      ]),
+    )
+  assert cleared.status == occurrence.Awaiting(AnyoneHolding("operators"))
+  // An operator corrects it to 50 000. The answer cleared the invoice of
+  // 100, not this one: the policy asked again finds it unknown, and its
+  // consult asks the default. Read with the stale answer, the rule would
+  // have asked the operators, and the corrector's own approval released.
+  let assert Ok(corrected) =
+    decide_on(w, d, card(w, d, "bill-1", oscar), large_bill(), [
+      #("bill", "the contract says 50 000"),
+    ])
+  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  assert world.all(w.db, "deployed") == []
+  let assert Ok(entry.Entry(
+    event: entry.PolicyApplied(outcome: Ask(AnyoneHolding("finance")), ..),
+    ..,
+  )) = list.last(corrected.entries)
+  // The answer stays on the record; it is only no longer read.
+  assert corrected.informed == [fact.set(credit_ok(), True)]
+  world.invariants_hold(w, [testing.audit_record(d)])
+}
+
+pub fn a_correction_drops_the_recommenders_signals_test() {
+  // A confident recommendation asks the operators; anything else finance.
+  let d =
+    desk_over(
+      point() |> decisions.signal(score()),
+      policies.checked(
+        version: 1,
+        rules: [
+          When(policy.at_least(score(), 0.9), Ask(AnyoneHolding("operators"))),
+        ],
+        otherwise: AnyoneHolding("finance"),
+      ),
+    )
+  let w = world.new()
+  let confident =
+    decisions.proposal(
+      trigger: Trigger(kind: "build", id: "bill-2"),
+      about: world.ana,
+      context: Manifest(refs: [], renderer: "deploy-1"),
+      recommending: Recommendation(
+        output: small_bill(),
+        by: Rules("deploy-model", "1"),
+        explanation: RuleFired("plan"),
+        signals: [fact.set(score(), 0.95)],
+        reads: [],
+      ),
+    )
+  let assert Ok(waiting) =
+    world.in_tx(w, decisions.recommend_once(
+      d,
+      _,
+      key: "bill-2",
+      proposal: confident,
+    ))
+  assert waiting.status == occurrence.Awaiting(AnyoneHolding("operators"))
+  // The score was the model's confidence in the list it recommended.
+  let assert Ok(corrected) =
+    decide_on(w, d, card(w, d, "bill-2", oscar), large_bill(), [
+      #("bill", "the contract says 50 000"),
+    ])
+  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  assert world.all(w.db, "deployed") == []
+}
+
+pub fn a_reask_that_makes_an_acceptance_wait_replays_test() {
+  let w = world.new()
+  let _ = recommend(w, desk(), "reply-50", reply_only())
+  world.at(w, duration.minutes(5))
+  let assert Ok(corrected) =
+    decide_on(w, desk(), card(w, desk(), "reply-50", oscar), reply_and_bill(), [
+      #("bill", "owed"),
+    ])
+  assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
+  // The record alone folds to the same occurrence.
+  assert occurrence.fold("reply-50", corrected.entries) == Ok(corrected)
+  // Up to the correction, the operator's verdict met the eligibility that
+  // stood: the record folds as accepted, and the policy answer that
+  // follows is what makes it wait.
+  let assert [
+    entry.Entry(event: entry.PolicyApplied(outcome: Ask(_), ..), ..),
+    ..before
+  ] = list.reverse(corrected.entries)
+  let assert Ok(accepted) = occurrence.fold("reply-50", list.reverse(before))
+  let assert occurrence.Accepted(final:, by: occurrence.ByValidator("oscar")) =
+    accepted.status
+  assert final == reply_and_bill()
+  // Before the correction it waited for the operators; from the moment of
+  // the correction, for finance.
+  let assert Ok(earlier) =
+    occurrence.as_of(corrected, timestamp.add(world.t0(), duration.minutes(4)))
+  assert earlier.status == occurrence.Awaiting(AnyoneHolding("operators"))
+  let assert Ok(since) =
+    occurrence.as_of(corrected, timestamp.add(world.t0(), duration.minutes(5)))
+  assert since == corrected
 }

@@ -192,17 +192,19 @@ pub fn allowing(point: Point(o, k), verdicts: Verdicts) -> Point(o, k) {
 /// a reason per changed item; `decide` and `review` do not accept its desk.
 /// And a verdict that changes the standing list (`decide_bundle` giving a
 /// correction) asks the policy again on the facts of the new list, in the
-/// same verb, and records the answer as a `policy_applied` entry. The
-/// output facts are computed from the new list; the signals stay the
-/// recommendation's and the informed facts stay. The corrected list is
+/// same verb, and records the answer as a `policy_applied` entry. Only the
+/// output facts, computed from the new list, are read: the recommender's
+/// signals and the answers consulted points gave describe the list that
+/// was replaced, so they are dropped, and a rule that needs one finds it
+/// unknown and asks the policy's default. The corrected list is
 /// released only when that answer proceeds or its eligibility is met by
 /// the approvals of the corrected list (the correction counts as its
 /// author's); otherwise it waits for whoever the new eligibility admits.
 /// A proceeding answer's hold takes the place of the point's hold, as for
 /// a first answer. An immediate answer that would consult another point
-/// asks the policy's default instead; a later step that consults, and the
-/// policy read on its answer, judge the standing list, which is what is
-/// released.
+/// asks the policy's default instead; a later step that consults sends the
+/// standing list without the signals, and the policy read on its answer
+/// reads the output facts of the standing list and that answer alone.
 pub fn bundle_point(
   name: String,
   of codec: Codec(o),
@@ -2098,12 +2100,13 @@ fn decide_with(
 }
 
 /// Ask the policy again on the standing output, after a correction on a
-/// bundle point: the output facts from the corrected list, the signals of
-/// the recommendation, the informed facts as they stand. The answer is
-/// appended as a `policy_applied` entry, and the fold decides from it
-/// whether the acceptance stands or the occurrence waits. A consult asks
-/// the policy's default instead, keeping the answer's later steps: the
-/// occurrence is past its consultation.
+/// bundle point, on the facts that describe the corrected list
+/// (`standing_facts`): the output facts computed from it, and nothing the
+/// recommender or a consulted point said about the list it replaced. The
+/// answer is appended as a `policy_applied` entry, and the fold decides
+/// from it whether the acceptance stands or the occurrence waits. A consult
+/// asks the policy's default instead, keeping the answer's later steps: the
+/// verb that corrects does not start a consultation.
 /// It returns the hold of a proceeding answer, which takes the place of
 /// the point's hold for this acceptance, as the first answer's would.
 fn reask(
@@ -2116,8 +2119,7 @@ fn reask(
   use Nil <- result.try(
     publishable(desk.point, published) |> result.map_error(Unpublishable),
   )
-  let facts =
-    policy_facts(desk.point, judged(desk, current), informed: current.informed)
+  let facts = standing_facts(desk, current)
   let #(outcome, later) =
     policy.timeline(
       published,
@@ -2976,8 +2978,7 @@ fn settle(
   use Nil <- result.try(
     publishable(desk.point, published) |> result.map_error(Unpublishable),
   )
-  let facts =
-    policy_facts(desk.point, judged(desk, current), informed: current.informed)
+  let facts = standing_facts(desk, current)
   let #(outcome, later) =
     policy.timeline(
       published,
@@ -3050,22 +3051,55 @@ fn act_on(
   }
 }
 
-/// The recommendation the policy and a consulted point judge: on a bundle
-/// point, with the standing output in place of the recommended one, so a
-/// later consultation and its answer read the corrected list that would be
-/// released; on any other point, the recommendation as it came.
+/// The facts the policy reads now: the facts of the recommendation it
+/// judges (`judged`) and the answers consulted points gave about it. On a
+/// bundle point whose list a verdict corrected, only the answers informed
+/// after the last correction are read: an earlier answer describes a list
+/// that no longer stands, so a rule that needs it finds it unknown and
+/// consults or asks the default. On any other occurrence, every answer.
+fn standing_facts(desk: Desk(o, k, tx), current: Occurrence(o)) -> Facts {
+  let informed = case desk.point.reask, last_correction(current) {
+    True, Some(corrected) ->
+      list.flat_map(current.entries, fn(entry) {
+        case entry.event {
+          entry.Informed(facts:, ..) if entry.seq > corrected -> facts
+          _ -> []
+        }
+      })
+    _, _ -> current.informed
+  }
+  policy_facts(desk.point, judged(desk, current), informed:)
+}
+
+/// The recommendation the policy and a consulted point judge. On a bundle
+/// point whose list a verdict corrected, it is the standing list with no
+/// signals: the recommender's signals describe the list it recommended,
+/// not the one that would be released. On any other occurrence, the
+/// recommendation as it came.
 fn judged(
   desk: Desk(o, k, tx),
   current: Occurrence(o),
 ) -> vocabulary.Recommendation(o) {
-  case desk.point.reask {
-    True ->
+  case desk.point.reask, last_correction(current) {
+    True, Some(_) ->
       vocabulary.Recommendation(
         ..current.recommendation,
         output: occurrence.standing(current).0,
+        signals: [],
       )
-    False -> current.recommendation
+    _, _ -> current.recommendation
   }
+}
+
+/// The sequence number of the last verdict that corrected the output
+/// while the occurrence waited, `None` when the recommended output stands.
+fn last_correction(current: Occurrence(o)) -> Option(Int) {
+  list.fold(current.entries, None, fn(last, entry) {
+    case entry.event {
+      entry.Decided(verdict: Correct(..), ..) -> Some(entry.seq)
+      _ -> last
+    }
+  })
 }
 
 fn was_consulted(current: Occurrence(o), point: String) -> Bool {
