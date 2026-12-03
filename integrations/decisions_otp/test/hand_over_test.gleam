@@ -3,7 +3,7 @@
 //// bundle's release in the delegate's transaction, written and read back
 //// through the OTP store.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Bundled, type Desk, type Ordinary, Gated}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/fact
@@ -37,7 +37,7 @@ fn kind() -> fact.Key(String) {
   fact.text("kind")
 }
 
-fn review() -> Desk(String, Tx) {
+fn review() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     decisions.point("invoice-review", wire.text())
       |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
@@ -56,7 +56,7 @@ fn review() -> Desk(String, Tx) {
   })
 }
 
-fn orders() -> Desk(Bundle(String), Tx) {
+fn orders() -> Desk(Bundle(String), Bundled, Tx) {
   let assert Ok(items) =
     item_policy.new(
       version: 1,
@@ -109,7 +109,11 @@ fn orders() -> Desk(Bundle(String), Tx) {
   )
 }
 
-fn read(s: Store, desk: Desk(o, Tx), id: String) -> occurrence.Occurrence(o) {
+fn read(
+  s: Store,
+  desk: Desk(o, k, Tx),
+  id: String,
+) -> occurrence.Occurrence(o) {
   let assert Ok(known) = store.transaction(s, decisions.read(desk, _, id))
   known
 }

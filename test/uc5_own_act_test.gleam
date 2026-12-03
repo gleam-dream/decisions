@@ -1,7 +1,7 @@
 //// Use case 5: an operator's own act on a gated tool, re-gated by the
 //// policy alone.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{
@@ -19,7 +19,7 @@ import support/world.{type World}
 
 /// The desk reads its policy from the database in the caller's
 /// transaction. Publishing a version is a write.
-fn desk() -> Desk(String, Tx) {
+fn desk() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     decisions.point("registry.back_override", wire.text()),
     drives: fn(_) {

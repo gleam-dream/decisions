@@ -1,11 +1,11 @@
 //// A bundle over PostgreSQL: an occurrence whose output is an ordered list
 //// of named commands is recommended, judged with `decide_bundle` and
 //// released through the real store, so the bundle codec and the item
-//// reasons of the `decided` entry are written and read back there. A head
-//// a 0.3 node wrote with the bundle columns set still decodes, and the
-//// next append clears them.
+//// reasons of the `decided` entry are written and read back there. The
+//// store writes at schema version 2 as at version 3, and migration 3 keeps
+//// a head a 0.3 node wrote with its bundle columns set.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Bundled, type Desk, type Ordinary, Gated}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/fact
@@ -18,6 +18,7 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import decisions_postgres.{type Tx}
+import decisions_postgres/internal/migrations
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
@@ -39,7 +40,7 @@ fn plan(items: List(#(String, String))) -> Bundle(String) {
 
 /// A bundle point that asks finance; its tool records the released list
 /// as one effect row.
-fn desk(env: kit.Env, name: String) -> Desk(Bundle(String), Tx) {
+fn desk(env: kit.Env, name: String) -> Desk(Bundle(String), Bundled, Tx) {
   decisions.desk(
     decisions.bundle_point(name, of: wire.text()),
     drives: fn(_) {
@@ -89,7 +90,7 @@ fn proposal(output: Bundle(String)) -> decisions.Proposal(Bundle(String)) {
 
 fn judge(
   env: kit.Env,
-  desk: Desk(Bundle(String), Tx),
+  desk: Desk(Bundle(String), Bundled, Tx),
   id: String,
   final: Bundle(String),
   reasons: List(#(String, String)),
@@ -119,7 +120,7 @@ fn judge(
   })
 }
 
-fn invariants(env: kit.Env, desk: Desk(Bundle(String), Tx)) -> Nil {
+fn invariants(env: kit.Env, desk: Desk(Bundle(String), Bundled, Tx)) -> Nil {
   let checked =
     decisions_postgres.transaction_with(env.pool, fn(tx) {
       testing.check(tx, decisions_postgres.inspection(), [
@@ -199,24 +200,25 @@ pub fn a_bundle_round_trips_through_the_store_test() {
       decode.string,
     )
     == "migrate=migrate,build=build --release,smoke=smoke"
-  // The head's bundle columns are written NULL.
-  assert kit.scalar(
-      env.db,
-      "SELECT count(*) FROM decisions_occurrences
-       WHERE id = $1 AND bundle_key IS NULL AND bundle_size IS NULL",
-      [pog.text(id)],
-      decode.int,
-    )
-    == 1
   invariants(env, desk)
 }
 
-/// A head a 0.3 node wrote with its bundle columns set: the head and the
-/// record still decode, the columns are not read, and the next append
-/// clears them.
-pub fn a_head_with_bundle_columns_set_still_decodes_test() {
+/// The store writes before and after migration 3, so every node is
+/// upgraded first and the migration applied after. Here a database is put
+/// back at version 2, an occurrence is recommended there and its head
+/// given the bundle a 0.3 node would have written; after migration 3 the
+/// head and the record are read and the occurrence is judged and released.
+pub fn the_store_writes_at_schema_version_2_and_after_migration_3_test() {
   let #(name, store) = kit.store()
-  use env <- kit.run(name, store, kit.options(), [], [])
+  use env <- kit.run_in_own_schema(name, store)
+  let assert Ok(third) =
+    list.find(migrations.all(), fn(migration) { migration.version == 3 })
+  let assert Ok(Nil) =
+    pog.transaction(env.db, fn(tx) {
+      list.try_each(third.down, fn(statement) {
+        pog.query(statement) |> pog.execute(tx)
+      })
+    })
   let point = kit.tag("deploy_plan")
   let desk = desk(env, point)
   let id = kit.tag("deploy-old")
@@ -235,18 +237,12 @@ pub fn a_head_with_bundle_columns_set_still_decodes_test() {
     )
     |> pog.parameter(pog.text(id))
     |> pog.execute(env.db)
+  assert decisions_postgres.migrate(env.pool) == Ok(Nil)
   let assert Ok(Some(head)) =
     kit.within(env, decisions_postgres.inspection().head(_, id))
   assert head.point == point
-  let assert Ok(_) = judge(env, desk, id, recommended, [])
-  assert kit.scalar(
-      env.db,
-      "SELECT count(*) FROM decisions_occurrences
-       WHERE id = $1 AND bundle_key IS NULL AND bundle_size IS NULL",
-      [pog.text(id)],
-      decode.int,
-    )
-    == 1
+  let assert Ok(judged) = judge(env, desk, id, recommended, [])
+  let assert occurrence.Released(..) = judged.status
   invariants(env, desk)
 }
 
@@ -262,7 +258,7 @@ fn review(
   env: kit.Env,
   point: String,
   bundle_point: String,
-) -> Desk(String, Tx) {
+) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     decisions.point(point, wire.text())
       |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
@@ -287,7 +283,7 @@ fn orders(
   env: kit.Env,
   point: String,
   review_point: String,
-) -> Desk(Bundle(String), Tx) {
+) -> Desk(Bundle(String), Bundled, Tx) {
   let assert Ok(items) =
     item_policy.new(
       version: 1,
@@ -456,11 +452,12 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
           latest: fn(ref) { ref.revision },
         ),
       )
-      decisions.decide(
+      decisions.reject_bundle(
         desk,
         tx,
         card,
-        vocabulary.Reject(Reason("wrong customer", None)),
+        reason: Reason("wrong customer", None),
+        reasons: [],
       )
     })
   let assert Ok(recalled) =

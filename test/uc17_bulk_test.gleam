@@ -1,7 +1,7 @@
 //// Use case 17: a bulk verdict. The library has no bulk verb. The caller
 //// chooses the transaction, and with it the answer to "what if one fails".
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/memory.{type Tx}
 import decisions/occurrence
 import decisions/vocabulary.{
@@ -15,7 +15,7 @@ import support/world.{type World}
 
 /// The same tool with a guard: a company whose books are closed takes no
 /// new class.
-fn desk() -> Desk(String, Tx) {
+fn desk() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     classify.point(),
     drives: fn(_) {

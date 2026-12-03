@@ -870,7 +870,7 @@ pub fn item_states(occurrence: Occurrence(o)) -> List(#(String, ItemState)) {
         })
       }
       entry.Returned(from:, item:, by:, result:, ..) ->
-        upsert(states, item, case result {
+        upsert(states, vocabulary.item_name(item), case result {
           entry.DelegateApproved | entry.DelegateCorrected(_) ->
             ByDelegate(point: from, by:, kept: True)
           entry.DelegateRejected(_) -> ByDelegate(point: from, by:, kept: False)
@@ -1065,34 +1065,30 @@ pub type ItemReason {
 /// Every reason given per item of a bundle, with who gave it, in the order
 /// of the record: from each `decided` entry (`decisions.decide_bundle`,
 /// `decisions.reject_bundle`) and then each `reviewed` entry
-/// (`decisions.review_bundle`) as they were appended. So the reasons of a
+/// (`decisions.review_bundle`, `decisions.reject_reviewed_bundle`) as they were appended. So the reasons of a
 /// correction that a later verdict corrected again stay visible beside the
 /// later ones. Empty for an occurrence whose verdicts carried none, as for
 /// every occurrence that is not a bundle's.
 pub fn item_reasons(occurrence: Occurrence(o)) -> List(ItemReason) {
   list.flat_map(events(occurrence), fn(event) {
-    let given = case event {
+    case event {
       entry.Decided(by:, reasons:, ..)
       | entry.Reviewed(by:, reasons:, ..)
       | entry.HandedOver(by:, reasons:, ..) ->
-        list.map(reasons, fn(pair) { #(by, pair) })
+        list.map(reasons, fn(pair) {
+          ItemReason(by:, item: pair.0, reason: pair.1)
+        })
       // A delegate's reason, by the person who gave it, or by the delegate
       // point when its policy did.
       entry.Returned(from:, item:, by:, result:, ..) ->
         case result {
           entry.DelegateCorrected(reason:) | entry.DelegateRejected(reason:) -> [
-            #(option.unwrap(by, from), #(item, reason)),
+            ItemReason(by: option.unwrap(by, from), item:, reason:),
           ]
           entry.DelegateApproved | entry.DelegateUnjudged(_) -> []
         }
       _ -> []
     }
-    list.filter_map(given, fn(one) {
-      let #(by, #(name, reason)) = one
-      vocabulary.item(name:)
-      |> result.map(fn(item) { ItemReason(by:, item:, reason:) })
-      |> result.replace_error(Nil)
-    })
   })
 }
 
@@ -1119,6 +1115,25 @@ pub fn seen(occurrence: Occurrence(o)) -> List(#(String, Int)) {
     case event {
       entry.Decided(by:, seen:, ..) -> Ok(#(by, seen))
       _ -> Error(Nil)
+    }
+  })
+}
+
+/// The output as it stands for a verdict given now: the standing output
+/// (`standing`), replaced by each review's correction in order. Before a
+/// release there are no reviews, so it is the standing output; after it, a
+/// review changes no outcome, but the next reviewer judges what the last
+/// correction left, and `learning` counts that output as the final one. A
+/// review's approval or rejection leaves it as it is.
+///
+/// It is the one definition of "the output a verdict would be about": a
+/// card shows it (`view.of`), the bundle verbs compare the final list with
+/// it, and the tallies read it.
+pub fn reviewed(occurrence: Occurrence(o)) -> o {
+  list.fold(reviews(occurrence), standing(occurrence).0, fn(output, review) {
+    case review.1 {
+      Correct(output: corrected, ..) -> corrected
+      Approve | Reject(_) -> output
     }
   })
 }

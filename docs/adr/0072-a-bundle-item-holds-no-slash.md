@@ -1,6 +1,6 @@
 # A bundle item holds no slash
 
-The item rule stands under [ADR-0077](0077-a-bundle-is-one-occurrence-whose-output-is-an-ordered-list-of-named-commands.md#adr-0077); the member-key rule is moot, since a bundle has no members.
+Superseded by [ADR-0077](0077-a-bundle-is-one-occurrence-whose-output-is-an-ordered-list-of-named-commands.md#adr-0077): a bundle has no members, so no key is built from an item's name, and the slash rule and `SlashInItem` are removed with the member key. An item is still a `vocabulary.Item` and still refuses an empty name.
 
 <a id="adr-0072"></a>
 

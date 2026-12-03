@@ -5,7 +5,7 @@
 //// one item may be handed to a delegate point and judged there alone
 //// (ADR 0078).
 
-import decisions.{type Desk, type Point, Gated}
+import decisions.{type Bundled, type Desk, type Ordinary, type Point, Gated}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/fact.{type Key}
@@ -78,7 +78,7 @@ fn total() -> Key(Float) {
   fact.number("total")
 }
 
-fn point() -> Point(Bundle(Command)) {
+fn point() -> Point(Bundle(Command), Bundled) {
   decisions.bundle_point("order.reply", of: command_codec())
   |> decisions.fact(invoice_and_refund(), fn(order: Bundle(Command)) {
     let commands = list.map(bundle.items(order), fn(item) { item.1 })
@@ -120,7 +120,7 @@ fn deny_policy() -> Policy {
   )
 }
 
-fn desk_under(policy: Policy) -> Desk(Bundle(Command), Tx) {
+fn desk_under(policy: Policy) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) {
@@ -176,7 +176,7 @@ fn proposal(
 
 fn recommend(
   w: World,
-  d: Desk(Bundle(Command), Tx),
+  d: Desk(Bundle(Command), Bundled, Tx),
   key: String,
   output: Bundle(Command),
 ) -> Occurrence(Bundle(Command)) {
@@ -192,7 +192,7 @@ fn recommend(
 
 fn card(
   w: World,
-  d: Desk(Bundle(Command), Tx),
+  d: Desk(Bundle(Command), Bundled, Tx),
   key: String,
   by: Validator,
 ) -> decisions.Card(Bundle(Command)) {
@@ -352,7 +352,7 @@ fn kind_of(command: Command) -> String {
   }
 }
 
-fn itemised() -> Point(Bundle(Command)) {
+fn itemised() -> Point(Bundle(Command), Bundled) {
   point()
   |> decisions.item_fact(kind(), kind_of)
   |> decisions.item_fact(amount(), fn(command) {
@@ -402,7 +402,7 @@ fn bundle_rules() -> Policy {
   )
 }
 
-fn itemised_desk(bundle_policy: Policy) -> Desk(Bundle(Command), Tx) {
+fn itemised_desk(bundle_policy: Policy) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     itemised(),
     drives: fn(_) {
@@ -639,7 +639,7 @@ fn handing_rules(hand_large: Bool) -> item_policy.ItemPolicy {
   made
 }
 
-fn review_point() -> Point(Command) {
+fn review_point() -> Point(Command, Ordinary) {
   decisions.point("invoice-review", command_codec())
   |> decisions.allowing(vocabulary.ApproveRejectOrCorrect)
   |> decisions.valid_for(duration.hours(24))
@@ -647,12 +647,15 @@ fn review_point() -> Point(Command) {
 
 /// The delegate point: finance judges one command, and the result returns
 /// to its bundle in the same transaction.
-fn review_desk(hand_large: Bool) -> Desk(Command, Tx) {
+fn review_desk(hand_large: Bool) -> Desk(Command, Ordinary, Tx) {
   review_desk_with(hand_large, False)
 }
 
 /// A strict order desk also denies any list whose total is under 500.
-fn review_desk_with(hand_large: Bool, strict: Bool) -> Desk(Command, Tx) {
+fn review_desk_with(
+  hand_large: Bool,
+  strict: Bool,
+) -> Desk(Command, Ordinary, Tx) {
   decisions.desk(
     review_point(),
     drives: fn(_) {
@@ -677,14 +680,14 @@ fn review_desk_with(hand_large: Bool, strict: Bool) -> Desk(Command, Tx) {
 }
 
 /// The bundle point, handing items to `invoice-review`.
-fn order_desk(hand_large: Bool) -> Desk(Bundle(Command), Tx) {
+fn order_desk(hand_large: Bool) -> Desk(Bundle(Command), Bundled, Tx) {
   order_desk_with(hand_large, False)
 }
 
 fn order_desk_with(
   hand_large: Bool,
   strict: Bool,
-) -> Desk(Bundle(Command), Tx) {
+) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     itemised() |> decisions.valid_for(duration.hours(72)),
     drives: fn(_) {
@@ -837,7 +840,7 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
   assert returned
     == #(
       "invoice-review",
-      "invoice",
+      named("invoice"),
       Some("bo"),
       entry.DelegateCorrected(Reason("contract discount", None)),
     )
@@ -950,12 +953,16 @@ pub fn a_bundle_that_settles_first_recalls_its_delegate_test() {
   let c = card(w, d, "order-80", ana)
   // The operator rejects the list while the invoice is out.
   let assert Ok(rejected) =
-    world.in_tx(w, decisions.decide(
-      d,
-      _,
-      c,
-      vocabulary.Reject(Reason("wrong customer", None)),
-    ))
+    world.in_tx(
+      w,
+      decisions.reject_bundle(
+        d,
+        _,
+        c,
+        reason: Reason("wrong customer", None),
+        reasons: [],
+      ),
+    )
   let assert occurrence.Rejected(..) = rejected.status
   let recalled = world.read(w, review_desk(True), "order-80/invoice/1")
   assert recalled.status == occurrence.Expired(vocabulary.Recalled)
@@ -1071,7 +1078,12 @@ pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test()
 
 // -- Review round 1: regressions ------------------------------------------------------
 
-fn review_by_bo(w: World, desk: Desk(Command, Tx), key: String, verdict) {
+fn review_by_bo(
+  w: World,
+  desk: Desk(Command, Ordinary, Tx),
+  key: String,
+  verdict,
+) {
   let assert Ok(c) =
     world.in_tx(
       w,
@@ -1119,27 +1131,6 @@ pub fn a_card_shown_before_a_return_is_stale_test() {
   assert final
     == order([#("reply", Reply("thanks")), #("followup", ScheduleFollowup(7))])
   world.invariants_hold(w, [testing.audit_record(d)])
-}
-
-pub fn a_plain_verdict_keeps_the_item_rules_test() {
-  let w = world.new()
-  let d = order_desk(True)
-  let _ = recommend(w, d, "order-111", order_77())
-  let c = card(w, d, "order-111", ana)
-  // `decide` cannot wave the follow-up through.
-  assert world.in_tx(w, decisions.decide(d, _, c, vocabulary.Approve))
-    == Error(decisions.ItemUnjudged("followup"))
-  let d2 = itemised_desk(bundle_rules())
-  let _ =
-    recommend(
-      w,
-      d2,
-      "order-112",
-      order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(400))]),
-    )
-  let c2 = card(w, d2, "order-112", ana)
-  assert world.in_tx(w, decisions.decide(d2, _, c2, vocabulary.Approve))
-    == Error(decisions.ItemUnjudged("invoice"))
 }
 
 pub fn an_item_handed_over_again_gets_a_new_delegate_test() {
@@ -1344,39 +1335,19 @@ pub fn an_approval_before_a_return_does_not_count_after_it_test() {
   world.invariants_hold(w, [testing.audit_record(d)])
 }
 
-pub fn a_plain_correction_cannot_override_a_pre_judgment_test() {
-  let w = world.new()
-  let always_ask =
-    policies.checked(version: 1, rules: [], otherwise: AnyoneHolding("ops"))
-  let d = itemised_desk(always_ask)
-  let _ =
-    recommend(
-      w,
-      d,
-      "order-121",
-      order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
-    )
-  let c = card(w, d, "order-121", ana)
-  assert world.in_tx(w, decisions.decide(
-      d,
-      _,
-      c,
-      Correct(
-        order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
-        Reason("revised", None),
-      ),
-    ))
-    == Error(decisions.ReasonMissing("refund"))
-}
-
-pub fn a_retry_after_the_release_stands_test() {
+pub fn a_retry_stands_until_a_return_changes_the_judgments_test() {
   let w = world.new()
   let d = order_desk(True)
   let _ = recommend(w, d, "order-122", order_77())
   let c = card(w, d, "order-122", ana)
   let judgment =
     decisions.judging(c) |> bundle.keep(named("followup"), reason: None)
-  let assert Ok(_) = world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  let assert Ok(first) =
+    world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  // Sent again while the invoice is out, the same act stands.
+  let assert Ok(again) =
+    world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  assert again.entries == first.entries
   let assert Ok(_) =
     review_by_bo(
       w,
@@ -1386,9 +1357,11 @@ pub fn a_retry_after_the_release_stands_test() {
     )
   let assert Ok(_) =
     world.in_tx(w, decisions.wake(d, _, occurrence: "order-122"))
-  let assert Ok(again) =
-    world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
-  let assert occurrence.Released(..) = again.status
+  let assert occurrence.Released(..) = world.read(w, d, "order-122").status
+  // After the return the card no longer shows the judgments that stand:
+  // it is refused as any stale card is, whatever the bundle has become.
+  assert world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+    == Error(decisions.OutputChanged)
 }
 
 pub fn an_earlier_delegates_return_is_refused_test() {

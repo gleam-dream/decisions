@@ -1,6 +1,6 @@
 //// Test support: `finance.classify`, its cascade and its gated tool.
 
-import decisions.{type Desk, type Gated, type Point, Gated}
+import decisions.{type Desk, type Gated, type Ordinary, type Point, Gated}
 import decisions/fact.{type Key}
 import decisions/memory.{type Tx}
 import decisions/model.{type Model, type Sources, type Stage, Sources}
@@ -23,7 +23,7 @@ pub fn score() -> Key(Float) {
   fact.number("score")
 }
 
-pub fn point() -> Point(String) {
+pub fn point() -> Point(String, Ordinary) {
   decisions.point("finance.classify", wire.text())
   |> decisions.allowing(ApproveRejectOrCorrect)
   |> decisions.signal(score())
@@ -57,7 +57,7 @@ pub fn always_ask() -> Policy {
   policies.checked(version: 0, rules: [], otherwise: AnyoneHolding("finance"))
 }
 
-pub fn desk(policy: Policy) -> Desk(String, Tx) {
+pub fn desk(policy: Policy) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) { store_class() },

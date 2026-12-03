@@ -16,7 +16,6 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import gleam/option.{type Option}
-import gleam/string
 import gleam/time/timestamp.{type Timestamp}
 
 /// A reference to immutable data. `id` names the thing and `revision`
@@ -53,9 +52,9 @@ pub type Parent {
 }
 
 /// The name of one command in a bundle (`decisions/bundle`), such as
-/// `"build"`. `item` guarantees only that a name is not empty and holds no
-/// slash; a caller that puts a name in a file path or a URL validates it
-/// for that use (`".."`, for one, is a valid name). Build it with `item`.
+/// `"build"`. `item` guarantees only that a name is not empty; a caller
+/// that puts a name in a file path or a URL validates it for that use
+/// (`".."` and `"a/b"`, for two, are valid names). Build it with `item`.
 pub opaque type Item {
   Item(name: String)
 }
@@ -64,17 +63,13 @@ pub opaque type Item {
 pub type MalformedItem {
   /// The item's name is empty.
   NoItemName
-  /// The item's name holds a slash.
-  SlashInItem
 }
 
-/// The item named `name`; refused when the name is empty or holds a
-/// slash.
+/// The item named `name`; refused when the name is empty.
 pub fn item(name name: String) -> Result(Item, MalformedItem) {
-  case name, string.contains(name, "/") {
-    "", _ -> Error(NoItemName)
-    _, True -> Error(SlashInItem)
-    _, False -> Ok(Item(name:))
+  case name {
+    "" -> Error(NoItemName)
+    _ -> Ok(Item(name:))
   }
 }
 

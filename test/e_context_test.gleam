@@ -1,6 +1,6 @@
 //// Condition E: the same context, to a person or to another system.
 
-import decisions.{type Desk, type Point, Gated}
+import decisions.{type Desk, type Ordinary, type Point, Gated}
 import decisions/entry
 import decisions/learning.{Archive}
 import decisions/memory.{type Tx}
@@ -63,12 +63,12 @@ fn accountant() -> Model(String) {
   })
 }
 
-fn point() -> Point(String) {
+fn point() -> Point(String, Ordinary) {
   decisions.point("billing.service_code", wire.text())
   |> decisions.allowing(ApproveRejectOrCorrect)
 }
 
-fn desk() -> Desk(String, Tx) {
+fn desk() -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point(),
     drives: fn(_) {

@@ -3,7 +3,7 @@
 //// it with `bash scripts/test-postgres.sh scale` from the repository root.
 //// It prints one line per measurement.
 
-import decisions.{type Desk}
+import decisions.{type Desk, type Ordinary}
 import decisions/store
 import decisions/vocabulary.{Approve, Subject}
 import decisions_postgres
@@ -76,9 +76,9 @@ pub fn main() -> Nil {
 
 fn h1(
   env: kit.Env,
-  desk: Desk(String, decisions_postgres.Tx),
+  desk: Desk(String, Ordinary, decisions_postgres.Tx),
   point: String,
-  no_savepoint: Desk(String, decisions_postgres.Tx),
+  no_savepoint: Desk(String, Ordinary, decisions_postgres.Tx),
 ) -> Nil {
   list.each([1, 4, 16], fn(processes) {
     let #(wall, latencies) =
@@ -177,7 +177,7 @@ fn h1_decomposed(point: String) -> Nil {
 
 fn h2(
   env: kit.Env,
-  desk: Desk(String, decisions_postgres.Tx),
+  desk: Desk(String, Ordinary, decisions_postgres.Tx),
   point: String,
 ) -> Nil {
   let made =
@@ -226,7 +226,7 @@ fn h2(
 
 fn h3(
   env: kit.Env,
-  desk: Desk(String, decisions_postgres.Tx),
+  desk: Desk(String, Ordinary, decisions_postgres.Tx),
   point: String,
 ) -> Nil {
   let port = decisions_postgres.port(env.store)
@@ -379,7 +379,10 @@ fn wire_ms(at: timestamp.Timestamp) -> Int {
 /// The database's half of a replay: read 10 000 records (load, decode and
 /// fold), with 1 and 16 processes. The candidate itself is pure and runs
 /// in `decisions/learning` and `decisions_otp/replay`.
-fn h6(env: kit.Env, desk: Desk(String, decisions_postgres.Tx)) -> Nil {
+fn h6(
+  env: kit.Env,
+  desk: Desk(String, Ordinary, decisions_postgres.Tx),
+) -> Nil {
   let point = decisions.name(decisions.point_of(desk))
   let assert Ok(ids) =
     kit.within(env, decisions_postgres.inspection().occurrences(_, point))
@@ -414,7 +417,7 @@ fn h6(env: kit.Env, desk: Desk(String, decisions_postgres.Tx)) -> Nil {
 
 fn notify_latency(
   env: kit.Env,
-  desk: Desk(String, decisions_postgres.Tx),
+  desk: Desk(String, Ordinary, decisions_postgres.Tx),
   point: String,
 ) -> Nil {
   let assert Ok(started) = live.start(env.config)

@@ -18,7 +18,7 @@ import decisions_postgres
 pub type Wired {
   Wired(
     db: decisions_postgres.Pool,
-    refunds: decisions.Desk(String, decisions_postgres.Tx),
+    refunds: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),
     store: decisions_postgres.Store,
   )
 }

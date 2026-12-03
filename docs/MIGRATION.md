@@ -1,45 +1,129 @@
-# Migrating to decisions 0.5
+# Migrating to decisions 0.4
 
-decisions 0.5.0, decisions_otp 0.5.0 and decisions_postgres 0.6.0 are breaking
-releases. A bundle's commands are pre-judged by an item policy, judged item by
-item, and may be handed one at a time to a delegate point; a policy may deny
-(ADR-0078). The integrations expose the core's types, so each accepts only core
-0.5; they are tagged once core 0.5.0 is on Hex.
+decisions 0.4.0, decisions_otp 0.4.0 and decisions_postgres 0.5.0 are breaking
+releases. The 0.2 and 0.3 member-bundle API is removed, and a bundle is now one
+occurrence whose output is an ordered list of named commands (ADR-0077). Its
+commands are pre-judged by an item policy, judged item by item, and may be
+handed one at a time to a delegate point; a policy may deny (ADR-0078). The
+integrations expose the core's types, so each accepts only core 0.4; they are
+tagged once core 0.4.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                                                    |
-| -------------------- | ----- | ----- | ----------------------------------------------------------------------------------- |
-| `decisions`          | 0.4.0 | 0.5.0 | `Deny`; item policies; `decide_bundle` takes a judgment; hand-over; new entry kinds |
-| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5                                                                    |
-| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5; migration 3 admits the `handed_over` and `returned` entry kinds   |
+| Package              | From  | To    | What changes for the application                                                                                                                            |
+| -------------------- | ----- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `decisions`          | 0.3.0 | 0.4.0 | member bundles removed; `decisions/bundle`, `bundle_point`, `decide_bundle` added; `Point` and `Desk` take a kind; `Deny`; item policies; hand-over         |
+| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4; no bundle index and no bundle stress scenario                                                                                             |
+| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no `members`; migration 3 drops the head's bundle columns; migration 4 admits the `handed_over` and `returned` entry kinds; `decide_with` |
 
 ```toml
 [dependencies]
-decisions = ">= 0.5.0 and < 0.6.0"
-decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.5.0", path = "integrations/decisions_otp" }
-decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.6.0", path = "integrations/decisions_postgres" }
+decisions = ">= 0.4.0 and < 0.5.0"
+decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.4.0", path = "integrations/decisions_otp" }
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.5.0", path = "integrations/decisions_postgres" }
 ```
 
 ## decisions
 
-### `decide_bundle` takes a judgment
+### Member bundles are removed
 
-`decide_bundle(desk, tx, card, final:, reasons:)` becomes
-`decide_bundle(desk, tx, card, judgment)`. To keep the old meaning, judge the
-whole list at once:
+`vocabulary.Bundle`, `vocabulary.bundle`, `bundle_key`, `bundle_size`,
+`MalformedBundle`, `decisions.recommend_bundle`, `recommend_member`,
+`member_key`, `bundle_lock`, `bundle_lock_prefix`, `Member`, `members`,
+`is_complete`, the refusal `BadBundle` with `BundleFault`, the `bundle` field
+of `entry.Recommended`, `occurrence.Occurrence` and `store.Head`, the port's
+`members` function, the two bundle checks of `decisions/conformance` and
+invariant I9 of `decisions/testing` are gone. `vocabulary.Item`, `item`,
+`item_name` and `MalformedItem` stay: a bundle names its commands with them.
+`MalformedItem` loses `SlashInItem`: the slash was refused only to keep a
+member's key unambiguous, so `vocabulary.item` now accepts any name that is
+not empty. Drop the variant from a `case` that names it.
+
+A `recommended` entry written by 0.3 with a `bundle` member still decodes; the
+member is not read. **Drain open 0.3 bundles before upgrading**: their members
+stay ordinary occurrences, but nothing reads their bundle any more, so a
+follower that waited for `is_complete` would never start the follow-on.
+
+### A point and its desk have a kind
+
+`Point` and `Desk` take one more type parameter, the point's kind:
+`Ordinary` for a point declared with `decisions.point`, `Bundled` for one
+declared with `decisions.bundle_point`. Add it wherever the types are
+written; nothing changes at run time for an ordinary point.
 
 ```gleam
+// Before (0.3)
+pub fn point() -> Point(Refund)
+pub fn desk() -> Desk(Refund, Tx)
+
+// After (0.4)
+import decisions.{type Desk, type Ordinary, type Point}
+
+pub fn point() -> Point(Refund, Ordinary)
+pub fn desk() -> Desk(Refund, Ordinary, Tx)
+```
+
+`decide` and `review` take an ordinary desk. Code that works for a desk of
+either kind (reading, recommending, opening a card, waking) takes a type
+variable: `Desk(o, kind, tx)`.
+
+### A bundle is one occurrence whose output is a list of commands
+
+Make each command data, a value of the application's union type, and declare a
+point whose output is the ordered list. One operator judges the whole list in
+one verdict; the one release hands the final list to the gated tool.
+
+```gleam
+// Before (0.3): one occurrence per line, followed by a follower.
+decisions.recommend_bundle(lines, tx, bundle: "report-7", items: [...])
+
+// After (0.4): one occurrence whose output is the list.
+let point = decisions.bundle_point("deploy.plan", of: command_codec)
+let assert Ok(plan) = bundle.new([#(migrate, Run("migrate")), #(build, Run("build"))])
+decisions.recommend_once(desk, tx, key: "deploy-9", proposal: proposal_of(plan))
 decisions.decide_bundle(
   desk,
   tx,
   card,
-  bundle.whole(decisions.judging(card), final:, reasons:),
+  decisions.judging(card)
+    |> bundle.change(build, to: Run("build --release"), reason: Reason("needs the release flag", None)),
 )
 ```
 
-Or name each item with `bundle.keep`, `change`, `remove`, `add`, `move` and
-`hand_over`. A judgment refuses `BadJudgment` for an item the list does not
-hold, and `NothingLeft` when it removes every item. `reject_bundle` and
-`review_bundle` are unchanged.
+- `decide_bundle` takes a judgment, started from the card with
+  `decisions.judging(card)` and built with `bundle.keep`, `change`,
+  `remove`, `add`, `move` and `hand_over`, or with `bundle.whole(judging(card),
+final:, reasons:)` for an interface that edits the whole list. It gives
+  `Approve` when the list the judgment leaves equals the list shown, and
+  otherwise `Correct(final, Reason(decisions.revised, None))`: the
+  category `"revised"`, with no reason for the whole. Every corrected,
+  removed or added item needs a reason; a move alone does not. A judgment
+  is refused `BadJudgment` for an item the list does not hold, and
+  `NothingLeft` when it removes every item. Reject
+  outright with `reject_bundle(desk, tx, card, reason:, reasons:)`, and
+  review a sampled release with `review_bundle` or
+  `reject_reviewed_bundle`. To approve the list as shown, give the judgment
+  as it starts.
+- These four are the only verdict verbs of a bundle point: its desk is a
+  `Desk(Bundle(o), Bundled, tx)`, which `decide` and `review` do not
+  accept, so a list is never corrected without its item reasons. The
+  bundle's codec is the point's: read it with `decisions.codec(point)`.
+- A correction on a bundle point asks the policy again on the facts of the
+  final list: the facts computed from the list, and neither the
+  recommender's signals nor a consulted point's answer, which describe the
+  list that was replaced. A rule that needs one of those asks the policy's
+  default. The corrected list is released only when that answer proceeds
+  or the corrected list's approvals meet it; otherwise it waits for whoever
+  the new answer asks.
+- A bundle is never empty: `bundle.new([])` is `Error(Empty)`. Model
+  abstaining as a command of its own.
+- The refusals `UnknownItem(item)`, `ReasonGivenTwice(item)` and
+  `ReasonMissing(item)` are new, all `Final`. A `case` over `Refusal` that
+  lists every variant needs them.
+- `entry.Decided` and `entry.Reviewed` gain `reasons: List(#(Item,
+Reason))`; a pattern that lists every field needs it.
+  `occurrence.item_reasons` returns them as `ItemReason(by, item, reason)`.
+- Measure with `bundle.diff(recommended, final)` (`Kept` and `Corrected`
+  carry `moved`) and `learning.bundle_tally`, `bundle_precision`,
+  `bundle_recall`; the tally reads reviews.
 
 ### A policy may deny
 
@@ -65,9 +149,7 @@ on a bundle point is refused by `publishable`. Hand-over needs
 delegate desk, whose handlers fail with `HandlerFailure` (wrap a verb's
 refusal in `DeskRefused`), and a delegate desk that drives
 `decisions.returns_only()`. `Return` and `Recall` are opaque: pass them to
-`returned` and `recall` as the handlers receive them. Plain `decide` on a
-pre-judged bundle is refused `ItemUnjudged` while an item needs a person,
-and `ReasonMissing` when it changes a pre-judged item. A list a delegate's
+`returned` and `recall` as the handlers receive them. A list a delegate's
 return lets through is released at the bundle's next wake-up: deliver
 wake-ups.
 
@@ -78,7 +160,7 @@ wake-ups.
 - `entry.PolicyApplied` gains `items`, `item_version`, `standing` and
   `deny_asks`, `entry.Decided` gains `judged`, and `entry.VerdictRefused`
   gains `denied_by`; patterns that list every field need them.
-  Records written by 0.4 decode with them empty.
+  Records written by 0.3 decode with them empty.
 - `vocabulary.ExpiryCause` gains `Recalled`.
 - `Refusal` gains `PolicyDenies`, `ItemUnjudged`, `BadJudgment`, `NothingLeft`,
   `ItemHandedOver`, `NotHandedOver`, `HandOverFailed`, `ReturnFailed` and
@@ -95,103 +177,31 @@ unverified, so precision and recall over such lists change. A proposal the
 policy denied counts in `denied`, not `rejected`. `learning.policy_tally`,
 `learning.deny_tally` and `learning.escalations` are new.
 
-## decisions_postgres
-
-Run migration 3 (`migrate`, or `priv/migrations/20261130000000-decisions_postgres_v3.sql`)
-before a node on core 0.5 writes a hand-over. It replaces
-`decisions_entries_kind` with a check over the twenty kinds, added `NOT
-VALID`: it reads and rewrites no row, and every new row is checked. A node on
-core 0.4 never writes either new kind, so the migration may run first.
-
-# Migrating to decisions 0.4
-
-decisions 0.4.0, decisions_otp 0.4.0 and decisions_postgres 0.5.0 are breaking
-releases. The 0.2 and 0.3 member-bundle API is removed, and a bundle is now one
-occurrence whose output is an ordered list of named commands (ADR-0077). The
-integrations expose the core's types, so each accepts only core 0.4; they are
-tagged once core 0.4.0 is on Hex.
-
-| Package              | From  | To    | What changes for the application                                                   |
-| -------------------- | ----- | ----- | ---------------------------------------------------------------------------------- |
-| `decisions`          | 0.3.0 | 0.4.0 | member bundles removed; `decisions/bundle`, `bundle_point`, `decide_bundle` added  |
-| `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4; no bundle index and no bundle stress scenario                    |
-| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no `members`; the head's bundle columns are written NULL, unread |
-
-```toml
-[dependencies]
-decisions = ">= 0.4.0 and < 0.5.0"
-decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.4.0", path = "integrations/decisions_otp" }
-decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.5.0", path = "integrations/decisions_postgres" }
-```
-
-## decisions
-
-### Member bundles are removed
-
-`vocabulary.Bundle`, `vocabulary.bundle`, `bundle_key`, `bundle_size`,
-`MalformedBundle`, `decisions.recommend_bundle`, `recommend_member`,
-`member_key`, `bundle_lock`, `bundle_lock_prefix`, `Member`, `members`,
-`is_complete`, the refusal `BadBundle` with `BundleFault`, the `bundle` field
-of `entry.Recommended`, `occurrence.Occurrence` and `store.Head`, the port's
-`members` function, the two bundle checks of `decisions/conformance` and
-invariant I9 of `decisions/testing` are gone. `vocabulary.Item`, `item`,
-`item_name` and `MalformedItem` stay: a bundle names its commands with them.
-
-A `recommended` entry written by 0.3 with a `bundle` member still decodes; the
-member is not read. **Drain open 0.3 bundles before upgrading**: their members
-stay ordinary occurrences, but nothing reads their bundle any more, so a
-follower that waited for `is_complete` would never start the follow-on.
-
-### A bundle is one occurrence whose output is a list of commands
-
-Make each command data, a value of the application's union type, and declare a
-point whose output is the ordered list. One operator judges the whole list in
-one verdict; the one release hands the final list to the gated tool.
-
-```gleam
-// Before (0.3): one occurrence per line, followed by a follower.
-decisions.recommend_bundle(lines, tx, bundle: "report-7", items: [...])
-
-// After (0.4): one occurrence whose output is the list.
-let point = decisions.bundle_point("deploy.plan", of: command_codec)
-let assert Ok(plan) = bundle.new([#(migrate, Run("migrate")), #(build, Run("build"))])
-decisions.recommend_once(desk, tx, key: "deploy-9", proposal: proposal_of(plan))
-decisions.decide_bundle(desk, tx, card, final: edited, reasons: [
-  #(build, Reason("needs the release flag", None)),
-])
-```
-
-- `decide_bundle` gives `Approve` when `final` equals the list shown, and
-  otherwise `Correct(final, Reason("revised", None))`. Every corrected,
-  removed or added item needs a reason; a move alone does not. Reject
-  outright with `reject_bundle(desk, tx, card, reason:, reasons:)`, and
-  review a sampled release with `review_bundle`.
-- A correction on a bundle point asks the policy again on the facts of the
-  final list. The corrected list is released only when that answer proceeds
-  or the corrected list's approvals meet it; otherwise it waits for whoever
-  the new answer asks.
-- A bundle is never empty: `bundle.new([])` is `Error(Empty)`. Model
-  abstaining as a command of its own.
-- The refusals `UnknownItem(item)`, `ReasonGivenTwice(item)` and
-  `ReasonMissing(item)` are new, all `Final`. A `case` over `Refusal` that
-  lists every variant needs them.
-- `entry.Decided` and `entry.Reviewed` gain `reasons: List(#(String,
-Reason))`; a pattern that lists every field needs it.
-  `occurrence.item_reasons` returns them as `ItemReason(by, item, reason)`.
-- Measure with `bundle.diff(recommended, final)` (`Kept` and `Corrected`
-  carry `moved`) and `learning.bundle_tally`, `bundle_precision`,
-  `bundle_recall`; the tally reads reviews.
-
 ## decisions_otp and decisions_postgres
 
 - An adapter of your own drops `members` from its `Port` and `bundle` from
   its `Head`. The conformance suite has twenty-two checks, and the invariant
   check I1 to I8.
-- decisions_postgres needs **no migration**. The head's `bundle_key` and
-  `bundle_size` columns of migration 2 stay; the store passes NULL for them
-  to the version 2 `decisions_append` and never reads them, so a row a 0.3
-  node wrote with them set still decodes, and its next append clears them.
-  Their partial index stays and is harmless. The version 1 append stays.
+- decisions_postgres has **migration 3**
+  (`priv/migrations/20261203000000-decisions_postgres_v3.sql`). It drops
+  what migration 2 added for member bundles: the head's `bundle_key` and
+  `bundle_size` columns, their check, their index and the `decisions_append`
+  of seventeen arguments. **Upgrade every node to 0.5.0 first, then apply
+  it**: 0.5.0 calls the append of fifteen arguments, which exists at schema
+  version 2, 3 and 4, and a 0.4.0 node calls the one the migration drops, so
+  it would refuse every append afterwards. Dropping the columns rewrites
+  nothing. Run `migrate(db)`, or the SQL file with the application's tool.
+- decisions_postgres has **migration 4**
+  (`priv/migrations/20261203010000-decisions_postgres_v4.sql`), applied with
+  migration 3. It replaces `decisions_entries_kind` with a check over the
+  twenty kinds, added `NOT VALID`: it reads and rewrites no row, and every
+  new row is checked. Until it is applied an append that holds a
+  `handed_over` or `returned` entry is refused, so apply it before a bundle
+  desk hands an item over.
+- `decisions_postgres.decide` takes an ordinary point's desk.
+  `decisions_postgres.decide_with(db, desk, give)` runs any verdict verb,
+  such as `decide_bundle`, in a transaction of its own and keeps a tool's
+  refusal on the record the same way.
 - The shared stress suite has twenty-five scenarios: "each bundle starts
   exactly one follow-on" is gone.
 

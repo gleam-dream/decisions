@@ -67,7 +67,7 @@ fn kind() -> fact.Key(String) {
 /// The order point: replies are pre-approved, everything else is the
 /// operators'; the list proceeds once nothing needs a person, and an
 /// operator may hand an item to `invoice-review`.
-pub fn orders() -> decisions.Desk(Bundle(Command), Tx) {
+pub fn orders() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
   decisions.desk(
     decisions.bundle_point("order.reply", of: command())
       |> decisions.item_fact(kind(), fn(command) {
@@ -130,7 +130,7 @@ pub fn orders() -> decisions.Desk(Bundle(Command), Tx) {
 
 /// The delegate point: finance judges one command, and its result returns
 /// to the order in the same transaction.
-pub fn invoice_review() -> decisions.Desk(Command, Tx) {
+pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
   decisions.desk(
     decisions.point("invoice-review", command())
       |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
