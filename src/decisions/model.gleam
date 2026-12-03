@@ -429,13 +429,16 @@ fn counted(
 }
 
 /// The reads named and not observed first, then the observed reads in the
-/// order observed: a read named and observed is kept in its observed
-/// place. So a model that runs another model inside it and passes its
-/// recommendation on, which names that model's reads, keeps them where
-/// they were read. Each read is kept once (`vocabulary.reads`).
+/// order observed: a read named and observed, by its name and argument, is
+/// kept in its observed place, as the library named it. So a model that
+/// runs another model inside it and passes its recommendation on, which
+/// names that model's reads, keeps them where they were read, and a model
+/// that names a read it made at a revision of its own cannot displace what
+/// it received (ADR 0089). Each read is kept once (`vocabulary.reads`).
 fn in_order(named named: Reads, observed observed: List(Ref)) -> Reads {
+  let made = list.map(observed, fn(read) { #(read.kind, read.id) })
   vocabulary.received(named)
-  |> list.filter(fn(read) { !list.contains(observed, read) })
+  |> list.filter(fn(read) { !list.contains(made, #(read.kind, read.id)) })
   |> list.append(observed)
   |> vocabulary.reads
 }

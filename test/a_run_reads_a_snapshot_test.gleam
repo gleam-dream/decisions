@@ -327,3 +327,22 @@ pub fn a_read_is_named_by_the_call_that_made_it_test() {
     })
     == [#("rate", "today"), #("rate", "2026-12-03")]
 }
+
+pub fn a_read_named_at_another_revision_keeps_its_observed_place_test() {
+  // An observed model reads the rate, and names the same read at a
+  // revision of its own. The library names a read the run answered, so the
+  // record keeps the observed read, whose evidence holds the content.
+  let named =
+    model.new(fn(_, sources: Sources) {
+      let content = body(sources.read("rate", "brl"))
+      Ok(
+        Recommendation(
+          ..answer(content),
+          reads: vocabulary.reads([vocabulary.Ref("rate", "brl", "v7")]),
+        ),
+      )
+    })
+  let assert Ok(recommendation) =
+    model.run(named, context(), moving(new_counter()))
+  assert vocabulary.received(recommendation.reads) == [rate("1")]
+}
