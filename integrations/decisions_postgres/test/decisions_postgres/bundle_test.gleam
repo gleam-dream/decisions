@@ -20,6 +20,7 @@ import decisions/wire
 import decisions_postgres.{type Tx}
 import decisions_postgres/internal/migrations
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -463,5 +464,160 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
     ))
   assert recalled.status == occurrence.Expired(vocabulary.Recalled)
   assert decisions.return_of(recalled) == None
+  invariants(env, desk)
+}
+
+fn outcome(result: Result(a, decisions_postgres.Failure)) -> String {
+  case result {
+    Ok(_) -> "committed"
+    Error(decisions_postgres.Contended(_)) -> "contended"
+    Error(failure) -> decisions_postgres.describe(failure)
+  }
+}
+
+/// A return locks the delegate occurrence and then its bundle; a recall
+/// locks the bundle and then the delegate. The two orders are opposite, so
+/// a return and a recall can each hold what the other waits for. Neither
+/// waits for ever: PostgreSQL ends one of them as contention, which is safe
+/// to run again, and the other commits.
+///
+/// Here the worst case is forced. Each transaction takes its first lock,
+/// waits until the other holds its own, and only then runs the verb that
+/// needs the second.
+pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let point = kit.tag("orders")
+  let review_point = kit.tag("review")
+  let desk = orders(env, point, review_point)
+  let finance = review(env, review_point, point)
+  let id = kit.tag("order")
+  // The refund is handed over at admission; the invoice needs the operators.
+  let assert Ok(_) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key: id,
+      proposal: proposal(
+        plan([#("refund", "refund 80"), #("invoice", "invoice 1200")]),
+      ),
+    ))
+  let refund = id <> "/refund/1"
+  let locked = process.new_subject()
+  let results = process.new_subject()
+  let run = fn(work: fn(fn() -> Nil) -> String) {
+    process.spawn(fn() {
+      let go = process.new_subject()
+      let meet = fn() {
+        process.send(locked, go)
+        let _ = process.receive(go, 30_000)
+        Nil
+      }
+      process.send(results, work(meet))
+    })
+  }
+  // The return: finance holds the delegate, then approves it.
+  run(fn(meet) {
+    outcome(
+      kit.tx(env, fn(tx) {
+        use card <- result.try(
+          decisions.open(
+            finance,
+            tx,
+            occurrence: refund,
+            by: vocabulary.Validator("bia", ["finance"]),
+            latest: fn(ref) { ref.revision },
+          ),
+        )
+        meet()
+        decisions.decide(finance, tx, card, vocabulary.Approve)
+      }),
+    )
+  })
+  // The recall: an operator holds the bundle, then rejects it.
+  run(fn(meet) {
+    outcome(
+      kit.tx(env, fn(tx) {
+        use card <- result.try(
+          decisions.open(
+            desk,
+            tx,
+            occurrence: id,
+            by: vocabulary.Validator("oscar", ["ops"]),
+            latest: fn(ref) { ref.revision },
+          ),
+        )
+        meet()
+        decisions.reject_bundle(
+          desk,
+          tx,
+          card,
+          reason: Reason("wrong customer", None),
+          reasons: [],
+        )
+      }),
+    )
+  })
+  // Both hold their first lock; let both go for the second.
+  let assert Ok(first) = process.receive(locked, 10_000)
+  let assert Ok(second) = process.receive(locked, 10_000)
+  process.send(first, Nil)
+  process.send(second, Nil)
+  let assert Ok(one) = process.receive(results, 30_000)
+  let assert Ok(other) = process.receive(results, 30_000)
+  // Neither hung: one committed, and the other ended as contention.
+  assert list.sort([one, other], string.compare) == ["committed", "contended"]
+  // Whichever committed, the two records agree.
+  let assert Ok(order) = kit.tx(env, decisions.read(desk, _, id))
+  let assert Ok(judged) = kit.tx(env, decisions.read(finance, _, refund))
+  case order.status {
+    // The recall won: the delegate was expired with the bundle.
+    occurrence.Rejected(..) -> {
+      assert judged.status == occurrence.Expired(vocabulary.Recalled)
+    }
+    // The return won: the bundle holds it and waits for its wake-up.
+    _ -> {
+      let assert occurrence.Released(..) = judged.status
+      assert order.status == occurrence.WaitingForReturns
+      assert occurrence.outstanding(order) == []
+    }
+  }
+  // The one that lost is safe to run again: it finds the other's result.
+  let assert Error(decisions_postgres.Refused(_)) = case order.status {
+    occurrence.Rejected(..) ->
+      kit.tx(env, fn(tx) {
+        use card <- result.try(
+          decisions.open(
+            finance,
+            tx,
+            occurrence: refund,
+            by: vocabulary.Validator("bia", ["finance"]),
+            latest: fn(ref) { ref.revision },
+          ),
+        )
+        decisions.decide(finance, tx, card, vocabulary.Approve)
+        |> result.replace(Nil)
+      })
+    _ ->
+      kit.tx(env, fn(tx) {
+        use card <- result.try(
+          decisions.open(
+            desk,
+            tx,
+            occurrence: id,
+            by: vocabulary.Validator("oscar", ["ops"]),
+            latest: fn(ref) { ref.revision },
+          ),
+        )
+        decisions.reject_bundle(
+          desk,
+          tx,
+          card,
+          reason: Reason("wrong customer", None),
+          reasons: [],
+        )
+        |> result.replace(Nil)
+      })
+  }
   invariants(env, desk)
 }
