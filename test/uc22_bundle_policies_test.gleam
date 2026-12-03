@@ -1505,6 +1505,43 @@ pub fn a_return_to_a_lapsed_bundle_is_kept_on_the_record_test() {
     == [#("invoice-review", learning.Escalations(1, 0, 0, 0, 1, 0, 0))]
 }
 
+/// A judgment holds what the operator did and the showing it answers: it is
+/// refused with any other card, and what it is applied to comes from the
+/// record, never from the caller.
+pub fn a_judgment_answers_the_card_it_was_started_from_test() {
+  let w = world.new()
+  let always_ask =
+    policies.checked(version: 1, rules: [], otherwise: AnyoneHolding("ops"))
+  let d = itemised_desk(always_ask)
+  let _ =
+    recommend(
+      w,
+      d,
+      "order-135",
+      order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(400))]),
+    )
+  let first = card(w, d, "order-135", ana)
+  // Another operator's card is another showing.
+  let second = card(w, d, "order-135", cy)
+  let judgment =
+    decisions.judging(first) |> bundle.keep(named("invoice"), reason: None)
+  assert world.in_tx(w, decisions.preview(d, _, second, judgment))
+    == Error(decisions.OutputChanged)
+  assert world.in_tx(w, decisions.decide_bundle(d, _, second, judgment))
+    == Error(decisions.OutputChanged)
+  // Applied to a list of the caller's making, it shows what it would do
+  // there and decides nothing.
+  let elsewhere = order([#("invoice", IssueInvoice(9000))])
+  let applied = bundle.apply(judgment, to: elsewhere, set_aside: [], out: [])
+  assert bundle.outcome(applied) == Ok(elsewhere)
+  assert bundle.faults(applied) == []
+  let assert Ok(released) =
+    world.in_tx(w, decisions.decide_bundle(d, _, first, judgment))
+  let assert occurrence.Released(final:, ..) = released.status
+  assert final
+    == order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(400))])
+}
+
 // -- A return only records ------------------------------------------------------------
 
 fn credit_ok() -> Key(Bool) {

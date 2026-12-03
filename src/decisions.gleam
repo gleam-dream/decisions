@@ -2299,10 +2299,22 @@ pub fn decide(
 
 /// A judgment of the bundle a card showed, naming nothing yet, to build
 /// with `bundle.keep`, `change`, `remove`, `add`, `move` and `hand_over`
-/// (or `bundle.whole`) and give with `decide_bundle` (ADR 0078). Keeping an
-/// item the item policy pre-denied puts it back where it was recommended.
+/// (or `bundle.whole`) and give with `decide_bundle` (ADR 0078). It answers
+/// this card's showing: given with another card it is refused
+/// `OutputChanged`. Keeping an item the item policy pre-denied puts it back
+/// where it was recommended.
 pub fn judging(card: Card(Bundle(o))) -> bundle.Judgment(o) {
-  let shown = shown_at(card)
+  bundle.judging(occurrence: card.occurrence.id, seen: card.seen)
+}
+
+/// The judgment applied to the bundle its card showed, with what the
+/// record says of that showing: the list shown, the items the item policy
+/// pre-denied, each with the recommended items before it, and the items
+/// out with a delegate point. The judgment supplies none of them.
+fn applied(
+  card: Card(Bundle(o)),
+  judgment: bundle.Judgment(o),
+) -> bundle.Applied(o) {
   let at_showing =
     occurrence.Occurrence(
       ..card.occurrence,
@@ -2327,8 +2339,9 @@ pub fn judging(card: Card(Bundle(o))) -> bundle.Judgment(o) {
       }
     })
     |> list.reverse
-  bundle.judging(
-    shown:,
+  bundle.apply(
+    judgment,
+    to: shown_at(card),
     set_aside:,
     out: list.map(occurrence.outstanding(at_showing), fn(pair) { pair.0 }),
   )
@@ -2344,7 +2357,7 @@ pub fn judging(card: Card(Bundle(o))) -> bundle.Judgment(o) {
 /// is asked again on the list as it stands.
 ///
 /// Refused, writing nothing: a judgment with a mistake (`BadJudgment`), or
-/// one built from another showing (`OutputChanged`); one that removes
+/// one started from another card (`OutputChanged`); one that removes
 /// every item (`NothingLeft`); one that leaves out an item the item policy
 /// left to a person (`ItemUnjudged`); a corrected, removed or added item,
 /// or a pre-judgment overridden (a pre-denied item kept), without a reason
@@ -2427,13 +2440,19 @@ fn judgment_verdict(
   Refusal,
 ) {
   let shown = shown_at(card)
+  // A judgment answers one showing: started from another card, it is not
+  // a judgment of the list this card showed.
+  use Nil <- result.try(check(
+    bundle.showing(judgment) == #(card.occurrence.id, card.seen),
+    OutputChanged,
+  ))
+  let judgment = applied(card, judgment)
   use Nil <- result.try(case bundle.faults(judgment) {
     // Only its delegate judges an item that is out.
     [bundle.ItemIsOut(item:), ..] -> Error(ItemHandedOver(item))
     [fault, ..] -> Error(BadJudgment(fault))
     [] -> Ok(Nil)
   })
-  use Nil <- result.try(check(bundle.shown(judgment) == shown, OutputChanged))
   use final <- result.try(
     bundle.outcome(judgment) |> result.replace_error(NothingLeft),
   )
