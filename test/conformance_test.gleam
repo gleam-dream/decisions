@@ -215,6 +215,29 @@ pub fn each_check_catches_its_broken_adapter_test() {
         })
       }),
     ),
+    #(
+      "a recommendation comes back from the store as it was returned",
+      // Drops the reads of every recommendation it writes.
+      port(fn(p) {
+        store.Port(..p, append: fn(tx, id, head, entries) {
+          p.append(
+            tx,
+            id,
+            head,
+            list.map(entries, fn(stored) {
+              Stored(
+                ..stored,
+                event: string.replace(
+                  stored.event,
+                  "\"reads\":[{",
+                  "\"reads\":[],\"dropped\":[{",
+                ),
+              )
+            }),
+          )
+        })
+      }),
+    ),
     #("a refused release leaves nothing behind", no_savepoint),
     #(
       "a wake-up that is early says when to come back",

@@ -131,6 +131,10 @@ pub fn checks() -> List(Check(tx)) {
     Check("settlement notices are admitted in order", notices),
     Check("new ids are unique", unique_ids),
     Check("a desk keeps every invariant over the adapter", desk_invariants),
+    Check(
+      "a recommendation comes back from the store as it was returned",
+      recommendation_round_trip,
+    ),
     Check("a refused release leaves nothing behind", refused_release),
     Check("a wake-up that is early says when to come back", early_wake),
     Check(
@@ -744,6 +748,44 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
   invariants(adapter, desk)
 }
 
+fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
+  let #(desk, name) = conformance_desk(adapter, ask(), None, None)
+  let key = fresh_id(adapter, "reads")
+  let read = fn(name, argument, content) {
+    model.reference(name:, argument:, content:)
+  }
+  // Two reads, the first given twice: the store keeps each once, and what
+  // `recommend_once` returns is what it gives back.
+  let balance = read("balance", "ana", "80.00")
+  let given = [balance, read("ledger", "ana", "2026-11"), balance]
+  use reads <- result.try(
+    vocabulary.reads(given)
+    |> result.replace_error("the reads give one read two contents"),
+  )
+  // What `recommend_once` returned, as text: a transaction passes out text.
+  use returned <- result.try(
+    adapter.transaction(fn(tx) {
+      decisions.recommend_once(
+        desk,
+        tx,
+        key:,
+        proposal: proposal_reading(name, reads),
+      )
+      |> result.map(fn(returned) { string.inspect(returned.recommendation) })
+      |> result.map_error(decisions.describe)
+    }),
+  )
+  use known <- read_occurrence(adapter, desk, key)
+  use Nil <- result.try(expect(
+    returned == string.inspect(known.recommendation),
+    "the recommendation read back differs from the one returned",
+  ))
+  expect(
+    vocabulary.received(known.recommendation.reads) == list.unique(given),
+    "the reads read back are not each read once, in order",
+  )
+}
+
 fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
   let side = fresh_id(adapter, "side")
   // A tool that writes, then refuses: what it wrote must not survive.
@@ -1079,6 +1121,13 @@ fn well_formed(
 }
 
 fn proposal(name: String) -> decisions.Proposal(String) {
+  proposal_reading(name, vocabulary.no_reads)
+}
+
+fn proposal_reading(
+  name: String,
+  reads: vocabulary.Reads,
+) -> decisions.Proposal(String) {
   decisions.proposal(
     trigger: Trigger("conformance", name),
     about: Subject("company", "clinica-x"),
@@ -1088,7 +1137,7 @@ fn proposal(name: String) -> decisions.Proposal(String) {
       by: Person("caio"),
       explanation: OwnAct,
       signals: [],
-      reads: vocabulary.no_reads,
+      reads:,
     ),
   )
 }

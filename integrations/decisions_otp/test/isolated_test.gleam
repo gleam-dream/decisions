@@ -520,3 +520,46 @@ pub fn a_model_after_a_killed_reporting_child_counts_its_own_reads_test() {
   let assert Ok(recommendation) = model.run(outer, context(), sources)
   assert recommendation.reads == lab.reads([ledger])
 }
+
+pub fn a_tool_that_reads_after_its_child_was_killed_counts_in_the_run_test() {
+  // A reporting agent in an isolated child starts a tool in a process of
+  // its own and hangs; the child is killed at its deadline. The tool reads
+  // the ledger after the kill, while the observed model around it still
+  // runs: the read is counted as any read made in that run then (ADR 0088).
+  let ledger = model.reference(name: "ledger", argument: "ana", content: "800")
+  let sources = model.recorded(context: [], reads: [#(ledger, "800")])
+  let tool_read = process.new_subject()
+  let agent =
+    model.reporting(fn(_, sources: model.Sources) {
+      process.spawn_unlinked(fn() {
+        process.sleep(80)
+        process.send(tool_read, sources.read("ledger", "ana"))
+      })
+      process.sleep_forever()
+      Error(model.failure(model.Declined("unreachable")))
+    })
+  let outer =
+    model.new(fn(context, sources: model.Sources) {
+      let assert Error(model.Failure(cause: model.Deadline(_), ..)) =
+        model.run(
+          isolated.model(
+            agent,
+            within: duration.milliseconds(30),
+            heap: lab.heap(),
+          ),
+          context,
+          sources,
+        )
+      // The child is gone; the tool reads after it.
+      let assert Ok(Ok("800")) = process.receive(tool_read, 2000)
+      Ok(Recommendation(
+        output: "after the tool",
+        by: Rules("r", "1"),
+        explanation: RuleFired("r"),
+        signals: [],
+        reads: vocabulary.no_reads,
+      ))
+    })
+  let assert Ok(recommendation) = model.run(outer, context(), sources)
+  assert vocabulary.received(recommendation.reads) == [ledger]
+}
