@@ -1,49 +1,61 @@
 //// A verdict's surface lives in its entry's stored text, so the schema
-//// does not change for it, and a release of the core that knows no
-//// surface reads a record whose verdict has one: the member is left out
-//// of what it decodes, and the verdict reads as it was given.
+//// does not change for it: a verdict given through a surface is written
+//// by the PostgreSQL store as it stands and read back with the surface,
+//// and a verdict given without one has no `surface` member in its row.
+////
+//// This file once showed that the released core 0.3.0 read a row with a
+//// `surface` member. The integration now builds against the core of this
+//// repository, with which it is released as one version, so no older core
+//// reads these rows in this suite; what is left to show is the round trip.
 
 import decisions
 import decisions/occurrence
-import decisions/vocabulary.{Reason, Reject}
-import gleam/int
+import decisions/vocabulary.{Approve, Reason, Reject}
+import gleam/dynamic/decode
 import gleam/option.{None}
+import gleam/string
 import kit
 import pog
 
-pub fn a_verdict_with_a_surface_reads_in_any_release_test() {
+const agent = "mcp:claude-desktop"
+
+pub fn a_verdict_keeps_its_surface_through_the_store_test() {
   let #(name, s) = kit.store()
   let spec = kit.spec("verdict_surface")
   let desk = kit.desk(s, spec)
   use env <- kit.run(name, s, kit.options(), [], [])
+  let open = fn(tx, id) {
+    decisions.open(
+      desk,
+      tx,
+      occurrence: id,
+      by: kit.finance("bia"),
+      latest: fn(ref) { ref.revision },
+    )
+  }
+  let stored = fn(id: String) -> String {
+    let assert Ok(pog.Returned(rows: [event], ..)) =
+      pog.query(
+        "SELECT event FROM decisions_entries
+         WHERE occurrence_id = $1 AND kind = 'decided'",
+      )
+      |> pog.parameter(pog.text(id))
+      |> pog.returning(decode.at([0], decode.string))
+      |> pog.execute(env.db)
+    event
+  }
+  // Through the agent: the row holds the member, and it reads back.
   let assert Ok(waiting) =
     kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  let assert Ok(card) =
-    kit.tx(
-      env,
-      decisions.open(
-        desk,
-        _,
-        occurrence: waiting.id,
-        by: kit.finance("bia"),
-        latest: fn(ref) { ref.revision },
-      ),
-    )
-  let seen = decisions.ticket(card).seen
-  // The `decided` entry as a release that records surfaces writes it.
-  let event =
-    "{\"by\":\"bia\",\"verdict\":{\"t\":\"reject\",\"reason\":{\"category\":\"wrong\",\"note\":null}},\"seen\":"
-    <> int.to_string(seen)
-    <> ",\"holds\":[\"finance\"],\"surface\":\"mcp:claude-desktop\"}"
+  let assert Ok(card) = kit.tx(env, open(_, waiting.id))
   let assert Ok(_) =
-    pog.query(
-      "INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event)
-       VALUES ($1, $2, clock_timestamp(), 'decided', $3)",
-    )
-    |> pog.parameter(pog.text(waiting.id))
-    |> pog.parameter(pog.int(seen + 1))
-    |> pog.parameter(pog.text(event))
-    |> pog.execute(env.db)
+    kit.tx(env, decisions.decide(
+      desk,
+      _,
+      decisions.through(card, agent),
+      Reject(Reason("wrong", None)),
+    ))
+  assert string.contains(stored(waiting.id), "\"surface\":\"" <> agent <> "\"")
   let assert Ok(read) =
     kit.tx(env, decisions.read(desk, _, occurrence: waiting.id))
   assert occurrence.verdicts(read)
@@ -51,8 +63,17 @@ pub fn a_verdict_with_a_surface_reads_in_any_release_test() {
       occurrence.Given(
         by: "bia",
         verdict: Reject(Reason("wrong", None)),
-        surface: vocabulary.surface("mcp:claude-desktop"),
+        surface: vocabulary.surface(agent),
       ),
     ]
-  assert occurrence.is_undecided(read.status) == False
+  // With no surface: the row has no such member, as before surfaces.
+  let assert Ok(plain) =
+    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  let assert Ok(card) = kit.tx(env, open(_, plain.id))
+  let assert Ok(_) = kit.tx(env, decisions.decide(desk, _, card, Approve))
+  assert !string.contains(stored(plain.id), "surface")
+  let assert Ok(read) =
+    kit.tx(env, decisions.read(desk, _, occurrence: plain.id))
+  assert occurrence.verdicts(read)
+    == [occurrence.Given(by: "bia", verdict: Approve, surface: None)]
 }

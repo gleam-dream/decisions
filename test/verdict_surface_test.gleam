@@ -137,7 +137,8 @@ pub fn a_verdict_records_its_surface_test() {
 }
 
 /// A card says what it comes through only when told, and the surface stays
-/// on the card through `note`.
+/// on the card through `note` and `expand`. Said again, it replaces what
+/// the card said, and the verdict records the last one.
 pub fn a_card_has_no_surface_until_told_test() {
   let db = world.new().db
   let d = desk(ok_tool, asking())
@@ -149,6 +150,21 @@ pub fn a_card_has_no_surface_until_told_test() {
   let assert Ok(noted) =
     memory.transaction(db, decisions.note(d, _, told, "checked the portal"))
   assert name(decisions.surface(noted)) == Some(agent)
+  let assert Ok(expanded) =
+    memory.transaction(db, decisions.expand(
+      d,
+      _,
+      noted,
+      read: "portal",
+      result: Ref("portal", "x", "2"),
+    ))
+  assert name(decisions.surface(expanded)) == Some(agent)
+  let retold = decisions.through(expanded, "desk")
+  assert name(decisions.surface(retold)) == Some("desk")
+  let assert Ok(decided) =
+    memory.transaction(db, decisions.decide(d, _, retold, Approve))
+  let assert entry.Decided(surface:, ..) = last_decided(decided).event
+  assert name(surface) == Some("desk")
 }
 
 /// An empty text names no surface: the card is left with none, and the
