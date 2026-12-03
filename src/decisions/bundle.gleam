@@ -36,6 +36,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/set
 import json/blueprint/codec as blueprint
+import json/blueprint/value.{type Value}
 
 /// An ordered list of named commands, no name twice. Build it with `new`,
 /// or decode it with the codec of its point (`decisions.codec` of a
@@ -128,6 +129,35 @@ pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
     encode: fn(bundle) { Ok(bundle.items) },
     placeholder: Bundle(items: []),
   ))
+}
+
+/// The command of the item named in a bundle's JSON form, as `codec`
+/// wrote it, so a reader that holds only the point's codec can take one
+/// command out of an encoded list. `Error(Nil)` when the form holds no
+/// such item.
+@internal
+pub fn encoded_command(
+  encoded: Value,
+  item name: String,
+) -> Result(Value, Nil) {
+  case encoded {
+    value.Array(entries) ->
+      list.find_map(entries, fn(entry) {
+        case entry {
+          value.Object(members) ->
+            case
+              list.key_find(members, "item"),
+              list.key_find(members, "command")
+            {
+              Ok(value.String(found)), Ok(command) if found == name ->
+                Ok(command)
+              _, _ -> Error(Nil)
+            }
+          _ -> Error(Nil)
+        }
+      })
+    _ -> Error(Nil)
+  }
 }
 
 /// What became of one item between the recommended list and the final

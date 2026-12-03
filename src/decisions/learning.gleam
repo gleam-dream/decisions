@@ -909,8 +909,9 @@ fn bump_read(
 ///   delegate point.
 /// - `returns`: `{item, point, by, result}`, each delegate point's result
 ///   for an item, in record order. A `corrected` result holds the reason
-///   and the `command` the item holds after it; a `rejected` one the
-///   reason; an `unjudged` one the cause.
+///   and the `command` the delegate corrected the item to, as the point's
+///   codec writes it; a `rejected` one the reason; an `unjudged` one the
+///   cause.
 ///
 /// A member with nothing to say is an empty array, so "the item policy
 /// said nothing" (`item_policy_version` set, `pre_judgments` empty) reads
@@ -950,10 +951,11 @@ pub fn example_to_json(
   use assessments <- result.try(
     list.try_map(occurrence.assessments(known), wire.assessment(_, output)),
   )
-  use final <- result.map(case occurrence.final(known) {
+  use final <- result.try(case occurrence.final(known) {
     Some(final) -> wire.encode(output, final)
     None -> Ok(value.Null)
   })
+  use items <- result.map(item_members(known, output))
   let plain = fn(name: String, item: Json) { #(name, exact.from_json(item)) }
   value.Object([
     plain("format", json.string("decision-example.v2")),
@@ -990,14 +992,18 @@ pub fn example_to_json(
     #("verdicts", value.Array(verdicts)),
     #("assessments", value.Array(assessments)),
     #("final", final),
-    ..item_members(known)
+    ..items
   ])
   |> value.to_string
 }
 
 /// The per-item supervision of a bundle, as the last six members of the
 /// export, always in this order (`example_to_json` says what each holds).
-fn item_members(known: Occurrence(o)) -> List(#(String, Value)) {
+/// An error means the codec cannot encode the list a return left.
+fn item_members(
+  known: Occurrence(o),
+  output: Codec(o),
+) -> Result(List(#(String, Value)), String) {
   let pre =
     list.find_map(known.entries, fn(e) {
       case e.event {
@@ -1057,14 +1063,16 @@ fn item_members(known: Occurrence(o)) -> List(#(String, Value)) {
         _ -> []
       }
     })
-  let returns =
+  use returns <- result.map(
     list.filter_map(known.entries, fn(e) {
       case e.event {
-        entry.Returned(from:, item:, by:, result:, ..) ->
-          Ok(return_value(from, item, by, result))
+        entry.Returned(from:, item:, by:, result:, standing:) ->
+          Ok(return_value(from, item, by, result, standing, output))
         _ -> Error(Nil)
       }
     })
+    |> result.all,
+  )
   let plain = fn(name: String, item: Json) { #(name, exact.from_json(item)) }
   [
     plain("item_policy_version", version),
@@ -1076,27 +1084,41 @@ fn item_members(known: Occurrence(o)) -> List(#(String, Value)) {
   ]
 }
 
-/// One delegate point's result for one item.
+/// One delegate point's result for one item. A correction holds the
+/// command the item has in `standing`, the list as the return left it,
+/// taken from that list as `output` encodes it, so its numbers stay exact.
 fn return_value(
   from: String,
   item: vocabulary.Item,
   by: Option(String),
   result: entry.DelegateResult,
-) -> Value {
+  standing: o,
+  output: Codec(o),
+) -> Result(Value, String) {
+  let name = vocabulary.item_name(item)
   let reason = fn(reason) { #("reason", exact.from_json(wire.reason(reason))) }
+  use result <- result.map(case result {
+    entry.DelegateApproved -> Ok(exact.tagged("approved", []))
+    entry.DelegateCorrected(reason: given) -> {
+      use encoded <- result.try(wire.encode(output, standing))
+      bundle.encoded_command(encoded, item: name)
+      |> result.replace_error(
+        "the list a return left does not hold the corrected item " <> name,
+      )
+      |> result.map(fn(command) {
+        exact.tagged("corrected", [reason(given), #("command", command)])
+      })
+    }
+    entry.DelegateRejected(reason: given) ->
+      Ok(exact.tagged("rejected", [reason(given)]))
+    entry.DelegateUnjudged(cause:) ->
+      Ok(exact.tagged("unjudged", [#("cause", value.String(cause))]))
+  })
   value.Object([
-    #("item", value.String(vocabulary.item_name(item))),
+    #("item", value.String(name)),
     #("point", value.String(from)),
     #("by", exact.from_json(judge_json(by, from))),
-    #("result", case result {
-      entry.DelegateApproved -> exact.tagged("approved", [])
-      entry.DelegateCorrected(reason: given) ->
-        exact.tagged("corrected", [reason(given)])
-      entry.DelegateRejected(reason: given) ->
-        exact.tagged("rejected", [reason(given)])
-      entry.DelegateUnjudged(cause:) ->
-        exact.tagged("unjudged", [#("cause", value.String(cause))])
-    }),
+    #("result", result),
   ])
 }
 

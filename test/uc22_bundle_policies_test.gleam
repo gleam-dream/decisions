@@ -3052,6 +3052,17 @@ pub fn the_export_keeps_the_item_supervision_test() {
         "contract discount",
       ),
     ]
+  // What finance corrected the invoice to, as the point's codec writes a
+  // command: the supervision a pipeline learns the correction from.
+  assert list_at(
+      text,
+      "returns",
+      decode.at(
+        ["result", "command"],
+        codec.decoder(wire.blueprint(command_codec())),
+      ),
+    )
+    == [IssueInvoice(1150)]
 }
 
 /// The members of every `decision-example.v2` document.
