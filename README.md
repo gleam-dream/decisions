@@ -1042,7 +1042,7 @@ A candidate is scored item by item the same way. `learning.bundle_replay(example
 candidate)` runs the candidate on each recorded example and counts its lists
 by the rules of `bundle_tally`: the same final list, the same diff and the
 same items a person judged, so an item nobody judged counts `unverified` for
-the candidate too (ADR-0080). A candidate that gets most commands right then
+the candidate too, whether it proposed the item or left it out (ADR-0080). A candidate that gets most commands right then
 scores above one that gets none, where the whole-list `replay` scores both
 as disagreeing.
 

@@ -1652,7 +1652,14 @@ pub fn a_candidate_that_repeats_the_record_scores_what_the_record_scores_test() 
       "order-134",
       order([#("invoice", IssueInvoice(10)), #("refund", Refund(80))]),
     )
-  let all = [routine, kept, escalated, denied, corrected_order(w)]
+  let all = [
+    routine,
+    kept,
+    escalated,
+    denied,
+    corrected_order(w),
+    reviewed_order(w),
+  ]
   let repeat =
     answering(
       list.map(all, fn(known) {
@@ -1664,6 +1671,15 @@ pub fn a_candidate_that_repeats_the_record_scores_what_the_record_scores_test() 
   assert replayed.unanswered == []
   assert learning.bundle_tally(all)
     == [#(Rules("order-model", "1"), replayed.tally)]
+  // A candidate that proposes what the reviewer left is as proposed.
+  let reviewed = reviewed_order(world.new())
+  let right =
+    learning.bundle_replay(
+      [exported(w, reviewed)],
+      answering([#("order-139", order([#("reply", Reply("thanks"))]))]),
+    )
+  assert #(right.tally.as_proposed, right.tally.kept, right.tally.added)
+    == #(1, 1, 0)
 }
 
 pub fn an_item_nobody_saw_is_not_counted_against_a_candidate_test() {
@@ -1686,14 +1702,105 @@ pub fn an_item_nobody_saw_is_not_counted_against_a_candidate_test() {
         ),
       ]),
     )
-  assert replayed.tally.unverified == 2
+  // The reply nobody judged, the refund nobody saw, and the follow-up the
+  // candidate left out that nobody judged: none counts for or against it,
+  // as none counts in the recorded tally.
+  assert replayed.tally.unverified == 3
   assert replayed.tally.items_proposed == 0
-  assert replayed.tally.added == 1
+  assert replayed.tally.added == 0
+  assert learning.bundle_recall(replayed.tally) == Error(Nil)
+  let assert [#(_, recorded)] = learning.bundle_tally([routine])
+  assert learning.bundle_recall(recorded) == Error(Nil)
   // A candidate that cannot answer is reported, and counts nowhere.
   let silent = learning.bundle_replay([exported(w, routine)], answering([]))
   assert silent.tally.proposed == 0
   let assert [#(id, _)] = silent.unanswered
   assert id == routine.id
+}
+
+pub fn leaving_out_an_item_nobody_judged_keeps_the_recall_test() {
+  let w = world.new()
+  // The reply is pre-approved and nobody judges it; the operator keeps the
+  // refund the item policy denied.
+  let asks =
+    itemised_desk(policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: AnyoneHolding("ops"),
+    ))
+  let _ =
+    recommend(
+      w,
+      asks,
+      "order-138",
+      order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
+    )
+  let c = card(w, asks, "order-138", ana)
+  let assert Ok(kept) =
+    world.in_tx(w, decisions.decide_bundle(
+      asks,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("refund"), reason: Some(Reason("ticket", None))),
+    ))
+  let assert [#(_, recorded)] = learning.bundle_tally([kept])
+  assert learning.bundle_recall(recorded) == Ok(1.0)
+  let replayed =
+    learning.bundle_replay(
+      [exported(w, kept)],
+      answering([#("order-138", order([#("refund", Refund(80))]))]),
+    )
+  assert replayed.tally.added == 0
+  assert replayed.tally.unverified == 1
+  assert learning.bundle_recall(replayed.tally) == Ok(1.0)
+}
+
+const rhea = Validator(subject: "rhea", holds: ["auditors"])
+
+/// A list the policy released and sampled, and a reviewer corrected
+/// afterwards, taking the follow-up out.
+fn reviewed_order(w: World) -> Occurrence(Bundle(Command)) {
+  let sampled =
+    decisions.desk(
+      point() |> decisions.reviewed_by("auditors"),
+      drives: fn(_) {
+        Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+          Ok(Nil)
+        })
+      },
+      under: fn(_) {
+        Ok(policies.checked(
+          version: 1,
+          rules: [When(Always, Proceed(policy.PerCent(100), None))],
+          otherwise: AnyoneHolding("nobody"),
+        ))
+      },
+      over: memory.port(),
+    )
+  let released =
+    recommend(
+      w,
+      sampled,
+      "order-139",
+      order([
+        #("reply", Reply("thanks")),
+        #("followup", ScheduleFollowup(7)),
+      ]),
+    )
+  let assert occurrence.Released(..) = released.status
+  let assert Ok(reviewed) =
+    world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled,
+        _,
+        card(w, sampled, "order-139", rhea),
+        final: order([#("reply", Reply("thanks"))]),
+        reasons: [#(named("followup"), Reason("already booked", None))],
+      ),
+    )
+  reviewed
 }
 
 fn document(example: learning.Example(Bundle(Command))) -> String {
@@ -1817,4 +1924,15 @@ pub fn a_list_judged_whole_without_reasons_exports_as_before_test() {
       ],
       string.compare,
     )
+  // Without an item policy a verdict judges the whole list: the reasons
+  // are written, and no item states, which would hold only the items the
+  // verdict named.
+  let assert Ok(object) =
+    json.parse(
+      document(exported(w, corrected_order(w))),
+      decode.dict(decode.string, decode.dynamic),
+    )
+  assert dict.has_key(object, "item_reasons")
+  assert !dict.has_key(object, "items")
+  assert !dict.has_key(object, "pre_judgments")
 }

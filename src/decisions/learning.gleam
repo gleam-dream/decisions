@@ -236,12 +236,22 @@ fn bundle_score(
     | occurrence.Refused(_), Some(final)
     -> {
       let verified = verified_items(known)
+      let recommended =
+        list.map(bundle.items(known.recommendation.output), fn(item) {
+          vocabulary.item_name(item.0)
+        })
       let #(changes, unchecked) =
         bundle.diff(proposed, final)
         |> list.partition(fn(one) {
+          let name = vocabulary.item_name(one.item)
           case one.change {
-            bundle.Added(_) -> True
-            _ -> verified(vocabulary.item_name(one.item))
+            // A person added an item the recommendation lacked. An item the
+            // recommendation held, missing from `proposed`, was judged only
+            // when a person judged it: a candidate that leaves out an item
+            // nobody judged is not marked down for it.
+            bundle.Added(_) ->
+              !list.contains(recommended, name) || verified(name)
+            _ -> verified(name)
           }
         })
       let changed = fn(holds: fn(bundle.Change(o)) -> Bool) {
@@ -860,7 +870,8 @@ fn bump_read(
 /// For a bundle the document also holds the per-item supervision, each
 /// member only when the record holds some of it (ADR 0080):
 /// `item_policy_version` and `pre_judgments` (`{item, answer}`), `items`
-/// (`{item, state}`, from `occurrence.item_states`), `item_reasons`
+/// (`{item, state}`, from `occurrence.item_states`, on a bundle an item
+/// policy pre-judged), `item_reasons`
 /// (`{by, item, reason}`), `hand_overs` (`{item, point, by}`, `by` null
 /// when the item policy handed the item over) and `returns`
 /// (`{item, point, by, result}`). The members of an earlier document are
@@ -946,7 +957,8 @@ pub fn example_to_json(
 ///
 /// - `item_policy_version` and `pre_judgments`: the item policy's answer
 ///   for each item at admission.
-/// - `items`: where each item stands (`occurrence.item_states`).
+/// - `items`: where each item stands (`occurrence.item_states`), on a
+///   bundle an item policy pre-judged.
 /// - `item_reasons`: every reason given for one item, with who gave it
 ///   (`occurrence.item_reasons`).
 /// - `hand_overs`: each item handed to a delegate point, with the person
@@ -992,8 +1004,15 @@ fn item_members(known: Occurrence(o)) -> List(#(String, Json)) {
         _ -> Error(Nil)
       }
     })
+  // Item states are complete only when an item policy pre-judged every
+  // item; without one, a person's verdict judged the whole list and the
+  // states would hold only the items the verdict named.
+  let states = case occurrence.is_prejudged(known) {
+    True -> occurrence.item_states(known)
+    False -> []
+  }
   let items =
-    list.map(occurrence.item_states(known), fn(pair) {
+    list.map(states, fn(pair) {
       json.object([
         #("item", json.string(pair.0)),
         #("state", item_state_json(pair.1)),
@@ -1168,7 +1187,10 @@ pub type BundleReplay {
 /// candidate's list that no person judged, because the item policy or a
 /// delegate point's policy judged it or the policy released the list,
 /// counts in `unverified`; so does an item the candidate proposed that
-/// nobody saw, on a bundle an item policy pre-judged. So `bundle_precision`
+/// nobody saw, on a bundle an item policy pre-judged, and an item the
+/// recommendation held that the candidate left out and no person judged,
+/// so the candidate is neither credited nor marked down for what nobody
+/// checked. So `bundle_precision`
 /// and `bundle_recall` of the candidate's tally compare with those of the
 /// recorded one over the same examples. A proposal rejected or denied is
 /// counted as the record says, whatever the candidate answered.
