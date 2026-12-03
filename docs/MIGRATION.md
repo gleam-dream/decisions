@@ -22,6 +22,8 @@ decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "d
 decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.5.0", path = "integrations/decisions_postgres" }
 ```
 
+Both integrations accept Sinal 0.2 and 0.3 (`sinal = ">= 0.2.0 and < 0.4.0"`).
+
 ## decisions
 
 ### Member bundles are removed
