@@ -55,10 +55,10 @@ import decisions/vocabulary.{
   type Subject, type Trigger, type Validator, type Verdict, type Verdicts,
   Abstention, Agent, Approve, ApproveOrReject, ApproveRejectOrCorrect,
   Assessment, Cascaded, Classifier, Correct, DeadlinePassed, Flag, Manifest,
-  ModelCall, NotPerformed, Number, OwnAct, ParentOccurrence, ParentRun,
-  Performed, Person, Reason, Recalled, Receipt, Recommendation, Ref, Reject,
-  Right, RuleFired, Rules, RunAction, RunAnswer, Subject, Superseded, Text,
-  Trigger, Uncertain, Validator, Wrong,
+  ModelCall, NotPerformed, Number, OwnAct, ParentBundle, ParentOccurrence,
+  ParentRun, Performed, Person, Reason, Recalled, Receipt, Recommendation, Ref,
+  Reject, Right, RuleFired, Rules, RunAction, RunAnswer, Subject, Superseded,
+  Text, Trigger, Uncertain, Validator, Wrong,
 }
 import gleam/dynamic/decode.{type Decoder}
 import gleam/int
@@ -297,6 +297,7 @@ pub fn parent(parent: Parent) -> Json {
   case parent {
     ParentRun(run:) -> tagged("run", [#("id", json.string(run))])
     ParentOccurrence(id:) -> tagged("occurrence", [#("id", json.string(id))])
+    ParentBundle(id:) -> tagged("bundle", [#("id", json.string(id))])
   }
 }
 
@@ -307,6 +308,7 @@ pub fn parent_decoder() -> Decoder(Parent) {
   case tag {
     "run" -> decode.success(ParentRun(id))
     "occurrence" -> decode.success(ParentOccurrence(id))
+    "bundle" -> decode.success(ParentBundle(id))
     _ -> decode.failure(ParentRun(id), "Parent")
   }
 }

@@ -836,20 +836,42 @@ pub fn return_outcome(sent: Return(o)) -> ReturnOutcome(o) {
   sent.outcome
 }
 
+/// The longest key of a delegate occurrence, in bytes. A key is an
+/// occurrence id, and a store bounds an id: 255 bytes is the longest the
+/// PostgreSQL store keeps (`decisions_postgres.max_name_bytes`).
+const delegate_key_bytes = 255
+
 /// The key of the delegate occurrence for the `n`th hand-over of `item`
-/// from `bundle`: each hand-over of an item gets a key of its own. It is
-/// built, never parsed: a return is matched by comparing keys. A slash in
-/// the item name is escaped, so two bundles never share a key (`a` handing
-/// over `b/c` and `a/b` handing over `c` would otherwise).
+/// from `bundle`: each hand-over of an item gets a key of its own, and
+/// `take`, the return and the recall all compute it here. It is built,
+/// never parsed: a return is matched by comparing keys.
+///
+/// The readable form is `<bundle>/<item>/<n>`. A slash in the item name is
+/// escaped, so that form names one hand-over only (`a` handing over `b/c`
+/// and `a/b` handing over `c` would otherwise share it). A bundle key is
+/// itself an id, so the readable form of a long one, or of a long item
+/// name, would be longer than a store keeps: it is then replaced by
+/// `hand-over:` and the SHA-256 of the readable form, 74 bytes. The two
+/// forms never meet, since the readable one always holds a slash and the
+/// other never does, and two hand-overs share a digest only if SHA-256
+/// collides.
 fn delegate_key(bundle: String, item: String, n: Int) -> String {
   let escaped = item |> string.replace("%", "%25") |> string.replace("/", "%2F")
-  bundle <> "/" <> escaped <> "/" <> int.to_string(n)
+  let readable = bundle <> "/" <> escaped <> "/" <> int.to_string(n)
+  case string.byte_size(readable) <= delegate_key_bytes {
+    True -> readable
+    False ->
+      "hand-over:"
+      <> crypto.hash(crypto.Sha256, bit_array.from_string(readable))
+      |> bit_array.base16_encode
+      |> string.lowercase
+  }
 }
 
-/// The trigger kind of a delegate occurrence's proposal. Only `take`
-/// recommends with it: `recommend` and `recommend_once` refuse it
-/// (`ReservedTrigger`), because the release of a delegate occurrence runs
-/// no tool.
+/// The trigger kind of a delegate occurrence's proposal. It only names the
+/// trigger: an application may use the same kind for its own proposals,
+/// and a record of an earlier release may hold it. What makes an
+/// occurrence a delegate is its parent (`is_delegate`).
 const hand_over_kind = "hand_over"
 
 /// The name a delegate occurrence's `released` entry gives in place of a
@@ -857,11 +879,17 @@ const hand_over_kind = "hand_over"
 pub const return_tool = "return"
 
 /// Whether the occurrence is a delegate occurrence: one `take` recommended
-/// for an item a bundle handed over.
+/// for an item a bundle handed over. Its parent says so, and nothing else
+/// does: only `take` records `ParentBundle`, which `recommend` and
+/// `recommend_once` refuse and which no record written before hand-overs
+/// existed can hold. So no occurrence an application recommended, under
+/// whatever trigger kind and parent, is released without its tool.
 fn is_delegate(current: Occurrence(o)) -> Bool {
-  case current.parent, current.trigger.kind == hand_over_kind {
-    Some(vocabulary.ParentOccurrence(_)), True -> True
-    _, _ -> False
+  case current.parent {
+    Some(vocabulary.ParentBundle(_)) -> True
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> False
   }
 }
 
@@ -960,7 +988,7 @@ pub fn take(
     ),
   ))
   let trigger = vocabulary.Trigger(kind: hand_over_kind, id: hand_over.key)
-  let parent = vocabulary.ParentOccurrence(hand_over.bundle)
+  let parent = vocabulary.ParentBundle(hand_over.bundle)
   use taken <- result.try(recommend_keyed(
     desk,
     tx,
@@ -1003,8 +1031,8 @@ pub fn returning(
 /// settled, or was recalled. Only the library builds a `Return`, from the
 /// record, so none can be forged.
 pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
-  case current.parent, current.trigger.kind == hand_over_kind {
-    Some(vocabulary.ParentOccurrence(id: bundle)), True -> {
+  case current.parent {
+    Some(vocabulary.ParentBundle(id: bundle)) -> {
       let by = case occurrence.decided_by(current) {
         Some(occurrence.APerson(subject:)) -> Some(subject)
         _ -> None
@@ -1039,7 +1067,9 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
         _ -> None
       }
     }
-    _, _ -> None
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> None
   }
 }
 
@@ -1273,10 +1303,10 @@ pub type Refusal {
   /// across every point of a store. `take` refuses with it a key whose
   /// occurrence is not the hand-over's own.
   KeyTaken(point: String)
-  /// `recommend` or `recommend_once` was given a proposal whose trigger
-  /// has a kind the library keeps for itself: `hand_over`, the trigger of
-  /// a delegate occurrence, which only `take` recommends.
-  ReservedTrigger(kind: String)
+  /// `recommend` or `recommend_once` was given a proposal that hangs from
+  /// a bundle (`vocabulary.ParentBundle`): the parent of a delegate
+  /// occurrence, which only `take` recommends.
+  ReservedParent(bundle: String)
   /// The policy could not be read.
   NoPolicy(reason: String)
   /// The policy read for this point fails `publishable`.
@@ -1398,7 +1428,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | InvalidFacts(_)
     | Unencodable(_)
     | KeyTaken(_)
-    | ReservedTrigger(_) -> Poisoned
+    | ReservedParent(_) -> Poisoned
     UnknownOccurrence
     | NotRecommended(_)
     | NotAwaiting
@@ -1517,8 +1547,8 @@ pub fn describe(refusal: Refusal) -> String {
     RecallFailed(point:, reason:) ->
       "recalling the item at " <> point <> " failed: " <> reason
     KeyTaken(point:) -> "the key is taken by an occurrence of " <> point
-    ReservedTrigger(kind:) ->
-      "the trigger kind " <> kind <> " is the library's own"
+    ReservedParent(bundle:) ->
+      "only a hand-over hangs an occurrence from the bundle " <> bundle
     SupersededBefore(event:) ->
       "superseded by " <> event <> " before it was recommended"
     DeadlinePassedBefore(deadline:) ->
@@ -1547,19 +1577,21 @@ pub fn recommend(
   tx: tx,
   proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(own_trigger(proposal))
+  use Nil <- result.try(own_parent(proposal))
   let id = desk.port.new_id(tx)
   use now <- result.try(clock(desk, tx))
   begin(desk, tx, id, proposal, [], None, now)
 }
 
-/// A proposal an application recommends carries no trigger kind the
-/// library keeps for itself.
-fn own_trigger(proposal: Proposal(o)) -> Result(Nil, Refusal) {
-  check(
-    proposal.trigger.kind != hand_over_kind,
-    ReservedTrigger(kind: hand_over_kind),
-  )
+/// A proposal an application recommends hangs from no bundle: that parent
+/// makes a delegate occurrence, which is the library's to recommend.
+fn own_parent(proposal: Proposal(o)) -> Result(Nil, Refusal) {
+  case proposal.parent {
+    Some(vocabulary.ParentBundle(id:)) -> Error(ReservedParent(bundle: id))
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> Ok(Nil)
+  }
 }
 
 /// `recommend`, at most once per `key`, which becomes the occurrence's id.
@@ -1596,7 +1628,7 @@ pub fn recommend_once(
   key key: String,
   proposal proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(own_trigger(proposal))
+  use Nil <- result.try(own_parent(proposal))
   recommend_keyed(desk, tx, key, proposal)
 }
 
@@ -3051,9 +3083,15 @@ fn judge(
       // On a bundle point, a correction asks the policy again on the new
       // list before anything is accepted, and so does any approval of a
       // bundle the item policy pre-judged, whose judgment counts changed.
+      // An approval of a list the policy denied after a return asks it
+      // again too: that deny refuses every act on the list until one
+      // changes or rejects it, item policy or none.
       let asks_again = case verdict {
         Correct(..) -> True
-        Approve -> occurrence.is_prejudged(waiting) || to != []
+        Approve ->
+          occurrence.is_prejudged(waiting)
+          || to != []
+          || option.is_some(occurrence.sent_back_to(waiting))
         Reject(_) -> False
       }
       use #(asked, hold) <- result.try(
@@ -3725,7 +3763,8 @@ fn every_item_rejected(desk: Desk(o, k, tx), current: Occurrence(o)) -> Bool {
 /// with the cause `Recalled`: it returns nothing, and its bundle would
 /// refuse a late return. The bundle desk's `recall` handler calls it. A
 /// delegate occurrence already settled, or never recommended, is left as
-/// it is.
+/// it is, and so is any occurrence under that key that is not this
+/// bundle's delegate.
 pub fn recall(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -3734,14 +3773,20 @@ pub fn recall(
   case load(desk, tx, recall.key) {
     Error(UnknownOccurrence) | Error(NotRecommended(_)) -> Ok(Nil)
     Error(refusal) -> Error(refusal)
-    Ok(draft) ->
-      case is_supersedable(draft.occurrence.status) {
+    Ok(draft) -> {
+      // Only the recalling bundle's own delegate: the key may hold an
+      // occurrence of the application's, when the bundle settled before
+      // its hand-over was ever taken.
+      let its_delegate =
+        draft.occurrence.parent == Some(vocabulary.ParentBundle(recall.bundle))
+      case its_delegate && is_supersedable(draft.occurrence.status) {
         True ->
           add(draft, entry.Expired(vocabulary.Recalled))
           |> save(desk, tx, _)
           |> result.replace(Nil)
         False -> Ok(Nil)
       }
+    }
   }
 }
 
@@ -3914,16 +3959,24 @@ fn is_supersedable(status: occurrence.Status(o)) -> Bool {
 }
 
 /// Of the steps whose time has passed, in order, the first that proceeds,
-/// consults a point not yet consulted, or asks for what the approvals
-/// given so far already meet; when none does, the last. So a wake-up
-/// delivered late reaches the outcome one delivered on time would have.
+/// denies, consults a point not yet consulted, or asks for what the
+/// approvals given so far already meet; when none does, the last. So a
+/// wake-up delivered late reaches the outcome one delivered on time would
+/// have.
+///
+/// On a bundle with an item that still needs a person, a step that
+/// proceeds cannot proceed: applied, it would ask the eligibility that
+/// stands and leave the bundle waiting (ADR 0078). So it decides nothing
+/// here either, and a later step that denies is not skipped for it.
 fn first_decisive(
   waiting: Occurrence(o),
   passed: List(policy.Step),
 ) -> Result(policy.Step, Nil) {
+  let pending = occurrence.has_unjudged(waiting)
   list.find(passed, fn(step) {
     case step.outcome {
-      policy.Proceed(..) | policy.Deny(..) -> True
+      policy.Proceed(..) -> !pending
+      policy.Deny(..) -> True
       policy.Consult(point:) -> !was_consulted(waiting, point)
       policy.Ask(eligible) -> occurrence.is_met(waiting, eligible)
     }
@@ -4277,22 +4330,27 @@ fn settle(
     publishable(desk.point, published) |> result.map_error(Unpublishable),
   )
   use pre <- result.try(prejudge(desk, tx, current))
-  // The bundle policy reads the list as it would be released, and the
-  // judgment counts of the pre-judgments.
-  let #(output, states) = case pre {
+  // At its first answer a pre-judged bundle is read as it would be
+  // released, without the items just pre-denied, with the judgment counts
+  // of the pre-judgments. Every later answer reads the recommendation the
+  // policy judges (`judged`), which is also what a consulted point was
+  // sent: on an ordinary point the recommendation as it came, whatever a
+  // correction that still waits made of the output.
+  let #(judging, counts) = case pre {
     Some(pre) -> #(
-      result.unwrap(pre.standing, current.recommendation.output),
-      list.map(pre.items, fn(pair) { #(pair.0, occurrence.PreJudged(pair.1)) }),
+      vocabulary.Recommendation(
+        ..current.recommendation,
+        output: result.unwrap(pre.standing, current.recommendation.output),
+      ),
+      occurrence.counts_of(
+        list.map(pre.items, fn(pair) { #(pair.0, occurrence.PreJudged(pair.1)) }),
+      ),
     )
-    None -> #(occurrence.standing(current).0, occurrence.item_states(current))
+    None -> #(judged(desk, current), occurrence.judgment_counts(current))
   }
   let facts =
-    facts_of(
-      desk,
-      current,
-      vocabulary.Recommendation(..judged(desk, current), output:),
-    )
-    |> list.append(count_facts(desk, occurrence.counts_of(states)))
+    facts_of(desk, current, judging)
+    |> list.append(count_facts(desk, counts))
   let #(outcome, later) =
     policy.timeline(
       published,
@@ -4310,18 +4368,17 @@ fn settle(
     _ -> #(outcome, later)
   }
   let outcome =
-    unjudged_never_proceeds(
-      outcome,
-      occurrence.counts_of(states),
-      policy.otherwise(published),
-    )
-  // Every item denied: a bundle is never empty, so nothing can proceed.
-  let #(outcome, later) = case pre {
-    Some(Prejudged(standing: Error(Nil), ..)) -> #(
+    unjudged_never_proceeds(outcome, counts, policy.otherwise(published))
+  // Every item denied, by the item policy now or by the delegates since: a
+  // bundle is never empty, so the list still names them, and nothing can
+  // proceed. A return rejects such a list at the bundle's wake-up; this is
+  // the same rule where a consulted point's answer asks the policy first.
+  let #(outcome, later) = case pre, every_item_rejected(desk, current) {
+    Some(Prejudged(standing: Error(Nil), ..)), _ | _, True -> #(
       policy.Deny(vocabulary.Reason(every_item_denied, None)),
       [],
     )
-    _ -> #(outcome, later)
+    _, False -> #(outcome, later)
   }
   use saved <- result.try(act_on(
     desk,

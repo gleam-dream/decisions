@@ -1,3 +1,4 @@
 Type mismatch
 bundle.Judgment(plan.Command)
 bundle.Applied(plan.Command)
+!Incorrect arity

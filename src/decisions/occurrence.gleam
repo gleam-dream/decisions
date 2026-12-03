@@ -451,15 +451,18 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
             }
           // A later answer that asks may already be met by the approvals
           // given under the earlier one, unless an item still needs a
-          // person.
+          // person. While an item is out even that accepts nothing: the
+          // bundle waits for its return, as under an answer that proceeds.
           policy.Ask(eligible:) ->
             case
               is_met(occurrence, eligible) && !has_unjudged(occurrence),
-              list.last(approvals(occurrence))
+              list.last(approvals(occurrence)),
+              outstanding(occurrence)
             {
-              True, Ok(#(last, _)) ->
+              True, Ok(#(last, _)), [] ->
                 Accepted(standing(occurrence).0, ByValidator(last))
-              _, _ -> Awaiting(eligible:)
+              True, Ok(_), [_, ..] -> WaitingForReturns
+              _, _, _ -> Awaiting(eligible:)
             }
           policy.Consult(point:) -> Recommended(consulting: Some(point))
           // A deny that answered a delegate's return can refuse nobody's
@@ -768,6 +771,21 @@ pub fn due(occurrence: Occurrence(o)) -> Option(Timestamp) {
   }
 }
 
+/// The set a bundle waits for because the policy's latest answer was a
+/// deny that could refuse nobody's act: it answered a delegate's return,
+/// and sent the bundle to the policy's default set (`deny_asks`, ADR
+/// 0078). The deny stands until an act changes the list or rejects it, so
+/// every act on the bundle asks the policy again meanwhile. `None` once a
+/// later answer replaced it.
+pub fn sent_back_to(occurrence: Occurrence(o)) -> Option(Eligible) {
+  list.fold(occurrence.entries, None, fn(sent, entry) {
+    case entry.event {
+      entry.PolicyApplied(deny_asks:, ..) -> deny_asks
+      _ -> sent
+    }
+  })
+}
+
 /// When a bundle's last handed-over item returned, if the policy has not
 /// answered since: the policy is asked again on the list as it stands at
 /// the bundle's next wake-up, which is due from that time (ADR 0078).
@@ -1029,11 +1047,42 @@ pub fn has_unjudged(occurrence: Occurrence(o)) -> Bool {
 /// judgments that differ from the pre-judgment (a pre-approved item
 /// changed or removed, a pre-denied one kept). All zero without an item
 /// policy.
+///
+/// `handed_over` is read from the record and not from the states: it
+/// counts the items ever handed to a delegate point, and an item that came
+/// back unjudged and that an operator then judged no longer shows it in
+/// its state.
 pub fn judgment_counts(occurrence: Occurrence(o)) -> JudgmentCounts {
-  counts_of(item_states(occurrence))
+  JudgmentCounts(
+    ..counts_of(item_states(occurrence)),
+    handed_over: list.length(ever_handed_over(occurrence)),
+  )
 }
 
-/// The judgment counts of these item states.
+/// The names of the items ever handed to a delegate point, by the item
+/// policy at admission or by an operator's act, each once however often it
+/// was handed over.
+fn ever_handed_over(occurrence: Occurrence(o)) -> List(String) {
+  list.flat_map(events(occurrence), fn(event) {
+    case event {
+      entry.PolicyApplied(items:, item_version: Some(_), ..) ->
+        list.filter_map(items, fn(pair) {
+          case pair.1 {
+            item_policy.HandTo(_) -> Ok(pair.0)
+            _ -> Error(Nil)
+          }
+        })
+      entry.HandedOver(to:, ..) -> list.map(to, fn(pair) { pair.0 })
+      _ -> []
+    }
+  })
+  |> list.unique
+}
+
+/// The judgment counts of these item states. Its `handed_over` counts the
+/// items whose state shows a hand-over, which is every such item until a
+/// person judges one that returned unjudged; `judgment_counts` takes that
+/// count from the record instead.
 pub fn counts_of(states: List(#(String, ItemState))) -> JudgmentCounts {
   list.fold(states, no_counts, fn(counts, pair) {
     case pair.1 {

@@ -621,3 +621,55 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
   }
   invariants(env, desk)
 }
+
+/// The schema keeps an id of at most 255 bytes. A bundle whose key is
+/// that long still hands an item over: the delegate's key is bounded, and
+/// the hand-over, the return and the release all commit.
+pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let point = kit.tag("orders")
+  let review_point = kit.tag("review")
+  let desk = orders(env, point, review_point)
+  let finance = review(env, review_point, point)
+  let tag = kit.tag("order")
+  let id = tag <> string.repeat("k", 255 - string.byte_size(tag))
+  assert string.byte_size(id) == 255
+  // The refund is handed over at admission.
+  let assert Ok(waiting) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key: id,
+      proposal: proposal(
+        plan([#("reply", "reply thanks"), #("refund", "refund 80")]),
+      ),
+    ))
+  assert occurrence.outstanding(waiting) == [#("refund", review_point)]
+  let refund =
+    kit.scalar(
+      env.db,
+      "SELECT id FROM decisions_occurrences WHERE point = $1",
+      [pog.text(review_point)],
+      decode.string,
+    )
+  assert string.byte_size(refund) <= 255
+  let assert Ok(_) =
+    kit.tx(env, fn(tx) {
+      use card <- result.try(
+        decisions.open(
+          finance,
+          tx,
+          occurrence: refund,
+          by: vocabulary.Validator("bia", ["finance"]),
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.decide(finance, tx, card, vocabulary.Approve)
+    })
+  let assert Ok(_) = kit.tx(env, decisions.wake(desk, _, occurrence: id))
+  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, id))
+  let assert occurrence.Released(final:, ..) = known.status
+  assert final == plan([#("reply", "reply thanks"), #("refund", "refund 80")])
+  invariants(env, desk)
+}
