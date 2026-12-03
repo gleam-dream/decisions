@@ -28,7 +28,7 @@ import decisions/store.{type Stored, Stored}
 import decisions/vocabulary.{
   type Assessment, type Effect, type ExpiryCause, type Facts, type Item,
   type Manifest, type Parent, type Reason, type Recommendation, type Ref,
-  type Subject, type Trigger, type Verdict,
+  type Subject, type Surface, type Trigger, type Verdict,
 }
 import decisions/wire.{type Codec}
 import gleam/dynamic/decode.{type Decoder}
@@ -133,6 +133,10 @@ pub type Event(output) {
   /// (`decisions.decide_bundle`): kept, changed, added or moved items are
   /// kept, removed ones are not. An item they leave out stands as the item
   /// policy pre-judged it. It is empty for every other verdict.
+  ///
+  /// `surface` is what the application said the verdict came through
+  /// (`decisions.through`), never read by the library; `None` when it said
+  /// nothing, as on every record written before surfaces existed.
   Decided(
     by: String,
     verdict: Verdict(output),
@@ -140,6 +144,7 @@ pub type Event(output) {
     holds: List(String),
     reasons: List(#(Item, Reason)),
     judged: List(JudgedItem),
+    surface: Option(Surface),
   )
   /// A verdict whose release the guard or the gated tool refused, so the
   /// verdict's transaction rolled back. Appended afterwards by
@@ -153,13 +158,20 @@ pub type Event(output) {
     /// The policy version whose deny refused the verdict
     /// (`decisions.PolicyDenies`); `None` for a refusal at release.
     denied_by: Option(Int),
+    /// The refused verdict's surface, as on `Decided`.
+    surface: Option(Surface),
   )
   /// A verdict after the fact, on a sampled and released occurrence.
   /// `reasons`, as on `Decided`, holds the item reasons the reviewer
   /// supplied (`decisions.review_bundle` or `decisions.reject_reviewed_bundle`): one for every item a correction
   /// changed, and any others they gave for unchanged items; empty
-  /// otherwise.
-  Reviewed(by: String, verdict: Verdict(output), reasons: List(#(Item, Reason)))
+  /// otherwise. `surface` is as on `Decided`.
+  Reviewed(
+    by: String,
+    verdict: Verdict(output),
+    reasons: List(#(Item, Reason)),
+    surface: Option(Surface),
+  )
   /// The accepted output waits until `until` before release, and its
   /// decider may withdraw it meanwhile.
   Held(until: Timestamp)
@@ -180,6 +192,7 @@ pub type Event(output) {
   /// items judged, as on `Decided`, where each handed-over item went
   /// (`to`, item name to point), and the list as it stands after their
   /// judgments, the handed-over items as they were. It is not a verdict.
+  /// `surface` is what the act came through, as on `Decided`.
   HandedOver(
     by: String,
     seen: Int,
@@ -188,10 +201,14 @@ pub type Event(output) {
     judged: List(JudgedItem),
     to: List(#(String, String)),
     standing: output,
+    surface: Option(Surface),
   )
   /// A delegate point's result for one handed-over item
   /// (`decisions.returned`): the point, the item, who judged it there when
-  /// a person did, the result, and the list as it then stands.
+  /// a person did, the result, and the list as it then stands. It carries
+  /// no surface: the person's act is the delegate's own `Decided` entry on
+  /// the delegate occurrence, which has it, and a second copy here could
+  /// only repeat it or disagree with it.
   Returned(
     from: String,
     item: Item,
@@ -545,7 +562,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           json.object([#("by", json.string(by)), #("note", json.string(note))]),
         ),
       )
-    Decided(by:, verdict:, seen:, holds:, reasons:, judged:) -> {
+    Decided(by:, verdict:, seen:, holds:, reasons:, judged:, surface:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
       exact_object(
         [#("by", json.string(by))],
@@ -560,10 +577,11 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
             [] -> []
             _ -> [#("judged", json.array(judged, judged_item))]
           },
+          surface_member(surface),
         ]),
       )
     }
-    VerdictRefused(by:, verdict:, seen:, reason:, denied_by:) -> {
+    VerdictRefused(by:, verdict:, seen:, reason:, denied_by:, surface:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
       exact_object(
         [#("by", json.string(by))],
@@ -574,18 +592,19 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
             Some(version) -> [#("denied_by", json.int(version))]
             None -> []
           },
+          surface_member(surface),
         ]),
       )
     }
-    Reviewed(by:, verdict:, reasons:) -> {
+    Reviewed(by:, verdict:, reasons:, surface:) -> {
       use verdict <- result.map(wire.verdict(verdict, output))
       exact_object(
         [#("by", json.string(by))],
         #("verdict", verdict),
-        item_reasons(reasons),
+        list.append(item_reasons(reasons), surface_member(surface)),
       )
     }
-    HandedOver(by:, seen:, holds:, reasons:, judged:, to:, standing:) -> {
+    HandedOver(by:, seen:, holds:, reasons:, judged:, to:, standing:, surface:) -> {
       use standing <- result.map(wire.encode(output, standing))
       exact_object(
         [
@@ -608,6 +627,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
               }),
             ),
           ],
+          surface_member(surface),
         ]),
       )
     }
@@ -813,7 +833,16 @@ fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
     [],
     decode.list(judged_item_decoder()),
   )
-  decode.success(Decided(by:, verdict:, seen:, holds:, reasons:, judged:))
+  use surface <- surface_decoder
+  decode.success(Decided(
+    by:,
+    verdict:,
+    seen:,
+    holds:,
+    reasons:,
+    judged:,
+    surface:,
+  ))
 }
 
 fn judged_item(one: JudgedItem) -> Json {
@@ -894,6 +923,7 @@ fn handed_over_decoder(standing: o) -> Decoder(Event(o)) {
       decode.success(#(item, point))
     }),
   )
+  use surface <- surface_decoder
   decode.success(HandedOver(
     by:,
     seen:,
@@ -902,6 +932,7 @@ fn handed_over_decoder(standing: o) -> Decoder(Event(o)) {
     judged:,
     to:,
     standing:,
+    surface:,
   ))
 }
 
@@ -920,6 +951,42 @@ fn item_reasons(reasons: List(#(Item, Reason))) -> List(#(String, Json)) {
     [] -> []
     _ -> [#("reasons", json.array(reasons, item_reason))]
   }
+}
+
+/// The surface of a person's act, written only when the application gave
+/// one, so an act without one is stored as before surfaces existed.
+fn surface_member(surface: Option(Surface)) -> List(#(String, Json)) {
+  case surface {
+    Some(surface) -> [
+      #("surface", json.string(vocabulary.surface_name(surface))),
+    ]
+    None -> []
+  }
+}
+
+/// The surface of a person's act, as `surface_member` writes it: a surface's name,
+/// or no member. The name is read through `vocabulary.surface` and must be
+/// the name that gives back, so a `null`, an empty text and a text longer
+/// than a surface holds are no entry this library wrote, and do not decode.
+fn surface_decoder(
+  next: fn(Option(Surface)) -> Decoder(Event(o)),
+) -> Decoder(Event(o)) {
+  decode.optional_field(
+    "surface",
+    None,
+    {
+      use name <- decode.then(decode.string)
+      case vocabulary.surface(name:) {
+        Some(surface) ->
+          case vocabulary.surface_name(surface) == name {
+            True -> decode.success(Some(surface))
+            False -> decode.failure(None, "a surface name of at most 255 bytes")
+          }
+        None -> decode.failure(None, "a surface name that is not empty")
+      }
+    },
+    next,
+  )
 }
 
 fn item_reason(pair: #(Item, Reason)) -> Json {
@@ -957,7 +1024,15 @@ fn verdict_refused_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
     None,
     decode.optional(decode.int),
   )
-  decode.success(VerdictRefused(by:, verdict:, seen:, reason:, denied_by:))
+  use surface <- surface_decoder
+  decode.success(VerdictRefused(
+    by:,
+    verdict:,
+    seen:,
+    reason:,
+    denied_by:,
+    surface:,
+  ))
 }
 
 fn reviewed_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
@@ -967,7 +1042,8 @@ fn reviewed_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
     [],
     decode.list(item_reason_decoder()),
   )
-  decode.success(Reviewed(by:, verdict:, reasons:))
+  use surface <- surface_decoder
+  decode.success(Reviewed(by:, verdict:, reasons:, surface:))
 }
 
 /// The point a stored record belongs to, read from its first entry

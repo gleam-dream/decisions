@@ -4,7 +4,8 @@ decisions 0.4.0, decisions_otp 0.4.0 and decisions_postgres 0.5.0 are breaking
 releases. The 0.2 and 0.3 member-bundle API is removed, and a bundle is now one
 occurrence whose output is an ordered list of named commands (ADR-0077). Its
 commands are pre-judged by an item policy, judged item by item, and may be
-handed one at a time to a delegate point; a policy may deny (ADR-0078). The
+handed one at a time to a delegate point; a policy may deny (ADR-0078). An
+act given on a card can say what it came through (ADR-0081). The
 integrations expose the core's types, so each accepts only core 0.4; they are
 tagged once core 0.4.0 is on Hex.
 
@@ -176,6 +177,45 @@ and releases the list it lets through, so deliver wake-ups.
   `ItemState` is as ADR-0078 describes; the card
   document gains `items`.
 
+### An act given on a card can carry the surface it came through
+
+`decisions.through(card, surface)` says what the act given on a card comes
+through, such as `"desk"` or `"mcp:claude-desktop"` (ADR-0081). Every entry that
+records a person's judgment given on that card keeps it: `decided`, `reviewed`,
+`handed_over`, and `verdict_refused` however the verdict was refused. The
+library never reads it. A card from `open` or `resume` has none, and an act
+given without one is stored with no `surface` member. `through` never fails:
+an empty text leaves the card with no surface, and a text longer than
+`vocabulary.max_surface_bytes` (255) is cut.
+
+```gleam
+card
+|> decisions.through("mcp:" <> client)
+|> decisions.decide(desk, tx, _, Approve)
+```
+
+`entry.Decided`, `entry.Reviewed`, `entry.HandedOver` and
+`entry.VerdictRefused` gain a last field,
+`surface: Option(vocabulary.Surface)`; `vocabulary.surface_name` gives its
+text. A pattern with `..` compiles unchanged; a pattern that names every
+field, or a constructor, adds it.
+
+`occurrence.verdicts`, `occurrence.verdict` and `occurrence.reviews` return
+`occurrence.Given(by, verdict, surface)` records in place of pairs, so the
+surface is read where the verdict is:
+
+```gleam
+// Before
+list.map(occurrence.verdicts(known), fn(pair) { pair.0 })
+
+// After
+list.map(occurrence.verdicts(known), fn(given) { given.by })
+```
+
+No migration is needed: the surface is a member of the entry's stored text,
+written only when there is one. The export always writes it, as `null` when
+there is none (see the export below).
+
 ### What a model run received
 
 A model run keeps what it received (ADR-0079).
@@ -236,9 +276,11 @@ A model run keeps what it received (ADR-0079).
 ### Measurement
 
 `learning.bundle_tally` counts an item no person judged as `unverified`, not
-kept, and takes precision and recall over person-judged items; a list the
-policy released with nobody's verdict or review now has every item
-unverified, so precision and recall over such lists change. Such a list
+kept, and takes precision and recall over person-judged items. An item
+counts as judged when a person judged it on the bundle, in a verdict, a
+hand-over or a review, or at the delegate point it was handed to. So a list
+no person judged at all, on the bundle or at a delegate point, now has every
+item unverified, and precision and recall over such lists change. Such a list
 counts in the new `BundleTally.unchecked`, not in `as_proposed`: a list
 counts as proposed or as modified only when a person judged it or one of
 its items. Code that builds a `BundleTally` names `unchecked`. A proposal the
@@ -256,8 +298,10 @@ returns a candidate's answer on one example; both are new.
 members follow them on every document: `item_policy_version` (`null`
 without an item policy), `pre_judgments`, `items`, `item_reasons`,
 `hand_overs` and `returns`, each an empty array when there is nothing to
-say. A reader that matched the format name accepts the new one; a reader
-that refuses unknown members accepts these six.
+say. Each element of `verdicts` gains a `surface` member, and each element
+of `hand_overs` has one: the surface the act came through, or `null`. A
+reader that matched the format name accepts the new one; a reader that
+refuses unknown members accepts these six and `surface`.
 
 ## decisions_otp and decisions_postgres
 

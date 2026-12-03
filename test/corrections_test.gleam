@@ -543,7 +543,8 @@ pub fn c12_reviews_have_an_eligibility_test() {
   assert review(Validator("bia", ["audit"]), Approve) |> result.replace(Nil)
     == Error(decisions.NotEligible)
   let assert Ok(reviewed) = review(auditor, Approve)
-  assert occurrence.reviews(reviewed) == [#("rui", Approve)]
+  assert occurrence.reviews(reviewed)
+    == [occurrence.Given(by: "rui", verdict: Approve, surface: None)]
   assert review(auditor, Reject(Reason("again", None))) |> result.replace(Nil)
     == Error(decisions.NotEligible)
 }

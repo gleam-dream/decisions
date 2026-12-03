@@ -195,7 +195,8 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
     == [#("representations", "Ana representa a Clínica X (lastreada).")]
   assert occurrence.notes(early.known)
     == [#("felipe", "A empresa mudou de regime tributário na semana passada.")]
-  let assert Some(#("felipe", Correct(..))) = occurrence.verdict(early.known)
+  let assert Some(occurrence.Given(by: "felipe", verdict: Correct(..), ..)) =
+    occurrence.verdict(early.known)
   assert occurrence.assessments(early.known) == []
   assert list.length(occurrence.assessments(late.known)) == 1
   let assert Ok(document) = learning.example_to_json(late, invoice.codec())

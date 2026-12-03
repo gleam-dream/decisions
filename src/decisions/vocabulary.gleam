@@ -16,7 +16,8 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import gleam/list
-import gleam/option.{type Option}
+import gleam/option.{type Option, None, Some}
+import gleam/string
 import gleam/time/timestamp.{type Timestamp}
 
 /// A reference to immutable data. `id` names the thing and `revision`
@@ -83,6 +84,57 @@ pub fn item(name name: String) -> Result(Item, MalformedItem) {
 /// The item's name.
 pub fn item_name(item: Item) -> String {
   item.name
+}
+
+/// What an application says a person's act came through, such as `"desk"`
+/// or `"mcp:claude-desktop"`: a short name the application spells and the
+/// library keeps without reading it (`decisions.through`). A surface is
+/// never empty and never longer than `max_surface_bytes`; build it with
+/// `surface`.
+pub opaque type Surface {
+  Surface(name: String)
+}
+
+/// The most bytes a surface's name holds, the length the PostgreSQL store
+/// keeps for a name.
+pub const max_surface_bytes = 255
+
+/// The surface named `name`. An empty name names no surface, so there is
+/// none; a name longer than `max_surface_bytes` is cut to that length on a
+/// character boundary, so an entry that carries it cannot grow without
+/// limit. It never fails: a surface decides nothing, and a name the
+/// application spelled badly must not cost a person their verdict.
+pub fn surface(name name: String) -> Option(Surface) {
+  case name, string.byte_size(name) <= max_surface_bytes {
+    "", _ -> None
+    _, True -> Some(Surface(name:))
+    _, False ->
+      Some(
+        Surface(name: first_bytes(
+          string.to_graphemes(name),
+          max_surface_bytes,
+          "",
+        )),
+      )
+  }
+}
+
+/// The surface's name.
+pub fn surface_name(surface: Surface) -> String {
+  surface.name
+}
+
+/// The longest prefix of whole characters that fits in `budget` bytes.
+fn first_bytes(graphemes: List(String), budget: Int, kept: String) -> String {
+  case graphemes {
+    [first, ..rest] ->
+      case string.byte_size(first) <= budget {
+        True ->
+          first_bytes(rest, budget - string.byte_size(first), kept <> first)
+        False -> kept
+      }
+    [] -> kept
+  }
 }
 
 /// What recommended. Agreement and accuracy are counted per value of this

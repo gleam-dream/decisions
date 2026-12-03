@@ -42,7 +42,8 @@ import decisions/store
 import decisions/vocabulary.{
   type Assessment, type Effect, type ExpiryCause, type Facts, type Item,
   type Manifest, type Parent, type Reason, type Recommendation, type Ref,
-  type Subject, type Trigger, type Verdict, Approve, Correct, Reject,
+  type Subject, type Surface, type Trigger, type Verdict, Approve, Correct,
+  Reject,
 }
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -1211,17 +1212,25 @@ pub fn item_reasons(occurrence: Occurrence(o)) -> List(ItemReason) {
   })
 }
 
+/// A verdict as a person gave it, read from its `decided` or `reviewed`
+/// entry: who gave it, the verdict, and what the application said it came
+/// through (`decisions.through`), `None` when it said nothing.
+pub type Given(output) {
+  Given(by: String, verdict: Verdict(output), surface: Option(Surface))
+}
+
 /// The first verdict the occurrence waited for, when a validator gave one.
-pub fn verdict(occurrence: Occurrence(o)) -> Option(#(String, Verdict(o))) {
+pub fn verdict(occurrence: Occurrence(o)) -> Option(Given(o)) {
   list.first(verdicts(occurrence)) |> option.from_result
 }
 
 /// Every verdict the occurrence waited for, in order. More than one when
 /// the policy asked for several approvals.
-pub fn verdicts(occurrence: Occurrence(o)) -> List(#(String, Verdict(o))) {
+pub fn verdicts(occurrence: Occurrence(o)) -> List(Given(o)) {
   list.filter_map(events(occurrence), fn(event) {
     case event {
-      entry.Decided(by:, verdict:, ..) -> Ok(#(by, verdict))
+      entry.Decided(by:, verdict:, surface:, ..) ->
+        Ok(Given(by:, verdict:, surface:))
       _ -> Error(Nil)
     }
   })
@@ -1250,7 +1259,7 @@ pub fn seen(occurrence: Occurrence(o)) -> List(#(String, Int)) {
 /// it, and the tallies read it.
 pub fn reviewed(occurrence: Occurrence(o)) -> o {
   list.fold(reviews(occurrence), standing(occurrence).0, fn(output, review) {
-    case review.1 {
+    case review.verdict {
       Correct(output: corrected, ..) -> corrected
       Approve | Reject(_) -> output
     }
@@ -1258,10 +1267,11 @@ pub fn reviewed(occurrence: Occurrence(o)) -> o {
 }
 
 /// Verdicts given after the fact, on a sampled occurrence.
-pub fn reviews(occurrence: Occurrence(o)) -> List(#(String, Verdict(o))) {
+pub fn reviews(occurrence: Occurrence(o)) -> List(Given(o)) {
   list.filter_map(events(occurrence), fn(event) {
     case event {
-      entry.Reviewed(by:, verdict:, ..) -> Ok(#(by, verdict))
+      entry.Reviewed(by:, verdict:, surface:, ..) ->
+        Ok(Given(by:, verdict:, surface:))
       _ -> Error(Nil)
     }
   })

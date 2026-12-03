@@ -20,7 +20,7 @@ import decisions/policy.{
 import decisions/testing
 import decisions/view
 import decisions/vocabulary.{
-  type Item, type Validator, Correct, Manifest, Reason, Recommendation,
+  type Item, type Validator, Approve, Correct, Manifest, Reason, Recommendation,
   RuleFired, Rules, Trigger, Validator,
 }
 import decisions/wire
@@ -2910,26 +2910,31 @@ pub fn leaving_out_an_item_nobody_judged_keeps_the_recall_test() {
 
 const rhea = Validator(subject: "rhea", holds: ["auditors"])
 
+/// A bundle desk whose policy releases every list and samples it for the
+/// auditors' review.
+fn sampled_desk() -> Desk(Bundle(Command), Bundled, Tx) {
+  decisions.desk(
+    point() |> decisions.reviewed_by("auditors"),
+    drives: fn(_) {
+      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) {
+      Ok(policies.checked(
+        version: 1,
+        rules: [When(Always, Proceed(policy.PerCent(100), None))],
+        otherwise: AnyoneHolding("nobody"),
+      ))
+    },
+    over: memory.port(),
+  )
+}
+
 /// A list the policy released and sampled, and a reviewer corrected
 /// afterwards, taking the follow-up out.
 fn reviewed_order(w: World) -> Occurrence(Bundle(Command)) {
-  let sampled =
-    decisions.desk(
-      point() |> decisions.reviewed_by("auditors"),
-      drives: fn(_) {
-        Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-          Ok(Nil)
-        })
-      },
-      under: fn(_) {
-        Ok(policies.checked(
-          version: 1,
-          rules: [When(Always, Proceed(policy.PerCent(100), None))],
-          otherwise: AnyoneHolding("nobody"),
-        ))
-      },
-      over: memory.port(),
-    )
+  let sampled = sampled_desk()
   let released =
     recommend(
       w,
@@ -3542,4 +3547,349 @@ pub fn a_candidate_item_in_another_place_is_moved_test() {
     ).tally
   assert #(unjudged.moved, unjudged.unverified, unjudged.unchecked)
     == #(0, 2, 1)
+}
+
+// -- The surface an act came through (ADR 0081) -----------------------------------------
+
+const agent = "mcp:claude-desktop"
+
+/// The surface of each entry of `kind`, by name, in record order.
+fn surfaces(known: Occurrence(o), kind: String) -> List(option.Option(String)) {
+  list.filter_map(known.entries, fn(e) {
+    case entry.kind(e.event) == kind, e.event {
+      True, entry.Decided(surface:, ..)
+      | True, entry.Reviewed(surface:, ..)
+      | True, entry.VerdictRefused(surface:, ..)
+      | True, entry.HandedOver(surface:, ..)
+      -> Ok(option.map(surface, vocabulary.surface_name))
+      _, _ -> Error(Nil)
+    }
+  })
+}
+
+/// A bundle verdict keeps the card's surface on its `decided` entry, and a
+/// preview through that card writes nothing.
+pub fn a_bundle_verdict_keeps_its_surface_test() {
+  let w = world.new()
+  let asks =
+    desk_under(policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: AnyoneHolding("ops"),
+    ))
+  let _ = recommend(w, asks, "order-160", order([#("reply", Reply("thanks"))]))
+  let c = card(w, asks, "order-160", ana) |> decisions.through(agent)
+  let before = world.read(w, asks, "order-160")
+  let assert Ok(decisions.WouldRelease(..)) =
+    world.in_tx(w, decisions.preview(asks, _, c, decisions.judging(c)))
+  assert world.read(w, asks, "order-160") == before
+  let assert Ok(approved) =
+    world.in_tx(w, decisions.decide_bundle(asks, _, c, decisions.judging(c)))
+  assert surfaces(approved, "decided") == [Some(agent)]
+}
+
+/// A verdict the policy denies keeps its surface on the `verdict_refused`
+/// entry, beside the version that denied it. The same refusal recorded
+/// again through another surface appends nothing.
+pub fn a_denied_verdict_keeps_its_surface_test() {
+  let w = world.new()
+  let d = desk_under(deny_policy())
+  let shown =
+    order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(1200))])
+  let _ = recommend(w, d, "order-161", shown)
+  let c = card(w, d, "order-161", ana)
+  let with_refund = fn(c) {
+    bundle.whole(
+      decisions.judging(c),
+      final: order([
+        #("reply", Reply("thanks")),
+        #("invoice", IssueInvoice(1200)),
+        #("refund", Refund(80)),
+      ]),
+      reasons: [#(named("refund"), Reason("customer overpaid", None))],
+    )
+  }
+  let refuse = fn(c) {
+    let assert Error(decisions.PolicyDenies(rollback:, ..)) =
+      world.in_tx(w, decisions.decide_bundle(d, _, c, with_refund(c)))
+    let assert Ok(kept) =
+      world.in_tx(w, decisions.record_refusal(d, _, rollback))
+    kept
+  }
+  let kept = refuse(decisions.through(c, agent))
+  assert surfaces(kept, "verdict_refused") == [Some(agent)]
+  let assert [Some(1)] =
+    list.filter_map(kept.entries, fn(e) {
+      case e.event {
+        entry.VerdictRefused(denied_by:, ..) -> Ok(denied_by)
+        _ -> Error(Nil)
+      }
+    })
+  // The same verdict, refused again for the same reason: one refusal, with
+  // the surface it was first given through.
+  let again = refuse(decisions.through(c, "desk"))
+  assert surfaces(again, "verdict_refused") == [Some(agent)]
+}
+
+/// An approval of a list a return left denied is refused by the re-ask
+/// (`occurrence.sent_back_to`), and that refusal keeps the surface too.
+pub fn an_approval_a_return_left_denied_keeps_its_surface_test() {
+  let w = world.new()
+  let d = unitemised_strict_desk()
+  let _ = recommend(w, d, "order-162", order_77())
+  let c = card(w, d, "order-162", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk_to(unitemised_strict_desk),
+      "order-162/invoice/1",
+      Correct(IssueInvoice(100), Reason("goodwill", None)),
+    )
+  wake_bundle(w, d, "order-162")
+  let again = card(w, d, "order-162", ana) |> decisions.through(agent)
+  let assert Error(decisions.PolicyDenies(rollback:, ..)) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      again,
+      decisions.judging(again),
+    ))
+  let assert Ok(kept) = world.in_tx(w, decisions.record_refusal(d, _, rollback))
+  assert surfaces(kept, "verdict_refused") == [Some(agent)]
+}
+
+/// An operator's agent hands an item over through a card: the `handed_over`
+/// entry keeps the surface. The delegate's verdict keeps its own, on the
+/// delegate occurrence, and the same act sent again through another
+/// surface stands with the first.
+pub fn a_hand_over_and_the_delegates_verdict_keep_their_surfaces_test() {
+  let w = world.new()
+  let d = order_desk(False)
+  let _ = recommend(w, d, "order-163", order_77())
+  let c = card(w, d, "order-163", ana)
+  let judgment = fn(c) {
+    decisions.judging(c)
+    |> bundle.keep(named("followup"), reason: None)
+    |> bundle.hand_over(named("invoice"), to: "invoice-review")
+  }
+  let through_agent = decisions.through(c, agent)
+  let before = world.read(w, d, "order-163")
+  let assert Ok(decisions.WouldWaitForReturns) =
+    world.in_tx(w, decisions.preview(
+      d,
+      _,
+      through_agent,
+      judgment(through_agent),
+    ))
+  assert world.read(w, d, "order-163") == before
+  let assert Ok(handed) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      through_agent,
+      judgment(through_agent),
+    ))
+  assert surfaces(handed, "handed_over") == [Some(agent)]
+  // Sent again from the desk screen: the same act, which stands.
+  let at_desk = decisions.through(c, "desk")
+  let assert Ok(again) =
+    world.in_tx(w, decisions.decide_bundle(d, _, at_desk, judgment(at_desk)))
+  assert again.entries == handed.entries
+  // Finance judges at its own desk screen.
+  let review =
+    open_review(w, False, "order-163/invoice/1") |> decisions.through("desk")
+  let assert Ok(judged) =
+    world.in_tx(w, decisions.decide(review_desk(False), _, review, Approve))
+  assert surfaces(judged, "decided") == [Some("desk")]
+  // The bundle's `returned` entry names who judged and repeats no surface.
+  let returned = world.read(w, d, "order-163")
+  assert surfaces(returned, "handed_over") == [Some(agent)]
+  assert kinds(returned)
+    == ["recommended", "policy_applied", "opened", "handed_over", "returned"]
+}
+
+/// A bundle review keeps the card's surface on its `reviewed` entry.
+pub fn a_bundle_review_keeps_its_surface_test() {
+  let w = world.new()
+  let sampled = sampled_desk()
+  let _ =
+    recommend(
+      w,
+      sampled,
+      "order-164",
+      order([#("reply", Reply("thanks")), #("followup", ScheduleFollowup(7))]),
+    )
+  let assert Ok(reviewed) =
+    world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled,
+        _,
+        card(w, sampled, "order-164", rhea) |> decisions.through(agent),
+        final: order([#("reply", Reply("thanks"))]),
+        reasons: [#(named("followup"), Reason("already booked", None))],
+      ),
+    )
+  assert surfaces(reviewed, "reviewed") == [Some(agent)]
+}
+
+/// The member names of each element of the export's list `name`.
+fn element_members(text: String, name: String) -> List(List(String)) {
+  list_at(text, name, decode.dict(decode.string, decode.dynamic))
+  |> list.map(fn(object) { list.sort(dict.keys(object), string.compare) })
+}
+
+fn surfaces_at(text: String, name: String) -> List(option.Option(String)) {
+  list_at(text, name, decode.at(["surface"], decode.optional(decode.string)))
+}
+
+/// Every exported verdict, review and person hand-over has a `surface`
+/// member: the surface the act came through, or null. A member that is
+/// always there needs no reader to tell "none" from "not written".
+pub fn the_export_always_names_the_surface_test() {
+  let w = world.new()
+  let d = order_desk(False)
+  // Ana's agent hands the invoice over and keeps the follow-up; finance
+  // approves at a card that names no surface.
+  let _ = recommend(w, d, "order-165", order_77())
+  let c = card(w, d, "order-165", ana) |> decisions.through(agent)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  let assert Ok(judged) =
+    review_by_bo(w, review_desk(False), "order-165/invoice/1", Approve)
+  let text = document(exported(w, world.read(w, d, "order-165")))
+  assert member_names(text) == list.sort(members, string.compare)
+  assert element_members(text, "hand_overs")
+    == [["by", "item", "point", "surface"]]
+  assert surfaces_at(text, "hand_overs") == [Some(agent)]
+  // The delegate's verdict, on the delegate occurrence, given with none.
+  let assert Ok(example) =
+    learning.example(judged, as_of: memory.now(w.db), from: archive())
+  let assert Ok(finance) = learning.example_to_json(example, command_codec())
+  assert element_members(finance, "verdicts") == [["by", "surface", "verdict"]]
+  assert surfaces_at(finance, "verdicts") == [None]
+  // A hand-over given with none, and a review through the agent.
+  let _ = recommend(w, d, "order-166", order_77())
+  let plain = card(w, d, "order-166", ana)
+  let assert Ok(handed) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      plain,
+      decisions.judging(plain)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  assert surfaces_at(document(exported(w, handed)), "hand_overs") == [None]
+  let sampled = sampled_desk()
+  let _ =
+    recommend(w, sampled, "order-167", order([#("reply", Reply("thanks"))]))
+  let assert Ok(reviewed) =
+    world.in_tx(
+      w,
+      decisions.review_bundle(
+        sampled,
+        _,
+        card(w, sampled, "order-167", rhea) |> decisions.through(agent),
+        final: order([#("reply", Reply("thanks"))]),
+        reasons: [],
+      ),
+    )
+  let text = document(exported(w, reviewed))
+  assert element_members(text, "verdicts") == [["by", "surface", "verdict"]]
+  assert surfaces_at(text, "verdicts") == [Some(agent)]
+}
+
+// -- What people let through, when a policy changed the list -----------------------
+
+/// An order whose model read the balance, on a desk that releases every
+/// list and samples it for review, with the item policy of `item_rules`.
+fn reviewed_after_release(
+  w: World,
+  key: String,
+  list: Bundle(Command),
+  review: Bool,
+) -> learning.Example(Bundle(Command)) {
+  let d =
+    itemised_desk(policies.checked(
+      version: 1,
+      rules: [When(Always, Proceed(policy.PerCent(100), None))],
+      otherwise: AnyoneHolding("ops"),
+    ))
+  let assert Ok(released) =
+    world.in_tx(w, decisions.recommend_once(
+      d,
+      _,
+      key:,
+      proposal: decisions.proposal(
+        trigger: Trigger(kind: "message", id: key),
+        about: world.ana,
+        context: Manifest(refs: [], renderer: "order-1"),
+        recommending: Recommendation(
+          output: list,
+          by: Rules("order-model", "1"),
+          explanation: RuleFired("order"),
+          signals: [],
+          reads: [vocabulary.Ref("balance", key, "1")],
+        ),
+      ),
+    ))
+  let assert occurrence.Released(final:, ..) = released.status
+  let known = case review {
+    False -> released
+    True -> {
+      // The reviewer gives back the list as released: an approval.
+      let assert Ok(reviewed) =
+        world.in_tx(
+          w,
+          decisions.review_bundle(
+            d,
+            _,
+            card(w, d, key, rhea),
+            final:,
+            reasons: [],
+          ),
+        )
+      reviewed
+    }
+  }
+  exported(w, known)
+}
+
+/// The item policy took the refund out of the recommended list, and a
+/// reviewer approved the list as released. What people let through is the
+/// list without the refund, which is not what the model recommended, so the
+/// model's read counts as made for a corrected recommendation. An approval of
+/// a list no policy changed still agrees, and a list no person judged is
+/// still unjudged.
+pub fn an_approval_of_a_list_a_policy_changed_is_not_agreement_test() {
+  let w = world.new()
+  let tally = fn(example) {
+    let assert [#("balance", tally)] = learning.read_tally([example])
+    #(tally.agreed, tally.corrected, tally.unjudged)
+  }
+  let with_refund =
+    order([#("reply", Reply("thanks")), #("refund", Refund(80))])
+  let plain = order([#("reply", Reply("thanks"))])
+  assert tally(reviewed_after_release(w, "order-170", with_refund, True))
+    == #(0, 1, 0)
+  assert tally(reviewed_after_release(w, "order-171", plain, True))
+    == #(1, 0, 0)
+  assert tally(reviewed_after_release(w, "order-172", with_refund, False))
+    == #(0, 0, 1)
 }

@@ -4,7 +4,7 @@
 
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/entry
-import decisions/learning.{Archive, ReadTally, Replay, Tally}
+import decisions/learning.{Archive, Read, ReadTally, Replay, Tally}
 import decisions/memory.{type Tx}
 import decisions/model
 import decisions/occurrence
@@ -284,21 +284,21 @@ pub fn reads_are_kept_as_received_test() {
 
 fn abstains() -> model.Model(String) {
   model.new(fn(_, sources: model.Sources) {
-    let _ = sources.read("rule", "s1")
+    use _ <- result.try(sources.read("rule", "s1"))
     Error(model.failure(model.Declined("no rule")))
   })
 }
 
 fn declines() -> model.Model(String) {
   model.new(fn(_, sources: model.Sources) {
-    let _ = sources.read("classifier", "s2")
+    use _ <- result.try(sources.read("classifier", "s2"))
     Error(model.failure(model.Declined("unsure")))
   })
 }
 
 fn answers() -> model.Model(String) {
   model.new(fn(_, sources: model.Sources) {
-    let _ = sources.read("llm", "s3")
+    use _ <- result.try(sources.read("llm", "s3"))
     Ok(answer("x", []))
   })
 }
@@ -489,6 +489,67 @@ pub fn a_reporting_stage_that_reports_no_reads_has_none_test() {
     == Error(model.failure(model.ProviderFailed("llm", "503")))
 }
 
+pub fn a_reporting_model_keeps_its_count_inside_an_observed_one_test() {
+  // The tool read `lost` and failed; the agent received only `kept`, or
+  // nothing. An observed model that runs the agent, alone or as a stage
+  // of a cascade, must not put `lost` on its own record: the read is the
+  // agent's to count, and the agent did not count it (ADR 0009).
+  let agent = fn(reports: List(Ref), answering: Bool) {
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("tool", "lost")
+      case answering {
+        True -> Ok(answer("x", reports))
+        False ->
+          Error(model.Failure(
+            cause: model.Declined("no"),
+            evidence: [],
+            reads: reports,
+          ))
+      }
+    })
+  }
+  let around = fn(inner: model.Model(String)) {
+    model.new(fn(c, sources: model.Sources) {
+      let _ = sources.read("a", "0")
+      let ran = model.run(inner, c, sources)
+      let _ = sources.read("z", "9")
+      ran
+    })
+  }
+  let kept = read("tool", "kept")
+  // Alone: what the agent reported, in the place it ran.
+  let assert Ok(alone) =
+    model.run(around(agent([kept], True)), context(), sources())
+  assert alone.reads == [read("a", "0"), kept, read("z", "9")]
+  let assert Ok(silent) =
+    model.run(around(agent([], True)), context(), sources())
+  assert silent.reads == [read("a", "0"), read("z", "9")]
+  // Failing: the same on the failure.
+  let assert Error(failed) =
+    model.run(around(agent([kept], False)), context(), sources())
+  assert failed.reads == [read("a", "0"), kept, read("z", "9")]
+  // As a stage that abstains: its reads are in its abstention, and the
+  // read it did not report is nowhere.
+  let assert Ok(staged) =
+    model.run(
+      around(model.cascade([agent([], False), answers()])),
+      context(),
+      sources(),
+    )
+  assert staged.reads == [read("a", "0"), read("llm", "s3"), read("z", "9")]
+  assert vocabulary.abstained(staged.explanation)
+    == [Abstention(reads: [], reason: "no")]
+  // A read the enclosing model made itself stays its own, also when a
+  // stage that abstained made the same read.
+  let same =
+    model.new(fn(c, sources: model.Sources) {
+      let _ = sources.read("rule", "s1")
+      model.run(model.cascade([abstains(), answers()]), c, sources)
+    })
+  let assert Ok(shared) = model.run(same, context(), sources())
+  assert shared.reads == [read("rule", "s1"), read("llm", "s3")]
+}
+
 pub fn an_abstention_keeps_a_bounded_reason_test() {
   // The reason is the model's text and is stored with every answer of the
   // cascade, so it is cut as a raise's reason is.
@@ -607,6 +668,40 @@ pub fn the_export_holds_what_abstaining_stages_read_test() {
       tally: Tally(agreed: 1, judged: 1, rejected: 0, right: 0, assessed: 0),
       unanswered: [],
     )
+  // The stages fail on a read the example does not hold, so `unanswered`
+  // being empty above says the replay supplied every one of them: without
+  // the reads of the stages that abstained, the first stage is unanswered.
+  let without_abstained =
+    learning.Example(..example, reads: list.drop(example.reads, 2))
+  let assert Replay(unanswered: [#("k4", failure)], ..) =
+    learning.replay([without_abstained], cascade(), same: fn(a, b) { a == b })
+  assert failure.cause == model.NotRecorded("rule", "s1")
+}
+
+pub fn an_archive_read_the_record_holds_is_not_added_again_test() {
+  // The record holds the balance read once. The archive returns it twice,
+  // and a read the record does not hold twice: the first is not added at
+  // all, however often the archive names it, and the second is kept as the
+  // archive gave it.
+  let w = world.new()
+  let balance = read("balance", "a")
+  let elsewhere =
+    Read(name: "ledger", argument: "b", result: read("ledger", "b"))
+  let on_record = Read(name: "balance", argument: "a", result: balance)
+  let _ = recommend(w, "k6", answer("x", [balance]))
+  let assert Ok(example) =
+    learning.example(
+      world.read(w, desk(), "k6"),
+      as_of: memory.now(w.db),
+      from: Archive(..archive(), reads: fn(_) {
+        [on_record, elsewhere, on_record, elsewhere]
+      }),
+    )
+  assert list.map(example.reads, fn(pair) { pair.0 })
+    == [on_record, elsewhere, elsewhere]
+  let assert [#("balance", balances), #("ledger", ledgers)] =
+    learning.read_tally([example])
+  assert #(learning.times(balances), learning.times(ledgers)) == #(1, 2)
 }
 
 pub fn a_read_two_stages_received_differently_replays_as_the_later_test() {
@@ -643,6 +738,40 @@ pub fn a_read_two_stages_received_differently_replays_as_the_later_test() {
     == ["rate at revision 1", "rate at revision 2"]
   assert learning.sources(example).read("rate", "brl")
     == Ok(model.Captured(ref: rate("2"), body: "rate at revision 2"))
+
+  // The same limit from the other side. A model read the rate at revision
+  // 1 itself and then ran a cascade whose first stage read it at revision
+  // 2 and abstained. The record keeps the stage's read in its abstention
+  // and the model's on the recommendation, and no order between the two
+  // lists, so the export puts the model's own read last and a replay
+  // answers with it, though it was received first.
+  let _ =
+    recommend(
+      w,
+      "k7",
+      Recommendation(
+        ..answer("x", [rate("1")]),
+        explanation: Cascaded(
+          first: Abstention(reads: [rate("2")], reason: "no rule"),
+          rest: [],
+          answer: RuleFired("probe"),
+        ),
+      ),
+    )
+  let assert Ok(example) =
+    learning.example(
+      world.read(w, desk(), "k7"),
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { [] },
+        content: fn(ref: Ref) { Ok("rate at revision " <> ref.revision) },
+      ),
+    )
+  assert list.map(example.reads, fn(pair) { pair.1 })
+    == ["rate at revision 2", "rate at revision 1"]
+  assert learning.sources(example).read("rate", "brl")
+    == Ok(model.Captured(ref: rate("1"), body: "rate at revision 1"))
 }
 
 // -- Which reads a point makes -----------------------------------------------------

@@ -389,7 +389,8 @@ pub fn a_list_approved_as_proposed_is_an_approval_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-11", deploy_9())
   let assert Ok(judged) = judge(w, "deploy-11", deploy_9(), [])
-  let assert [#("felipe", Approve)] = occurrence.verdicts(judged)
+  let assert [occurrence.Given(by: "felipe", verdict: Approve, ..)] =
+    occurrence.verdicts(judged)
   let assert occurrence.Released(..) = judged.status
   assert occurrence.item_reasons(judged) == []
   let assert [#(_, tally)] = learning.bundle_tally([judged])
@@ -596,12 +597,18 @@ pub fn an_item_reason_that_names_no_item_does_not_decode_test() {
         holds: ["operators"],
         reasons:,
         judged: [],
+        surface: None,
       ),
     ),
     entry.Entry(
       seq: 7,
       at: world.t0(),
-      event: entry.Reviewed(by: "rhea", verdict: Approve, reasons:),
+      event: entry.Reviewed(
+        by: "rhea",
+        verdict: Approve,
+        reasons:,
+        surface: None,
+      ),
     ),
   ]
   list.each(entries, fn(written) {
@@ -878,7 +885,8 @@ pub fn a_reviewer_correction_reaches_the_tally_test() {
       final: reviewed_list,
       reasons: reasons_of([#("deploy", "should not have run")]),
     ))
-  let assert [#("rhea", Correct(..))] = occurrence.reviews(reviewed)
+  let assert [occurrence.Given(by: "rhea", verdict: Correct(..), ..)] =
+    occurrence.reviews(reviewed)
   let assert Ok(entry.Entry(event: entry.Reviewed(reasons:, ..), ..)) =
     list.last(reviewed.entries)
   assert reasons == [#(named("deploy"), Reason("should not have run", None))]
@@ -951,8 +959,10 @@ pub fn a_second_reviewer_judges_the_list_the_first_left_test() {
   }
   assert restore([]) == Error(decisions.ReasonMissing("deploy"))
   let assert Ok(reviewed) = restore([#("deploy", "it was due")])
-  let assert [#("rhea", Correct(..)), #("ruth", Correct(output:, ..))] =
-    occurrence.reviews(reviewed)
+  let assert [
+    occurrence.Given(by: "rhea", verdict: Correct(..), ..),
+    occurrence.Given(by: "ruth", verdict: Correct(output:, ..), ..),
+  ] = occurrence.reviews(reviewed)
   assert output == deploy_9()
   // The tally reads the list the last reviewer left.
   let assert [#(_, tally)] = learning.bundle_tally([reviewed])
@@ -978,7 +988,8 @@ pub fn a_reviewer_rejection_reaches_the_tally_test() {
   let assert Ok(reviewed) = reject_with([#("deploy", "the freeze was on")])
   // A review changes no outcome: the list stays released.
   let assert occurrence.Released(..) = reviewed.status
-  let assert [#("rhea", Reject(..))] = occurrence.reviews(reviewed)
+  let assert [occurrence.Given(by: "rhea", verdict: Reject(..), ..)] =
+    occurrence.reviews(reviewed)
   assert occurrence.item_reasons(reviewed)
     == [ItemReason("rhea", named("deploy"), Reason("the freeze was on", None))]
   // The rejected proposal counts none of its items.

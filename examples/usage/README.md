@@ -17,6 +17,7 @@ the build here. Each topic has a `run` function, and
 | `first_point`             | `first-point`             | A recommendation admitted once per key, a policy that asks `finance`, and a verdict that releases the refund once in its own transaction.        |
 | `autonomy_ladder`         | `autonomy-ladder`         | Two policy versions published as data and checked with `publishable`; the same code path files every refund.                                     |
 | `ticket`                  | `ticket`                  | A card opened in one request and decided in another from its ticket; a ticket shown to someone else is refused.                                  |
+| `surface`                 | `surface`                 | A verdict given through an operator's AI agent says so on its card, and the record keeps the surface beside who gave it.                         |
 | `four_eyes`               | `four-eyes`               | Two different approvers, neither the person who asked; escalation to managers after four hours; expiry after a day, applied by wake-ups.         |
 | `two_or_one_senior`       | `either-several`          | An eligibility with alternatives: two approvals from finance, or one from the head of finance, each alternative judged on the approvals so far.  |
 | `undo_window`             | `undo-window`             | An undo window carried by the policy's `Proceed`, and finance withdrawing during the hold; what a person approved is released at once.           |

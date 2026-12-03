@@ -30,14 +30,13 @@ import decisions.{type Point}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/internal/exact
-import decisions/internal/received
 import decisions/item_policy
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
 import decisions/vocabulary.{
   type Explanation, type Manifest, type Recommendation, type Recommender,
-  type Ref, type Verdict, Approve, Correct, Person, Ref, Reject, Right, Wrong,
+  type Ref, Approve, Correct, Person, Ref, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
 import gleam/int
@@ -649,7 +648,7 @@ fn is_accepted(known: Occurrence(o)) -> Bool {
 fn reviewed_final(known: Occurrence(Bundle(o))) -> Option(Bundle(o)) {
   let rejected =
     list.any(occurrence.reviews(known), fn(review) {
-      case review.1 {
+      case review.verdict {
         Reject(_) -> True
         Approve | Correct(..) -> False
       }
@@ -704,7 +703,7 @@ pub type Archive {
     /// into. It is given the explanation of the recommender that answered
     /// (inside a `Cascaded` one). Return `[]` when the recommendation's own
     /// reads are the whole story. A read it returns that the record already
-    /// holds is not added again.
+    /// holds is not added again, however often it returns it.
     reads: fn(Explanation) -> List(Read),
     /// The content of a reference to immutable data or evidence: the same
     /// resolver a card uses.
@@ -767,13 +766,15 @@ pub fn example(
     |> list.flat_map(fn(stage) { stage.reads })
     |> list.append(known.recommendation.reads)
     |> list.map(read_of)
+  // The record's own reads are kept as received, repeats and all. Of the
+  // archive's, one the record holds is the record's read named again, so
+  // it is left out however often the archive returns it.
   let all_reads =
     list.append(
       on_record,
-      received.without_each(
-        archive.reads(vocabulary.answering(explanation)),
-        on_record,
-      ),
+      list.filter(archive.reads(vocabulary.answering(explanation)), fn(read) {
+        !list.contains(on_record, read)
+      }),
     )
   use reads <- result.try(
     list.try_map(all_reads, fn(read) {
@@ -898,9 +899,12 @@ fn bump_read(
 /// numbers exact, as the point's codec writes them. An error means the
 /// codec cannot encode an output the example carries.
 ///
-/// Every document has the same members. After those of the occurrence
-/// come the six of the per-item supervision of a bundle (ADR 0080), each
-/// fact written once:
+/// Every document has the same members. Each of `verdicts`, which holds
+/// the verdicts and then the reviews, is `{by, verdict, surface}`: the
+/// surface is what the application said the verdict came through
+/// (`decisions.through`, ADR 0081), `null` when it said nothing. After the
+/// members of the occurrence come the six of the per-item supervision of a
+/// bundle (ADR 0080), each fact written once:
 ///
 /// - `item_policy_version`: the version of the item policy that pre-judged
 ///   the bundle at admission, `null` when none did, which is the case of
@@ -915,8 +919,9 @@ fn bump_read(
 /// - `item_reasons`: `{by, item, reason}`, every reason a person gave for
 ///   one item on the bundle, in a verdict, a hand-over or a review. A
 ///   delegate's reason is in `returns`, not here.
-/// - `hand_overs`: `{item, point, by}`, each item a person handed to a
-///   delegate point.
+/// - `hand_overs`: `{item, point, by, surface}`, each item a person handed
+///   to a delegate point, with the surface of that act, `null` when the
+///   application gave none.
 /// - `returns`: `{item, point, by, result}`, each delegate point's result
 ///   for an item, in record order. A `corrected` result holds the reason
 ///   and the `command` the delegate corrected the item to, as the point's
@@ -948,12 +953,17 @@ pub fn example_to_json(
     output,
   ))
   use verdicts <- result.try(
-    list.try_map(verdicts(known), fn(verdict) {
-      wire.verdict(verdict.1, output)
+    list.try_map(verdicts(known), fn(given) {
+      wire.verdict(given.verdict, output)
       |> result.map(fn(encoded) {
         value.Object([
-          #("by", value.String(verdict.0)),
+          #("by", value.String(given.by)),
           #("verdict", encoded),
+          // Always there, null without one, as every member of the export.
+          #("surface", case given.surface {
+            Some(surface) -> value.String(vocabulary.surface_name(surface))
+            None -> value.Null
+          }),
         ])
       })
     }),
@@ -1062,12 +1072,19 @@ fn item_members(
   let hand_overs =
     list.flat_map(known.entries, fn(e) {
       case e.event {
-        entry.HandedOver(by:, to:, ..) ->
+        entry.HandedOver(by:, to:, surface:, ..) ->
           list.map(to, fn(pair) {
             json.object([
               #("item", json.string(pair.0)),
               #("point", json.string(pair.1)),
               #("by", json.string(by)),
+              #(
+                "surface",
+                json.nullable(
+                  option.map(surface, vocabulary.surface_name),
+                  json.string,
+                ),
+              ),
             ])
           })
         _ -> []
@@ -1176,7 +1193,7 @@ fn item_state_json(state: occurrence.ItemState) -> Json {
   }
 }
 
-fn verdicts(known: Occurrence(o)) -> List(#(String, Verdict(o))) {
+fn verdicts(known: Occurrence(o)) -> List(occurrence.Given(o)) {
   list.append(occurrence.verdicts(known), occurrence.reviews(known))
 }
 
@@ -1396,7 +1413,13 @@ pub fn merge(replays: List(Replay)) -> Replay {
 /// recorded one every time (`model.recorded`), so a replay is exact
 /// unless the record holds one read twice with different content, made
 /// twice by one model or once each by two stages of a cascade: then every
-/// such read is answered with the later content.
+/// such read is answered with the last one in the export's order, which
+/// is the reads of the stages that abstained and then the
+/// recommendation's. That is the later content, with one exception: the
+/// record keeps the two lists apart and not the order between them, so
+/// when a model made a read itself and then ran a cascade whose abstaining
+/// stage made the same read, its own, earlier content comes last and
+/// answers.
 pub fn sources(example: Example(o)) -> model.Sources {
   model.recorded(
     context: example.context,
@@ -1434,7 +1457,7 @@ fn is_rejected(known: Occurrence(o)) -> Bool {
     occurrence.Released(..) ->
       passed(known) == None
       && list.any(occurrence.reviews(known), fn(review) {
-        case review.1 {
+        case review.verdict {
           Reject(_) -> True
           Approve | Correct(..) -> False
         }
@@ -1459,20 +1482,45 @@ fn passed(known: Occurrence(o)) -> Option(o) {
   }
 }
 
+/// What the people who judged an accepted occurrence let through, or
+/// `None` when nobody judged it or the last word was a rejection.
+///
+/// Two things are tracked apart: whether a person judged, and the output
+/// that stood when they did. The output that stands is not only what
+/// people made it: an item policy leaves out the items it pre-denied, and
+/// a delegate's return changes the list. So an approval lets through the
+/// output that stood, never the recommended one by default, and an
+/// approval of a list a policy changed is not agreement with the model.
 fn let_through(known: Occurrence(o)) -> Option(o) {
-  let recommended = known.recommendation.output
+  // The output the verdicts accepted, whoever changed it on the way.
+  let standing = occurrence.standing(known).0
   // A person's own act is itself a human judgment of the output.
   let own = case known.recommendation.by {
-    Person(_) -> Some(recommended)
+    Person(_) -> Some(known.recommendation.output)
     _ -> None
   }
-  list.fold(verdicts(known), own, fn(judged, verdict) {
-    case verdict.1 {
-      Approve -> Some(option.unwrap(judged, recommended))
-      Correct(output:, ..) -> Some(output)
-      Reject(_) -> None
-    }
-  })
+  let accepted =
+    list.fold(occurrence.verdicts(known), own, fn(_, given) {
+      case given.verdict {
+        Approve | Correct(..) -> Some(standing)
+        Reject(_) -> None
+      }
+    })
+  // Each review judges the output the last one left (`occurrence.reviewed`).
+  let #(judged, _) =
+    list.fold(
+      occurrence.reviews(known),
+      #(accepted, standing),
+      fn(state, given) {
+        let #(_, current) = state
+        case given.verdict {
+          Approve -> #(Some(current), current)
+          Correct(output:, ..) -> #(Some(output), output)
+          Reject(_) -> #(None, current)
+        }
+      },
+    )
+  judged
 }
 
 fn score(
