@@ -2266,13 +2266,14 @@ pub fn allowed(card: Card(o)) -> Verdicts {
   card.allowed
 }
 
-/// The card, saying what the verdict given on it comes through, such as
-/// `"desk"` or `"mcp:claude-desktop"`. `decide` and `review` record it on
-/// the verdict's entry, and a refusal at release keeps it on the
-/// `verdict_refused` entry. The library never reads it: what a surface
-/// means, and how it is spelled, is the application's.
-/// A card from `open` or `resume` has none, and a verdict given on it is
-/// recorded without one, as every verdict was before surfaces existed.
+/// The card, saying what the act given on it comes through, such as
+/// `"desk"` or `"mcp:claude-desktop"`. Every entry that records a person's
+/// judgment given on the card keeps it: `decided`, `reviewed`,
+/// `handed_over`, and `verdict_refused` however the verdict was refused
+/// (ADR 0081). The library never reads it: what a surface means, and how
+/// it is spelled, is the application's. A card from `open` or `resume`
+/// has none, and an act given on it is recorded without one, as every act
+/// was before surfaces existed.
 ///
 /// It never fails, because a surface decides nothing and must not cost a
 /// person their verdict. An empty text names no surface, so the card is

@@ -4,7 +4,8 @@ decisions 0.4.0, decisions_otp 0.4.0 and decisions_postgres 0.5.0 are breaking
 releases. The 0.2 and 0.3 member-bundle API is removed, and a bundle is now one
 occurrence whose output is an ordered list of named commands (ADR-0077). Its
 commands are pre-judged by an item policy, judged item by item, and may be
-handed one at a time to a delegate point; a policy may deny (ADR-0078). The
+handed one at a time to a delegate point; a policy may deny (ADR-0078). An
+act given on a card can say what it came through (ADR-0081). The
 integrations expose the core's types, so each accepts only core 0.4; they are
 tagged once core 0.4.0 is on Hex.
 
