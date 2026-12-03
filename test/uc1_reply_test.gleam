@@ -59,8 +59,11 @@ pub fn a_corrected_reply_is_sent_once_after_the_hold_test() {
 
   // The record keeps the draft beside the correction.
   assert again.recommendation.output == reply.draft_text
-  let assert Some(#("felipe", Correct(output: kept, ..))) =
-    occurrence.verdict(again)
+  let assert Some(occurrence.Given(
+    by: "felipe",
+    verdict: Correct(output: kept, ..),
+    ..,
+  )) = occurrence.verdict(again)
   assert kept == corrected
   assert list.length(memory.notices(w.db)) == 1
   world.invariants_hold(w, audits())

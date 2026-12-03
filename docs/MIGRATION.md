@@ -187,16 +187,28 @@ given without one is stored with no `surface` member. `through` never fails:
 an empty text leaves the card with no surface, and a text longer than
 `vocabulary.max_surface_bytes` (255) is cut.
 
+```gleam
+card
+|> decisions.through("mcp:" <> client)
+|> decisions.decide(desk, tx, _, Approve)
+```
+
 `entry.Decided`, `entry.Reviewed`, `entry.HandedOver` and
 `entry.VerdictRefused` gain a last field,
 `surface: Option(vocabulary.Surface)`; `vocabulary.surface_name` gives its
 text. A pattern with `..` compiles unchanged; a pattern that names every
 field, or a constructor, adds it.
 
+`occurrence.verdicts`, `occurrence.verdict` and `occurrence.reviews` return
+`occurrence.Given(by, verdict, surface)` records in place of pairs, so the
+surface is read where the verdict is:
+
 ```gleam
-card
-|> decisions.through("mcp:" <> client)
-|> decisions.decide(desk, tx, _, Approve)
+// Before
+list.map(occurrence.verdicts(known), fn(pair) { pair.0 })
+
+// After
+list.map(occurrence.verdicts(known), fn(given) { given.by })
 ```
 
 No migration is needed: the surface is a member of the entry's stored text,

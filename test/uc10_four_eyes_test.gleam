@@ -87,7 +87,7 @@ pub fn a_large_payout_needs_two_different_approvers_test() {
     released.status
   assert payout.payouts(w) == ["clinica-x:1200000"]
   assert memory.queue(w.db, "finance") == []
-  assert list.map(occurrence.verdicts(released), fn(v) { v.0 })
+  assert list.map(occurrence.verdicts(released), fn(v) { v.by })
     == ["bia", "dora"]
   assert list.length(memory.notices(w.db)) == 1
   world.invariants_hold(w, [

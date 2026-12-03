@@ -120,6 +120,15 @@ pub fn a_verdict_records_its_surface_test() {
     })
   let assert entry.Decided(surface:, ..) = entry.event
   assert name(surface) == Some(agent)
+  // An application reads it with the verdict, without matching entries.
+  assert occurrence.verdicts(decided)
+    == [
+      occurrence.Given(
+        by: "bia",
+        verdict: Approve,
+        surface: vocabulary.surface(agent),
+      ),
+    ]
   let assert Ok(stored) = entry.to_stored(entry, wire.text())
   assert entry.from_stored(stored, wire.text()) == Ok(entry)
   // The occurrence read again from the store keeps it.
@@ -339,6 +348,15 @@ pub fn a_review_records_its_surface_test() {
     )
   let assert entry.Reviewed(surface:, ..) = last(reviewed).event
   assert name(surface) == Some(agent)
+  assert occurrence.verdicts(reviewed) == []
+  assert occurrence.reviews(reviewed)
+    == [
+      occurrence.Given(
+        by: "bia",
+        verdict: Reject(Reason("wrong", None)),
+        surface: vocabulary.surface(agent),
+      ),
+    ]
 }
 
 /// The export carries each verdict's surface, and none for a verdict

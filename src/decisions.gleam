@@ -1075,7 +1075,7 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
 
 fn last_correction_reason(current: Occurrence(o)) -> Reason {
   list.filter_map(occurrence.verdicts(current), fn(given) {
-    case given.1 {
+    case given.verdict {
       Correct(reason:, ..) -> Ok(reason)
       _ -> Error(Nil)
     }
@@ -2396,8 +2396,8 @@ fn may_review(
   let excluded =
     current.requester == Some(who)
     || current.recommendation.by == Person(who)
-    || list.any(occurrence.verdicts(current), fn(given) { given.0 == who })
-    || list.any(occurrence.reviews(current), fn(given) { given.0 == who })
+    || list.any(occurrence.verdicts(current), fn(given) { given.by == who })
+    || list.any(occurrence.reviews(current), fn(given) { given.by == who })
     || case desk.point.reviewers {
       Some(set) -> !list.contains(validator.holds, set)
       None -> False

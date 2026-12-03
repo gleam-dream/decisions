@@ -15,6 +15,7 @@ Recorded on 2026-12-02, as ADR-0077 on its branch, and renumbered when the bundl
 - The library never reads the surface. No check, policy, eligibility, tally, replay or invariant depends on it; what a surface means and how it is spelled (`"desk"`, `"mcp:claude-desktop"`) belong to the application.
 - The surface lives in the entry's stored text, as a `surface` member written only when there is one. The member is a text or it is absent: the decoder is the encoder's exact inverse, so an entry whose `surface` is `null`, empty or longer than a surface holds does not decode. A verdict without one is stored byte for byte as before; an entry stored before surfaces existed reads with `None`; a release that knows no surface reads a newer verdict, since its decoders leave unknown members out. The storage port and the PostgreSQL schema do not change, so `decisions_postgres` needs no migration.
 - The `decision-example.v2` export writes a verdict's `surface` member only when it has one.
+- **One reader.** `occurrence.verdicts`, `occurrence.verdict` and `occurrence.reviews` return `occurrence.Given(by, verdict, surface)` in place of a pair, so an application reads a verdict's surface where it reads the verdict, and the export reads the same functions: no second walk over the entries can disagree with the first.
 - **The same act sent again through another surface is the same act.** A verdict or a hand-over sent again on the same card stands as before, whatever surface it is sent through, and its entry keeps the surface it was first given through: the comparison that recognises a retry leaves the surface out on purpose. A refusal is the same: `record_refusal` given the same refused verdict with the same reason through another surface appends nothing.
 
 ## Why
@@ -41,5 +42,6 @@ Recorded on 2026-12-02, as ADR-0077 on its branch, and renumbered when the bundl
 ## What changes for consumers
 
 - `decisions` 0.4: new `decisions.through`, `decisions.surface`, `vocabulary.Surface`, `vocabulary.surface`, `vocabulary.surface_name` and `vocabulary.max_surface_bytes`.
+- `occurrence.verdicts`, `occurrence.verdict` and `occurrence.reviews` return `occurrence.Given` records: `given.by` and `given.verdict` replace `pair.0` and `pair.1`.
 - Source changes: `entry.Decided`, `entry.Reviewed`, `entry.HandedOver` and `entry.VerdictRefused` gain a `surface` field, so a pattern that names every field, or a constructor, must add it (as `entry.Expected` gained `valid_until` in [ADR-0054](0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054)). A pattern with `..` compiles unchanged.
 - Stored records: none change, and none need a migration. `decisions_otp` and `decisions_postgres` keep their code.

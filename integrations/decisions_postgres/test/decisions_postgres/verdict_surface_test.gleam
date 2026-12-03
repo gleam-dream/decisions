@@ -46,6 +46,13 @@ pub fn a_verdict_with_a_surface_reads_in_any_release_test() {
     |> pog.execute(env.db)
   let assert Ok(read) =
     kit.tx(env, decisions.read(desk, _, occurrence: waiting.id))
-  assert occurrence.verdicts(read) == [#("bia", Reject(Reason("wrong", None)))]
+  assert occurrence.verdicts(read)
+    == [
+      occurrence.Given(
+        by: "bia",
+        verdict: Reject(Reason("wrong", None)),
+        surface: vocabulary.surface("mcp:claude-desktop"),
+      ),
+    ]
   assert occurrence.is_undecided(read.status) == False
 }

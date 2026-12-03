@@ -37,7 +37,7 @@ import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
 import decisions/vocabulary.{
   type Explanation, type Manifest, type Recommendation, type Recommender,
-  type Ref, type Verdict, Approve, Correct, Person, Ref, Reject, Right, Wrong,
+  type Ref, Approve, Correct, Person, Ref, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
 import gleam/int
@@ -649,7 +649,7 @@ fn is_accepted(known: Occurrence(o)) -> Bool {
 fn reviewed_final(known: Occurrence(Bundle(o))) -> Option(Bundle(o)) {
   let rejected =
     list.any(occurrence.reviews(known), fn(review) {
-      case review.1 {
+      case review.verdict {
         Reject(_) -> True
         Approve | Correct(..) -> False
       }
@@ -948,14 +948,13 @@ pub fn example_to_json(
     output,
   ))
   use verdicts <- result.try(
-    list.try_map(surfaced_verdicts(known), fn(verdict) {
-      let #(by, verdict, surface) = verdict
-      wire.verdict(verdict, output)
+    list.try_map(verdicts(known), fn(given) {
+      wire.verdict(given.verdict, output)
       |> result.map(fn(encoded) {
         value.Object(list.append(
-          [#("by", value.String(by)), #("verdict", encoded)],
+          [#("by", value.String(given.by)), #("verdict", encoded)],
           // Written only when the verdict has one.
-          case surface {
+          case given.surface {
             Some(surface) -> [
               #("surface", value.String(vocabulary.surface_name(surface))),
             ]
@@ -1183,31 +1182,8 @@ fn item_state_json(state: occurrence.ItemState) -> Json {
   }
 }
 
-fn verdicts(known: Occurrence(o)) -> List(#(String, Verdict(o))) {
+fn verdicts(known: Occurrence(o)) -> List(occurrence.Given(o)) {
   list.append(occurrence.verdicts(known), occurrence.reviews(known))
-}
-
-/// `verdicts`, each with the surface it came through.
-fn surfaced_verdicts(
-  known: Occurrence(o),
-) -> List(#(String, Verdict(o), Option(vocabulary.Surface))) {
-  let given =
-    list.filter_map(known.entries, fn(entry) {
-      case entry.event {
-        entry.Decided(by:, verdict:, surface:, ..) ->
-          Ok(#(by, verdict, surface))
-        _ -> Error(Nil)
-      }
-    })
-  let reviewed =
-    list.filter_map(known.entries, fn(entry) {
-      case entry.event {
-        entry.Reviewed(by:, verdict:, surface:, ..) ->
-          Ok(#(by, verdict, surface))
-        _ -> Error(Nil)
-      }
-    })
-  list.append(given, reviewed)
 }
 
 /// What a candidate model would have scored on recorded occurrences.
@@ -1464,7 +1440,7 @@ fn is_rejected(known: Occurrence(o)) -> Bool {
     occurrence.Released(..) ->
       passed(known) == None
       && list.any(occurrence.reviews(known), fn(review) {
-        case review.1 {
+        case review.verdict {
           Reject(_) -> True
           Approve | Correct(..) -> False
         }
@@ -1496,8 +1472,8 @@ fn let_through(known: Occurrence(o)) -> Option(o) {
     Person(_) -> Some(recommended)
     _ -> None
   }
-  list.fold(verdicts(known), own, fn(judged, verdict) {
-    case verdict.1 {
+  list.fold(verdicts(known), own, fn(judged, given) {
+    case given.verdict {
       Approve -> Some(option.unwrap(judged, recommended))
       Correct(output:, ..) -> Some(output)
       Reject(_) -> None
