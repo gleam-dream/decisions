@@ -150,7 +150,7 @@ pub fn a_failed_read_is_not_remembered_and_its_retry_is_test() {
   let assert Ok(recommendation) = model.run(retrying, context(), flaky)
   assert recommendation.output == "read rate(brl) failed: timeout | v2 | v2"
   // The failed read was never received, so only the retry is recorded.
-  assert recommendation.reads == [rate("2"), rate("2")]
+  assert recommendation.reads == [rate("2")]
 }
 
 pub fn a_model_that_polls_varies_the_argument_test() {

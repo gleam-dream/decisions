@@ -2561,7 +2561,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   let d = order_desk(False)
   let reads = [
     vocabulary.Ref("contract", "ana", "3"),
-    vocabulary.Ref("contract", "ana", "3"),
+    vocabulary.Ref("ledger", "ana", "7"),
   ]
   let explanation =
     vocabulary.Cascaded(

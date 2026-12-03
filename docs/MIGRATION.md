@@ -1,16 +1,16 @@
 # Migrating to decisions 0.5
 
 decisions 0.5.0, decisions_otp 0.5.0 and decisions_postgres 0.6.0 are
-breaking releases. A run reads a snapshot (ADR-0082), and every exported
-example replays exactly (ADR-0083). The integrations expose
+breaking releases. A run reads a snapshot (ADR-0082), every exported
+example replays exactly (ADR-0083), and each read is kept once (ADR-0084). The integrations expose
 the core's types, so each accepts only core 0.5; they are tagged once core
 0.5.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                                        |
-| -------------------- | ----- | ----- | ----------------------------------------------------------------------- |
-| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay |
-| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot                  |
-| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                        |
+| Package              | From  | To    | What changes for the application                                                                |
+| -------------------- | ----- | ----- | ----------------------------------------------------------------------------------------------- |
+| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot                                          |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                |
 
 ```toml
 [dependencies]
@@ -72,6 +72,19 @@ appending it: an opened read answers a read of the same name and argument
 in that read's place, and one the model never made is added after the
 reads. `read_tally` over a widened example counts an opened read once, in
 the place of the read it answers.
+
+### Each read is kept once
+
+A recommendation, a cascade's abstentions and a failure hold each read
+once, in the order first received; 0.4 kept a read made twice twice. Code
+that counted a read's repeats on `recommendation.reads`, `failure.reads`
+or `Example.reads` sees one. A recommendation built with a read twice is
+stored with it once. An entry written by 0.4 that holds a read twice still
+decodes, with the repeat collapsed into the first; nothing is migrated.
+`learning.read_tally` counts each distinct read once for the recommendation
+that made it and once for each failed attempt that made it, so its counts
+drop for a model that read one value several times in a run.
+`wire.reads` and `wire.reads_decoder` write and read such a list.
 
 # Migrating to decisions 0.4
 

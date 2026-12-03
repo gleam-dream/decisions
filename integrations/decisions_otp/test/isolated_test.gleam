@@ -103,7 +103,7 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
       reads:,
     )
   }
-  // A read made twice crosses back twice, in order.
+  // A read made twice crosses back once.
   let twice =
     model.new(fn(_, sources: model.Sources) {
       let _ = sources.read("customer", "ana")
@@ -111,7 +111,7 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
       Ok(answer([]))
     })
   let assert Ok(recommendation) = model.run(isolate(twice), context(), sources)
-  assert recommendation.reads == [ref, ref]
+  assert recommendation.reads == [ref]
 
   // A model that fails after a read keeps the read on its failure, and so
   // does one that raises in its process.

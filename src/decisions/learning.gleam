@@ -745,7 +745,9 @@ pub type Example(output) {
 /// Export an occurrence as it was known at `as_of`, resolving every input
 /// once. Every example replays exactly: an occurrence whose reads, with
 /// those the archive returns, hold one read with two contents is refused
-/// with `TwoContents`, and a read held twice with one content is kept.
+/// with `TwoContents`. Each read is in the example once, in the order
+/// first read: the abstaining stages', the recommendation's, then the
+/// archive's.
 pub fn example(
   occurrence: Occurrence(o),
   as_of as_of: Timestamp,
@@ -768,22 +770,17 @@ pub fn example(
   )
   let explanation = known.recommendation.explanation
   // Stages of a cascade that abstained read first; the answering stage's
-  // reads are on the recommendation. A read made twice is kept twice.
-  let on_record =
+  // reads are on the recommendation; then the archive's. Each read is kept
+  // once: a stage and the answering stage that made one read received one
+  // content (a run reads a snapshot), and the archive naming a read the
+  // record holds names it again.
+  let all_reads =
     vocabulary.abstained(explanation)
     |> list.flat_map(fn(stage) { stage.reads })
     |> list.append(known.recommendation.reads)
     |> list.map(read_of)
-  // The record's own reads are kept as received, repeats and all. Of the
-  // archive's, one the record holds is the record's read named again, so
-  // it is left out however often the archive returns it.
-  let all_reads =
-    list.append(
-      on_record,
-      list.filter(archive.reads(vocabulary.answering(explanation)), fn(read) {
-        !list.contains(on_record, read)
-      }),
-    )
+    |> list.append(archive.reads(vocabulary.answering(explanation)))
+    |> list.unique
   use Nil <- result.try(one_content_each(all_reads))
   use reads <- result.try(
     list.try_map(all_reads, fn(read) {
@@ -825,9 +822,11 @@ fn read_of(ref: Ref) -> Read {
 
 /// Which reads a point's model makes, for one read name: what an
 /// application reads to decide which reads to fetch before its model runs.
-/// A read is counted each time it was made, and each time is counted in
-/// one of five places by how its occurrence was judged, by the rule
-/// `tally` states. `times` adds the five.
+/// Each distinct read (a name, an argument and the content received) is
+/// counted once for the recommendation that made it and once for each
+/// failed attempt that made it, in one of five places by how its
+/// occurrence was judged, by the rule `tally` states. `times` adds the
+/// five.
 pub type ReadTally {
   ReadTally(
     /// Examples that made the read at least once.

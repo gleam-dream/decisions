@@ -196,7 +196,7 @@ pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
     model.Failure(
       cause: model.Raised("x"),
       evidence: [Ref("exchange", "x1", "1")],
-      reads: [read("balance", "a"), read("balance", "a")],
+      reads: [read("balance", "a"), read("ledger", "b")],
     )
   let attempt =
     entry.Entry(
@@ -211,6 +211,48 @@ pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
     )
   let assert Ok(stored) = entry.to_stored(attempt, wire.text())
   assert entry.from_stored(stored, wire.text()) == Ok(attempt)
+
+  // A failure given a read twice is stored with it once.
+  let twice =
+    entry.Entry(
+      ..attempt,
+      event: entry.AttemptFailed(
+        point: "probe.reads",
+        trigger: Trigger("probe", "new"),
+        subject: world.clinica,
+        failure: model.Failure(..failure, reads: [
+          read("balance", "a"),
+          read("ledger", "b"),
+          read("balance", "a"),
+        ]),
+      ),
+    )
+  let assert Ok(stored_once) = entry.to_stored(twice, wire.text())
+  assert stored_once == stored
+
+  // An attempt written by 0.4 can hold a read twice, as received: the
+  // repeat collapses into the first when it is read back.
+  let event =
+    json.object([
+      #("point", json.string("probe.reads")),
+      #("trigger", wire.trigger(Trigger("probe", "new"))),
+      #("subject", wire.subject(world.clinica)),
+      #("failure", model.cause_to_json(model.Raised("x"))),
+      #("evidence", json.array([Ref("exchange", "x1", "1")], wire.ref)),
+      #(
+        "reads",
+        json.array(
+          [read("balance", "a"), read("ledger", "b"), read("balance", "a")],
+          wire.ref,
+        ),
+      ),
+    ])
+    |> json.to_string
+  assert entry.from_stored(
+      store.Stored(seq: 1, at: world.t0(), kind: "attempt_failed", event:),
+      wire.text(),
+    )
+    == Ok(attempt)
 
   // An attempt written before decisions 0.4 has no reads.
   let event =
@@ -231,9 +273,9 @@ pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
   assert failure == model.failure(model.Declined("x"))
 }
 
-// -- Reads keep repeats ------------------------------------------------------------
+// -- Each read is kept once ---------------------------------------------------------
 
-pub fn reads_are_kept_as_received_test() {
+pub fn each_read_is_kept_once_in_the_order_first_received_test() {
   let twice =
     model.new(fn(_, sources: model.Sources) {
       let _ = sources.read("balance", "a")
@@ -242,19 +284,27 @@ pub fn reads_are_kept_as_received_test() {
       Ok(answer("x", []))
     })
   let assert Ok(recommended) = model.run(twice, context(), sources())
-  assert recommended.reads
-    == [read("balance", "a"), read("ledger", "b"), read("balance", "a")]
+  assert recommended.reads == [read("balance", "a"), read("ledger", "b")]
 
-  // A model that runs another inside it counts each read once.
+  // A model that runs another inside it keeps each read once.
   let nested = model.new(fn(c, s) { model.run(twice, c, s) })
   let assert Ok(outer) = model.run(nested, context(), sources())
   assert outer.reads == recommended.reads
 
-  // The record keeps the repeat; the card shows the read once, and a read
-  // that changed drifts once.
+  // A recommendation built with a read twice is recorded with it once,
+  // and a read that changed drifts once.
   let w = world.new()
-  let shown = recommend(w, "k2", recommended)
-  assert shown.recommendation.reads == recommended.reads
+  let _ =
+    recommend(
+      w,
+      "k2",
+      answer("x", [
+        read("balance", "a"),
+        read("ledger", "b"),
+        read("balance", "a"),
+      ]),
+    )
+  assert world.read(w, desk(), "k2").recommendation.reads == recommended.reads
   let assert Ok(card) =
     world.in_tx(
       w,
@@ -679,11 +729,10 @@ pub fn the_export_holds_what_abstaining_stages_read_test() {
   assert failure.cause == model.NotRecorded("rule", "s1")
 }
 
-pub fn an_archive_read_the_record_holds_is_not_added_again_test() {
+pub fn an_archive_read_is_kept_once_test() {
   // The record holds the balance read once. The archive returns it twice,
   // and a read the record does not hold twice: the first is not added at
-  // all, however often the archive names it, and the second is kept as the
-  // archive gave it.
+  // all, and the second is added once.
   let w = world.new()
   let balance = read("balance", "a")
   let elsewhere =
@@ -698,11 +747,10 @@ pub fn an_archive_read_the_record_holds_is_not_added_again_test() {
         [on_record, elsewhere, on_record, elsewhere]
       }),
     )
-  assert list.map(example.reads, fn(pair) { pair.0 })
-    == [on_record, elsewhere, elsewhere]
+  assert list.map(example.reads, fn(pair) { pair.0 }) == [on_record, elsewhere]
   let assert [#("balance", balances), #("ledger", ledgers)] =
     learning.read_tally([example])
-  assert #(learning.times(balances), learning.times(ledgers)) == #(1, 2)
+  assert #(learning.times(balances), learning.times(ledgers)) == #(1, 1)
 }
 
 type Counter
@@ -761,8 +809,7 @@ pub fn a_read_two_stages_made_replays_as_both_received_it_test() {
         content:,
       ),
     )
-  assert list.map(example.reads, fn(pair) { pair.1 })
-    == ["rate at revision 1", "rate at revision 1"]
+  assert list.map(example.reads, fn(pair) { pair.1 }) == ["rate at revision 1"]
   let assert Ok(replayed) = learning.answer(example, cascade)
   assert replayed == recommended
 
@@ -776,8 +823,8 @@ pub fn a_read_two_stages_made_replays_as_both_received_it_test() {
   let assert Ok(recommended) = model.run(outer, context(), moving())
   let assert Cascaded(first: Abstention(reads: [abstained], ..), ..) =
     recommended.explanation
-  // The model's own read and the answering stage's, one content.
-  assert #(abstained, recommended.reads) == #(rate("1"), [rate("1"), rate("1")])
+  // The model's own read and the answering stage's are one read.
+  assert #(abstained, recommended.reads) == #(rate("1"), [rate("1")])
 }
 
 pub fn a_record_with_one_read_of_two_contents_is_not_exported_test() {
@@ -858,7 +905,8 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
       world.in_tx(w, world.open_and_decide(desk(), _, key, finance, verdict))
     Nil
   }
-  // Agreed, after a failed attempt that read the balance.
+  // Agreed, after a failed attempt that read the balance. The
+  // recommendation names the balance twice; it counts once.
   fail(
     w,
     "o1",
@@ -902,7 +950,7 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
         "balance",
         ReadTally(
           examples: 2,
-          agreed: 2,
+          agreed: 1,
           corrected: 1,
           rejected: 0,
           unjudged: 0,
@@ -936,6 +984,6 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
   assert list.map(learning.read_tally(examples), fn(pair) {
       learning.times(pair.1)
     })
-    == [4, 2, 1]
+    == [3, 2, 1]
   assert learning.read_tally([]) == []
 }
