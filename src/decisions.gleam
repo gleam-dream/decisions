@@ -130,11 +130,22 @@ pub opaque type Point(output, kind) {
     superseded_by: List(String),
     reviewers: Option(String),
     withdrawers: Option(String),
-    /// Whether a correction asks the policy again on the facts of the new
-    /// output. True exactly when `kind` is `Bundled`: `declare_point` sets
-    /// it, called by `point` with False and by `bundle_point` with True.
-    reask: Bool,
+    /// The kind as a value, for the verbs that take a point of either
+    /// kind. `point` and `bundle_point` each build the record with their
+    /// own, and nothing else sets it.
+    after_correction: AfterCorrection,
   )
+}
+
+/// What the policy judges at a point once a verdict corrected its output:
+/// the value beside the kind in the point's type.
+type AfterCorrection {
+  /// An ordinary point (`point`): the policy is not asked again, and what
+  /// it reads later is the recommendation as it came.
+  KeepsTheAnswer
+  /// A bundle point (`bundle_point`): the policy is asked again in the
+  /// correcting verb, and reads the standing list from then on.
+  AsksAgain
 }
 
 /// The kind of a point declared with `point`: its occurrences are decided
@@ -152,26 +163,17 @@ pub type Bundled
 /// declares no facts, has no hold and no validity, and nothing supersedes
 /// it. The name is stored on every occurrence: keep it stable.
 pub fn point(name: String, output: Codec(output)) -> Point(output, Ordinary) {
-  declare_point(name, output, ApproveOrReject, reask: False)
-}
-
-fn declare_point(
-  name: String,
-  output: Codec(output),
-  verdicts: Verdicts,
-  reask reask: Bool,
-) -> Point(output, kind) {
   Point(
     name:,
     output:,
-    verdicts:,
+    verdicts: ApproveOrReject,
     facts: [],
     hold: None,
     validity: None,
     superseded_by: [],
     reviewers: None,
     withdrawers: None,
-    reask:,
+    after_correction: KeepsTheAnswer,
   )
 }
 
@@ -209,7 +211,18 @@ pub fn bundle_point(
   name: String,
   of codec: Codec(o),
 ) -> Point(Bundle(o), Bundled) {
-  declare_point(name, bundle.codec(codec), ApproveRejectOrCorrect, reask: True)
+  Point(
+    name:,
+    output: bundle.codec(codec),
+    verdicts: ApproveRejectOrCorrect,
+    facts: [],
+    hold: None,
+    validity: None,
+    superseded_by: [],
+    reviewers: None,
+    withdrawers: None,
+    after_correction: AsksAgain,
+  )
 }
 
 /// Where a declared fact comes from. Each name a point declares has one
@@ -2088,10 +2101,13 @@ fn decide_with(
         )
       // On a bundle point, a correction asks the policy again on the new
       // list before anything is accepted.
-      use #(draft, hold) <- result.try(case desk.point.reask, verdict {
-        True, Correct(..) -> reask(desk, tx, draft)
-        _, _ -> Ok(#(draft, None))
-      })
+      use #(draft, hold) <- result.try(
+        case desk.point.after_correction, verdict {
+          AsksAgain, Correct(..) -> reask(desk, tx, draft)
+          AsksAgain, Approve | AsksAgain, Reject(_) | KeepsTheAnswer, _ ->
+            Ok(#(draft, None))
+        },
+      )
       case draft.occurrence.status {
         occurrence.Accepted(..) ->
           accept(desk, tx, draft, hold, Some(#(validator, card.seen, verdict)))
@@ -3074,15 +3090,15 @@ fn act_on(
 /// that no longer stands, so a rule that needs it finds it unknown and
 /// consults or asks the default. On any other occurrence, every answer.
 fn standing_facts(desk: Desk(o, k, tx), current: Occurrence(o)) -> Facts {
-  let informed = case desk.point.reask, last_correction(current) {
-    True, Some(corrected) ->
+  let informed = case desk.point.after_correction, last_correction(current) {
+    AsksAgain, Some(corrected) ->
       list.flat_map(current.entries, fn(entry) {
         case entry.event {
           entry.Informed(facts:, ..) if entry.seq > corrected -> facts
           _ -> []
         }
       })
-    _, _ -> current.informed
+    AsksAgain, None | KeepsTheAnswer, _ -> current.informed
   }
   policy_facts(desk.point, judged(desk, current), informed:)
 }
@@ -3096,14 +3112,14 @@ fn judged(
   desk: Desk(o, k, tx),
   current: Occurrence(o),
 ) -> vocabulary.Recommendation(o) {
-  case desk.point.reask, last_correction(current) {
-    True, Some(_) ->
+  case desk.point.after_correction, last_correction(current) {
+    AsksAgain, Some(_) ->
       vocabulary.Recommendation(
         ..current.recommendation,
         output: occurrence.standing(current).0,
         signals: [],
       )
-    _, _ -> current.recommendation
+    AsksAgain, None | KeepsTheAnswer, _ -> current.recommendation
   }
 }
 
