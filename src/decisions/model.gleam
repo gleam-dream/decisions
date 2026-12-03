@@ -442,7 +442,9 @@ fn take(graphemes: List(String), budget: Int, kept: String) -> String {
 /// several reads of one name and argument, the last one answers every
 /// time: it is the latest the model received. So a model that read the
 /// same thing twice and saw it change replays with the later content both
-/// times.
+/// times, and so do two stages of a cascade that made the same read and
+/// received different content: the earlier stage replays on what the
+/// later one received.
 pub fn recorded(
   context context: List(#(Ref, String)),
   reads reads: List(#(Ref, String)),

@@ -1046,7 +1046,11 @@ pub fn merge(replays: List(Replay)) -> Replay {
 }
 
 /// A candidate's whole world for one example: the recorded context and
-/// the recorded reads.
+/// the recorded reads. A read answers by its name and argument, the last
+/// recorded one every time (`model.recorded`), so a replay is exact
+/// unless the record holds one read twice with different content, made
+/// twice by one model or once each by two stages of a cascade: then every
+/// such read is answered with the later content.
 pub fn sources(example: Example(o)) -> model.Sources {
   model.recorded(
     context: example.context,

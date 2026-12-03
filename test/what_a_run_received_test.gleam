@@ -609,6 +609,42 @@ pub fn the_export_holds_what_abstaining_stages_read_test() {
     )
 }
 
+pub fn a_read_two_stages_received_differently_replays_as_the_later_test() {
+  // The stage that abstained read the rate at revision 1 and the stage
+  // that answered read it at revision 2. The export keeps both, and a
+  // replay answers the read by name and argument with the later one, for
+  // every stage: the stated limit of a replay from the record.
+  let rate = fn(revision) { Ref(kind: "rate", id: "brl", revision:) }
+  let w = world.new()
+  let _ =
+    recommend(
+      w,
+      "k5",
+      Recommendation(
+        ..answer("x", [rate("2")]),
+        explanation: Cascaded(
+          first: Abstention(reads: [rate("1")], reason: "no rule"),
+          rest: [],
+          answer: RuleFired("probe"),
+        ),
+      ),
+    )
+  let assert Ok(example) =
+    learning.example(
+      world.read(w, desk(), "k5"),
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { [] },
+        content: fn(ref: Ref) { Ok("rate at revision " <> ref.revision) },
+      ),
+    )
+  assert list.map(example.reads, fn(pair) { pair.1 })
+    == ["rate at revision 1", "rate at revision 2"]
+  assert learning.sources(example).read("rate", "brl")
+    == Ok(model.Captured(ref: rate("2"), body: "rate at revision 2"))
+}
+
 // -- Which reads a point makes -----------------------------------------------------
 
 pub fn read_tally_counts_reads_per_name_by_judgment_test() {
