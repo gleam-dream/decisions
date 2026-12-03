@@ -276,9 +276,11 @@ A model run keeps what it received (ADR-0079).
 ### Measurement
 
 `learning.bundle_tally` counts an item no person judged as `unverified`, not
-kept, and takes precision and recall over person-judged items; a list the
-policy released with nobody's verdict or review now has every item
-unverified, so precision and recall over such lists change. Such a list
+kept, and takes precision and recall over person-judged items. An item
+counts as judged when a person judged it on the bundle, in a verdict, a
+hand-over or a review, or at the delegate point it was handed to. So a list
+no person judged at all, on the bundle or at a delegate point, now has every
+item unverified, and precision and recall over such lists change. Such a list
 counts in the new `BundleTally.unchecked`, not in `as_proposed`: a list
 counts as proposed or as modified only when a person judged it or one of
 its items. Code that builds a `BundleTally` names `unchecked`. A proposal the
