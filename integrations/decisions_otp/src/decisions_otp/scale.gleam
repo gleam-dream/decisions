@@ -135,7 +135,7 @@ fn recommend(
         by:,
         explanation: RuleFired("scale"),
         signals: [fact.set(score(), value)],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     ),
   )
@@ -398,7 +398,7 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
                 by: Rules("rules", "1"),
                 explanation: RuleFired("scale"),
                 signals: [fact.set(score(), 0.5)],
-                reads: [],
+                reads: vocabulary.reads([]),
               ),
             ),
           )
@@ -542,9 +542,13 @@ pub fn h6(
           }
         _ -> "ok"
       }
-      Ok(
-        Recommendation(answer, Rules("candidate", "1"), RuleFired("r"), [], []),
-      )
+      Ok(Recommendation(
+        answer,
+        Rules("candidate", "1"),
+        RuleFired("r"),
+        [],
+        vocabulary.reads([]),
+      ))
     })
   let same = fn(a, b) { a == b }
   use #(one, one_us) <- result.try(

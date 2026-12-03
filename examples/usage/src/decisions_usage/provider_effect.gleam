@@ -114,7 +114,7 @@ fn proposal() {
       by: Agent(kind: "billing", version: "3"),
       explanation: RunAnswer(run: "run-42"),
       signals: [],
-      reads: [],
+      reads: vocabulary.reads([]),
     ),
   )
 }

@@ -184,7 +184,7 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
     waiting_for:,
     approvals:,
     pushed: list.map(shown.context.refs, item),
-    pulled: list.map(shown.recommendation.reads, item),
+    pulled: list.map(vocabulary.received(shown.recommendation.reads), item),
     opened: list.map(occurrence.expansions(shown), fn(expansion) {
       #(expansion.0, item(expansion.1))
     }),
@@ -212,7 +212,9 @@ pub fn context(
     })
   }
   use pushed <- result.try(resolved(shown.context.refs))
-  use pulled <- result.try(resolved(shown.recommendation.reads))
+  use pulled <- result.try(
+    resolved(vocabulary.received(shown.recommendation.reads)),
+  )
   reader(shown.context, model.recorded(context: pushed, reads: pulled))
 }
 
@@ -553,7 +555,14 @@ fn recommendation_codec(
   )
   use reads <- blueprint.field(
     "reads",
-    blueprint.list(ref_codec()),
+    // As stored: a card of a record written before 0.5 shows its reads as
+    // the record holds them (`vocabulary.Reads`).
+    blueprint.try_map(
+      blueprint.list(ref_codec()),
+      decode: fn(refs) { Ok(vocabulary.stored_reads(refs)) },
+      encode: fn(reads) { Ok(vocabulary.received(reads)) },
+      placeholder: vocabulary.reads([]),
+    ),
     get: fn(r: Recommendation(o)) { r.reads },
   )
   blueprint.success(Recommendation(

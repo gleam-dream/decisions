@@ -215,7 +215,7 @@ fn proposal(
       by: Rules("deploy-model", "1"),
       explanation: RuleFired("plan"),
       signals: [],
-      reads: [],
+      reads: vocabulary.reads([]),
     ),
   )
 }
@@ -564,7 +564,7 @@ pub fn a_recommended_entry_written_by_0_3_still_decodes_test() {
           Rules("expense-model", "1"),
           RuleFired("line"),
           [],
-          [],
+          vocabulary.reads([]),
         ),
         valid_until: None,
       ),
@@ -1434,7 +1434,7 @@ pub fn a_correction_drops_the_recommenders_signals_test() {
         by: Rules("deploy-model", "1"),
         explanation: RuleFired("plan"),
         signals: [fact.set(score(), 0.95)],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     )
   let assert Ok(waiting) =

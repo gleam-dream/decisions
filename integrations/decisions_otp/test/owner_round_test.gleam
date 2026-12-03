@@ -42,7 +42,13 @@ fn request(key: String) -> isolated.Request {
 
 fn sound() -> model.Model(String) {
   model.new(fn(_, _) {
-    Ok(Recommendation("ok", Rules("r", "1"), RuleFired("r"), [], []))
+    Ok(Recommendation(
+      "ok",
+      Rules("r", "1"),
+      RuleFired("r"),
+      [],
+      vocabulary.reads([]),
+    ))
   })
 }
 
@@ -142,13 +148,11 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
   let exchange = Ref("provider.exchange", "e-1", "1")
   let undecodable =
     model.new(fn(_, _) {
-      Error(
-        model.Failure(
-          cause: model.Undecodable("not json"),
-          evidence: [exchange],
-          reads: [],
-        ),
-      )
+      Error(model.Failure(
+        cause: model.Undecodable("not json"),
+        evidence: [exchange],
+        reads: vocabulary.reads([]),
+      ))
     })
   let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =
     isolated.recommend(

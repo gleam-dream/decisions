@@ -58,7 +58,7 @@ fn proposal(output: String) {
       Agent("treasury", "2"),
       RuleFired("r"),
       [],
-      [],
+      vocabulary.reads([]),
     ),
   )
 }
@@ -145,7 +145,7 @@ pub fn a_policy_hold_holds_only_what_the_policy_lets_proceed_test() {
         vocabulary.Person("caio"),
         vocabulary.OwnAct,
         [],
-        [],
+        vocabulary.reads([]),
       ),
     )
   let assert Ok(asked) = memory.transaction(db, decisions.recommend(d, _, own))
@@ -394,7 +394,13 @@ pub fn a_candidate_is_judged_under_a_candidate_policy_test() {
     )
   let candidate =
     model.new(fn(_, _) {
-      Ok(Recommendation("75", Agent("treasury", "3"), RuleFired("r"), [], []))
+      Ok(Recommendation(
+        "75",
+        Agent("treasury", "3"),
+        RuleFired("r"),
+        [],
+        vocabulary.reads([]),
+      ))
     })
   let assert Ok(#(recommended, outcome)) =
     learning.candidate_under(
@@ -419,7 +425,7 @@ pub fn a_model_failure_carries_its_evidence_onto_the_attempt_test() {
     model.Failure(
       cause: model.Undecodable("not JSON"),
       evidence: [exchange],
-      reads: [],
+      reads: vocabulary.reads([]),
     )
   let assert Ok([attempt]) =
     memory.transaction(db, decisions.record_failure(

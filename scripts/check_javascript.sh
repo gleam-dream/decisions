@@ -106,7 +106,7 @@ pub fn main() -> Nil {
     model.new(fn(context: vocabulary.Manifest, sources: model.Sources) {
       let assert [ref] = context.refs
       use text <- result.map(sources.resolve(ref))
-      vocabulary.Recommendation(Reply(text, False), vocabulary.Rules("echo", "1"), vocabulary.RuleFired("echo"), [fact.set(fact.number("score"), 1.0)], [])
+      vocabulary.Recommendation(Reply(text, False), vocabulary.Rules("echo", "1"), vocabulary.RuleFired("echo"), [fact.set(fact.number("score"), 1.0)], vocabulary.reads([]))
     })
   let assert Ok(recommendation) = model.run(echo_model, context, sources)
   // A model that raises after a read keeps the read on its failure.
@@ -120,18 +120,18 @@ pub fn main() -> Nil {
       sources,
     )
   let assert model.Raised(_) = raised.cause
-  let assert [vocabulary.Ref(kind: "balance", id: "before", ..)] = raised.reads
+  let assert [vocabulary.Ref(kind: "balance", id: "before", ..)] = vocabulary.received(raised.reads)
   // A model that hands its read function out; reading after it returned
   // answers and is not recorded.
   let assert Ok(leaked) =
     model.run(
       model.new(fn(_, sources: model.Sources) {
-        Ok(vocabulary.Recommendation(sources.read, vocabulary.Rules("leak", "1"), vocabulary.RuleFired("r"), [], []))
+        Ok(vocabulary.Recommendation(sources.read, vocabulary.Rules("leak", "1"), vocabulary.RuleFired("r"), [], vocabulary.reads([])))
       }),
       context,
       sources,
     )
-  let assert [] = leaked.reads
+  let assert [] = vocabulary.received(leaked.reads)
   let assert Ok("balance") = leaked.output("balance", "late")
   // A run reads a snapshot: two cascade stages that read the rate from a
   // source that moves on every call both receive its first content.
@@ -147,7 +147,7 @@ pub fn main() -> Nil {
   let answering =
     model.new(fn(_, sources: model.Sources) {
       use rate <- result.map(sources.read("rate", "brl"))
-      vocabulary.Recommendation(rate, vocabulary.Rules("rate", "1"), vocabulary.RuleFired("r"), [], [])
+      vocabulary.Recommendation(rate, vocabulary.Rules("rate", "1"), vocabulary.RuleFired("r"), [], vocabulary.reads([]))
     })
   let assert Ok(cascaded) = model.run(model.cascade([abstaining, answering]), context, moving)
   let assert "rate 1" = cascaded.output
@@ -209,7 +209,7 @@ pub fn main() -> Nil {
     memory.transaction(store, decisions.recommend(
       plan_desk,
       _,
-      decisions.proposal(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), context:, recommending: vocabulary.Recommendation(proposed, vocabulary.Rules("planner", "1"), vocabulary.RuleFired("plan"), [], [])),
+      decisions.proposal(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), context:, recommending: vocabulary.Recommendation(proposed, vocabulary.Rules("planner", "1"), vocabulary.RuleFired("plan"), [], vocabulary.reads([]))),
     ))
   let assert Ok(deployed) =
     memory.transaction(store, fn(tx) {

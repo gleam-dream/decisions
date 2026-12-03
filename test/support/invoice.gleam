@@ -102,7 +102,7 @@ pub fn recommend(
           about: world.clinica,
           context:,
           recommending: Recommendation(
-            reads: [],
+            reads: vocabulary.reads([]),
             output: Invoice(
               taker: "clinica-x",
               cents: 80_000,

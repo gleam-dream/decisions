@@ -55,7 +55,13 @@ fn context() -> vocabulary.Manifest {
 }
 
 fn answer(output: String) -> Recommendation(String) {
-  Recommendation(output, Rules("probe", "1"), RuleFired("probe"), [], [])
+  Recommendation(
+    output,
+    Rules("probe", "1"),
+    RuleFired("probe"),
+    [],
+    vocabulary.reads([]),
+  )
 }
 
 fn body(read: Result(String, model.Failure)) -> String {
@@ -88,10 +94,10 @@ pub fn two_cascade_stages_reading_one_read_receive_the_first_content_test() {
       moving(new_counter()),
     )
   assert recommendation.output == "v1"
-  assert recommendation.reads == [rate("1")]
+  assert recommendation.reads == vocabulary.reads([rate("1")])
   assert recommendation.explanation
     == Cascaded(
-      first: Abstention(reads: [rate("1")], reason: "v1"),
+      first: Abstention(reads: vocabulary.reads([rate("1")]), reason: "v1"),
       rest: [],
       answer: RuleFired("probe"),
     )
@@ -127,15 +133,18 @@ pub fn a_tool_reading_from_another_process_receives_the_runs_content_test() {
       let assert Ok(own) = sources.read("rate", "brl")
       let assert Ok(again) = in_another_process(tool)
       Ok(
-        Recommendation(..answer(first <> " " <> own <> " " <> again), reads: [
-          model.reference(name: "rate", argument: "brl", content: first),
-        ]),
+        Recommendation(
+          ..answer(first <> " " <> own <> " " <> again),
+          reads: vocabulary.reads([
+            model.reference(name: "rate", argument: "brl", content: first),
+          ]),
+        ),
       )
     })
   let assert Ok(recommendation) =
     model.run(agent, context(), moving(new_counter()))
   assert recommendation.output == "v1 v1 v1"
-  assert recommendation.reads == [rate("1")]
+  assert recommendation.reads == vocabulary.reads([rate("1")])
 }
 
 pub fn a_failed_read_is_not_remembered_and_its_retry_is_test() {
@@ -160,7 +169,7 @@ pub fn a_failed_read_is_not_remembered_and_its_retry_is_test() {
   let assert Ok(recommendation) = model.run(retrying, context(), flaky)
   assert recommendation.output == "read rate(brl) failed: timeout | v2 | v2"
   // The failed read was never received, so only the retry is recorded.
-  assert recommendation.reads == [rate("2")]
+  assert recommendation.reads == vocabulary.reads([rate("2")])
 }
 
 pub fn a_model_that_polls_varies_the_argument_test() {
@@ -207,7 +216,7 @@ pub fn a_run_carried_to_another_process_counts_as_if_it_ran_here_test() {
   let assert Ok(recommendation) =
     model.run(outer, context(), moving(new_counter()))
   assert recommendation.output == "v1 v1"
-  assert recommendation.reads == [rate("1")]
+  assert recommendation.reads == vocabulary.reads([rate("1")])
 }
 
 /// A model that reads the rate twice and answers with both.
@@ -255,7 +264,7 @@ pub fn a_run_inside_a_run_over_its_sources_answers_as_the_outer_one_test() {
   let assert Ok(recommendation) =
     model.run(outer, context(), moving(new_counter()))
   assert recommendation.output == "v1 v1 v1"
-  assert recommendation.reads == [rate("1")]
+  assert recommendation.reads == vocabulary.reads([rate("1")])
 }
 
 pub fn processes_racing_on_a_first_read_all_receive_one_content_test() {
@@ -273,13 +282,13 @@ pub fn processes_racing_on_a_first_read_all_receive_one_content_test() {
     model.run(racing, context(), moving(new_counter()))
   // One content, and the record names the read that gave it.
   assert recommendation.reads
-    == [
+    == vocabulary.reads([
       model.reference(
         name: "rate",
         argument: "brl",
         content: recommendation.output,
       ),
-    ]
+    ])
 }
 
 pub fn a_tool_reading_after_the_run_ended_falls_through_unrecorded_test() {
@@ -296,7 +305,7 @@ pub fn a_tool_reading_after_the_run_ended_falls_through_unrecorded_test() {
   let later = in_another_process(fn() { body(kept.read("rate", "brl")) })
   assert recommendation.output == "v1"
   assert later == "v2"
-  assert recommendation.reads == [rate("1")]
+  assert recommendation.reads == vocabulary.reads([rate("1")])
 }
 
 pub fn a_read_is_named_by_the_call_that_made_it_test() {
@@ -313,6 +322,8 @@ pub fn a_read_is_named_by_the_call_that_made_it_test() {
       Ok(answer(today <> " " <> dated))
     })
   let assert Ok(recommendation) = model.run(both, context(), dated)
-  assert list.map(recommendation.reads, fn(read) { #(read.kind, read.id) })
+  assert list.map(vocabulary.received(recommendation.reads), fn(read) {
+      #(read.kind, read.id)
+    })
     == [#("rate", "today"), #("rate", "2026-12-03")]
 }

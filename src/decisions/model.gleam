@@ -52,8 +52,8 @@
 //// foreign function on each for `run`.
 
 import decisions/vocabulary.{
-  type Abstention, type Manifest, type Recommendation, type Ref, Abstention,
-  Cascaded, Recommendation, Ref,
+  type Abstention, type Manifest, type Reads, type Recommendation, type Ref,
+  Abstention, Cascaded, Recommendation, Ref,
 }
 import decisions/wire
 import gleam/bit_array
@@ -104,17 +104,17 @@ pub type Failure {
     /// exchange that did not decode. `decisions.record_failure` records it
     /// on the failed attempt.
     evidence: List(Ref),
-    /// The reads the model received before it failed, in the order
-    /// received. `run` sets them for an observed model; a reporting model
-    /// names its own. `decisions.record_failure` records them on the
+    /// The reads the model received before it failed, each once, in the
+    /// order received. `run` sets them for an observed model; a reporting
+    /// model names its own. `decisions.record_failure` records them on the
     /// failed attempt, apart from the evidence.
-    reads: List(Ref),
+    reads: Reads,
   )
 }
 
 /// A failure with this cause, no evidence and no reads.
 pub fn failure(cause: Cause) -> Failure {
-  Failure(cause:, evidence: [], reads: [])
+  Failure(cause:, evidence: [], reads: vocabulary.reads([]))
 }
 
 /// Whether trying the same model on the same context again can give a
@@ -252,7 +252,7 @@ fn first(
       Error(Failure(
         cause: Declined("no stage of the cascade answered"),
         evidence: [],
-        reads: received,
+        reads: vocabulary.reads(received),
       ))
     [stage, ..rest] ->
       case run(stage, context, sources) {
@@ -275,10 +275,9 @@ fn first(
             context,
             sources,
             [Abstention(reads:, reason: bounded(reason)), ..abstained],
-            list.append(received, reads),
+            list.append(received, vocabulary.received(reads)),
           )
-        Error(failure) ->
-          Error(Failure(..failure, reads: list.append(received, failure.reads)))
+        Error(failure) -> Error(after(received, failure))
       }
   }
 }
@@ -319,13 +318,17 @@ pub fn over_reporting(
             Ok(
               Recommendation(
                 ..recommendation,
-                reads: list.append(read, recommendation.reads),
+                reads: vocabulary.reads(list.append(
+                  read,
+                  vocabulary.received(recommendation.reads),
+                )),
               ),
             )
           Ok(#(Error(failure), _)) -> Error(after(read, failure))
           // What `decide` observed before it raised is not what it
           // received (it reports), so only the reader's reads are kept.
-          Error(raised) -> Error(Failure(..raised, reads: read))
+          Error(raised) ->
+            Error(Failure(..raised, reads: vocabulary.reads(read)))
         }
     }
   })
@@ -356,30 +359,8 @@ pub fn run(
   // sources the outer run handed out reads through the outer snapshot, so
   // it answers with what the outer one answered; over sources of its own,
   // it is consistent with itself.
-  {
-    use snapshot <- with_snapshot
-    counted(model, context, snapshot_of(sources, snapshot))
-  }
-  |> once
-}
-
-/// The run's reads, each kept once in the order first received: a read
-/// made twice answered the same both times (the snapshot), so the second
-/// says nothing the first did not.
-fn once(
-  ran: Result(Recommendation(output), Failure),
-) -> Result(Recommendation(output), Failure) {
-  case ran {
-    Ok(recommendation) ->
-      Ok(
-        Recommendation(
-          ..recommendation,
-          reads: list.unique(recommendation.reads),
-        ),
-      )
-    Error(failure) ->
-      Error(Failure(..failure, reads: list.unique(failure.reads)))
-  }
+  use snapshot <- with_snapshot
+  counted(model, context, snapshot_of(sources, snapshot))
 }
 
 /// `sources` whose `read` answers a name and argument that already answered
@@ -432,13 +413,16 @@ fn counted(
       let ran = case observing(sources, call) {
         // A reporting model that raised reported nothing, and what it
         // observed may hold reads it never received.
-        Error(failure) -> Error(Failure(..failure, reads: []))
+        Error(failure) -> Error(Failure(..failure, reads: vocabulary.reads([])))
         Ok(#(ran, _)) -> ran
       }
-      resume(around, case ran {
-        Ok(recommendation) -> recommendation.reads
-        Error(failure) -> failure.reads
-      })
+      resume(
+        around,
+        vocabulary.received(case ran {
+          Ok(recommendation) -> recommendation.reads
+          Error(failure) -> failure.reads
+        }),
+      )
       ran
     }
   }
@@ -448,17 +432,23 @@ fn counted(
 /// order observed: a read named and observed is kept in its observed
 /// place. So a model that runs another model inside it and passes its
 /// recommendation on, which names that model's reads, keeps them where
-/// they were read. `run` keeps each read once.
-fn in_order(named named: List(Ref), observed observed: List(Ref)) -> List(Ref) {
-  list.append(
-    list.filter(named, fn(read) { !list.contains(observed, read) }),
-    observed,
-  )
+/// they were read. Each read is kept once (`vocabulary.reads`).
+fn in_order(named named: Reads, observed observed: List(Ref)) -> Reads {
+  vocabulary.received(named)
+  |> list.filter(fn(read) { !list.contains(observed, read) })
+  |> list.append(observed)
+  |> vocabulary.reads
 }
 
 /// `failure` with `reads` received before the reads it names.
 fn after(reads: List(Ref), failure: Failure) -> Failure {
-  Failure(..failure, reads: list.append(reads, failure.reads))
+  Failure(
+    ..failure,
+    reads: vocabulary.reads(list.append(
+      reads,
+      vocabulary.received(failure.reads),
+    )),
+  )
 }
 
 /// Run `body` with sources that note every read they answer, and return
@@ -487,7 +477,11 @@ fn observing(
   })
   |> result.map_error(fn(raised) {
     let #(reason, reads) = raised
-    Failure(cause: Raised(bounded(reason)), evidence: [], reads:)
+    Failure(
+      cause: Raised(bounded(reason)),
+      evidence: [],
+      reads: vocabulary.reads(reads),
+    )
   })
 }
 

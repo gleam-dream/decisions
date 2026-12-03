@@ -288,7 +288,7 @@ pub fn recommend(
         by: Agent(kind: "billing", version: "3"),
         explanation: RunAnswer(run: "run-41"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     )
   memory.transaction(store, decisions.recommend_once(
@@ -481,7 +481,7 @@ pub fn arrive(
         by: Classifier(name: "refund-classifier", version: "v5"),
         explanation: Receipt(Ref("classifier", fee, "1")),
         signals: [fact.set(confidence(), sure)],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     ),
   ))
@@ -689,7 +689,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
         by: Agent(kind: "billing", version: "3"),
         explanation: RunAnswer(run: "run-77"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     )
       |> decisions.asked_by("felipe"),
@@ -1076,7 +1076,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
           by: Rules("deploy-planner", "1"),
           explanation: RuleFired("plan"),
           signals: [],
-          reads: [],
+          reads: vocabulary.reads([]),
         ),
       ),
     ))
@@ -1142,19 +1142,17 @@ pub fn replay() -> #(learning.BundleTally, learning.BundleReplay) {
   // misses the smoke test.
   let candidate =
     model.new(fn(_, _) {
-      Ok(
-        Recommendation(
-          output: plan([
-            #("migrate", Migrate(2)),
-            #("build", Run("build --release")),
-            #("deploy", Run("deploy")),
-          ]),
-          by: Rules("deploy-planner", "2"),
-          explanation: RuleFired("plan"),
-          signals: [],
-          reads: [],
-        ),
-      )
+      Ok(Recommendation(
+        output: plan([
+          #("migrate", Migrate(2)),
+          #("build", Run("build --release")),
+          #("deploy", Run("deploy")),
+        ]),
+        by: Rules("deploy-planner", "2"),
+        explanation: RuleFired("plan"),
+        signals: [],
+        reads: vocabulary.reads([]),
+      ))
     })
   let assert [#(_, recorded)] = learning.bundle_tally([judged])
   #(recorded, learning.bundle_replay([example], candidate))
@@ -1385,7 +1383,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
           by: Rules("order-model", "1"),
           explanation: RuleFired("order"),
           signals: [],
-          reads: [],
+          reads: vocabulary.reads([]),
         ),
       ),
     ))
@@ -1540,7 +1538,7 @@ pub fn recommend(
         by: Classifier(name: "refund-classifier", version: "v5"),
         explanation: Receipt(Ref("classifier", fee, "1")),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     ),
   ))
@@ -1668,7 +1666,7 @@ pub fn draft(
         by: Agent(kind: "reply", version: "1"),
         explanation: RuleFired("draft"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     ),
   ))
@@ -1807,15 +1805,13 @@ pub fn billing_model() -> model.Model(Refund) {
       "overdue 80.00" -> 8000
       _ -> 0
     }
-    Ok(
-      Recommendation(
-        output: Refund(fee: "late-fee-2026-10", cents:),
-        by: ModelCall(configuration: "billing-llm", version: "2026-11"),
-        explanation: Receipt(Ref("llm_call", "call-7", "1")),
-        signals: [],
-        reads: [],
-      ),
-    )
+    Ok(Recommendation(
+      output: Refund(fee: "late-fee-2026-10", cents:),
+      by: ModelCall(configuration: "billing-llm", version: "2026-11"),
+      explanation: Receipt(Ref("llm_call", "call-7", "1")),
+      signals: [],
+      reads: vocabulary.reads([]),
+    ))
   })
 }
 
@@ -2014,15 +2010,13 @@ pub fn whole_fee(version: String) -> Model(Refund) {
       "2" if cents > 10_000 -> cents / 2
       _ -> cents
     }
-    Ok(
-      Recommendation(
-        output: Refund(fee: line.id, cents:),
-        by: Rules(name: "whole-fee", version:),
-        explanation: RuleFired("refund-the-line"),
-        signals: [],
-        reads: [],
-      ),
-    )
+    Ok(Recommendation(
+      output: Refund(fee: line.id, cents:),
+      by: Rules(name: "whole-fee", version:),
+      explanation: RuleFired("refund-the-line"),
+      signals: [],
+      reads: vocabulary.reads([]),
+    ))
   })
 }
 

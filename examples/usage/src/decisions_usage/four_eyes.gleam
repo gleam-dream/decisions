@@ -67,7 +67,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
         by: Agent(kind: "billing", version: "3"),
         explanation: RunAnswer(run: "run-77"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     )
       |> decisions.asked_by("felipe"),

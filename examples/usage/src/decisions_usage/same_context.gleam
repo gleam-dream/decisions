@@ -41,15 +41,13 @@ pub fn billing_model() -> model.Model(Refund) {
       "overdue 80.00" -> 8000
       _ -> 0
     }
-    Ok(
-      Recommendation(
-        output: Refund(fee: "late-fee-2026-10", cents:),
-        by: ModelCall(configuration: "billing-llm", version: "2026-11"),
-        explanation: Receipt(Ref("llm_call", "call-7", "1")),
-        signals: [],
-        reads: [],
-      ),
-    )
+    Ok(Recommendation(
+      output: Refund(fee: "late-fee-2026-10", cents:),
+      by: ModelCall(configuration: "billing-llm", version: "2026-11"),
+      explanation: Receipt(Ref("llm_call", "call-7", "1")),
+      signals: [],
+      reads: vocabulary.reads([]),
+    ))
   })
 }
 

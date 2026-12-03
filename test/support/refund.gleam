@@ -92,7 +92,7 @@ pub fn request(
         by:,
         explanation: RunAnswer("n/a"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     ),
   )

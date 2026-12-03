@@ -499,7 +499,7 @@ fn recommend(
         by:,
         explanation: RuleFired("stress"),
         signals: [fact.set(score(), value)],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     ),
   )
@@ -2789,15 +2789,13 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
   let slow =
     model.new(fn(_, _) {
       process.sleep(2 + int.random(8))
-      Ok(
-        Recommendation(
-          output: "done",
-          by: Rules("rules", "1"),
-          explanation: RuleFired("stress"),
-          signals: [fact.set(score(), 1.0)],
-          reads: [],
-        ),
-      )
+      Ok(Recommendation(
+        output: "done",
+        by: Rules("rules", "1"),
+        explanation: RuleFired("stress"),
+        signals: [fact.set(score(), 1.0)],
+        reads: vocabulary.reads([]),
+      ))
     })
     |> isolated.model(within: duration.seconds(2), heap: stress_heap())
   let work = fn(submitted: Submitted) {
@@ -3200,15 +3198,13 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
     })
   let sound =
     model.new(fn(_, _) {
-      Ok(
-        Recommendation(
-          "ok",
-          Rules("r", "1"),
-          RuleFired("r"),
-          [fact.set(score(), 1.0)],
-          [],
-        ),
-      )
+      Ok(Recommendation(
+        "ok",
+        Rules("r", "1"),
+        RuleFired("r"),
+        [fact.set(score(), 1.0)],
+        vocabulary.reads([]),
+      ))
     })
   let run = fn(chosen, ms) {
     isolated.recommend(

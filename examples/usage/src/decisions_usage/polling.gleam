@@ -34,15 +34,13 @@ fn poll(
     "running", False ->
       Error(model.failure(model.Declined("the job is still running")))
     cents, _ ->
-      Ok(
-        Recommendation(
-          output: int.parse(cents) |> result.unwrap(0),
-          by: Rules(name: "settled", version: "1"),
-          explanation: RuleFired("refund-what-settled"),
-          signals: [],
-          reads: [],
-        ),
-      )
+      Ok(Recommendation(
+        output: int.parse(cents) |> result.unwrap(0),
+        by: Rules(name: "settled", version: "1"),
+        explanation: RuleFired("refund-what-settled"),
+        signals: [],
+        reads: vocabulary.reads([]),
+      ))
   }
 }
 
@@ -66,5 +64,8 @@ fn ledger() -> model.Sources {
 pub fn run() -> #(Int, List(String)) {
   let assert Ok(recommendation) =
     model.run(settled("job-7"), Manifest([], "refund-1"), ledger())
-  #(recommendation.output, list.map(recommendation.reads, fn(read) { read.id }))
+  #(
+    recommendation.output,
+    list.map(vocabulary.received(recommendation.reads), fn(read) { read.id }),
+  )
 }

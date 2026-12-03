@@ -35,18 +35,16 @@ pub fn from_balance(provider_up: Bool) -> Model(Refund) {
     case provider_up {
       False -> Error(model.failure(model.ProviderFailed("ledger", "503")))
       True ->
-        Ok(
-          Recommendation(
-            output: Refund(
-              fee: line.id,
-              cents: int.parse(balance) |> result.unwrap(0),
-            ),
-            by: Rules(name: "from-balance", version: "1"),
-            explanation: RuleFired("refund-the-balance"),
-            signals: [],
-            reads: [],
+        Ok(Recommendation(
+          output: Refund(
+            fee: line.id,
+            cents: int.parse(balance) |> result.unwrap(0),
           ),
-        )
+          by: Rules(name: "from-balance", version: "1"),
+          explanation: RuleFired("refund-the-balance"),
+          signals: [],
+          reads: vocabulary.reads([]),
+        ))
     }
   })
 }

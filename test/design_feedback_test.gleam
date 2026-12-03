@@ -50,7 +50,13 @@ fn echoing() -> model.Model(String) {
   model.new(fn(context: Manifest, _) {
     case context.refs {
       [ref] ->
-        Ok(Recommendation(ref.id, Rules("echo", "1"), RuleFired("r"), [], []))
+        Ok(Recommendation(
+          ref.id,
+          Rules("echo", "1"),
+          RuleFired("r"),
+          [],
+          vocabulary.reads([]),
+        ))
       _ -> Error(model.failure(model.Declined("no ref")))
     }
   })
@@ -65,7 +71,13 @@ fn propose(db: Memory, desk, output: String, by) -> Occurrence(String) {
         trigger: Trigger("t", output),
         about: Subject("company", "x"),
         context: Manifest([Ref("line", output, "1")], "r"),
-        recommending: Recommendation(output, by, RuleFired("r"), [], []),
+        recommending: Recommendation(
+          output,
+          by,
+          RuleFired("r"),
+          [],
+          vocabulary.reads([]),
+        ),
       ),
     ))
   w

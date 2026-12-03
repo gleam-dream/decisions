@@ -172,7 +172,7 @@ fn proposal(
       by: Rules("order-model", "1"),
       explanation: RuleFired("order"),
       signals: [],
-      reads: [],
+      reads: vocabulary.reads([]),
     ),
   )
 }
@@ -1915,7 +1915,7 @@ fn direct(key: String, command: Command) -> decisions.Proposal(Command) {
       by: Rules("order-model", "1"),
       explanation: RuleFired("order"),
       signals: [],
-      reads: [],
+      reads: vocabulary.reads([]),
     ),
   )
 }
@@ -2055,7 +2055,7 @@ pub fn an_occurrence_of_the_applications_own_is_never_a_delegate_test() {
         by: Rules("order-model", "1"),
         explanation: RuleFired("order"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     )
     |> decisions.hanging_from(vocabulary.ParentOccurrence("order-1"))
@@ -2085,7 +2085,7 @@ pub fn an_occurrence_of_the_applications_own_is_never_a_delegate_test() {
         by: Rules("order-model", "1"),
         explanation: RuleFired("order"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     )
     |> decisions.hanging_from(vocabulary.ParentBundle("order-1"))
@@ -2566,7 +2566,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   let explanation =
     vocabulary.Cascaded(
       first: vocabulary.Abstention(
-        reads: [vocabulary.Ref("price_list", "2026", "1")],
+        reads: vocabulary.reads([vocabulary.Ref("price_list", "2026", "1")]),
         reason: "no rule for an invoice",
       ),
       rest: [],
@@ -2586,7 +2586,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
           by: Rules("order-model", "1"),
           explanation:,
           signals: [],
-          reads:,
+          reads: vocabulary.reads(reads),
         ),
       ),
     ))
@@ -2602,7 +2602,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
     ))
   let handed = world.read(w, review_desk(False), "order-150/invoice/1")
   assert handed.recommendation.output == IssueInvoice(1200)
-  assert handed.recommendation.reads == reads
+  assert handed.recommendation.reads == vocabulary.reads(reads)
   assert handed.recommendation.explanation == explanation
   assert handed.recommendation.signals == []
 
@@ -2643,7 +2643,9 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   let assert Ok(widened) =
     learning.example(reread, as_of: memory.now(w.db), from: archive())
     |> result.map(learning.widened)
-  assert list.any(widened.reads, fn(pair) { { pair.0 }.kind == "tax_table" })
+  assert list.any(learning.reads(widened), fn(pair) {
+    { pair.0 }.kind == "tax_table"
+  })
   assert learning.read_tally([widened]) == []
 }
 
@@ -2675,15 +2677,13 @@ fn answering(
     let assert [ref, ..] = context.refs
     case list.key_find(lists, ref.id) {
       Ok(output) ->
-        Ok(
-          Recommendation(
-            output:,
-            by: Rules("candidate", "2"),
-            explanation: RuleFired("candidate"),
-            signals: [],
-            reads: [],
-          ),
-        )
+        Ok(Recommendation(
+          output:,
+          by: Rules("candidate", "2"),
+          explanation: RuleFired("candidate"),
+          signals: [],
+          reads: vocabulary.reads([]),
+        ))
       Error(Nil) ->
         Error(model.failure(model.Declined("no list for " <> ref.id)))
     }
@@ -3885,7 +3885,7 @@ fn reviewed_after_release(
           by: Rules("order-model", "1"),
           explanation: RuleFired("order"),
           signals: [],
-          reads: [vocabulary.Ref("balance", key, "1")],
+          reads: vocabulary.reads([vocabulary.Ref("balance", key, "1")]),
         ),
       ),
     ))

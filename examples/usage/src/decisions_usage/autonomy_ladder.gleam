@@ -139,7 +139,7 @@ pub fn arrive(
         by: Classifier(name: "refund-classifier", version: "v5"),
         explanation: Receipt(Ref("classifier", fee, "1")),
         signals: [fact.set(confidence(), sure)],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     ),
   ))

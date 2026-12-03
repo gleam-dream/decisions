@@ -108,7 +108,7 @@ fn run_reviews(w: World, verdict: String) -> List(String) {
               renderer: "review-1",
             ),
             recommending: Recommendation(
-              reads: [],
+              reads: vocabulary.reads([]),
               output: verdict,
               by: ModelCall("refund-review", "v1"),
               explanation: Receipt(Ref(

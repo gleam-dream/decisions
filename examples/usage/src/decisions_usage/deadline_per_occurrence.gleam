@@ -76,7 +76,7 @@ pub fn draft(
         by: Agent(kind: "reply", version: "1"),
         explanation: RuleFired("draft"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     ),
   ))

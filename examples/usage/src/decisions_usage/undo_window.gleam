@@ -70,7 +70,7 @@ pub fn run() -> List(String) {
           by: Classifier(name: "refund-classifier", version: "v5"),
           explanation: Receipt(Ref("classifier", "fee-9", "1")),
           signals: [decisions_fact()],
-          reads: [],
+          reads: vocabulary.reads([]),
         ),
       ),
     ))

@@ -89,7 +89,7 @@ pub fn request(
         by: Agent(kind: "treasury", version: "2"),
         explanation: RunAnswer("n/a"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     )
       |> decisions.asked_by(requester),

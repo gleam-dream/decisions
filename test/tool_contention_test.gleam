@@ -58,7 +58,7 @@ fn waiting(w: world.World, desk: Desk(String, Ordinary, Tx)) -> String {
           by: Rules("payout-rule", "1"),
           explanation: RuleFired("payout"),
           signals: [],
-          reads: [],
+          reads: vocabulary.reads([]),
         ),
       ),
     ))

@@ -47,7 +47,7 @@ fn proposal() {
       by: Rules("r", "1"),
       explanation: RuleFired("r"),
       signals: [],
-      reads: [],
+      reads: vocabulary.reads([]),
     ),
   )
 }

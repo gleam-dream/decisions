@@ -65,7 +65,7 @@ fn override(
         about: world.clinica,
         context: Manifest(refs: [], renderer: "override-1"),
         recommending: Recommendation(
-          reads: [],
+          reads: vocabulary.reads([]),
           output: representation,
           by: Person("bia"),
           explanation: HerOwnAct,

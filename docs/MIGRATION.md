@@ -7,11 +7,11 @@ example replays exactly (ADR-0083), and each read is kept once (ADR-0084). The i
 the core's types, so each accepts only core 0.5; they are tagged once core
 0.5.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                                                                                                |
-| -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `decisions`          | 0.4.0 | 0.5.0 | `Sources.read` returns content; a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once |
-| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                                          |
-| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                                                |
+| Package              | From  | To    | What changes for the application                                                                                                                                         |
+| -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `decisions`          | 0.4.0 | 0.5.0 | `Sources.read` returns content; `vocabulary.Reads`; `Example` is opaque; a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                                                                                   |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                                                                                         |
 
 ```toml
 [dependencies]
@@ -84,9 +84,37 @@ it calls `model.reference`. A source that kept evidence under a revision
 of its own keeps it under the digest instead.
 
 `learning.Read` is removed: the export's read is its reference, whose kind
-is the read's name and whose id its argument. `Example.reads` is
+is the read's name and whose id its argument. `learning.reads(example)` is
 `List(#(Ref, String))` and `Archive.reads` returns `List(Ref)`. The
 `decision-example.v2` document is unchanged.
+
+### Reads are a type, and an example is opaque
+
+A recommendation's, an abstention's and a failure's `reads` are
+`vocabulary.Reads`: each read once, in the order first received, with one
+content per read. Build them with `vocabulary.reads(list)`, which keeps the
+first content of each read, and read them with `vocabulary.received(reads)`.
+So a proposal built by hand is what the store gives back. `wire.reads` and
+`wire.reads_decoder` write and read `Reads`.
+
+```gleam
+// Before
+Recommendation(output:, by:, explanation:, signals: [], reads: [])
+assert recommendation.reads == [ref]
+
+// After
+Recommendation(output:, by:, explanation:, signals: [], reads: vocabulary.reads([]))
+assert vocabulary.received(recommendation.reads) == [ref]
+```
+
+A record written by 0.4 that holds one read with two contents still
+decodes, folds and shows on a card as stored; nothing is migrated, and its
+export is refused with `learning.TwoContents`.
+
+`learning.Example` is opaque. Read it with `learning.as_of`,
+`learning.known`, `learning.prompt`, `learning.context`, `learning.reads`
+and `learning.expansions` (for `example.known` and the other fields); only
+`learning.example` builds one and `learning.widened` changes one.
 
 ### A run reads a snapshot
 
@@ -148,13 +176,13 @@ the place of the read it answers.
 A recommendation, a cascade's abstentions and a failure hold each read
 once, in the order first received; 0.4 kept a read made twice twice. Code
 that counted a read's repeats on `recommendation.reads`, `failure.reads`
-or `Example.reads` sees one. A recommendation built with a read twice is
+or `learning.reads(example)` sees one. A recommendation built with a read twice is
 stored with it once. An entry written by 0.4 that holds a read twice still
 decodes, with the repeat collapsed into the first; nothing is migrated.
 `learning.read_tally` counts each distinct read once for the recommendation
 that made it and once for each failed attempt that made it, so its counts
 drop for a model that read one value several times in a run.
-`wire.reads` and `wire.reads_decoder` write and read such a list.
+`wire.reads` and `wire.reads_decoder` write and read them.
 
 ### A delegate occurrence counts no reads
 

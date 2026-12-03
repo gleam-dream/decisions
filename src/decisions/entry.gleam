@@ -682,7 +682,11 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         decode.list(wire.ref_decoder()),
       )
       // A record written before decisions 0.4 has no reads.
-      use reads <- decode.optional_field("reads", [], wire.reads_decoder())
+      use reads <- decode.optional_field(
+        "reads",
+        vocabulary.reads([]),
+        wire.reads_decoder(),
+      )
       decode.success(AttemptFailed(
         point:,
         trigger:,

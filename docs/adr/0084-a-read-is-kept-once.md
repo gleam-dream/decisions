@@ -2,6 +2,8 @@
 
 <a id="adr-0084"></a>
 
+Its rule is held by a type since [ADR-0090](0090-reads-and-examples-hold-their-invariants-by-type.md#adr-0090): `vocabulary.Reads` holds each read once, so a value built by hand keeps it too.
+
 Recorded on 2026-12-03. Supersedes [ADR-0079](0079-a-run-keeps-what-it-received.md#adr-0079)'s "reads are kept as received", which kept a read made twice twice, and builds on [ADR-0082](0082-a-run-reads-a-snapshot.md#adr-0082) and [ADR-0083](0083-an-example-replays-exactly.md#adr-0083).
 
 ## Decision

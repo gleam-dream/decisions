@@ -169,7 +169,63 @@ pub type Explanation {
 /// A cascade stage that abstained: the reads it received, in order, and
 /// the reason it gave when it declined.
 pub type Abstention {
-  Abstention(reads: List(Ref), reason: String)
+  Abstention(reads: Reads, reason: String)
+}
+
+/// The reads a model received beyond its context: each read once, in the
+/// order first received, with one content for each read, a read being a
+/// name (`Ref.kind`) and an argument (`Ref.id`). A recommendation, a
+/// cascade's abstention and a failure carry them, and so does everything
+/// built from those: the stored form, the card and the export. `run`
+/// builds them; build them by hand with `reads`, and read them with
+/// `received`.
+///
+/// Only one kind of value breaks the rule, and only by decoding: a record
+/// written before 0.5 can hold a read with two contents, as its run
+/// received it. It decodes, folds and shows as it was stored, and the
+/// export refuses it (`learning.TwoContents`).
+pub opaque type Reads {
+  Reads(received: List(Ref))
+}
+
+/// `received` as reads: each read once, in the order first received, and
+/// a read named again is the first one. Within one run a read answers
+/// with the content it gave first (the run's snapshot), so a later
+/// reference to the same name and argument names nothing the run
+/// received, and is dropped with the repeats.
+pub fn reads(received: List(Ref)) -> Reads {
+  Reads(received: first_of_each(received, [], []))
+}
+
+fn first_of_each(
+  received: List(Ref),
+  seen: List(#(String, String)),
+  kept: List(Ref),
+) -> List(Ref) {
+  case received {
+    [] -> list.reverse(kept)
+    [read, ..rest] ->
+      case list.contains(seen, #(read.kind, read.id)) {
+        True -> first_of_each(rest, seen, kept)
+        False ->
+          first_of_each(rest, [#(read.kind, read.id), ..seen], [read, ..kept])
+      }
+  }
+}
+
+/// The reads, each once, in the order first received.
+pub fn received(reads: Reads) -> List(Ref) {
+  reads.received
+}
+
+/// The reads as a record stored them, for decoding only (`wire` and the
+/// card's codec): a read repeated with one content is kept once, and a
+/// read with two contents, which only a record written before 0.5 holds,
+/// is kept as it was received. Not for application use: build reads with
+/// `reads`.
+@internal
+pub fn stored_reads(stored: List(Ref)) -> Reads {
+  Reads(received: list.unique(stored))
 }
 
 /// The cascade stages that abstained before the recommender answered, in
@@ -215,9 +271,9 @@ pub type Recommendation(output) {
     /// Facts the recommender reports beside its output, such as a score.
     signals: Facts,
     /// What the model received beyond its context, each as a reference to
-    /// captured evidence. `decisions/model.run` fills it; see
+    /// captured evidence, each once. `decisions/model.run` fills it; see
     /// `decisions/model` for observed and reported reads.
-    reads: List(Ref),
+    reads: Reads,
   )
 }
 

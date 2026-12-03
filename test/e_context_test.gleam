@@ -48,18 +48,16 @@ fn reader() -> Reader(Brief) {
 
 fn accountant() -> Model(String) {
   model.over(reader(), fn(brief: Brief) {
-    Ok(
-      Recommendation(
-        output: case string.starts_with(brief.standing, "REGULAR") {
-          True -> "4.03"
-          False -> "17.01"
-        },
-        by: ModelCall("accounting", "3"),
-        explanation: Receipt(Ref("llm_call", "call-1", "1")),
-        signals: [],
-        reads: [],
-      ),
-    )
+    Ok(Recommendation(
+      output: case string.starts_with(brief.standing, "REGULAR") {
+        True -> "4.03"
+        False -> "17.01"
+      },
+      by: ModelCall("accounting", "3"),
+      explanation: Receipt(Ref("llm_call", "call-1", "1")),
+      signals: [],
+      reads: vocabulary.reads([]),
+    ))
   })
 }
 
@@ -127,7 +125,7 @@ fn recommended(w: World) -> occurrence.Occurrence(String) {
     )
   // The read the model made is on its recommendation, observed by `run`.
   let assert [Ref(kind: "tax_standing", id: "clinica-x", ..)] =
-    recommendation.reads
+    vocabulary.received(recommendation.reads)
   let assert Ok(waiting) =
     world.in_tx(w, decisions.recommend_once(
       desk(),
@@ -378,9 +376,9 @@ pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
   assert #(as_bia_saw.tally.agreed, as_bia_saw.tally.judged) == #(1, 1)
   // What she opened is laid over the read the model made, in its place:
   // the widened example still holds one content for the read.
-  let assert [#(model_read, _)] = example.reads
+  let assert [#(model_read, _)] = learning.reads(example)
   let assert [#(opened, "IRREGULAR since last week")] =
-    learning.widened(example).reads
+    learning.reads(learning.widened(example))
   assert #(opened.kind, opened.id) == #(model_read.kind, model_read.id)
   assert opened != model_read
   // Every entry has its kind and its time.

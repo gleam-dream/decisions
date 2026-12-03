@@ -61,7 +61,7 @@ fn proposal() {
       Agent("reply", "1"),
       RuleFired("r"),
       [],
-      [],
+      vocabulary.reads([]),
     ),
   )
 }
@@ -750,7 +750,7 @@ pub fn a_recommendation_after_a_deadline_never_had_is_unreadable_test() {
           Agent("reply", "1"),
           RuleFired("r"),
           [],
-          [],
+          vocabulary.reads([]),
         ),
         valid_until: None,
       ),

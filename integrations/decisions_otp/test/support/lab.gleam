@@ -155,7 +155,7 @@ pub fn recommend(
         by:,
         explanation: RuleFired("lab"),
         signals: [fact.set(score(), value)],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     ),
   )

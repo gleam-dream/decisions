@@ -38,7 +38,7 @@ pub fn the_wiring_example_follows_a_refund_test() {
           by: Rules("refund-rules", "1"),
           explanation: RuleFired("fee"),
           signals: [],
-          reads: [],
+          reads: vocabulary.reads([]),
         ),
       ),
     ))

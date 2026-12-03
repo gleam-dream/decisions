@@ -133,7 +133,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
           by: Rules("order-model", "1"),
           explanation: RuleFired("order"),
           signals: [],
-          reads: [],
+          reads: vocabulary.reads([]),
         ),
       ),
     ))

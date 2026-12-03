@@ -2375,7 +2375,10 @@ fn is_showing(current: Occurrence(o)) -> Bool {
 }
 
 fn drifted(current: Occurrence(o), latest: fn(Ref) -> String) -> List(Ref) {
-  list.append(current.context.refs, current.recommendation.reads)
+  list.append(
+    current.context.refs,
+    vocabulary.received(current.recommendation.reads),
+  )
   // Each reference drifts once.
   |> list.unique
   |> list.filter_map(fn(ref) {

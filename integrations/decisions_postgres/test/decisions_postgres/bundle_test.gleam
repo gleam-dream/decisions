@@ -84,7 +84,7 @@ fn proposal(output: Bundle(String)) -> decisions.Proposal(Bundle(String)) {
       by: Rules("deploy-model", "1"),
       explanation: RuleFired("plan"),
       signals: [],
-      reads: [],
+      reads: vocabulary.reads([]),
     ),
   )
 }

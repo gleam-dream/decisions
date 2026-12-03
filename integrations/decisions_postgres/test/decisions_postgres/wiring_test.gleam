@@ -21,7 +21,7 @@ pub fn the_readme_wiring_starts_and_serves_test() {
         by: Rules("test", "1"),
         explanation: RuleFired("test"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       ),
     )
   let assert Ok(waiting) =

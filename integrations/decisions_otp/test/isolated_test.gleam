@@ -67,15 +67,13 @@ pub fn the_reads_a_model_received_are_on_its_recommendation_test() {
   let reading =
     model.new(fn(_, sources: model.Sources) {
       use content <- result.try(sources.read("customer", "ana"))
-      Ok(
-        Recommendation(
-          output: content,
-          by: Rules("r", "1"),
-          explanation: RuleFired("r"),
-          signals: [],
-          reads: [],
-        ),
-      )
+      Ok(Recommendation(
+        output: content,
+        by: Rules("r", "1"),
+        explanation: RuleFired("r"),
+        signals: [],
+        reads: vocabulary.reads([]),
+      ))
     })
   let ref = model.reference(name: "customer", argument: "ana", content: "Ana")
   let assert Ok(recommendation) =
@@ -85,7 +83,7 @@ pub fn the_reads_a_model_received_are_on_its_recommendation_test() {
       model.recorded(context: [], reads: [#(ref, "Ana")]),
     )
   assert recommendation.output == "Ana"
-  assert recommendation.reads == [ref]
+  assert recommendation.reads == vocabulary.reads([ref])
 }
 
 pub fn the_reads_a_model_received_cross_back_as_received_test() {
@@ -108,10 +106,10 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
     model.new(fn(_, sources: model.Sources) {
       let _ = sources.read("customer", "ana")
       let _ = sources.read("customer", "ana")
-      Ok(answer([]))
+      Ok(answer(vocabulary.reads([])))
     })
   let assert Ok(recommendation) = model.run(isolate(twice), context(), sources)
-  assert recommendation.reads == [ref]
+  assert recommendation.reads == vocabulary.reads([ref])
 
   // A model that fails after a read keeps the read on its failure, and so
   // does one that raises in its process.
@@ -121,11 +119,13 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
       Error(model.failure(model.Undecodable("not json")))
     })
   assert model.run(isolate(fails), context(), sources)
-    == Error(
-      model.Failure(cause: model.Undecodable("not json"), evidence: [], reads: [
+    == Error(model.Failure(
+      cause: model.Undecodable("not json"),
+      evidence: [],
+      reads: vocabulary.reads([
         ref,
       ]),
-    )
+    ))
   let raises =
     model.new(fn(_, sources: model.Sources) {
       let _ = sources.read("customer", "ana")
@@ -133,7 +133,7 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
     })
   let assert Error(model.Failure(cause: model.Raised(_), evidence: [], reads:)) =
     model.run(isolate(raises), context(), sources)
-  assert reads == [ref]
+  assert reads == vocabulary.reads([ref])
 
   // A reporting model is believed across the process boundary: a read its
   // tool made and lost is on neither its answer nor its failure.
@@ -141,14 +141,14 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
     model.reporting(fn(_, sources: model.Sources) {
       let _ = sources.read("customer", "ana")
       case answering {
-        True -> Ok(answer([]))
+        True -> Ok(answer(vocabulary.reads([])))
         False -> Error(model.failure(model.ProviderFailed("llm", "503")))
       }
     })
   }
   let assert Ok(reported) =
     model.run(isolate(reports(True)), context(), sources)
-  assert reported.reads == []
+  assert reported.reads == vocabulary.reads([])
   assert model.run(isolate(reports(False)), context(), sources)
     == Error(model.failure(model.ProviderFailed("llm", "503")))
 
@@ -164,9 +164,11 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
       context(),
       sources,
     )
-  assert cascaded.reads == []
+  assert cascaded.reads == vocabulary.reads([])
   assert vocabulary.abstained(cascaded.explanation)
-    == [vocabulary.Abstention(reads: [ref], reason: "no rule")]
+    == [
+      vocabulary.Abstention(reads: vocabulary.reads([ref]), reason: "no rule"),
+    ]
 
   // An observed model killed at its deadline never answered, but the
   // caller counted what it received as it arrived, so the failure has it.
@@ -174,7 +176,7 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
     counting(fn(_, sources: model.Sources) {
       let _ = sources.read("customer", "ana")
       process.sleep_forever()
-      Ok(answer([]))
+      Ok(answer(vocabulary.reads([])))
     })
   }
   let killed = fn(inner) {
@@ -185,13 +187,11 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
     )
   }
   assert killed(hangs(model.new))
-    == Error(
-      model.Failure(
-        cause: model.Deadline(duration.milliseconds(30)),
-        evidence: [],
-        reads: [ref],
-      ),
-    )
+    == Error(model.Failure(
+      cause: model.Deadline(duration.milliseconds(30)),
+      evidence: [],
+      reads: vocabulary.reads([ref]),
+    ))
   // A reporting model that was killed reported nothing.
   assert killed(hangs(model.reporting))
     == Error(model.failure(model.Deadline(duration.milliseconds(30))))
@@ -205,7 +205,7 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
   let agent =
     model.reporting(fn(_, sources: model.Sources) {
       let _ = sources.read("ledger", "ana")
-      Ok(answer([]))
+      Ok(answer(vocabulary.reads([])))
     })
   let around = fn(hang: Bool) {
     model.new(fn(context, sources: model.Sources) {
@@ -223,10 +223,10 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
   }
   let assert Ok(answered) =
     model.run(isolate_short(around(False)), context(), both)
-  assert answered.reads == [ref]
+  assert answered.reads == vocabulary.reads([ref])
   let assert Error(failure) =
     model.run(isolate_short(around(True)), context(), both)
-  assert failure.reads == [ref]
+  assert failure.reads == vocabulary.reads([ref])
 }
 
 pub fn an_isolated_child_reads_the_snapshot_of_the_run_around_it_test() {
@@ -249,7 +249,7 @@ pub fn an_isolated_child_reads_the_snapshot_of_the_run_around_it_test() {
           by: Rules("r", "1"),
           explanation: RuleFired("r"),
           signals: [],
-          reads: [],
+          reads: vocabulary.reads([]),
         )
       }),
       within: duration.seconds(1),
@@ -314,12 +314,12 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
         heap: lab.heap(),
       ),
     )
-  assert failure.reads == [ref]
+  assert failure.reads == vocabulary.reads([ref])
   // The attempt on the record says what the model had.
   assert attempt.failure == failure
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
     store.transaction(s, decisions.read(desk, _, occurrence: "m-reads"))
-  assert recorded.failure.reads == [ref]
+  assert recorded.failure.reads == vocabulary.reads([ref])
 }
 
 pub fn a_failed_model_is_recorded_and_reported_test() {
@@ -406,15 +406,13 @@ pub fn a_parallel_replay_tallies_as_the_sequential_one_test() {
         [Ref(id: "e-7", ..)] | [Ref(id: "e-250", ..)] ->
           panic as "the candidate raised"
         _ ->
-          Ok(
-            Recommendation(
-              "ok",
-              Rules("candidate", "1"),
-              RuleFired("r"),
-              [],
-              [],
-            ),
-          )
+          Ok(Recommendation(
+            "ok",
+            Rules("candidate", "1"),
+            RuleFired("r"),
+            [],
+            vocabulary.reads([]),
+          ))
       }
     })
   let same = fn(a, b) { a == b }
@@ -456,15 +454,13 @@ pub fn a_model_that_outgrows_its_heap_is_raised_test() {
     model.new(fn(_, _) {
       // About 80 MB of list cells.
       let hoard = list.repeat(Nil, 5_000_000)
-      Ok(
-        Recommendation(
-          output: int.to_string(list.length(hoard)),
-          by: Rules("r", "1"),
-          explanation: RuleFired("r"),
-          signals: [],
-          reads: [],
-        ),
-      )
+      Ok(Recommendation(
+        output: int.to_string(list.length(hoard)),
+        by: Rules("r", "1"),
+        explanation: RuleFired("r"),
+        signals: [],
+        reads: vocabulary.reads([]),
+      ))
     })
   let assert Ok(heap) = isolated.heap_limit(megabytes: 10)
   let assert Error(model.Failure(cause: model.Raised(reason), ..)) =
@@ -518,9 +514,9 @@ pub fn a_model_after_a_killed_reporting_child_counts_its_own_reads_test() {
         by: Rules("r", "1"),
         explanation: RuleFired("r"),
         signals: [],
-        reads: [],
+        reads: vocabulary.reads([]),
       )
     })
   let assert Ok(recommendation) = model.run(outer, context(), sources)
-  assert recommendation.reads == [ledger]
+  assert recommendation.reads == vocabulary.reads([ledger])
 }
