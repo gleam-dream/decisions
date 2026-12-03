@@ -3730,7 +3730,8 @@ fn every_item_rejected(desk: Desk(o, k, tx), current: Occurrence(o)) -> Bool {
 /// with the cause `Recalled`: it returns nothing, and its bundle would
 /// refuse a late return. The bundle desk's `recall` handler calls it. A
 /// delegate occurrence already settled, or never recommended, is left as
-/// it is.
+/// it is, and so is any occurrence under that key that is not this
+/// bundle's delegate.
 pub fn recall(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -3739,14 +3740,20 @@ pub fn recall(
   case load(desk, tx, recall.key) {
     Error(UnknownOccurrence) | Error(NotRecommended(_)) -> Ok(Nil)
     Error(refusal) -> Error(refusal)
-    Ok(draft) ->
-      case is_supersedable(draft.occurrence.status) {
+    Ok(draft) -> {
+      // Only the recalling bundle's own delegate: the key may hold an
+      // occurrence of the application's, when the bundle settled before
+      // its hand-over was ever taken.
+      let its_delegate =
+        draft.occurrence.parent == Some(vocabulary.ParentBundle(recall.bundle))
+      case its_delegate && is_supersedable(draft.occurrence.status) {
         True ->
           add(draft, entry.Expired(vocabulary.Recalled))
           |> save(desk, tx, _)
           |> result.replace(Nil)
         False -> Ok(Nil)
       }
+    }
   }
 }
 

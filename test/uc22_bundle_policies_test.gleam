@@ -2122,3 +2122,34 @@ pub fn an_item_is_handed_only_to_a_declared_delegate_point_test() {
   assert kinds(world.read(w, d, "order-140"))
     == ["recommended", "policy_applied", "opened"]
 }
+
+/// A recall expires only the delegate of the bundle that recalls. A bundle
+/// the policy denies at admission never took its hand-over, and whatever
+/// occurrence of the application's own holds that key at the delegate
+/// point is left alone.
+pub fn a_recall_leaves_an_occurrence_that_is_not_its_delegate_test() {
+  let w = world.new()
+  let denies_all =
+    policies.checked(
+      version: 4,
+      rules: [When(Always, Deny(Reason("frozen", None)))],
+      otherwise: AnyoneHolding("ops"),
+    )
+  let d = order_desk_under(fn(_) { Ok(denies_all) })
+  let finance = review_desk_to(fn() { d })
+  // An invoice of the application's own, under the key the hand-over of
+  // `order-150` would have had.
+  let assert Ok(own) =
+    world.in_tx(w, decisions.recommend_once(
+      finance,
+      _,
+      key: "order-150/invoice/1",
+      proposal: direct("order-150/invoice/1", IssueInvoice(30)),
+    ))
+  let assert occurrence.Awaiting(_) = own.status
+  let denied = recommend(w, d, "order-150", reply_and_invoice())
+  let assert occurrence.Rejected(by: occurrence.ByPolicy(4), ..) = denied.status
+  let after = world.read(w, finance, "order-150/invoice/1")
+  assert after.entries == own.entries
+  let assert occurrence.Awaiting(_) = after.status
+}
