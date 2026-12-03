@@ -2332,3 +2332,92 @@ pub fn a_late_wake_up_does_not_stop_at_a_step_that_cannot_proceed_test() {
   let assert occurrence.Released(..) =
     world.read(routine, itemised_desk(waits), "order-154").status
 }
+
+/// An ordinary point that issues one invoice: its policy reads the amount
+/// and the answer of a credit check it consults after an hour.
+fn invoice_desk() -> Desk(Command, Ordinary, Tx) {
+  decisions.desk(
+    decisions.point("invoice.issue", command_codec())
+      |> decisions.allowing(vocabulary.ApproveRejectOrCorrect)
+      |> decisions.fact(amount(), fn(command) {
+        case command {
+          IssueInvoice(amount) -> int.to_float(amount)
+          _ -> 0.0
+        }
+      })
+      |> decisions.answer(credit_ok(), from: "credit.check"),
+    drives: invoicer,
+    under: fn(_) {
+      Ok(policies.checked(
+        version: 1,
+        rules: [
+          When(
+            policy.All([
+              policy.known(credit_ok()),
+              policy.at_least(amount(), 100.0),
+            ]),
+            policy.Ask(AnyoneHolding("finance")),
+          ),
+          When(policy.known(credit_ok()), policy.Ask(AnyoneHolding("audit"))),
+          When(policy.waited(60), policy.Consult("credit.check")),
+        ],
+        otherwise: Several(2, AnyoneHolding("ops")),
+      ))
+    },
+    over: memory.port(),
+  )
+  |> decisions.consulting(fn(tx, consultation: decisions.Consultation(_)) {
+    Ok(world.push(tx, "consulted", show(consultation.recommendation.output)))
+  })
+}
+
+/// On an ordinary point the policy keeps judging the recommendation as it
+/// came, whatever a correction that still waits has made of the output.
+/// The consulted point is sent that recommendation, and its answer is read
+/// with the facts of the same output, not of the corrected one.
+pub fn an_answer_is_read_with_the_output_the_consulted_point_was_sent_test() {
+  let w = world.new()
+  let d = invoice_desk()
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_once(
+      d,
+      _,
+      key: "invoice-50",
+      proposal: direct("invoice-50", IssueInvoice(50)),
+    ))
+  // Ana corrects it to 150; a second approval is still needed.
+  let assert Ok(c) =
+    world.in_tx(
+      w,
+      decisions.open(d, _, occurrence: "invoice-50", by: ana, latest: fn(ref) {
+        ref.revision
+      }),
+    )
+  let assert Ok(corrected) =
+    world.in_tx(w, decisions.decide(
+      d,
+      _,
+      c,
+      Correct(IssueInvoice(150), Reason("typo", None)),
+    ))
+  let assert occurrence.Awaiting(_) = corrected.status
+  // After an hour the credit check is consulted, about the invoice of 50.
+  world.at(w, duration.hours(1))
+  let assert Ok(decisions.Woken(_)) =
+    world.in_tx(w, decisions.wake(d, _, occurrence: "invoice-50"))
+  assert world.all(w.db, "consulted") == ["invoice 50"]
+  // Its answer is about that invoice: the rule for 100 or more does not
+  // hold for it.
+  let assert Ok(answered) =
+    world.in_tx(
+      w,
+      decisions.inform(
+        d,
+        _,
+        occurrence: "invoice-50",
+        from: "credit.check",
+        facts: [fact.set(credit_ok(), True)],
+      ),
+    )
+  assert answered.status == occurrence.Awaiting(AnyoneHolding("audit"))
+}

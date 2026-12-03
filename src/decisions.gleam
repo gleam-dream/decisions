@@ -4325,22 +4325,27 @@ fn settle(
     publishable(desk.point, published) |> result.map_error(Unpublishable),
   )
   use pre <- result.try(prejudge(desk, tx, current))
-  // The bundle policy reads the list as it would be released, and the
-  // judgment counts of the pre-judgments.
-  let #(output, states) = case pre {
+  // At its first answer a pre-judged bundle is read as it would be
+  // released, without the items just pre-denied, with the judgment counts
+  // of the pre-judgments. Every later answer reads the recommendation the
+  // policy judges (`judged`), which is also what a consulted point was
+  // sent: on an ordinary point the recommendation as it came, whatever a
+  // correction that still waits made of the output.
+  let #(judging, counts) = case pre {
     Some(pre) -> #(
-      result.unwrap(pre.standing, current.recommendation.output),
-      list.map(pre.items, fn(pair) { #(pair.0, occurrence.PreJudged(pair.1)) }),
+      vocabulary.Recommendation(
+        ..current.recommendation,
+        output: result.unwrap(pre.standing, current.recommendation.output),
+      ),
+      occurrence.counts_of(
+        list.map(pre.items, fn(pair) { #(pair.0, occurrence.PreJudged(pair.1)) }),
+      ),
     )
-    None -> #(occurrence.standing(current).0, occurrence.item_states(current))
+    None -> #(judged(desk, current), occurrence.judgment_counts(current))
   }
   let facts =
-    facts_of(
-      desk,
-      current,
-      vocabulary.Recommendation(..judged(desk, current), output:),
-    )
-    |> list.append(count_facts(desk, occurrence.counts_of(states)))
+    facts_of(desk, current, judging)
+    |> list.append(count_facts(desk, counts))
   let #(outcome, later) =
     policy.timeline(
       published,
@@ -4358,11 +4363,7 @@ fn settle(
     _ -> #(outcome, later)
   }
   let outcome =
-    unjudged_never_proceeds(
-      outcome,
-      occurrence.counts_of(states),
-      policy.otherwise(published),
-    )
+    unjudged_never_proceeds(outcome, counts, policy.otherwise(published))
   // Every item denied: a bundle is never empty, so nothing can proceed.
   let #(outcome, later) = case pre {
     Some(Prejudged(standing: Error(Nil), ..)) -> #(
