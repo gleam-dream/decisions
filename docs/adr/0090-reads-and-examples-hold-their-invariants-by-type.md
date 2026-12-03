@@ -2,7 +2,7 @@
 
 <a id="adr-0090"></a>
 
-Recorded on 2026-12-03. Builds on [ADR-0083](0083-an-example-replays-exactly.md#adr-0083) and [ADR-0084](0084-a-read-is-kept-once.md#adr-0084), whose rules it moves from the functions that enforced them into two types.
+Recorded on 2026-12-03. Builds on [ADR-0083](0083-an-example-replays-exactly.md#adr-0083) and [ADR-0084](0084-a-read-is-kept-once.md#adr-0084), whose rules it moves from the functions that enforced them into two types and a refusal at write.
 
 ## Decision
 
@@ -18,7 +18,9 @@ Recorded on 2026-12-03. Builds on [ADR-0083](0083-an-example-replays-exactly.md#
 ## Why
 
 - ADR-0084 kept a read once in `run` and in the stored form, so a value built by hand did not go through either: a hand-built proposal with a read twice came back from `recommend` with the repeat and was read back from the store without it, the card showed what the store did not hold, and a hand-built `Cascaded` abstention had the same gap. An invariant held at chosen functions leaves every other path open.
-- With the type, what `recommend` and `recommend_once` return equals what the store gives back, by construction.
+- With the type, what `recommend` and `recommend_once` return equals what the store gives back, by construction; a conformance check holds every store to it, with reads on the recommendation.
+- A first version admitted two contents for one read through the decoders it kept for 0.4 records, which were public: a caller could decode such reads and recommend them, and the store held both. The type cannot close that door, since the library must read old records back, so the store refuses at write, and only the library's reading of its own entries is lenient.
+- A first version also kept the first content of each read in the constructor and in `run`, which repaired invalid values without saying so.
 - `Example` was a public record, so a caller could build one with two contents for one read and hand it to `sources`, the case ADR-0083 refuses at export.
 
 ## Alternatives
