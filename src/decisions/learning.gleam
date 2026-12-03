@@ -168,6 +168,14 @@ fn add(a: Tally, b: Tally) -> Tally {
 /// released with nobody's verdict or review is unverified whole. Items are
 /// matched by name, so a renamed item is one removed and one added. A
 /// proposal the policy denied counts in `denied`.
+///
+/// A verdict on a list with no item policy, and a review, judge the list
+/// whole: the person saw every item and could add one, so the list they
+/// left is also complete, and an item proposed that it lacks counts as
+/// `removed` even when nobody ever saw that item. On a list an item policy
+/// pre-judged, a person's act names items and the others stand as
+/// pre-judged, so nobody judged the list whole, and an item nobody saw is
+/// `unverified` (ADR 0080).
 pub type BundleTally {
   BundleTally(
     proposed: Int,
@@ -1255,10 +1263,13 @@ pub type BundleReplay {
 /// nobody saw, on a bundle an item policy pre-judged, and an item the
 /// recommendation held that the candidate left out and no person judged,
 /// so the candidate is neither credited nor marked down for what nobody
-/// checked. So `bundle_precision`
-/// and `bundle_recall` of the candidate's tally compare with those of the
-/// recorded one over the same examples. A proposal rejected or denied is
-/// counted as the record says, whatever the candidate answered.
+/// checked. Where a person judged the list whole (a verdict with no item
+/// policy, or a review), an item the candidate proposed that the final
+/// list lacks counts as `removed`: that list is the one a person left as
+/// complete. So `bundle_precision` and `bundle_recall` of the candidate's
+/// tally compare with those of the recorded one over the same examples. A
+/// proposal rejected or denied is counted as the record says, whatever the
+/// candidate answered.
 pub fn bundle_replay(
   examples: List(Example(Bundle(o))),
   candidate: Model(Bundle(o)),

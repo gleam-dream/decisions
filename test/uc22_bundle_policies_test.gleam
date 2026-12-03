@@ -3410,3 +3410,136 @@ pub fn an_item_a_person_added_stays_added_when_a_policy_judged_it_since_test() {
   // The one item a person judged is one the recommender did not propose.
   assert learning.bundle_recall(tally) == Ok(0.0)
 }
+
+pub fn an_extra_item_counts_against_a_candidate_where_the_whole_list_was_judged_test() {
+  let w = world.new()
+  let extra = fn(known: Occurrence(Bundle(Command)), list) {
+    let assert [ref, ..] = known.context.refs
+    learning.bundle_replay([exported(w, known)], answering([#(ref.id, list)])).tally
+  }
+  // No item policy: the operator's verdict judged the list whole, and left
+  // the reply and the invoice. A refund nobody saw is not in the list a
+  // person judged complete, so it counts against the candidate.
+  let whole =
+    extra(
+      corrected_order(w),
+      order([
+        #("reply", Reply("thanks")),
+        #("invoice", IssueInvoice(10)),
+        #("refund", Refund(80)),
+      ]),
+    )
+  assert #(whole.items_proposed, whole.kept, whole.removed, whole.unverified)
+    == #(3, 2, 1, 0)
+  assert learning.bundle_precision(whole) == Ok(2.0 /. 3.0)
+  // An item policy pre-judged the list and the operator judged the refund
+  // alone: nobody judged the list whole, so a follow-up nobody saw is
+  // unverified, like the reply nobody judged.
+  let asks =
+    itemised_desk(policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: AnyoneHolding("ops"),
+    ))
+  let _ =
+    recommend(
+      w,
+      asks,
+      "order-147",
+      order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
+    )
+  let c = card(w, asks, "order-147", ana)
+  let assert Ok(kept) =
+    world.in_tx(w, decisions.decide_bundle(
+      asks,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("refund"), reason: Some(Reason("ticket", None))),
+    ))
+  let named_only =
+    extra(
+      kept,
+      order([
+        #("reply", Reply("thanks")),
+        #("refund", Refund(80)),
+        #("followup", ScheduleFollowup(7)),
+      ]),
+    )
+  assert #(
+      named_only.items_proposed,
+      named_only.kept,
+      named_only.removed,
+      named_only.unverified,
+    )
+    == #(1, 1, 0, 2)
+  assert learning.bundle_precision(named_only) == Ok(1.0)
+  // A review judges the list whole, pre-judged or not.
+  let reviewed =
+    extra(
+      reviewed_order(w),
+      order([#("reply", Reply("thanks")), #("refund", Refund(80))]),
+    )
+  assert #(reviewed.items_proposed, reviewed.kept, reviewed.removed)
+    == #(2, 1, 1)
+}
+
+pub fn a_candidate_item_in_another_place_is_moved_test() {
+  let w = world.new()
+  let asks =
+    desk_under(policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: AnyoneHolding("ops"),
+    ))
+  let _ = recommend(w, asks, "order-148", order_77())
+  let c = card(w, asks, "order-148", ana)
+  let assert Ok(approved) =
+    world.in_tx(w, decisions.decide_bundle(asks, _, c, decisions.judging(c)))
+  // The candidate puts the follow-up first and proposes another invoice
+  // amount: every item's slot is right, one command is not, and one item
+  // is out of place.
+  let replayed =
+    learning.bundle_replay(
+      [exported(w, approved)],
+      answering([
+        #(
+          "order-148",
+          order([
+            #("followup", ScheduleFollowup(7)),
+            #("reply", Reply("thanks")),
+            #("invoice", IssueInvoice(1000)),
+          ]),
+        ),
+      ]),
+    ).tally
+  assert #(replayed.items_proposed, replayed.kept, replayed.corrected)
+    == #(3, 2, 1)
+  assert #(replayed.moved, replayed.removed, replayed.added) == #(1, 0, 0)
+  assert #(replayed.as_proposed, replayed.modified) == #(0, 1)
+  assert learning.bundle_precision(replayed) == Ok(2.0 /. 3.0)
+  assert learning.bundle_recall(replayed) == Ok(1.0)
+  // The same order of items on a list nobody judged moves nothing.
+  let routine =
+    recommend(
+      w,
+      itemised_desk(bundle_rules()),
+      "order-149",
+      order([#("reply", Reply("thanks")), #("followup", ScheduleFollowup(7))]),
+    )
+  let unjudged =
+    learning.bundle_replay(
+      [exported(w, routine)],
+      answering([
+        #(
+          "order-149",
+          order([
+            #("followup", ScheduleFollowup(7)),
+            #("reply", Reply("thanks")),
+          ]),
+        ),
+      ]),
+    ).tally
+  assert #(unjudged.moved, unjudged.unverified, unjudged.unchecked)
+    == #(0, 2, 1)
+}
