@@ -3954,16 +3954,24 @@ fn is_supersedable(status: occurrence.Status(o)) -> Bool {
 }
 
 /// Of the steps whose time has passed, in order, the first that proceeds,
-/// consults a point not yet consulted, or asks for what the approvals
-/// given so far already meet; when none does, the last. So a wake-up
-/// delivered late reaches the outcome one delivered on time would have.
+/// denies, consults a point not yet consulted, or asks for what the
+/// approvals given so far already meet; when none does, the last. So a
+/// wake-up delivered late reaches the outcome one delivered on time would
+/// have.
+///
+/// On a bundle with an item that still needs a person, a step that
+/// proceeds cannot proceed: applied, it would ask the eligibility that
+/// stands and leave the bundle waiting (ADR 0078). So it decides nothing
+/// here either, and a later step that denies is not skipped for it.
 fn first_decisive(
   waiting: Occurrence(o),
   passed: List(policy.Step),
 ) -> Result(policy.Step, Nil) {
+  let pending = occurrence.has_unjudged(waiting)
   list.find(passed, fn(step) {
     case step.outcome {
-      policy.Proceed(..) | policy.Deny(..) -> True
+      policy.Proceed(..) -> !pending
+      policy.Deny(..) -> True
       policy.Consult(point:) -> !was_consulted(waiting, point)
       policy.Ask(eligible) -> occurrence.is_met(waiting, eligible)
     }

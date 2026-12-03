@@ -2278,3 +2278,57 @@ pub fn an_approval_of_a_list_a_return_left_denied_is_refused_test() {
   assert world.all(w.db, "sent")
     == ["reply=thanks,invoice=invoice 600,followup=followup 7"]
 }
+
+/// A policy that proceeds after five minutes and denies after ten, over a
+/// bundle with an item nobody judged. The step that proceeds cannot
+/// proceed, so it decides nothing, and the deny after it applies: one
+/// wake-up delivered late reaches what two delivered on time reach.
+pub fn a_late_wake_up_does_not_stop_at_a_step_that_cannot_proceed_test() {
+  let timed =
+    policies.checked(
+      version: 6,
+      rules: [
+        When(policy.waited(10), Deny(Reason("too late", None))),
+        When(policy.waited(5), Proceed(Never, None)),
+      ],
+      otherwise: AnyoneHolding("ops"),
+    )
+  let d = itemised_desk(timed)
+  let list =
+    order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(400))])
+  // Two wake-ups, each on time.
+  let on_time = world.new()
+  let _ = recommend(on_time, d, "order-153", list)
+  world.at(on_time, duration.minutes(5))
+  wake_bundle(on_time, d, "order-153")
+  let assert occurrence.Awaiting(_) = world.read(on_time, d, "order-153").status
+  world.at(on_time, duration.minutes(10))
+  wake_bundle(on_time, d, "order-153")
+  let assert occurrence.Rejected(by: occurrence.ByPolicy(6), ..) =
+    world.read(on_time, d, "order-153").status
+  // One wake-up, late.
+  let late = world.new()
+  let _ = recommend(late, d, "order-153", list)
+  world.at(late, duration.minutes(10))
+  wake_bundle(late, d, "order-153")
+  let assert occurrence.Rejected(by: occurrence.ByPolicy(6), ..) =
+    world.read(late, d, "order-153").status
+  // With nothing pending, the step that proceeds still wins over the deny
+  // after it: a late wake-up releases, as one on time would have.
+  let routine = world.new()
+  let replies = order([#("reply", Reply("thanks"))])
+  let waits =
+    policies.checked(
+      version: 6,
+      rules: [
+        When(policy.waited(10), Deny(Reason("too late", None))),
+        When(policy.waited(5), Proceed(Never, None)),
+      ],
+      otherwise: AnyoneHolding("ops"),
+    )
+  let _ = recommend(routine, itemised_desk(waits), "order-154", replies)
+  world.at(routine, duration.minutes(10))
+  wake_bundle(routine, itemised_desk(waits), "order-154")
+  let assert occurrence.Released(..) =
+    world.read(routine, itemised_desk(waits), "order-154").status
+}
