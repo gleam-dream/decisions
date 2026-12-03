@@ -8,6 +8,7 @@ Recorded on 2026-12-03. Supersedes the statements of [ADR-0079](0079-a-run-keeps
 
 - **`learning.read_tally` skips a delegate occurrence**, one whose parent is `ParentBundle`: it counts none of its reads and does not count it among the examples. The delegate still carries the bundle recommendation's reads whole (ADR-0079), so its card and its export show what the bundle's model had when it proposed the item.
 - So a bundle's reads are counted once, on the bundle, and a delegate point's tally is empty; added together they count each read once.
+- **What a delegate point's validators opened is not tallied either.** A `widened` delegate example holds what they opened among its reads, and the delegate is skipped whole. Counting only those expansions was rejected: a widened example lays an opened read over the read it answers, so the tally could not tell an opened read from the bundle's without reading the record again, and a delegate point has no model whose reads the count would inform.
 
 ## Why
 
@@ -20,7 +21,7 @@ Recorded on 2026-12-03. Supersedes the statements of [ADR-0079](0079-a-run-keeps
 
 ## Consequences
 
-- A delegate point's `read_tally` is empty; its examples still count in `tally` and `replay` as before.
+- A delegate point's `read_tally` is empty, widened or not; its examples still count in `tally` and `replay` as before. What a delegate's validators open is visible in the export's `expansions`, not in the read tally.
 
 ## What changes for consumers
 

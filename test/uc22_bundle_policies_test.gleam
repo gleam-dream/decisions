@@ -2617,6 +2617,34 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
     })
     == [#("price_list", 1, 1), #("contract", 1, 1), #("ledger", 1, 1)]
   assert learning.read_tally([delegate_example]) == []
+
+  // What the delegate's validator opened beyond the card is not tallied
+  // either: a widened delegate example counts nothing (ADR 0086).
+  let assert Ok(_) =
+    world.in_tx(w, fn(tx) {
+      use c <- result.try(
+        decisions.open(
+          review_desk(False),
+          tx,
+          occurrence: "order-150/invoice/1",
+          by: bo,
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.expand(
+        review_desk(False),
+        tx,
+        c,
+        read: "tax_table",
+        result: vocabulary.Ref("tax_table", "2026", "1"),
+      )
+    })
+  let reread = world.read(w, review_desk(False), "order-150/invoice/1")
+  let assert Ok(widened) =
+    learning.example(reread, as_of: memory.now(w.db), from: archive())
+    |> result.map(learning.widened)
+  assert list.any(widened.reads, fn(pair) { { pair.0 }.name == "tax_table" })
+  assert learning.read_tally([widened]) == []
 }
 
 // -- Learning from items (ADR 0080) -----------------------------------------------------

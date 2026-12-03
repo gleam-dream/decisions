@@ -93,7 +93,8 @@ drop for a model that read one value several times in a run.
 
 `learning.read_tally` skips a delegate occurrence (one whose parent is
 `ParentBundle`): the bundle's model made its reads, and they are counted
-once, on the bundle. A delegate point's read tally is now empty. The
+once, on the bundle. A delegate point's read tally is now empty, widened
+or not, so what its validators opened is not tallied either. The
 delegate still carries the bundle's reads on its recommendation.
 
 ## decisions_otp

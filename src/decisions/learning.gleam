@@ -874,7 +874,8 @@ type Judged {
 /// A delegate occurrence, which a bundle handed an item to, carries the
 /// bundle recommendation's reads but made none of its own: the bundle's
 /// model made them, once. It counts nowhere, so a bundle tallied with its
-/// delegates counts each read once.
+/// delegates counts each read once. A widened delegate example counts
+/// nothing either, so what a delegate's validators opened is not tallied.
 pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
   list.fold(examples, [], fn(tallies, example) {
     case example.known.parent {
