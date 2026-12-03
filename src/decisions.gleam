@@ -3417,13 +3417,20 @@ pub fn inform(
 
 /// A delegate point's result for one item this bundle handed over (ADR
 /// 0078), in the transaction where the delegate occurrence settled (the
-/// delegate desk's `returning` handler calls it). It appends one
-/// `returned` entry: an approval keeps the item, a correction replaces its
-/// command, a rejection removes it, and an unjudged return leaves it
-/// needing a person on the bundle again. After the last item out returns,
-/// the policy is asked again on the list as it stands, with no earlier
-/// approval counting: a proceeding answer releases it, an asking answer
-/// waits for that set, and a deny waits for the policy's default set.
+/// delegate desk's `returning` handler calls it). It only records: it
+/// appends one `returned` entry, in which an approval keeps the item, a
+/// correction replaces its command, a rejection removes it, and an
+/// unjudged return leaves it needing a person on the bundle again. It
+/// reads no policy and releases nothing, so the bundle's policy and tool
+/// never fail the delegate's verdict.
+///
+/// Once the last item out has returned, the bundle is due at once: its
+/// next wake-up (`wake`) asks the policy again on the list as it stands,
+/// with no earlier approval counting, and a proceeding answer releases it
+/// there, an asking answer waits for that set, and a deny waits for the
+/// policy's default set. A bundle that waits for a consulted point is
+/// asked again by that point's answer instead, and one past its deadline
+/// is expired by its wake-up. Deliver wake-ups.
 ///
 /// Refused with `NotHandedOver` for an item not out with that point, one
 /// that returned already, or a bundle that settled.
@@ -3480,29 +3487,32 @@ pub fn returned(
       bundle.items(standing),
     )
   }
-  // A rejection that leaves nothing keeps the list as it stood, and the
-  // policy then rejects the bundle: a bundle is never empty.
-  let #(standing, emptied) = case bundle.new(items) {
-    Ok(left) -> #(left, False)
-    Error(_) -> #(standing, True)
-  }
-  let draft =
-    add(
-      draft,
-      entry.Returned(from: sent.from, item:, by: sent.by, result:, standing:),
-    )
-  use <- bool.lazy_guard(occurrence.has_lapsed(current, draft.now), fn() {
-    // Past its deadline the bundle expires, as a wake-up would expire it,
-    // and recalls its other delegates; the return is kept on the record,
-    // and releases nothing.
-    add(draft, entry.Expired(vocabulary.DeadlinePassed)) |> save(desk, tx, _)
-  })
-  case occurrence.outstanding(draft.occurrence), emptied, current.status {
-    // The bundle waits for a consulted point: the policy is read again
-    // when its answer comes, on the list as it then stands.
-    _, False, occurrence.Recommended(consulting: Some(_)) ->
-      save(desk, tx, draft)
-    _, True, _ ->
+  // A rejection that leaves nothing keeps the list as it stood: a bundle
+  // is never empty, and the wake-up that answers the returns rejects it.
+  let standing = result.unwrap(bundle.new(items), standing)
+  add(
+    draft,
+    entry.Returned(from: sent.from, item:, by: sent.by, result:, standing:),
+  )
+  |> save(desk, tx, _)
+}
+
+/// The answer to a bundle's returns, at the wake-up `returned` made due
+/// (ADR 0078): the policy is asked again on the list as it stands, with no
+/// earlier approval counting. A proceeding answer accepts the list, which
+/// is held or released as any acceptance nobody waits on; an asking answer
+/// waits for that set. A deny cannot refuse anyone's act here, so it is
+/// recorded with the policy's default set, where the bundle then waits and
+/// whose acts on this list a deny refuses. A list whose every item the
+/// delegates rejected is rejected whatever the policy says.
+fn answer_returns(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  draft: Draft(o),
+) -> Result(Occurrence(o), Refusal) {
+  let current = draft.occurrence
+  case every_item_rejected(desk, current) {
+    True ->
       act_on(
         desk,
         tx,
@@ -3512,34 +3522,36 @@ pub fn returned(
         [],
         None,
       )
-    [], False, _ -> {
-      // A deny cannot refuse anyone here: the bundle waits for the
-      // policy's default set, whose acts on this list a deny refuses.
+    False -> {
       use #(draft, hold) <- result.try(
         reask(desk, tx, draft, fn(reason, otherwise, _) {
           Ok(#(policy.Deny(reason), Some(otherwise)))
         }),
       )
-      // An accepted bundle is held at least until now and released at its
-      // next wake-up, outside the delegate's transaction: the delegate's
-      // verdict never fails for the bundle's tool (ADR 0078).
       case draft.occurrence.status {
         occurrence.Accepted(..) ->
-          accept(
-            desk,
-            tx,
-            draft,
-            Some(
-              option.or(hold, desk.point.hold)
-              |> option.unwrap(duration.milliseconds(0)),
-            ),
-            None,
-          )
-          |> result.try(save(desk, tx, _))
+          accept(desk, tx, draft, hold, None) |> result.try(save(desk, tx, _))
         _ -> save(desk, tx, draft)
       }
     }
-    _, False, _ -> save(desk, tx, draft)
+  }
+}
+
+/// Whether the delegates rejected every item the standing list still
+/// names: the last rejection left the list as it stood, since a bundle is
+/// never empty.
+fn every_item_rejected(desk: Desk(o, k, tx), current: Occurrence(o)) -> Bool {
+  case desk.point.after_correction {
+    AsksAgain(items: ops) -> {
+      let states = occurrence.item_states(current)
+      list.all(ops.names(occurrence.standing(current).0), fn(name) {
+        case list.key_find(states, name) {
+          Ok(occurrence.ByDelegate(kept: False, ..)) -> True
+          _ -> False
+        }
+      })
+    }
+    KeepsTheAnswer -> False
   }
 }
 
@@ -3684,6 +3696,10 @@ fn wake_occurrence(
           |> save(desk, tx, _)
           |> moved
         False -> {
+          use <- bool.lazy_guard(
+            option.is_some(occurrence.returned_at(waiting)),
+            fn() { answer_returns(desk, tx, draft) |> moved },
+          )
           let waited = waited_minutes(waiting, now)
           let #(passed, _) =
             list.partition(waiting.later, fn(step) { step.after <= waited })

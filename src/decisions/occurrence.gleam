@@ -399,7 +399,7 @@ fn apply_all(begun: Occurrence(o), later: List(Entry(o))) -> Occurrence(o) {
       let #(occurrence, seen) = acc
       let seen = [entry, ..seen]
       let occurrence = case entry.event {
-        entry.PolicyApplied(..) | entry.Decided(..) ->
+        entry.PolicyApplied(..) | entry.Decided(..) | entry.Returned(..) ->
           transition(
             Occurrence(..occurrence, entries: list.reverse(seen)),
             entry,
@@ -411,8 +411,8 @@ fn apply_all(begun: Occurrence(o), later: List(Entry(o))) -> Occurrence(o) {
   Occurrence(..folded, entries: list.reverse(newest_first))
 }
 
-/// The status and the facts an entry changes. A policy answer and a
-/// verdict read `occurrence.entries`, which already end with `entry`.
+/// The status and the facts an entry changes. A policy answer, a verdict
+/// and a return read `occurrence.entries`, which already end with `entry`.
 fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
   case entry.event, occurrence.status {
     entry.Informed(facts:, ..), _ ->
@@ -508,6 +508,15 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
       })
     entry.HandedOver(..), Awaiting(_) ->
       Occurrence(..occurrence, status: Recommended(consulting: None))
+    // The last item out returned before the operators acted: no approval
+    // given before a return counts after it, so nobody is asked until the
+    // policy answers again, at the bundle's next wake-up (ADR 0078). While
+    // another item is still out the operators go on judging the rest.
+    entry.Returned(..), Awaiting(_) ->
+      case outstanding(occurrence) {
+        [] -> Occurrence(..occurrence, status: Recommended(consulting: None))
+        _ -> occurrence
+      }
     entry.Held(until:), Accepted(final:, by:) ->
       Occurrence(..occurrence, status: Held(final:, until:, by:))
     entry.Withdrawn(by:), Held(..) ->
@@ -740,9 +749,31 @@ pub fn due(occurrence: Occurrence(o)) -> Option(Timestamp) {
   }
 }
 
+/// When a bundle's last handed-over item returned, if the policy has not
+/// answered since: the policy is asked again on the list as it stands at
+/// the bundle's next wake-up, which is due from that time (ADR 0078).
+/// `None` while an item is still out, while the bundle waits for a
+/// consulted point (whose answer asks the policy again), and once the
+/// policy answered or the bundle settled.
+pub fn returned_at(occurrence: Occurrence(o)) -> Option(Timestamp) {
+  let last =
+    list.fold(occurrence.entries, None, fn(last, entry) {
+      case entry.event {
+        entry.Returned(..) -> Some(entry.at)
+        entry.PolicyApplied(..) -> None
+        _ -> last
+      }
+    })
+  case occurrence.status, outstanding(occurrence) {
+    Recommended(consulting: None), [] -> last
+    _, _ -> None
+  }
+}
+
 /// Every time at which a wake-up must be delivered for the occurrence as
 /// it stands: the end of a hold, or the end of validity and each later
-/// policy answer while it waits. Empty once it settles.
+/// policy answer while it waits, and on a bundle the return that the
+/// policy has yet to answer. Empty once it settles.
 pub fn wake_times(occurrence: Occurrence(o)) -> List(Timestamp) {
   case occurrence.status {
     Held(until:, ..) -> [until]
@@ -752,7 +783,8 @@ pub fn wake_times(occurrence: Occurrence(o)) -> List(Timestamp) {
         list.map(occurrence.later, fn(step: Step) {
           timestamp.add(started, duration.minutes(step.after))
         })
-      list.append(option.values([occurrence.valid_until]), steps)
+      option.values([occurrence.valid_until, returned_at(occurrence)])
+      |> list.append(steps)
       |> list.filter(fn(at) {
         case occurrence.valid_until {
           // A step after the deadline never applies.

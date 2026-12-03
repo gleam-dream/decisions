@@ -398,7 +398,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
         vocabulary.Correct("invoice 1150", Reason("contract discount", None)),
       )
     })
-  // The return accepted the list; its next wake-up releases it.
+  // The return only recorded; the bundle's next wake-up asks and releases.
   let assert Ok(_) = kit.tx(env, decisions.wake(desk, _, occurrence: id))
   // Read back from the database in a transaction of its own.
   let assert Ok(known) = kit.tx(env, decisions.read(desk, _, id))
@@ -408,7 +408,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
   assert list.map(known.entries, fn(e) { entry.kind(e.event) })
     == [
       "recommended", "policy_applied", "opened", "handed_over", "returned",
-      "policy_applied", "held", "released",
+      "policy_applied", "released",
     ]
   assert occurrence.item_states(known)
     == [

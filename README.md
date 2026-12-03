@@ -1298,7 +1298,8 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
         Correct(IssueInvoice(1150), Reason("contract discount", None)),
       )
     })
-  // The return accepted the order; its next wake-up releases it, outside
+  // The return only recorded finance's answer. The order is due at once:
+  // its next wake-up asks the policy again and releases it, outside
   // finance's transaction.
   let assert Ok(_) =
     memory.transaction(store, decisions.wake(

@@ -149,9 +149,9 @@ on a bundle point is refused by `publishable`. Hand-over needs
 delegate desk, whose handlers fail with `HandlerFailure` (wrap a verb's
 refusal in `DeskRefused`), and a delegate desk that drives
 `decisions.returns_only()`. `Return` and `Recall` are opaque: pass them to
-`returned` and `recall` as the handlers receive them. A list a delegate's
-return lets through is released at the bundle's next wake-up: deliver
-wake-ups.
+`returned` and `recall` as the handlers receive them. A return only records:
+the bundle is then due at once, and its next wake-up asks the policy again
+and releases the list it lets through, so deliver wake-ups.
 
 ### The record
 

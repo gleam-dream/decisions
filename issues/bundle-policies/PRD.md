@@ -58,8 +58,10 @@ the delegate judged it.
   judgments. The delegate judges with the ordinary verbs. The result returns
   as one entry: approve keeps the item, correct replaces it, reject removes
   it, each with the delegate's reason. A second return is refused. The bundle
-  policy is then asked again: proceed releases, ask queues that set, deny
-  sends the bundle back to the operator set. A delegate occurrence that
+  policy is then asked again, at the bundle's next wake-up, which the
+  return makes due (the return itself only records): proceed releases, ask
+  queues that set, deny sends the bundle back to the operator set. A
+  delegate occurrence that
   settles without a verdict returns "unjudged (cause)": the item needs the
   operator again. A bundle that settles first withdraws its open delegate
   occurrence.
@@ -112,7 +114,7 @@ ADR 0078 records the model in full.
 | 13  | New entry kinds with a migration, or reuse existing?  | Settled 2026-11-30: `handed_over` and `returned`, with PostgreSQL migration 4 widening the kind constraint                                       |
 | 14  | May the operator judge the rest while an item is out? | Settled 2026-12-01: yes, in parallel; an out item is refused `ItemHandedOver`; after the last return the policy is asked again                   |
 | 15  | What does a deny after a return record?               | Settled 2026-12-01 (review round 1): the deny itself, with the default set it sends the bundle to; not an `Ask`                                  |
-| 16  | Where is a list a return lets through released?       | Settled 2026-12-01 (review round 2): at the bundle's next wake-up, outside the delegate's transaction                                            |
+| 16  | Where is a list a return lets through released?       | Settled 2026-12-03: a return only records; the policy is asked again and the list released at the bundle's next wake-up, due at once             |
 
 ## What done looks like
 

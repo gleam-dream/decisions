@@ -14,7 +14,7 @@ import decisions/learning
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{
-  type Policy, Always, AnyoneHolding, Deny, Never, Proceed, When,
+  type Policy, Always, AnyoneHolding, Deny, Never, Proceed, Several, When,
 }
 import decisions/testing
 import decisions/view
@@ -816,16 +816,20 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
       review,
       Correct(IssueInvoice(1150), Reason("contract discount", None)),
     ))
-  // The return accepts the list; it is released at the bundle's next
-  // wake-up, outside finance's transaction.
+  // The return only records, in finance's transaction: the bundle's policy
+  // is not read there and nothing is released.
+  let recorded = world.read(w, d, "order-77")
+  assert kinds(recorded)
+    == ["recommended", "policy_applied", "opened", "handed_over", "returned"]
   assert world.all(w.db, "sent") == []
-  let assert Ok(_) =
+  // The bundle's next wake-up, due at once, asks the policy and releases.
+  let assert Ok(decisions.Woken(_)) =
     world.in_tx(w, decisions.wake(d, _, occurrence: "order-77"))
   let released = world.read(w, d, "order-77")
   assert kinds(released)
     == [
       "recommended", "policy_applied", "opened", "handed_over", "returned",
-      "policy_applied", "held", "released",
+      "policy_applied", "released",
     ]
   assert world.all(w.db, "sent")
     == ["reply=thanks,invoice=invoice 1150,followup=followup 7"]
@@ -922,6 +926,7 @@ pub fn a_hand_over_nobody_judged_comes_back_test() {
       _,
       occurrence: "order-79/invoice/1",
     ))
+  wake_bundle(w, d, "order-79")
   let back = world.read(w, d, "order-79")
   assert occurrence.outstanding(back) == []
   let assert occurrence.Awaiting(_) = back.status
@@ -1023,6 +1028,7 @@ pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test()
       review,
       Correct(IssueInvoice(1150), Reason("contract discount", None)),
     ))
+  wake_bundle(w, d, "order-102")
   let escalated = world.read(w, d, "order-102")
   // A denial at admission.
   let denied =
@@ -1078,6 +1084,17 @@ pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test()
 
 // -- Review round 1: regressions ------------------------------------------------------
 
+/// The bundle's wake-up, which a return makes due at once: the
+/// application's scheduler delivers it.
+fn wake_bundle(
+  w: World,
+  d: Desk(Bundle(Command), Bundled, Tx),
+  key: String,
+) -> Nil {
+  let assert Ok(_) = world.in_tx(w, decisions.wake(d, _, occurrence: key))
+  Nil
+}
+
 fn review_by_bo(
   w: World,
   desk: Desk(Command, Ordinary, Tx),
@@ -1108,6 +1125,7 @@ pub fn a_card_shown_before_a_return_is_stale_test() {
       "order-110/invoice/1",
       vocabulary.Reject(Reason("billed already", None)),
     )
+  wake_bundle(w, d, "order-110")
   let back = world.read(w, d, "order-110")
   let assert occurrence.Awaiting(_) = back.status
   // The old card would put the rejected invoice back: refused.
@@ -1144,6 +1162,7 @@ pub fn an_item_handed_over_again_gets_a_new_delegate_test() {
       _,
       occurrence: "order-113/invoice/1",
     ))
+  wake_bundle(w, d, "order-113")
   let c = card(w, d, "order-113", ana)
   let assert Ok(handed) =
     world.in_tx(w, decisions.decide_bundle(
@@ -1167,11 +1186,12 @@ pub fn an_item_handed_over_again_gets_a_new_delegate_test() {
   let assert occurrence.Released(..) = world.read(w, d, "order-113").status
 }
 
-pub fn a_return_after_the_bundle_lapsed_expires_it_test() {
+pub fn a_bundle_that_lapsed_before_a_return_expires_at_its_wake_up_test() {
   let w = world.new()
   let d = order_desk(True)
   let _ = recommend(w, d, "order-114", order_77())
-  // Past both deadlines, only the delegate's wake-up runs.
+  // Past both deadlines, the delegate's wake-up runs first: its return is
+  // recorded and decides nothing.
   world.at(w, duration.hours(73))
   let assert Ok(_) =
     world.in_tx(w, decisions.wake(
@@ -1179,6 +1199,8 @@ pub fn a_return_after_the_bundle_lapsed_expires_it_test() {
       _,
       occurrence: "order-114/invoice/1",
     ))
+  assert occurrence.is_undecided(world.read(w, d, "order-114").status)
+  wake_bundle(w, d, "order-114")
   assert world.read(w, d, "order-114").status
     == occurrence.Expired(vocabulary.DeadlinePassed)
   assert world.all(w.db, "sent") == []
@@ -1281,6 +1303,7 @@ pub fn a_deny_after_a_return_is_recorded_and_sends_the_bundle_back_test() {
       "order-119/invoice/1",
       Correct(IssueInvoice(100), Reason("goodwill", None)),
     )
+  wake_bundle(w, d, "order-119")
   let back = world.read(w, d, "order-119")
   assert back.status == occurrence.Awaiting(AnyoneHolding("ops"))
   let assert Ok(last) = list.last(back.entries)
@@ -1325,6 +1348,7 @@ pub fn an_approval_before_a_return_does_not_count_after_it_test() {
       "order-120/invoice/1",
       Correct(IssueInvoice(2500), Reason("late fee", None)),
     )
+  wake_bundle(w, d, "order-120")
   let back = world.read(w, d, "order-120")
   assert back.status == occurrence.Awaiting(AnyoneHolding("ops"))
   assert world.all(w.db, "sent") == []
@@ -1375,6 +1399,7 @@ pub fn an_earlier_delegates_return_is_refused_test() {
       _,
       occurrence: "order-123/invoice/1",
     ))
+  wake_bundle(w, d, "order-123")
   let c = card(w, d, "order-123", ana)
   let assert Ok(_) =
     world.in_tx(w, decisions.decide_bundle(
@@ -1451,6 +1476,7 @@ pub fn a_deny_after_a_return_ends_the_timeline_test() {
       "order-124/invoice/1",
       Correct(IssueInvoice(100), Reason("goodwill", None)),
     )
+  wake_bundle(w, d, "order-124")
   let back = world.read(w, d, "order-124")
   assert back.later == []
 }
@@ -1466,9 +1492,260 @@ pub fn a_return_to_a_lapsed_bundle_is_kept_on_the_record_test() {
       _,
       occurrence: "order-125/invoice/1",
     ))
+  wake_bundle(w, d, "order-125")
   let lapsed = world.read(w, d, "order-125")
   assert kinds(lapsed)
     == ["recommended", "policy_applied", "returned", "expired"]
   assert learning.escalations([lapsed])
     == [#("invoice-review", learning.Escalations(1, 0, 0, 0, 1, 0, 0))]
+}
+
+// -- A return only records ------------------------------------------------------------
+
+fn credit_ok() -> Key(Bool) {
+  fact.flag("credit_ok")
+}
+
+fn sender(_: Bundle(Command)) -> decisions.Gated(Bundle(Command), Tx) {
+  Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
+    Ok(world.push(
+      tx,
+      "sent",
+      string.join(
+        list.map(bundle.items(decisions.output(out)), fn(item) {
+          vocabulary.item_name(item.0) <> "=" <> show(item.1)
+        }),
+        ",",
+      ),
+    ))
+  })
+}
+
+/// The delegate point, returning to the bundle desk `target` builds.
+fn review_desk_to(
+  target: fn() -> Desk(Bundle(Command), Bundled, Tx),
+) -> Desk(Command, Ordinary, Tx) {
+  decisions.desk(
+    review_point(),
+    drives: fn(_) {
+      Gated(name: "return", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) {
+      Ok(policies.checked(
+        version: 1,
+        rules: [],
+        otherwise: AnyoneHolding("finance"),
+      ))
+    },
+    over: memory.port(),
+  )
+  |> decisions.returning(with: fn(tx, sent) {
+    decisions.returned(target(), tx, sent)
+    |> result.map(fn(_) { Nil })
+    |> result.map_error(decisions.DeskRefused)
+  })
+}
+
+/// A bundle desk whose policy `read` reads, handing invoices of 1000 or
+/// more to `invoice-review` at admission. Its policy may consult
+/// `credit.check`, which answers `credit_ok`.
+fn order_desk_under(
+  read: fn(Tx) -> Result(Policy, String),
+) -> Desk(Bundle(Command), Bundled, Tx) {
+  let finance = fn() { review_desk_to(fn() { order_desk_under(read) }) }
+  decisions.desk(
+    itemised()
+      |> decisions.answer(credit_ok(), from: "credit.check")
+      |> decisions.valid_for(duration.hours(72)),
+    drives: sender,
+    under: read,
+    over: memory.port(),
+  )
+  |> decisions.item_policy(under: fn(_) { Ok(handing_rules(True)) })
+  |> decisions.consulting(fn(_, _) { Ok(Nil) })
+  |> decisions.handing_over(
+    hand: fn(tx, h) {
+      decisions.recommend_once(
+        finance(),
+        tx,
+        key: h.key,
+        proposal: decisions.delegated(h),
+      )
+      |> result.map(fn(_) { Nil })
+      |> result.map_error(decisions.DeskRefused)
+    },
+    recall: fn(tx, r) {
+      decisions.recall(finance(), tx, r)
+      |> result.map_error(decisions.DeskRefused)
+    },
+  )
+}
+
+fn reply_and_invoice() -> Bundle(Command) {
+  order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(1200))])
+}
+
+/// The delegate's verdict never fails for the bundle's policy: `returned`
+/// reads none. The bundle's own wake-up fails while the policy cannot be
+/// read, is delivered again, and releases once it can.
+pub fn a_bundle_policy_that_cannot_be_read_does_not_fail_the_delegate_test() {
+  let w = world.new()
+  let working = order_desk_under(fn(_) { Ok(bundle_rules()) })
+  let down = order_desk_under(fn(_) { Error("policy store down") })
+  let known = recommend(w, working, "order-131", reply_and_invoice())
+  assert occurrence.outstanding(known) == [#("invoice", "invoice-review")]
+  // Finance approves while the bundle's policy cannot be read.
+  let assert Ok(judged) =
+    review_by_bo(
+      w,
+      review_desk_to(fn() { down }),
+      "order-131/invoice/1",
+      vocabulary.Approve,
+    )
+  let assert occurrence.Released(..) = judged.status
+  let recorded = world.read(w, working, "order-131")
+  assert kinds(recorded) == ["recommended", "policy_applied", "returned"]
+  // The bundle's wake-up is the one that fails, and it writes nothing.
+  assert world.in_tx(w, decisions.wake(down, _, occurrence: "order-131"))
+    == Error(decisions.NoPolicy("policy store down"))
+  assert world.read(w, working, "order-131").entries == recorded.entries
+  assert world.all(w.db, "sent") == []
+  // Delivered again once the policy can be read, it releases the list.
+  wake_bundle(w, working, "order-131")
+  assert world.all(w.db, "sent") == ["reply=thanks,invoice=invoice 1200"]
+  world.invariants_hold(w, [testing.audit_record(working)])
+}
+
+/// A bundle policy that could not be published does not fail the delegate
+/// either: the wake-up refuses it.
+pub fn an_unpublishable_bundle_policy_does_not_fail_the_delegate_test() {
+  let w = world.new()
+  let working = order_desk_under(fn(_) { Ok(bundle_rules()) })
+  let undeclared =
+    policies.checked(
+      version: 3,
+      rules: [When(policy.is(fact.text("region"), "eu"), Proceed(Never, None))],
+      otherwise: AnyoneHolding("ops"),
+    )
+  let unpublishable = order_desk_under(fn(_) { Ok(undeclared) })
+  let _ = recommend(w, working, "order-132", reply_and_invoice())
+  let assert Ok(judged) =
+    review_by_bo(
+      w,
+      review_desk_to(fn() { unpublishable }),
+      "order-132/invoice/1",
+      vocabulary.Approve,
+    )
+  let assert occurrence.Released(..) = judged.status
+  let assert Error(decisions.Unpublishable(_)) =
+    world.in_tx(w, decisions.wake(unpublishable, _, occurrence: "order-132"))
+  wake_bundle(w, working, "order-132")
+  let assert occurrence.Released(..) =
+    world.read(w, working, "order-132").status
+}
+
+/// A return to a bundle that waits for a consulted point is recorded and
+/// asks nothing: the consulted point's answer asks the policy, on the list
+/// as it then stands.
+pub fn a_return_while_the_bundle_waits_for_a_consulted_point_test() {
+  let w = world.new()
+  let consults =
+    policies.checked(
+      version: 1,
+      rules: [
+        When(
+          policy.Not(policy.known(credit_ok())),
+          policy.Consult("credit.check"),
+        ),
+        When(policy.is(credit_ok(), True), Proceed(Never, None)),
+      ],
+      otherwise: AnyoneHolding("ops"),
+    )
+  let d = order_desk_under(fn(_) { Ok(consults) })
+  let known = recommend(w, d, "order-133", reply_and_invoice())
+  assert known.status
+    == occurrence.Recommended(consulting: Some("credit.check"))
+  assert occurrence.outstanding(known) == [#("invoice", "invoice-review")]
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk_to(fn() { d }),
+      "order-133/invoice/1",
+      vocabulary.Approve,
+    )
+  let returned = world.read(w, d, "order-133")
+  assert kinds(returned) == ["recommended", "policy_applied", "returned"]
+  assert returned.status
+    == occurrence.Recommended(consulting: Some("credit.check"))
+  // The return made nothing due: the bundle still waits for the answer.
+  assert occurrence.returned_at(returned) == None
+  let assert Ok(decisions.NotDue(_)) =
+    world.in_tx(w, decisions.wake(d, _, occurrence: "order-133"))
+  assert world.all(w.db, "sent") == []
+  // The credit check answers: the policy is asked and the list released.
+  let assert Ok(informed) =
+    world.in_tx(
+      w,
+      decisions.inform(
+        d,
+        _,
+        occurrence: "order-133",
+        from: "credit.check",
+        facts: [fact.set(credit_ok(), True)],
+      ),
+    )
+  let assert occurrence.Released(..) = informed.status
+  assert world.all(w.db, "sent") == ["reply=thanks,invoice=invoice 1200"]
+  world.invariants_hold(w, [testing.audit_record(d)])
+}
+
+const cy = Validator(subject: "cy", holds: ["ops"])
+
+/// Under `Several`, an approval given before a return does not count after
+/// it: the policy asked again at the wake-up counts approvals afresh.
+pub fn several_approvals_are_counted_afresh_after_a_return_test() {
+  let w = world.new()
+  let two_operators =
+    policies.checked(
+      version: 1,
+      rules: [],
+      otherwise: Several(2, AnyoneHolding("ops")),
+    )
+  let d = order_desk_under(fn(_) { Ok(two_operators) })
+  let _ = recommend(w, d, "order-134", order_77())
+  let keep_followup = fn(by: Validator) {
+    let c = card(w, d, "order-134", by)
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c) |> bundle.keep(named("followup"), reason: None),
+    ))
+  }
+  // Ana judges the follow-up while the invoice is out: one approval.
+  let assert Ok(first) = keep_followup(ana)
+  assert first.status == occurrence.Recommended(consulting: None)
+  let assert Ok(_) =
+    review_by_bo(
+      w,
+      review_desk_to(fn() { d }),
+      "order-134/invoice/1",
+      vocabulary.Approve,
+    )
+  wake_bundle(w, d, "order-134")
+  let back = world.read(w, d, "order-134")
+  assert back.status == occurrence.Awaiting(Several(2, AnyoneHolding("ops")))
+  // Her approval was of the list before the return: nobody has approved
+  // the list that stands.
+  assert occurrence.standing(back).1 == []
+  let assert Ok(again) = keep_followup(ana)
+  assert again.status == occurrence.Awaiting(Several(2, AnyoneHolding("ops")))
+  assert world.all(w.db, "sent") == []
+  let assert Ok(released) = keep_followup(cy)
+  let assert occurrence.Released(..) = released.status
+  assert world.all(w.db, "sent")
+    == ["reply=thanks,invoice=invoice 1200,followup=followup 7"]
+  world.invariants_hold(w, [testing.audit_record(d)])
 }
