@@ -4,7 +4,7 @@
 
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/entry
-import decisions/learning.{Archive, ReadTally, Replay, Tally}
+import decisions/learning.{Archive, Read, ReadTally, Replay, Tally}
 import decisions/memory.{type Tx}
 import decisions/model
 import decisions/occurrence
@@ -615,6 +615,32 @@ pub fn the_export_holds_what_abstaining_stages_read_test() {
   let assert Replay(unanswered: [#("k4", failure)], ..) =
     learning.replay([without_abstained], cascade(), same: fn(a, b) { a == b })
   assert failure.cause == model.NotRecorded("rule", "s1")
+}
+
+pub fn an_archive_read_the_record_holds_is_not_added_again_test() {
+  // The record holds the balance read once. The archive returns it twice,
+  // and a read the record does not hold twice: the first is not added at
+  // all, however often the archive names it, and the second is kept as the
+  // archive gave it.
+  let w = world.new()
+  let balance = read("balance", "a")
+  let elsewhere =
+    Read(name: "ledger", argument: "b", result: read("ledger", "b"))
+  let on_record = Read(name: "balance", argument: "a", result: balance)
+  let _ = recommend(w, "k6", answer("x", [balance]))
+  let assert Ok(example) =
+    learning.example(
+      world.read(w, desk(), "k6"),
+      as_of: memory.now(w.db),
+      from: Archive(..archive(), reads: fn(_) {
+        [on_record, elsewhere, on_record, elsewhere]
+      }),
+    )
+  assert list.map(example.reads, fn(pair) { pair.0 })
+    == [on_record, elsewhere, elsewhere]
+  let assert [#("balance", balances), #("ledger", ledgers)] =
+    learning.read_tally([example])
+  assert #(learning.times(balances), learning.times(ledgers)) == #(1, 2)
 }
 
 pub fn a_read_two_stages_received_differently_replays_as_the_later_test() {

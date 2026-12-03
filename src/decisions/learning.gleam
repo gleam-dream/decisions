@@ -30,7 +30,6 @@ import decisions.{type Point}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/internal/exact
-import decisions/internal/received
 import decisions/item_policy
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
@@ -704,7 +703,7 @@ pub type Archive {
     /// into. It is given the explanation of the recommender that answered
     /// (inside a `Cascaded` one). Return `[]` when the recommendation's own
     /// reads are the whole story. A read it returns that the record already
-    /// holds is not added again.
+    /// holds is not added again, however often it returns it.
     reads: fn(Explanation) -> List(Read),
     /// The content of a reference to immutable data or evidence: the same
     /// resolver a card uses.
@@ -767,13 +766,15 @@ pub fn example(
     |> list.flat_map(fn(stage) { stage.reads })
     |> list.append(known.recommendation.reads)
     |> list.map(read_of)
+  // The record's own reads are kept as received, repeats and all. Of the
+  // archive's, one the record holds is the record's read named again, so
+  // it is left out however often the archive returns it.
   let all_reads =
     list.append(
       on_record,
-      received.without_each(
-        archive.reads(vocabulary.answering(explanation)),
-        on_record,
-      ),
+      list.filter(archive.reads(vocabulary.answering(explanation)), fn(read) {
+        !list.contains(on_record, read)
+      }),
     )
   use reads <- result.try(
     list.try_map(all_reads, fn(read) {
