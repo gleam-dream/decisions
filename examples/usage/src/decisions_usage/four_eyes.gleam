@@ -43,7 +43,7 @@ pub fn policy() -> policy.Policy {
   ))
 }
 
-pub fn desk() -> decisions.Desk(Refund, Tx) {
+pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
     clinic.refund_point() |> decisions.valid_for(duration.hours(24)),
     drives: fn(_) { clinic.refund_fee() },

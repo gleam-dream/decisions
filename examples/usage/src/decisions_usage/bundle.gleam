@@ -1,62 +1,102 @@
-//// Several actions from one recommendation. A model reads an expense
-//// report and proposes one payment per line. Each line is an occurrence
-//// of its own, judged and released on its own, and all of them belong to
-//// one bundle. What follows the line point pays the report out once,
-//// when every line has settled.
+//// Several commands from one recommendation. A model proposes a deployment
+//// as an ordered list of named commands, each a value of the application's
+//// `Command` type. One operator corrects a command, removes one, adds one
+//// the model missed and approves the list in one verdict; the one release
+//// hands the final list to the deployer, and the diff and the tally say
+//// what the model got wrong and what it missed.
 
 // snips-start: bundle
 import decisions
-import decisions/memory.{type Memory, type Tx}
-import decisions/policy.{AnyoneHolding, Never, Proceed}
+import decisions/bundle.{type Bundle}
+import decisions/fact
+import decisions/learning
+import decisions/memory.{type Tx}
+import decisions/occurrence
+import decisions/policy.{AnyoneHolding, Ask, When}
 import decisions/vocabulary.{
-  Approve, Manifest, ModelCall, Reason, Recommendation, Reject, RuleFired,
-  Subject, Trigger,
+  Manifest, Reason, Recommendation, RuleFired, Rules, Subject, Trigger,
+  Validator,
 }
 import decisions/wire
 import decisions_usage/clinic
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleam/result
+import gleam/string
+import json/blueprint/codec
 
-fn tool(table: String) -> decisions.Gated(String, Tx) {
-  decisions.Gated(
-    name: table,
-    guard: fn(_, _) { Ok([]) },
-    execute: fn(tx, released) {
-      memory.put(
-        tx,
-        table <> ":" <> decisions.occurrence_of(released),
-        decisions.output(released),
+/// What the deployer can be told to do. A command is data: nothing runs
+/// while the list is judged.
+pub type Command {
+  Run(script: String)
+  Migrate(steps: Int)
+}
+
+fn command() -> wire.Codec(Command) {
+  wire.codec(
+    codec.union({
+      use run <- codec.variant("run", of: codec.string(), construct: Run)
+      use migrate <- codec.variant(
+        "migrate",
+        of: codec.int(),
+        construct: Migrate,
       )
-      Ok(Nil)
-    },
+      codec.match(fn(command) {
+        case command {
+          Run(script) -> run(script)
+          Migrate(steps) -> migrate(steps)
+        }
+      })
+    }),
   )
 }
 
-/// Each line asks finance.
-pub fn lines() -> decisions.Desk(String, Tx) {
-  decisions.desk(
-    decisions.point("expense.line", wire.text()),
-    drives: fn(_) { tool("approved") },
-    under: fn(_) {
-      Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("finance"))))
-    },
-    over: memory.port(),
-  )
+/// How many migration steps the whole list would run: a fact of the list,
+/// which the policy reads.
+fn migration_steps() -> fact.Key(Float) {
+  fact.number("migration_steps")
 }
 
-/// The payout of a whole report proceeds on its own.
-pub fn payouts() -> decisions.Desk(String, Tx) {
+/// A point whose output is a bundle of commands.
+pub fn plans() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
   decisions.desk(
-    decisions.point("expense.payout", wire.text()),
-    drives: fn(_) { tool("paid") },
+    decisions.bundle_point("deploy.plan", of: command())
+      |> decisions.fact(migration_steps(), fn(plan) {
+        list.fold(bundle.items(plan), 0.0, fn(steps, item) {
+          case item.1 {
+            Migrate(steps: more) -> steps +. int.to_float(more)
+            Run(_) -> steps
+          }
+        })
+      }),
+    drives: fn(_) {
+      decisions.Gated(
+        name: "deployer",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(tx, released) {
+          // The deployer receives the final list, once.
+          let names =
+            list.map(bundle.items(decisions.output(released)), fn(item) {
+              vocabulary.item_name(item.0)
+            })
+          memory.put(tx, "deployed", string.join(names, ","))
+          Ok(Nil)
+        },
+      )
+    },
     under: fn(_) {
+      // A list that migrates five steps or more asks the DBAs.
       Ok(
         clinic.well_formed(policy.new(
           1,
-          [policy.When(policy.Always, Proceed(Never, None))],
-          AnyoneHolding("finance"),
+          [
+            When(
+              policy.at_least(migration_steps(), 5.0),
+              Ask(AnyoneHolding("dba")),
+            ),
+          ],
+          AnyoneHolding("operators"),
         )),
       )
     },
@@ -64,103 +104,79 @@ pub fn payouts() -> decisions.Desk(String, Tx) {
   )
 }
 
-fn proposal(report: String, output: String) -> decisions.Proposal(String) {
-  decisions.proposal(
-    trigger: Trigger(kind: "expense_report", id: report),
-    about: Subject(kind: "employee", id: "ana"),
-    context: Manifest(refs: [], renderer: "expense-1"),
-    recommending: Recommendation(
-      output:,
-      by: ModelCall(configuration: "expense-reader", version: "3"),
-      explanation: RuleFired("one line, one payment"),
-      signals: [],
-      reads: [],
-    ),
+fn named(name: String) -> vocabulary.Item {
+  let assert Ok(item) = vocabulary.item(name:)
+  item
+}
+
+fn plan(items: List(#(String, Command))) -> Bundle(Command) {
+  let assert Ok(made) =
+    bundle.new(list.map(items, fn(pair) { #(named(pair.0), pair.1) }))
+  made
+}
+
+/// The model proposes migrate, build, deploy; the operator corrects the
+/// build, removes the deploy, adds a smoke test after the build, and
+/// approves. It returns the diff, what was deployed, and the tally.
+pub fn run() -> #(List(bundle.ItemDiff(Command)), String, learning.BundleTally) {
+  let store = memory.new()
+  let rita = Validator(subject: "rita", holds: ["operators"])
+  let proposed =
+    plan([
+      #("migrate", Migrate(2)),
+      #("build", Run("build")),
+      #("deploy", Run("deploy")),
+    ])
+  let final =
+    plan([
+      #("migrate", Migrate(2)),
+      #("build", Run("build --release")),
+      #("smoke", Run("smoke")),
+    ])
+  let assert Ok(_) =
+    memory.transaction(store, decisions.recommend_once(
+      plans(),
+      _,
+      key: "deploy-9",
+      proposal: decisions.proposal(
+        trigger: Trigger(kind: "build", id: "9"),
+        about: Subject(kind: "service", id: "api"),
+        context: Manifest(refs: [], renderer: "deploy-1"),
+        recommending: Recommendation(
+          output: proposed,
+          by: Rules("deploy-planner", "1"),
+          explanation: RuleFired("plan"),
+          signals: [],
+          reads: [],
+        ),
+      ),
+    ))
+  let assert Ok(judged) =
+    memory.transaction(store, fn(tx) {
+      use card <- result.try(
+        decisions.open(
+          plans(),
+          tx,
+          occurrence: "deploy-9",
+          by: rita,
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      // One atomic verdict: the final list and a reason per changed item.
+      decisions.decide_bundle(plans(), tx, card, final:, reasons: [
+        #(named("build"), Reason("needs the release flag", None)),
+        #(named("deploy"), Reason("deploys tomorrow", None)),
+        #(named("smoke"), Reason("missed the smoke test", None)),
+      ])
+    })
+  let assert occurrence.Released(final: released, ..) = judged.status
+  let assert Ok(deployed) =
+    memory.transaction(store, fn(tx) { Ok(memory.get(tx, "deployed")) })
+  let assert [#(_, tally)] = learning.bundle_tally([judged])
+  #(
+    bundle.diff(judged.recommendation.output, released),
+    result.unwrap(deployed, ""),
+    tally,
   )
 }
-
-/// The model's answer for a report: one occurrence per line, admitted as
-/// one bundle in one transaction.
-pub fn admit(
-  store: Memory,
-  report: String,
-  amounts: List(String),
-) -> Result(List(String), decisions.Refusal) {
-  memory.transaction(store, decisions.recommend_bundle(
-    lines(),
-    _,
-    bundle: report,
-    items: list.index_map(amounts, fn(amount, n) {
-      // An item names a member within its bundle and holds no slash.
-      let assert Ok(line) =
-        vocabulary.item(name: "line-" <> int.to_string(n + 1))
-      #(line, proposal(report, amount))
-    }),
-  ))
-  |> result.map(list.map(_, fn(line) { line.id }))
-}
-
-/// What follows the line point, handed each settled line: once its
-/// bundle is complete, recommend the payout under a key derived from the
-/// bundle, so a second follower that sees it complete adds nothing.
-pub fn settled(tx: Tx, line: String) -> Result(Nil, decisions.Refusal) {
-  use known <- result.try(decisions.read(lines(), tx, occurrence: line))
-  case known.bundle {
-    None -> Ok(Nil)
-    Some(bundle) -> {
-      let report = vocabulary.bundle_key(bundle)
-      use members <- result.try(decisions.members(lines(), tx, bundle: report))
-      case decisions.is_complete(members) {
-        False -> Ok(Nil)
-        True ->
-          decisions.recommend_once(
-            payouts(),
-            tx,
-            key: "payout:" <> report,
-            proposal: proposal(report, "pay " <> report),
-          )
-          |> result.replace(Nil)
-      }
-    }
-  }
-}
-
 // snips-end: bundle
-
-/// The whole topic: three lines, the second rejected; the report is paid
-/// once, only after the last line settles.
-pub fn run() -> #(Bool, Bool, List(String)) {
-  let store = memory.new()
-  let bia = vocabulary.Validator(subject: "bia", holds: ["finance"])
-  let assert Ok(ids) = admit(store, "report-7", ["30.00", "1200.00", "80.00"])
-  let decide = fn(id, verdict) {
-    let assert Ok(_) =
-      memory.transaction(store, fn(tx) {
-        use card <- result.try(
-          decisions.open(lines(), tx, occurrence: id, by: bia, latest: fn(ref) {
-            ref.revision
-          }),
-        )
-        decisions.decide(lines(), tx, card, verdict)
-      })
-    // A runtime hands the settlement to the follower in a transaction of
-    // its own, after the verdict committed.
-    let assert Ok(Nil) = memory.transaction(store, settled(_, id))
-    Nil
-  }
-  let assert [first, second, third] = ids
-  decide(first, Approve)
-  decide(second, Reject(Reason("over_limit", None)))
-  let paid_before =
-    memory.transaction(store, memory.get(_, "paid:payout:report-7"))
-    == Ok("pay report-7")
-  decide(third, Approve)
-  let paid_after =
-    memory.transaction(store, memory.get(_, "paid:payout:report-7"))
-    == Ok("pay report-7")
-  let approved =
-    list.filter_map(ids, fn(id) {
-      memory.transaction(store, memory.get(_, "approved:" <> id))
-    })
-  #(paid_before, paid_after, approved)
-}

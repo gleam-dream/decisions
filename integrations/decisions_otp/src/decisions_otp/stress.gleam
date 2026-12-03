@@ -6,7 +6,7 @@
 //// A race starts every process at a gate and releases them in shuffled
 //// order (`race`). A crash is `process.kill` at a named point
 //// (`KillPoint`). Every scenario ends with `decisions/testing.check`
-//// (invariants I1 to I9) over the points it used.
+//// (invariants I1 to I8) over the points it used.
 ////
 //// | Scenario | What it shows |
 //// | --- | --- |
@@ -27,7 +27,6 @@
 //// | B7 | a model that raises and one that hangs: a typed failure within the deadline, on the record |
 //// | own deadline | four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure and a late verdict are refused |
 //// | every notice | a record superseded before it began, one lapsed at its own deadline, two lapsed and recommended late (before and after their wake-up), and one rejected: the runtime hands each settlement notice to the point's follower exactly once, none dropped or set aside |
-//// | bundles | a quarter of A2's queue in bundles of five, each admitted in one transaction, every member decided at once from its own process after a random wait: the follower that sees a bundle complete recommends its follow-on under a key derived from the bundle, so each bundle starts exactly one follow-on, never none and never two |
 ////
 //// A database adapter's test runs them like this:
 ////
@@ -39,7 +38,7 @@
 //// }
 //// ```
 
-import decisions.{type Desk, type Refusal, Gated}
+import decisions.{type Desk, type Ordinary, type Refusal, Gated}
 import decisions/conformance.{type Adapter}
 import decisions/entry
 import decisions/fact.{type Key}
@@ -219,7 +218,6 @@ pub fn scenarios() -> List(Scenario(tx)) {
       "every settlement notice reaches the follower, begun or not",
       every_notice,
     ),
-    Scenario("each bundle starts exactly one follow-on", bundles),
   ]
 }
 
@@ -398,7 +396,10 @@ const ana = Subject(kind: "person", id: "ana")
 
 const clinica = Subject(kind: "company", id: "clinica-x")
 
-fn point(name: String, hold: Option(Duration)) -> decisions.Point(String) {
+fn point(
+  name: String,
+  hold: Option(Duration),
+) -> decisions.Point(String, decisions.Ordinary) {
   let point =
     decisions.point(name, wire.text())
     |> decisions.allowing(ApproveRejectOrCorrect)
@@ -426,9 +427,9 @@ fn proceeding() -> Policy {
 /// the point.
 fn desk(
   target: Target(tx),
-  point: decisions.Point(String),
+  point: decisions.Point(String, decisions.Ordinary),
   policy: Policy,
-) -> Desk(String, tx) {
+) -> Desk(String, Ordinary, tx) {
   let table = decisions.name(point)
   decisions.desk(
     point,
@@ -449,12 +450,15 @@ fn desk(
 
 fn effects(
   target: Target(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
 ) -> Result(List(String), String) {
   transaction(target, target.rows(_, decisions.name(decisions.point_of(desk))))
 }
 
-fn audit(target: Target(tx), desk: Desk(String, tx)) -> testing.Audit(tx) {
+fn audit(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+) -> testing.Audit(tx) {
   testing.audit(desk, effects: fn(tx) {
     target.rows(tx, decisions.name(decisions.point_of(desk)))
     |> result.map(list.length)
@@ -463,7 +467,7 @@ fn audit(target: Target(tx), desk: Desk(String, tx)) -> testing.Audit(tx) {
 
 fn invariants(
   target: Target(tx),
-  desks: List(Desk(String, tx)),
+  desks: List(Desk(String, Ordinary, tx)),
 ) -> Result(Nil, String) {
   use tx <- transaction(target)
   testing.check(tx, target.adapter.inspect, list.map(desks, audit(target, _)))
@@ -474,7 +478,7 @@ fn invariants(
 }
 
 fn recommend(
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   tx: tx,
   key: String,
   about about: Subject,
@@ -502,7 +506,7 @@ fn recommend(
 }
 
 fn open_and_decide(
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   tx: tx,
   id: String,
   validator: vocabulary.Validator,
@@ -518,7 +522,7 @@ fn open_and_decide(
 
 fn read(
   target: Target(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   id: String,
 ) -> Result(occurrence.Occurrence(String), String) {
   use tx <- transaction(target)
@@ -1239,7 +1243,7 @@ fn admissions(target: Target(tx), _load: Load) -> Result(Nil, String) {
 /// at most 20 times.
 fn admit(
   target: Target(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   about: Subject,
   key: String,
   barrier: Option(process.Subject(process.Subject(Nil))),
@@ -1452,7 +1456,6 @@ fn head(target: Target(tx), name: String, status: store.Status) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    bundle: None,
   )
 }
 
@@ -2033,7 +2036,10 @@ fn drain_strings(
 }
 
 /// The same desk over the restarted target.
-fn rebuilt(target: Target(tx), old: Desk(String, tx)) -> Desk(String, tx) {
+fn rebuilt(
+  target: Target(tx),
+  old: Desk(String, Ordinary, tx),
+) -> Desk(String, Ordinary, tx) {
   desk(target, decisions.point_of(old), proceeding())
 }
 
@@ -2763,8 +2769,8 @@ fn key_of(record: decisions.Record(o)) -> String {
 /// The same asking desk over the restarted target.
 fn rebuilt_asking(
   target: Target(tx),
-  old: Desk(String, tx),
-) -> Desk(String, tx) {
+  old: Desk(String, Ordinary, tx),
+) -> Desk(String, Ordinary, tx) {
   desk(target, decisions.point_of(old), asking("finance"))
 }
 
@@ -2981,7 +2987,7 @@ fn within_attempted(
 
 fn validate(
   target: Target(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   name: String,
   validator: vocabulary.Validator,
 ) -> Nil {
@@ -3250,168 +3256,6 @@ fn monotonic_ms() -> Int {
   monotonic_us() / 1000
 }
 
-/// Bundles of five whose members settle at once: the follower of whichever
-/// member commits last sees the bundle complete, and `recommend_once`
-/// under the bundle's follow-on key turns every other follower that sees
-/// it complete into nothing. Each bundle starts exactly one follow-on.
-fn bundles(target: Target(tx), load: Load) -> Result(Nil, String) {
-  let size = 5
-  let count = int.max(4, load.a2_queue / 4)
-  let items =
-    desk(target, point(unique(target, "bundle.items"), None), asking("finance"))
-  let follow_on =
-    desk(target, point(unique(target, "bundle.follow_on"), None), proceeding())
-  let bundles = list.map(numbers(1, count), fn(_) { unique(target, "bundle") })
-  let member = fn(bundle, n) { bundle <> "/" <> int.to_string(n) }
-  use Nil <- result.try(
-    list.try_each(bundles, fn(bundle) {
-      within(target, decisions.recommend_bundle(
-        items,
-        _,
-        bundle:,
-        items: list.map(numbers(1, size), fn(n) {
-          #(
-            item(int.to_string(n)),
-            stress_proposal(member(bundle, n), "line " <> int.to_string(n)),
-          )
-        }),
-      ))
-      |> result.replace(Nil)
-      |> result.map_error(said)
-    }),
-  )
-  let follow = fn(tx, record: decisions.Record(String)) {
-    case record {
-      decisions.Begun(occurrence: known) ->
-        case known.bundle {
-          Some(bundle) -> {
-            use members <- result.try(
-              decisions.members(
-                items,
-                tx,
-                bundle: vocabulary.bundle_key(bundle),
-              )
-              |> result.map_error(decisions.DeskRefused),
-            )
-            case decisions.is_complete(members) {
-              False -> Ok(Nil)
-              True ->
-                decisions.recommend_once(
-                  follow_on,
-                  tx,
-                  key: "after:" <> vocabulary.bundle_key(bundle),
-                  proposal: stress_proposal(
-                    "after:" <> vocabulary.bundle_key(bundle),
-                    vocabulary.bundle_key(bundle),
-                  ),
-                )
-                |> result.replace(Nil)
-                |> result.map_error(decisions.DeskRefused)
-            }
-          }
-          None -> Ok(Nil)
-        }
-      decisions.NotBegun(_) -> Ok(Nil)
-    }
-  }
-  let config =
-    runtime.config(
-      target.backlog,
-      points: [
-        runtime.point(items, settled: follow),
-        runtime.point(follow_on, settled: runtime.nothing_follows),
-      ],
-      work: nothing,
-    )
-    |> quick
-  use supervisor <- result.try(start_runtime(config))
-  let ids =
-    list.flat_map(bundles, fn(bundle) {
-      list.map(numbers(1, size), member(bundle, _))
-    })
-  let bia = Validator(subject: "bia", holds: ["finance"])
-  let decided =
-    race(ids, fn(id) {
-      process.sleep(int.random(100))
-      let verdict = case int.random(3) {
-        0 -> Reject(Reason("no", None))
-        _ -> Approve
-      }
-      until_decided(target, items, id, bia, verdict, 50)
-    })
-  let started = fn() {
-    effects(target, follow_on) |> result.map(list.length) |> result.unwrap(0)
-  }
-  let settled =
-    wait_until(
-      fn() { started() >= count && target.backlog.undelivered(100) == Ok([]) },
-      within: 30_000,
-    )
-  // Let a delivery in flight finish before counting.
-  process.sleep(50)
-  stop_runtime(supervisor)
-  use aside <- result.try(target.backlog.aside() |> store_text)
-  use Nil <- result.try(list.try_each(decided, fn(outcome) { outcome }))
-  use Nil <- result.try(expect(
-    settled,
-    "the follow-ons did not all start: "
-      <> int.to_string(started())
-      <> " of "
-      <> int.to_string(count),
-  ))
-  use Nil <- result.try(expect(
-    aside == [],
-    "jobs were set aside: " <> string.inspect(aside),
-  ))
-  use started_for <- result.try(effects(target, follow_on))
-  use Nil <- result.try(expect(
-    list.length(started_for) == count
-      && list.sort(started_for, string.compare)
-      == list.sort(
-      list.map(bundles, fn(bundle) {
-        "release:after:" <> bundle <> "=" <> bundle
-      }),
-      string.compare,
-    ),
-    "the follow-ons started were " <> string.inspect(started_for),
-  ))
-  invariants(target, [items, follow_on])
-}
-
-/// Decide `id`, trying again while the store is contended.
-fn until_decided(
-  target: Target(tx),
-  desk: Desk(String, tx),
-  id: String,
-  validator: vocabulary.Validator,
-  verdict: vocabulary.Verdict(String),
-  tries: Int,
-) -> Result(Nil, String) {
-  case within(target, open_and_decide(desk, _, id, validator, verdict)) {
-    Ok(_) -> Ok(Nil)
-    Error(_) if tries > 0 -> {
-      process.sleep(int.random(10))
-      until_decided(target, desk, id, validator, verdict, tries - 1)
-    }
-    Error(said_) -> Error("deciding " <> id <> ": " <> said(said_))
-  }
-}
-
-fn stress_proposal(key: String, output: String) -> decisions.Proposal(String) {
-  decisions.proposal(
-    trigger: Trigger("stress", key),
-    about: ana,
-    context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
-    recommending: Recommendation(
-      output:,
-      by: Rules("rules", "1"),
-      explanation: RuleFired("stress"),
-      signals: [],
-      reads: [],
-    ),
-  )
-}
-
 /// A policy this module writes as a literal, which is well formed.
 fn well_formed(
   version version: Int,
@@ -3420,12 +3264,6 @@ fn well_formed(
 ) -> Policy {
   let assert Ok(made) = policy.new(version:, rules:, otherwise:)
   made
-}
-
-/// A bundle item from a name the test knows holds no slash.
-fn item(name: String) -> vocabulary.Item {
-  let assert Ok(item) = vocabulary.item(name:)
-  item
 }
 
 fn stop_text(stop: vocabulary.Stop) -> String {

@@ -3,10 +3,10 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_postgres 0.4.0 requires decisions 0.3, whose bundle
-> items, tool answers and showing rule changed. It adds `head` and
-> `with_settlement`, and no migration. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-03).
+> **Breaking:** decisions_postgres 0.5.0 (unreleased) requires decisions 0.4,
+> whose port has no `members`. Its migration 3 drops the head's bundle columns;
+> apply it once every node runs 0.5.0. See the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
 
 The PostgreSQL store for [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): the storage port over
 the application's own transactions, the migrations that create its tables, the
@@ -59,7 +59,8 @@ this order:
 6. Run `sweep(store, db)`, so that every pending wake-up and every
    undelivered notice of a followed point has a job.
 7. Run each verb through `transaction`, `transaction_with` (a body that also
-   fails with the application's own error), `decide`, or `refusing` (the same
+   fails with the application's own error), `decide` (or `decide_with`, for
+   a bundle's verdict), or `refusing` (the same
    transaction in the shape of a verb, for
    `decisions_otp/isolated.recommend_when`'s `in:`). They take the pool and
    hand the body a `Tx`, the only value the port accepts: a verb never runs
@@ -89,7 +90,7 @@ at most 255 bytes (`max_name_bytes`); a longer one is refused with
 `pog.transaction` (pog 4.1) checks a connection out of the pool for at most 5
 seconds and offers no other value: a transaction still open then loses its
 connection, which reaches the caller as `Unavailable` (outcome unknown).
-`transaction`, `transaction_with`, `decide`, `refusing` and the workers use
+`transaction`, `transaction_with`, `decide`, `decide_with`, `refusing` and the workers use
 it. So that a long wait for a contended occurrence ends as `Contended`
 (nothing written, safe to retry) instead, the port's `load` sets the
 transaction's `lock_timeout` to 4 seconds before it locks
@@ -139,8 +140,8 @@ aborted (`25P02`) and a pool with no connection to give, none of which wrote
 anything, as `Contended`; and every other failure as `Unavailable`. A clock
 read that fails returns its error; no other clock stands in. A settlement
 delivery that finds its notice held by another delivery snoozes instead of
-waiting for it. `transaction` and
-`decide` return `Refused(refusal)`, `RefusedUnrecorded(refusal, detail)` when
+waiting for it. `transaction`,
+`decide` and `decide_with` return `Refused(refusal)`, `RefusedUnrecorded(refusal, detail)` when
 the second transaction that keeps a refused verdict on the record failed,
 `Conflict`, `Contended` or `Unavailable`; in every case the transaction rolled
 back.
@@ -215,6 +216,19 @@ An application's own worker settles its abandoned jobs the same way with
 Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
+
+## Upgrading to 0.5.0
+
+- Take decisions 0.4 (`decisions = ">= 0.4.0 and < 0.5.0"`) and follow its
+  part of the migration guide.
+- Upgrade every node, then apply this package's migration 3: `migrate(db)`,
+  or `priv/migrations/20261203000000-decisions_postgres_v3.sql` with the
+  application's tool. It drops the head's bundle columns, their check, their
+  index and the `decisions_append` of seventeen arguments. 0.5.0 writes at
+  schema version 2 and 3; a 0.4.0 node calls the append this migration
+  drops, so applying it first would refuse that node's every append.
+- Give a bundle's verdict with `decide_with(db, desk, give)`; `decide` takes
+  an ordinary point's desk.
 
 ## Upgrading to 0.4.0
 

@@ -41,7 +41,7 @@
     [`decisions_postgres` (`integrations/decisions_postgres`) holds the storage port over PostgreSQL, its migrations, the Grind workers that deliver wake-ups and settlement notices, the `NOTIFY` listener and the queue queries. It depends on `decisions`, `pog`, `pgo`, `grind` and `sinal`, with the `pog` and `pgo` ranges equal to Grind's.],
     [Each integration depends on the core, so a consumer's graph holds one core. The core never depends on an integration. #adr(3) records the split and #adr(4) the recipes.],
   )
-  #answers(title: "Decisions", responsibility: [Keep each occurrence's record, decide by policy or verdict, and release the final output to its gated tool at most once.], interface: [A `Point` declaration, a `Desk` with its verbs, a `Policy` as data, the storage `Port`, the card document, and learning folds.], interactions: [The application calls verbs in its own transaction; the desk calls the port, the policy reader, the guard and the executor in that transaction.], invariants: [I1 to I9, held by types, the fold, desk checks, the port contract and database constraints.], failure: [A verb returns a typed refusal and the caller rolls back. A refused release and a failed model attempt are kept on the record by a verb run in a transaction of its own.])
+  #answers(title: "Decisions", responsibility: [Keep each occurrence's record, decide by policy or verdict, and release the final output to its gated tool at most once.], interface: [A `Point` declaration, a `Desk` with its verbs, a `Policy` as data, the storage `Port`, the card document, and learning folds.], interactions: [The application calls verbs in its own transaction; the desk calls the port, the policy reader, the guard and the executor in that transaction.], invariants: [I1 to I8, held by types, the fold, desk checks, the port contract and database constraints.], failure: [A verb returns a typed refusal and the caller rolls back. A refused release and a failed model attempt are kept on the record by a verb run in a transaction of its own.])
 ])
 
 #section(title: "Context boundaries", lead: "The record owns meaning; storage owns what a store must guarantee; runtime owns delivery.", body: [
@@ -57,7 +57,7 @@
   )
 ])
 
-#section(title: "The invariants and what holds each", lead: "Nine properties hold over every record in every store; each has a named mechanism.", body: [
+#section(title: "The invariants and what holds each", lead: "Eight properties hold over every record in every store; each has a named mechanism.", body: [
   #md-table(3, (
     [*Invariant*], [*Statement*], [*Held by*],
     [I1], [At most one release per occurrence; when an audit counts effects, the gated tool's effects equal the released occurrences.], [Type: an executor accepts only a released output, which only the desk builds, for the executor alone; the release check receives a value no executor accepts. Port contract: `append` refuses a second `released` entry. Type: each store's port takes only a transaction its transaction helpers made, so the lock, the tool's writes and the release commit together (#adr(63)). Database constraint: the unique index `decisions_entries_one_release`.],
@@ -68,10 +68,9 @@
     [I6], [A settled occurrence has exactly one settlement notice; an unsettled one has none.], [Desk check: `settled` is called in the transaction in which the status becomes settled, and only then. Database constraint: `decisions_settled_once`.],
     [I7], [Entries are numbered 1, 2, 3 and so on and their times never decrease, so the record as known earlier is a prefix of the record now.], [Desk check: the clock is read after the lock and never earlier than the last entry. Port contract: `append` refuses a repeated number and a gap. Database constraints: the primary key and the foreign key `decisions_entries_no_gap`.],
     [I8], [The head equals the head the record implies, field by field.], [Desk check: the desk derives the head from the folded occurrence and writes it with every append. Port contract: `append` replaces the head with the entries in one write.],
-    [I9], [The members of a bundle agree on its size and are no more than it.], [Desk check: admission refuses a member whose size differs from a recorded member's and one beyond the size, reading `members` under the bundle's lock, so concurrent admissions cannot exceed it (#adr(58), #adr(62)). Database constraint: `decisions_occurrences_bundle` keeps a head's key and size whole.],
   ))
   #points(
-    [`decisions/testing.check` checks all nine over any store through its inspection, after a race, a random walk, a kill or a restart. Its I3, I4 and I5 are stated above as the code checks them; #adr(12) records why I4 counts per standing output.],
+    [`decisions/testing.check` checks all eight over any store through its inspection, after a race, a random walk, a kill or a restart. Its I3, I4 and I5 are stated above as the code checks them; #adr(12) records why I4 counts per standing output.],
     [I1 bounds the database effect exactly. An effect outside the database is bounded by the release key: the outside system deduplicates by it, and an uncertain outcome is settled by looking the effect up by it (#adr(7)).],
   )
 ])

@@ -1,0 +1,3 @@
+Type mismatch
+decisions.Point(Bundle(String), decisions.Bundled)
+decisions.Point(Bundle(String), decisions.Ordinary)

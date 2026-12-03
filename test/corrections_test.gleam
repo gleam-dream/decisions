@@ -2,7 +2,7 @@
 //// each the reviewer's probe scenario turned around: it fails without the
 //// correction.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/entry
 import decisions/fact
 import decisions/learning
@@ -53,7 +53,7 @@ fn tool() {
   )
 }
 
-fn desk_with(point, p) -> Desk(String, Tx) {
+fn desk_with(point, p) -> Desk(String, Ordinary, Tx) {
   decisions.desk(
     point,
     drives: fn(_) { tool() },

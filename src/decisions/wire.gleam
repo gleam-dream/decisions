@@ -49,8 +49,8 @@
 
 import decisions/internal/exact
 import decisions/vocabulary.{
-  type Assessment, type Bundle, type Effect, type ExpiryCause, type Explanation,
-  type Fact, type Facts, type Finding, type Manifest, type Parent, type Reason,
+  type Assessment, type Effect, type ExpiryCause, type Explanation, type Fact,
+  type Facts, type Finding, type Manifest, type Parent, type Reason,
   type Recommendation, type Recommender, type Ref, type Subject, type Trigger,
   type Validator, type Verdict, type Verdicts, Agent, Approve, ApproveOrReject,
   ApproveRejectOrCorrect, Assessment, Classifier, Correct, DeadlinePassed, Flag,
@@ -296,28 +296,6 @@ pub fn parent(parent: Parent) -> Json {
   case parent {
     ParentRun(run:) -> tagged("run", [#("id", json.string(run))])
     ParentOccurrence(id:) -> tagged("occurrence", [#("id", json.string(id))])
-  }
-}
-
-/// A `Bundle` as JSON.
-pub fn bundle(bundle: Bundle) -> Json {
-  json.object([
-    #("key", json.string(vocabulary.bundle_key(bundle))),
-    #("size", json.int(vocabulary.bundle_size(bundle))),
-  ])
-}
-
-/// Decodes a `Bundle` written by `bundle`. A key and size that
-/// `vocabulary.bundle` refuses do not decode.
-pub fn bundle_decoder() -> Decoder(Bundle) {
-  use key <- decode.field("key", decode.string)
-  use size <- decode.field("size", decode.int)
-  case vocabulary.bundle(key:, size:) {
-    Ok(bundle) -> decode.success(bundle)
-    Error(_) -> {
-      let assert Ok(placeholder) = vocabulary.bundle(key: "bundle", size: 1)
-      decode.failure(placeholder, "Bundle")
-    }
   }
 }
 

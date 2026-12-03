@@ -18,10 +18,7 @@
 //// settles, and keeps every invariant of `decisions/testing`. Loading
 //// a subject lock (`decisions.subject_lock`) stores nothing and changes
 //// no `waiting` answer, and two admissions about one subject, one after
-//// the other, see each other. `members` returns the records of a bundle,
-//// of every point, in id order and with their heads as last written, and
-//// a desk admits a bundle whole and tells when it is complete. This
-//// package's own tests break an in-memory adapter in each of these clauses
+//// the other, see each other. This package's own tests break an in-memory adapter in each of these clauses
 //// in turn and show that the check naming it fails.
 ////
 //// The suite assumes nothing about the clock between two reads: an
@@ -57,7 +54,7 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
-import decisions.{type Desk, Gated}
+import decisions.{type Desk, type Ordinary, Gated}
 import decisions/internal/rescue
 import decisions/model
 import decisions/occurrence
@@ -68,8 +65,8 @@ import decisions/store.{
 }
 import decisions/testing
 import decisions/vocabulary.{
-  Approve, Manifest, OwnAct, Person, Reason, Recommendation, Ref, Reject,
-  Subject, Trigger, Validator,
+  Approve, Manifest, OwnAct, Person, Recommendation, Ref, Subject, Trigger,
+  Validator,
 }
 import decisions/wire
 import gleam/int
@@ -144,11 +141,6 @@ pub fn checks() -> List(Check(tx)) {
       "a subject lock stores nothing and orders two admissions",
       subject_lock,
     ),
-    Check(
-      "members returns a bundle's records of every point, in id order",
-      bundle_members,
-    ),
-    Check("a desk admits a bundle and tells when it is complete", desk_bundle),
   ]
 }
 
@@ -496,7 +488,6 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: ["bia"],
       may_not_decide: ["felipe", "bia"],
       review_pending: False,
-      bundle: Some(bundle_of(fresh_id(adapter, "bundle"), 3)),
     )
   let second =
     Head(
@@ -546,7 +537,6 @@ fn pending_due(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      bundle: None,
     )
   use Nil <- result.try(
     within(adapter, fn(tx) {
@@ -1023,111 +1013,9 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
   invariants(adapter, desk)
 }
 
-/// The records of a bundle, of every point, in ascending id whatever the
-/// order they were written in, each with the head it was last given; never
-/// a record of another bundle or of none.
-fn bundle_members(adapter: Adapter(tx)) -> Result(Nil, String) {
-  let key = fresh_id(adapter, "bundle")
-  let other = fresh_id(adapter, "bundle")
-  let point = fresh_id(adapter, "point")
-  let in = fn(bundle, point) {
-    Head(..head(adapter, point), bundle: Some(bundle_of(bundle, 3)))
-  }
-  let c = #(fresh_id(adapter, "m3"), in(key, point))
-  let a = #(fresh_id(adapter, "m1"), in(key, point <> ".other"))
-  let b = #(fresh_id(adapter, "m2"), in(key, point))
-  let elsewhere = [
-    #(fresh_id(adapter, "m-other"), in(other, point)),
-    #(fresh_id(adapter, "m-none"), head(adapter, point)),
-  ]
-  use Nil <- result.try(
-    list.try_each(list.append([c, a, b], elsewhere), fn(pair) {
-      appended(adapter, pair.0, pair.1, [stored(1, "recommended")])
-    }),
-  )
-  // A member's head replaced later comes back as replaced.
-  let settled = #(b.0, Head(..b.1, status: store.Released))
-  use Nil <- result.try(
-    appended(adapter, settled.0, settled.1, [stored(2, "released")]),
-  )
-  let unknown = fresh_id(adapter, "bundle")
-  use tx <- within(adapter)
-  use found <- result.try(
-    adapter.port.members(tx, key)
-    |> result.map_error(store.describe),
-  )
-  let expected =
-    [c, a, settled]
-    |> list.sort(fn(x, y) { string.compare(x.0, y.0) })
-  use Nil <- result.try(expect(
-    found == expected,
-    "members returned " <> string.inspect(found),
-  ))
-  use none <- result.try(
-    adapter.port.members(tx, unknown)
-    |> result.map_error(store.describe),
-  )
-  expect(none == [], "an unknown bundle has members " <> string.inspect(none))
-}
-
-/// A desk admits two members in one transaction; the bundle is complete
-/// only once both have settled, and a second admission adds nothing.
-fn desk_bundle(adapter: Adapter(tx)) -> Result(Nil, String) {
-  let #(desk, name) = conformance_desk(adapter, ask(), None, None)
-  let bia = Validator("bia", ["finance"])
-  let key = fresh_id(adapter, "bundle")
-  let assert Ok(one) = vocabulary.item(name: "1")
-  let assert Ok(two) = vocabulary.item(name: "2")
-  let items = [#(one, proposal(name)), #(two, proposal(name))]
-  let admit = fn() {
-    within(adapter, fn(tx) {
-      decisions.recommend_bundle(desk, tx, bundle: key, items:)
-      |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
-    })
-  }
-  // Whether the bundle reads `expected`, in a transaction of its own.
-  let reads = fn(expected, when) {
-    use tx <- within(adapter)
-    use seen <- result.try(
-      decisions.members(desk, tx, bundle: key)
-      |> result.map(fn(members) {
-        #(list.length(members), decisions.is_complete(members))
-      })
-      |> result.map_error(decisions.describe),
-    )
-    expect(
-      seen == expected,
-      when <> " the bundle read " <> string.inspect(seen),
-    )
-  }
-  let decide = fn(id, verdict) {
-    within(adapter, fn(tx) {
-      {
-        use card <- result.try(
-          decisions.open(desk, tx, occurrence: id, by: bia, latest: fn(ref) {
-            ref.revision
-          }),
-        )
-        decisions.decide(desk, tx, card, verdict)
-      }
-      |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
-    })
-  }
-  use Nil <- result.try(admit())
-  use Nil <- result.try(admit())
-  use Nil <- result.try(reads(#(2, False), "after admission"))
-  use Nil <- result.try(decide(key <> "/1", Approve))
-  use Nil <- result.try(reads(#(2, False), "with one member settled"))
-  use Nil <- result.try(decide(key <> "/2", Reject(Reason("wrong", None))))
-  use Nil <- result.try(reads(#(2, True), "with both settled"))
-  invariants(adapter, desk)
-}
-
 fn invariants(
   adapter: Adapter(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
 ) -> Result(Nil, String) {
   use tx <- within(adapter)
   testing.check(tx, adapter.inspect, [testing.audit_record(desk)])
@@ -1140,7 +1028,7 @@ fn conformance_desk(
   policy: policy.Policy,
   hold: option.Option(duration.Duration),
   tool: option.Option(fn(tx) -> Result(Nil, vocabulary.Stop)),
-) -> #(Desk(String, tx), String) {
+) -> #(Desk(String, Ordinary, tx), String) {
   let name = fresh_id(adapter, "conformance.point")
   let point = decisions.point(name, wire.text())
   let point = case hold {
@@ -1251,7 +1139,6 @@ fn head(_adapter: Adapter(tx), point: String) -> Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    bundle: None,
   )
 }
 
@@ -1365,7 +1252,7 @@ fn head_of(
 /// Check an occurrence, read through its desk in a transaction of its own.
 fn read_occurrence(
   adapter: Adapter(tx),
-  desk: Desk(String, tx),
+  desk: Desk(String, Ordinary, tx),
   key: String,
   check: fn(occurrence.Occurrence(String)) -> Result(Nil, String),
 ) -> Result(Nil, String) {
@@ -1387,10 +1274,4 @@ fn expect(holds: Bool, otherwise: String) -> Result(Nil, String) {
 /// Every check's name, for an adapter's report.
 pub fn names() -> List(String) {
   list.map(checks(), fn(check) { check.name })
-}
-
-/// A bundle this module names, which is well formed.
-fn bundle_of(key: String, size: Int) -> vocabulary.Bundle {
-  let assert Ok(made) = vocabulary.bundle(key:, size:)
-  made
 }

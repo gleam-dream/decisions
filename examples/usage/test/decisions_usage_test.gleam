@@ -1,4 +1,5 @@
 import decisions
+import decisions/bundle as decisions_bundle
 import decisions/learning.{Replay, Tally}
 import decisions/view.{Item}
 import decisions/vocabulary.{Ref}
@@ -15,6 +16,7 @@ import decisions_usage/same_context.{Dossier}
 import decisions_usage/ticket
 import decisions_usage/two_or_one_senior
 import decisions_usage/undo_window
+import gleam/list
 import gleam/option.{Some}
 import gleeunit
 
@@ -99,6 +101,21 @@ pub fn a_card_is_served_and_read_back_typed_test() {
   assert card_document.run()
 }
 
-pub fn a_report_is_paid_once_after_its_last_line_settles_test() {
-  assert bundle.run() == #(False, True, ["30.00", "80.00"])
+pub fn one_operator_judges_a_list_of_commands_test() {
+  let #(diff, deployed, tally) = bundle.run()
+  assert list.map(diff, fn(item) { item.change })
+    == [
+      decisions_bundle.Kept(bundle.Migrate(2), moved: False),
+      decisions_bundle.Corrected(
+        from: bundle.Run("build"),
+        to: bundle.Run("build --release"),
+        moved: False,
+      ),
+      decisions_bundle.Added(bundle.Run("smoke")),
+      decisions_bundle.Removed(bundle.Run("deploy")),
+    ]
+  assert deployed == "migrate,build,smoke"
+  assert tally.modified == 1
+  assert tally.kept == 1
+  assert tally.added == 1
 }

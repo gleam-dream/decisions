@@ -39,7 +39,7 @@ import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
 import decisions/vocabulary.{
-  type Assessment, type Bundle, type Effect, type ExpiryCause, type Facts,
+  type Assessment, type Effect, type ExpiryCause, type Facts, type Item,
   type Manifest, type Parent, type Reason, type Recommendation, type Ref,
   type Subject, type Trigger, type Verdict, Approve, Correct, Reject,
 }
@@ -106,8 +106,6 @@ pub type Occurrence(output) {
     attempts: List(Attempt),
     trigger: Trigger,
     parent: Option(Parent),
-    /// The bundle it belongs to, when it was proposed with others.
-    bundle: Option(Bundle),
     subject: Subject,
     requester: Option(String),
     context: Manifest,
@@ -196,7 +194,6 @@ pub fn fold(
           context:,
           recommendation:,
           valid_until:,
-          bundle:,
         ),
         ..,
       ) as first,
@@ -218,7 +215,6 @@ pub fn fold(
               attempts:,
               trigger:,
               parent:,
-              bundle:,
               subject:,
               requester:,
               context:,
@@ -242,7 +238,6 @@ pub fn fold(
               attempts:,
               trigger:,
               parent:,
-              bundle:,
               subject:,
               requester:,
               context:,
@@ -364,7 +359,6 @@ pub fn pending_head(pending: Pending) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    bundle: None,
   )
 }
 
@@ -452,6 +446,35 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
           policy.Consult(point:) -> Recommended(consulting: Some(point))
         },
       )
+    // The policy asked again on a bundle's corrected list
+    // (`decisions.bundle_point`), in the verb whose correction met the
+    // eligibility that stood before. Only that verb appends a policy
+    // answer while the occurrence is accepted, before its hold or release.
+    // The new answer decides: the acceptance stands, by the same decider,
+    // when the new answer proceeds or its eligibility is met by the
+    // approvals of the corrected list; otherwise the occurrence waits for
+    // whoever the new eligibility admits.
+    entry.PolicyApplied(version:, outcome:, sampled:, later:), Accepted(by:, ..)
+    ->
+      Occurrence(
+        ..occurrence,
+        policy_version: Some(version),
+        later:,
+        sampled: sampled || occurrence.sampled,
+        status: case outcome {
+          policy.Proceed(..) -> Accepted(standing(occurrence).0, by)
+          policy.Ask(eligible:) ->
+            case
+              is_met(occurrence, eligible),
+              list.last(approvals(occurrence))
+            {
+              True, Ok(#(last, _)) ->
+                Accepted(standing(occurrence).0, ByValidator(last))
+              _, _ -> Awaiting(eligible:)
+            }
+          policy.Consult(..) -> occurrence.status
+        },
+      )
     entry.Decided(by:, verdict:, ..), Awaiting(eligible:) ->
       Occurrence(..occurrence, status: case verdict {
         Reject(reason:) -> Rejected(reason:)
@@ -518,7 +541,6 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
       True, Released(..) -> reviews(occurrence) == []
       _, _ -> False
     },
-    bundle: occurrence.bundle,
   )
 }
 
@@ -752,6 +774,30 @@ pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
   )
 }
 
+/// A reason one validator gave for one item of a bundle.
+pub type ItemReason {
+  ItemReason(by: String, item: Item, reason: Reason)
+}
+
+/// Every reason given per item of a bundle, with who gave it, in the order
+/// of the record: from each `decided` entry (`decisions.decide_bundle`,
+/// `decisions.reject_bundle`) and then each `reviewed` entry
+/// (`decisions.review_bundle`, `decisions.reject_reviewed_bundle`) as they were appended. So the reasons of a
+/// correction that a later verdict corrected again stay visible beside the
+/// later ones. Empty for an occurrence whose verdicts carried none, as for
+/// every occurrence that is not a bundle's.
+pub fn item_reasons(occurrence: Occurrence(o)) -> List(ItemReason) {
+  list.flat_map(events(occurrence), fn(event) {
+    case event {
+      entry.Decided(by:, reasons:, ..) | entry.Reviewed(by:, reasons:, ..) ->
+        list.map(reasons, fn(pair) {
+          ItemReason(by:, item: pair.0, reason: pair.1)
+        })
+      _ -> []
+    }
+  })
+}
+
 /// The first verdict the occurrence waited for, when a validator gave one.
 pub fn verdict(occurrence: Occurrence(o)) -> Option(#(String, Verdict(o))) {
   list.first(verdicts(occurrence)) |> option.from_result
@@ -779,11 +825,30 @@ pub fn seen(occurrence: Occurrence(o)) -> List(#(String, Int)) {
   })
 }
 
+/// The output as it stands for a verdict given now: the standing output
+/// (`standing`), replaced by each review's correction in order. Before a
+/// release there are no reviews, so it is the standing output; after it, a
+/// review changes no outcome, but the next reviewer judges what the last
+/// correction left, and `learning` counts that output as the final one. A
+/// review's approval or rejection leaves it as it is.
+///
+/// It is the one definition of "the output a verdict would be about": a
+/// card shows it (`view.of`), the bundle verbs compare the final list with
+/// it, and the tallies read it.
+pub fn reviewed(occurrence: Occurrence(o)) -> o {
+  list.fold(reviews(occurrence), standing(occurrence).0, fn(output, review) {
+    case review.1 {
+      Correct(output: corrected, ..) -> corrected
+      Approve | Reject(_) -> output
+    }
+  })
+}
+
 /// Verdicts given after the fact, on a sampled occurrence.
 pub fn reviews(occurrence: Occurrence(o)) -> List(#(String, Verdict(o))) {
   list.filter_map(events(occurrence), fn(event) {
     case event {
-      entry.Reviewed(by:, verdict:) -> Ok(#(by, verdict))
+      entry.Reviewed(by:, verdict:, ..) -> Ok(#(by, verdict))
       _ -> Error(Nil)
     }
   })

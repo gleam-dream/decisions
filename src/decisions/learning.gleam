@@ -24,6 +24,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Point}
+import decisions/bundle.{type Bundle}
 import decisions/internal/exact
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
@@ -33,6 +34,7 @@ import decisions/vocabulary.{
   type Ref, type Verdict, Approve, Correct, Person, Ref, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
+import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -122,6 +124,174 @@ fn add(a: Tally, b: Tally) -> Tally {
     right: a.right + b.right,
     assessed: a.assessed + b.assessed,
   )
+}
+
+/// What a recommender's bundles (`decisions/bundle`) came to. Proposals
+/// are counted per recommendation: `rejected` when a verdict, or a later
+/// review, rejected the list outright; `as_proposed` or `modified` when the
+/// list was accepted, by a verdict or by the policy, and its final list
+/// equals or differs from the recommended one. A proposal still waiting,
+/// or one that expired or was withdrawn, counts only in `proposed`.
+///
+/// The final list is the output that stands after the verdicts, then
+/// changed by each review in order: a review's correction replaces it, an
+/// approval keeps it, and a rejection makes the proposal `rejected`. So a
+/// bundle the policy released on its own and a reviewer later corrected is
+/// counted as modified, from the reviewed list.
+///
+/// The item counts come only from accepted proposals, from
+/// `bundle.diff(recommended, final)`: `items_proposed` items were
+/// recommended, of which `kept` stayed as they were, `corrected` were
+/// changed and `removed` were taken out; `added` were missing; `moved`
+/// kept or corrected items changed place. Items are matched by name, so a
+/// renamed item is one removed and one added.
+pub type BundleTally {
+  BundleTally(
+    proposed: Int,
+    as_proposed: Int,
+    modified: Int,
+    rejected: Int,
+    items_proposed: Int,
+    kept: Int,
+    corrected: Int,
+    removed: Int,
+    added: Int,
+    moved: Int,
+  )
+}
+
+const no_bundles =
+  BundleTally(
+    proposed: 0,
+    as_proposed: 0,
+    modified: 0,
+    rejected: 0,
+    items_proposed: 0,
+    kept: 0,
+    corrected: 0,
+    removed: 0,
+    added: 0,
+    moved: 0,
+  )
+
+/// The bundle tally per recommender of the recommendation, by the rules of
+/// `BundleTally`. A proposal is accepted when its status is accepted, held,
+/// released, or refused by the tool after its acceptance. `tally` counts
+/// the same occurrences by its own rule, where a modified list is a
+/// correction, so a disagreement.
+pub fn bundle_tally(
+  occurrences: List(Occurrence(Bundle(o))),
+) -> List(#(Recommender, BundleTally)) {
+  list.fold(occurrences, [], fn(tallies, known) {
+    let by = known.recommendation.by
+    let so_far = list.key_find(tallies, by) |> result.unwrap(no_bundles)
+    let so_far = BundleTally(..so_far, proposed: so_far.proposed + 1)
+    let recommended = known.recommendation.output
+    let counted = case known.status, reviewed_final(known) {
+      occurrence.Rejected(_), _ ->
+        BundleTally(..so_far, rejected: so_far.rejected + 1)
+      occurrence.Accepted(..), None
+      | occurrence.Held(..), None
+      | occurrence.Released(..), None
+      | occurrence.Refused(_), None
+      -> BundleTally(..so_far, rejected: so_far.rejected + 1)
+      occurrence.Accepted(..), Some(final)
+      | occurrence.Held(..), Some(final)
+      | occurrence.Released(..), Some(final)
+      | occurrence.Refused(_), Some(final)
+      -> {
+        let changes = bundle.diff(recommended, final)
+        let changed = fn(holds: fn(bundle.Change(o)) -> Bool) {
+          list.count(changes, fn(one) { holds(one.change) })
+        }
+        let same = final == recommended
+        BundleTally(
+          ..so_far,
+          as_proposed: so_far.as_proposed + count(same),
+          modified: so_far.modified + count(!same),
+          items_proposed: so_far.items_proposed
+            + list.length(bundle.items(recommended)),
+          kept: so_far.kept
+            + changed(fn(change) {
+              case change {
+                bundle.Kept(..) -> True
+                _ -> False
+              }
+            }),
+          corrected: so_far.corrected
+            + changed(fn(change) {
+              case change {
+                bundle.Corrected(..) -> True
+                _ -> False
+              }
+            }),
+          removed: so_far.removed
+            + changed(fn(change) {
+              case change {
+                bundle.Removed(_) -> True
+                _ -> False
+              }
+            }),
+          added: so_far.added
+            + changed(fn(change) {
+              case change {
+                bundle.Added(_) -> True
+                _ -> False
+              }
+            }),
+          moved: so_far.moved + changed(bundle.is_moved),
+        )
+      }
+      occurrence.Recommended(_), _
+      | occurrence.Awaiting(_), _
+      | occurrence.Expired(_), _
+      | occurrence.Withdrawn(_), _
+      -> so_far
+    }
+    list.key_set(tallies, by, counted)
+  })
+}
+
+/// The final list after the reviews (`occurrence.reviewed`), or `None`
+/// when a review rejected it.
+fn reviewed_final(known: Occurrence(Bundle(o))) -> Option(Bundle(o)) {
+  let rejected =
+    list.any(occurrence.reviews(known), fn(review) {
+      case review.1 {
+        Reject(_) -> True
+        Approve | Correct(..) -> False
+      }
+    })
+  case rejected {
+    True -> None
+    False -> Some(occurrence.reviewed(known))
+  }
+}
+
+/// Precision: of the items recommended in accepted proposals, the share
+/// kept unchanged, `kept / items_proposed`. It asks how much of what the
+/// recommender proposed was right as proposed. `Error(Nil)` when none was
+/// recommended.
+pub fn bundle_precision(tally: BundleTally) -> Result(Float, Nil) {
+  ratio(tally.kept, tally.items_proposed)
+}
+
+/// Recall: of the items the final lists hold, the share whose slot the
+/// recommender proposed, `(kept + corrected) / (kept + corrected + added)`.
+/// It asks how much of what was needed the recommender thought of, so a
+/// corrected item counts (its slot was proposed) where precision does not,
+/// and a removed item lowers precision but not recall. `Error(Nil)` when
+/// the final lists held none.
+pub fn bundle_recall(tally: BundleTally) -> Result(Float, Nil) {
+  let found = tally.kept + tally.corrected
+  ratio(found, found + tally.added)
+}
+
+fn ratio(part: Int, whole: Int) -> Result(Float, Nil) {
+  case whole {
+    0 -> Error(Nil)
+    _ -> Ok(int.to_float(part) /. int.to_float(whole))
+  }
 }
 
 /// A read a model made, with the evidence it returned.
@@ -355,7 +525,7 @@ pub fn replay_one(
 pub fn answer_under(
   example: Example(o),
   policy candidate: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Outcome {
   let known = example.known
   let facts =
@@ -377,7 +547,7 @@ pub fn candidate_under(
   example: Example(o),
   candidate candidate: Model(o),
   policy policy_version: Policy,
-  point point: Point(o),
+  point point: Point(o, k),
 ) -> Result(#(Recommendation(o), Outcome), Failure) {
   let known = example.known
   use recommendation <- result.map(model.run(

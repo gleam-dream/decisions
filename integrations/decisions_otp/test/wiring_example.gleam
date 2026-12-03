@@ -14,7 +14,7 @@ import gleam/result
 
 // snips-start: otp-runtime
 /// The refund point, its gated tool, and what follows a settlement.
-pub fn refund_desk() -> decisions.Desk(String, store.Tx) {
+pub fn refund_desk() -> decisions.Desk(String, decisions.Ordinary, store.Tx) {
   decisions.desk(
     decisions.point("billing.fee_refund", wire.text()),
     drives: fn(_) {

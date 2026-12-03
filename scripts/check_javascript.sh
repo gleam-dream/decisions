@@ -5,8 +5,9 @@
 # treated as errors. When Node.js is on PATH, it also runs a scenario on the
 # JavaScript target: a json_blueprint codec, recommend, open, decide and
 # release, the card document with its schema, a model that raises, a read
-# made after the model returned, replay, the invariant checker, and the
-# whole conformance suite (which includes a savepoint whose body raises).
+# made after the model returned, replay, the invariant checker, the whole
+# conformance suite (which includes a savepoint whose body raises), and a
+# bundle: bundle.new, its codec, decide_bundle with item reasons and diff.
 #
 # Every public module of decisions is target-independent; `decisions/model`
 # and `decisions/memory` carry a small .mjs beside their .erl.
@@ -33,6 +34,7 @@ TOML
 
 cat >"$CHECK/src/decisions_javascript_check.gleam" <<'GLEAM'
 import decisions
+import decisions/bundle
 import decisions/conformance
 import decisions/entry
 import decisions/fact
@@ -48,6 +50,8 @@ import decisions/vocabulary
 import decisions/wire
 import gleam/io
 import gleam/json
+import gleam/list
+import gleam/option
 import gleam/result
 import gleam/string
 import json/blueprint/codec
@@ -137,6 +141,51 @@ pub fn main() -> Nil {
       let db = memory.new()
       Ok(conformance.Adapter(port: memory.port(), inspect: memory.inspection(), transaction: fn(body) { memory.transaction(db, body) }, cleanup: fn() { Nil }))
     })
+  // A bundle: built, round-tripped through its codec, corrected with a
+  // reason per change by decide_bundle, released, and diffed.
+  let assert Ok(build) = vocabulary.item(name: "build")
+  let assert Ok(smoke) = vocabulary.item(name: "smoke")
+  let assert Ok(proposed) = bundle.new([#(build, "build")])
+  let assert Ok(final) = bundle.new([#(build, "build --release"), #(smoke, "smoke")])
+  let assert Error(bundle.Empty) = bundle.new([])
+  let plan_point = decisions.bundle_point("check.plan", of: wire.text())
+  let plans = decisions.codec(plan_point)
+  let assert Ok(encoded) = wire.encode(plans, final)
+  let assert Ok(decoded) = wire.decode(plans, encoded)
+  let assert True = decoded == final
+  let plan_desk =
+    decisions.desk(
+      plan_point,
+      drives: fn(_) {
+        decisions.Gated(name: "deploy", guard: fn(_, _) { Ok([]) }, execute: fn(tx, released) {
+          let received = list.map(bundle.items(decisions.output(released)), fn(item) { vocabulary.item_name(item.0) <> "=" <> item.1 })
+          memory.put(tx, "deployed", string.join(received, ","))
+          Ok(Nil)
+        })
+      },
+      under: fn(_) {
+        policy.new(version: 1, rules: [], otherwise: policy.AnyoneHolding("ops"))
+        |> result.replace_error("the policy is malformed")
+      },
+      over: memory.port(),
+    )
+  let assert Ok(planned) =
+    memory.transaction(store, decisions.recommend(
+      plan_desk,
+      _,
+      decisions.proposal(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), context:, recommending: vocabulary.Recommendation(proposed, vocabulary.Rules("planner", "1"), vocabulary.RuleFired("plan"), [], [])),
+    ))
+  let assert Ok(deployed) =
+    memory.transaction(store, fn(tx) {
+      use card <- result.try(decisions.open(plan_desk, tx, occurrence: planned.id, by: vocabulary.Validator("bia", ["ops"]), latest: fn(r) { r.revision }))
+      decisions.decide_bundle(plan_desk, tx, card, final:, reasons: [
+        #(build, vocabulary.Reason("release flag", option.None)),
+        #(smoke, vocabulary.Reason("missed", option.None)),
+      ])
+    })
+  let assert occurrence.Released(..) = deployed.status
+  let assert [_, _] = bundle.diff(proposed, final)
+  let assert Ok("build=build --release,smoke=smoke") = memory.transaction(store, memory.get(_, "deployed"))
   let _ = entry.kinds
   let _ = store.describe(store.Unavailable("x"))
   let _ = view.ticket_decoder()
