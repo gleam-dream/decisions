@@ -14,6 +14,7 @@ import decisions_usage/four_eyes
 import decisions_usage/provider_effect
 import decisions_usage/replay
 import decisions_usage/same_context.{Dossier}
+import decisions_usage/surface
 import decisions_usage/ticket
 import decisions_usage/two_or_one_senior
 import decisions_usage/undo_window
@@ -39,6 +40,10 @@ pub fn a_ticket_carries_a_card_across_requests_test() {
   let #(felipe, seen, shown) = ticket.run()
   assert felipe == Error(decisions.NeverShown)
   assert seen == [#("bia", shown)]
+}
+
+pub fn a_verdict_says_what_it_came_through_test() {
+  assert surface.run() == [#("bia", Some("mcp:claude-desktop"))]
 }
 
 pub fn four_eyes_escalates_to_managers_test() {

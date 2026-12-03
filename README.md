@@ -556,6 +556,64 @@ pub fn approve(
 
 <!-- prettier-ignore-end -->
 
+## Where a verdict came from
+
+An application that takes verdicts from more than one place, such as its desk
+screens and an operator's AI agent over MCP, says so on the card with
+`through`. The `decided`, `reviewed`, `handed_over` and `verdict_refused`
+entries keep that surface, `occurrence.verdicts` gives it beside who gave the
+verdict, and the learning export writes it. The library never reads it. An
+empty text names no surface, and a name longer than 255 bytes is cut, so
+`through` never fails.
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: examples/usage/src/decisions_usage/surface.gleam#surface -->
+```gleam
+import decisions.{type Ticket}
+import decisions/memory.{type Memory}
+import decisions/occurrence.{type Occurrence}
+import decisions/vocabulary.{type Validator, Approve}
+import decisions_usage/clinic.{type Refund}
+import decisions_usage/first_point
+import gleam/list
+import gleam/option.{type Option}
+import gleam/result
+
+/// The validator's agent approves over MCP. Only the application knows
+/// which client carried the verdict, so it says so on the card; the
+/// library keeps the name and never reads it.
+pub fn approve_through_agent(
+  store: Memory,
+  ticket: Ticket,
+  by validator: Validator,
+  client client: String,
+) -> Result(Occurrence(Refund), decisions.Refusal) {
+  memory.transaction(store, fn(tx) {
+    use card <- result.try(decisions.resume(
+      first_point.desk(),
+      tx,
+      ticket,
+      by: validator,
+    ))
+    card
+    |> decisions.through("mcp:" <> client)
+    |> decisions.decide(first_point.desk(), tx, _, Approve)
+  })
+}
+
+/// Who gave each verdict, and through what: `None` for a verdict given on
+/// a card that named no surface.
+pub fn came_through(known: Occurrence(o)) -> List(#(String, Option(String))) {
+  list.map(occurrence.verdicts(known), fn(given) {
+    #(given.by, option.map(given.surface, vocabulary.surface_name))
+  })
+}
+
+```
+
+<!-- prettier-ignore-end -->
+
 ## Four eyes and escalation
 
 A large refund needs two different approvers, neither of them the person who
