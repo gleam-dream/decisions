@@ -86,6 +86,24 @@ wake-ups.
 - `occurrence.Status` and `ItemState` are as ADR-0078 describes; the card
   document gains `items`.
 
+### What a model run received
+
+A model run keeps what it received (ADR-0079).
+
+- `model.Failure` gains `WithReads(failure, reads)`, and
+  `vocabulary.Explanation` gains `Cascaded(abstained, answer)`: add a branch
+  where you match every variant.
+- A failure from `model.run` carries the reads the model received before it
+  failed. Code that matched a cause directly on `run`'s result, such as
+  `Error(model.Declined(_))`, matches `model.without_evidence(failure)`
+  instead, which now strips the reads as well as the evidence.
+- `entry.AttemptFailed` and `occurrence.Attempt` gain `reads`; patterns that
+  list every field need it. Attempts written by 0.4 decode with none.
+- A recommendation's reads keep repeats, in the order received.
+- A cascade stage that fails with `Declined` abstains, and the next stage
+  runs; it used to stop the cascade.
+- `learning.read_tally` is new.
+
 ### Measurement
 
 `learning.bundle_tally` counts an item no person judged as `unverified`, not

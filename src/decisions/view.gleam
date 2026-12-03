@@ -180,7 +180,8 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
     waiting_for:,
     approvals:,
     pushed: list.map(shown.context.refs, item),
-    pulled: list.map(shown.recommendation.reads, item),
+    // The record keeps a read made twice twice; the card shows it once.
+    pulled: list.map(list.unique(shown.recommendation.reads), item),
     opened: list.map(occurrence.expansions(shown), fn(expansion) {
       #(expansion.0, item(expansion.1))
     }),

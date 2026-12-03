@@ -49,12 +49,13 @@
 
 import decisions/internal/exact
 import decisions/vocabulary.{
-  type Assessment, type Effect, type ExpiryCause, type Explanation, type Fact,
-  type Facts, type Finding, type Manifest, type Parent, type Reason,
-  type Recommendation, type Recommender, type Ref, type Subject, type Trigger,
-  type Validator, type Verdict, type Verdicts, Agent, Approve, ApproveOrReject,
-  ApproveRejectOrCorrect, Assessment, Classifier, Correct, DeadlinePassed, Flag,
-  Manifest, ModelCall, NotPerformed, Number, OwnAct, ParentOccurrence, ParentRun,
+  type Abstention, type Assessment, type Effect, type ExpiryCause,
+  type Explanation, type Fact, type Facts, type Finding, type Manifest,
+  type Parent, type Reason, type Recommendation, type Recommender, type Ref,
+  type Subject, type Trigger, type Validator, type Verdict, type Verdicts,
+  Abstention, Agent, Approve, ApproveOrReject, ApproveRejectOrCorrect,
+  Assessment, Cascaded, Classifier, Correct, DeadlinePassed, Flag, Manifest,
+  ModelCall, NotPerformed, Number, OwnAct, ParentOccurrence, ParentRun,
   Performed, Person, Reason, Recalled, Receipt, Recommendation, Ref, Reject,
   Right, RuleFired, Rules, RunAction, RunAnswer, Subject, Superseded, Text,
   Trigger, Uncertain, Validator, Wrong,
@@ -342,8 +343,8 @@ pub fn recommender_decoder() -> Decoder(Recommender) {
 }
 
 /// Tagged by explanation kind.
-pub fn explanation(explanation: Explanation) -> Json {
-  case explanation {
+pub fn explanation(given: Explanation) -> Json {
+  case given {
     RuleFired(rule:) -> tagged("rule", [#("rule", json.string(rule))])
     Receipt(evidence:) -> tagged("receipt", [#("evidence", ref(evidence))])
     RunAnswer(run:) -> tagged("run_answer", [#("run", json.string(run))])
@@ -353,6 +354,19 @@ pub fn explanation(explanation: Explanation) -> Json {
         #("action", json.string(action)),
       ])
     OwnAct -> tagged("own_act", [])
+    Cascaded(abstained:, answer:) ->
+      tagged("cascaded", [
+        #(
+          "abstained",
+          json.array(abstained, fn(stage: Abstention) {
+            json.object([
+              #("reads", json.array(stage.reads, ref)),
+              #("reason", optional(stage.reason, json.string)),
+            ])
+          }),
+        ),
+        #("answer", explanation(answer)),
+      ])
   }
 }
 
@@ -378,6 +392,22 @@ pub fn explanation_decoder() -> Decoder(Explanation) {
       decode.success(RunAction(run:, action:))
     }
     "own_act" -> decode.success(OwnAct)
+    "cascaded" -> {
+      use abstained <- decode.field(
+        "abstained",
+        decode.list({
+          use reads <- decode.field("reads", decode.list(ref_decoder()))
+          use reason <- decode.optional_field(
+            "reason",
+            None,
+            decode.optional(decode.string),
+          )
+          decode.success(Abstention(reads:, reason:))
+        }),
+      )
+      use answer <- decode.field("answer", explanation_decoder())
+      decode.success(Cascaded(abstained:, answer:))
+    }
     _ -> decode.failure(OwnAct, "Explanation")
   }
 }

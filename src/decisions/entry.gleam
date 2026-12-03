@@ -58,6 +58,10 @@ pub type Event(output) {
     /// Evidence the application stored about the attempt, such as the
     /// exchange that did not decode.
     evidence: List(Ref),
+    /// The reads the model received before it failed, in the order
+    /// received (`model.reads_of`). Empty on a record written before
+    /// decisions 0.5.
+    reads: List(Ref),
   )
   /// A recommendation is expected under this key, about this subject: the
   /// trigger was received and the model is at work. Appended by
@@ -386,7 +390,7 @@ fn int_text(value: Int) -> String {
 
 fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
   case event {
-    AttemptFailed(point:, trigger:, subject:, failure:, evidence:) ->
+    AttemptFailed(point:, trigger:, subject:, failure:, evidence:, reads:) ->
       Ok(
         Plain(
           json.object([
@@ -395,6 +399,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
             #("subject", wire.subject(subject)),
             #("failure", model.failure_to_json(failure)),
             #("evidence", json.array(evidence, wire.ref)),
+            #("reads", json.array(reads, wire.ref)),
           ]),
         ),
       )
@@ -643,12 +648,19 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         [],
         decode.list(wire.ref_decoder()),
       )
+      // A record written before decisions 0.5 has no reads.
+      use reads <- decode.optional_field(
+        "reads",
+        [],
+        decode.list(wire.ref_decoder()),
+      )
       decode.success(AttemptFailed(
         point:,
         trigger:,
         subject:,
         failure:,
         evidence:,
+        reads:,
       ))
     }
     "expected" -> {

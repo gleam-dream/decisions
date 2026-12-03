@@ -1707,7 +1707,9 @@ fn pending_entries(
 /// exists, so give the key `recommend_once` will use for the same trigger:
 /// then the attempts and the recommendation that follows share one record.
 /// A failure that carries evidence (`model.with_evidence`) is recorded with
-/// it.
+/// it, and one that carries the reads the model received before it failed
+/// (`model.with_reads`, which `model.run` adds) is recorded with them, so
+/// the attempt says what it had.
 pub fn record_failure(
   desk: Desk(o, tx),
   tx: tx,
@@ -1747,6 +1749,7 @@ pub fn record_failure_with(
       subject:,
       failure: model.without_evidence(failure),
       evidence: list.append(evidence, model.evidence_of(failure)),
+      reads: model.reads_of(failure),
     )
   case occurrence.fold(key, entries) {
     Ok(found) -> mine(desk, found) |> result.map(fn(found) { found.attempts })
@@ -2146,6 +2149,8 @@ fn is_showing(current: Occurrence(o)) -> Bool {
 
 fn drifted(current: Occurrence(o), latest: fn(Ref) -> String) -> List(Ref) {
   list.append(current.context.refs, current.recommendation.reads)
+  // A read made twice drifts once.
+  |> list.unique
   |> list.filter_map(fn(ref) {
     case latest(ref) {
       revision if revision == ref.revision -> Error(Nil)

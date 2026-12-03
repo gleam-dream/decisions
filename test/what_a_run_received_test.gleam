@@ -1,0 +1,445 @@
+//// A model run's record keeps what the run received (ADR 0079): the reads
+//// a failed attempt had, a read made twice, and the stages of a cascade
+//// that abstained. `learning.read_tally` reads them back per read name.
+
+import decisions.{type Desk, Gated}
+import decisions/entry
+import decisions/learning.{Archive, ReadTally, Replay, Tally}
+import decisions/memory.{type Tx}
+import decisions/model
+import decisions/occurrence
+import decisions/policy.{AnyoneHolding}
+import decisions/store
+import decisions/view
+import decisions/vocabulary.{
+  type Manifest, type Recommendation, type Ref, Abstention, Approve,
+  ApproveRejectOrCorrect, Cascaded, Correct, Manifest, Reason, Recommendation,
+  Ref, Reject, RuleFired, Rules, Trigger,
+}
+import decisions/wire
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/result
+import gleam/time/duration
+import support/policies
+import support/world
+
+fn sources() -> model.Sources {
+  model.Sources(
+    resolve: fn(ref: Ref) { Ok("content of " <> ref.id) },
+    read: fn(name, argument) {
+      Ok(model.Captured(
+        ref: read(name, argument),
+        body: name <> " " <> argument,
+      ))
+    },
+  )
+}
+
+fn read(name: String, argument: String) -> Ref {
+  Ref(kind: name, id: argument, revision: "1")
+}
+
+fn context() -> Manifest {
+  Manifest(refs: [], renderer: "probe-1")
+}
+
+fn answer(output: String, reads: List(Ref)) -> Recommendation(String) {
+  Recommendation(output, Rules("probe", "1"), RuleFired("probe"), [], reads)
+}
+
+fn desk() -> Desk(String, Tx) {
+  decisions.desk(
+    decisions.point("probe.reads", wire.text())
+      |> decisions.allowing(ApproveRejectOrCorrect),
+    drives: fn(_) {
+      Gated(name: "probe_tool", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) {
+      Ok(policies.checked(
+        version: 1,
+        rules: [],
+        otherwise: AnyoneHolding("finance"),
+      ))
+    },
+    over: memory.port(),
+  )
+}
+
+fn recommend(
+  w: world.World,
+  key: String,
+  recommendation: Recommendation(String),
+) -> occurrence.Occurrence(String) {
+  let assert Ok(recommended) =
+    world.in_tx(w, decisions.recommend_once(
+      desk(),
+      _,
+      key:,
+      proposal: decisions.proposal(
+        trigger: Trigger("probe", key),
+        about: world.clinica,
+        context: context(),
+        recommending: recommendation,
+      ),
+    ))
+  recommended
+}
+
+fn fail(w: world.World, key: String, failure: model.Failure) -> Nil {
+  let assert Ok(_) =
+    world.in_tx(w, decisions.record_failure(
+      desk(),
+      _,
+      key:,
+      trigger: Trigger("probe", key),
+      about: world.clinica,
+      failure:,
+    ))
+  Nil
+}
+
+// -- A failed run keeps its reads ------------------------------------------------
+
+pub fn a_failed_run_keeps_the_reads_it_received_test() {
+  let fails =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("balance", "a")
+      let _ = sources.read("ledger", "b")
+      Error(model.Undecodable("not json"))
+    })
+  let assert Error(failure) = model.run(fails, context(), sources())
+  assert model.without_evidence(failure) == model.Undecodable("not json")
+  assert model.reads_of(failure) == [read("balance", "a"), read("ledger", "b")]
+  assert model.retryable(failure)
+  assert model.describe(failure) == "the answer does not decode: not json"
+
+  // The attempt keeps the reads apart from the evidence, through the store.
+  let w = world.new()
+  let exchange = Ref("exchange", "x1", "1")
+  fail(w, "k1", model.with_evidence(failure, [exchange]))
+  let assert Error(decisions.NotRecommended([attempt])) =
+    world.in_tx(w, decisions.read(desk(), _, occurrence: "k1"))
+  assert attempt.failure == model.Undecodable("not json")
+  assert attempt.evidence == [exchange]
+  assert attempt.reads == [read("balance", "a"), read("ledger", "b")]
+
+  // A failure that read nothing is the failure it always was.
+  let declines = model.new(fn(_, _) { Error(model.Declined("no input")) })
+  assert model.run(declines, context(), sources())
+    == Error(model.Declined("no input"))
+}
+
+pub fn a_reporting_model_reports_what_it_received_before_failing_test() {
+  // The tool read `lost`, then failed; the agent received only `kept`.
+  let agent =
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("balance", "lost")
+      Error(
+        model.with_reads(model.ProviderFailed("llm", "503"), [
+          read("balance", "kept"),
+        ]),
+      )
+    })
+  let assert Error(failure) = model.run(agent, context(), sources())
+  assert model.reads_of(failure) == [read("balance", "kept")]
+
+  // A typed reader's reads are observed, before what `decide` reports.
+  let typed =
+    model.over_reporting(
+      fn(_, sources: model.Sources) {
+        sources.read("profile", "ana") |> result.map(fn(c) { c.body })
+      },
+      fn(_) {
+        Error(
+          model.with_reads(model.Deadline(duration.seconds(1)), [
+            read("balance", "kept"),
+          ]),
+        )
+      },
+    )
+  let assert Error(failure) = model.run(typed, context(), sources())
+  assert model.reads_of(failure)
+    == [read("profile", "ana"), read("balance", "kept")]
+
+  // A reporting model that raises reported nothing.
+  let raising =
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("balance", "lost")
+      panic as "crashed"
+    })
+  let assert Error(failure) = model.run(raising, context(), sources())
+  assert model.reads_of(failure) == []
+}
+
+pub fn a_failure_with_reads_round_trips_and_old_attempts_decode_test() {
+  let failure =
+    model.with_evidence(
+      model.with_reads(model.Raised("x"), [read("balance", "a")]),
+      [Ref("exchange", "x1", "1")],
+    )
+  assert json.parse(
+      json.to_string(model.failure_to_json(failure)),
+      model.failure_decoder(),
+    )
+    == Ok(failure)
+  // Reads added later go after the earlier ones, inside the evidence.
+  assert model.reads_of(model.with_reads(failure, [read("ledger", "b")]))
+    == [read("balance", "a"), read("ledger", "b")]
+
+  // An attempt written before decisions 0.5 has no reads.
+  let event =
+    json.object([
+      #("point", json.string("probe.reads")),
+      #("trigger", wire.trigger(Trigger("probe", "old"))),
+      #("subject", wire.subject(world.clinica)),
+      #("failure", model.failure_to_json(model.Declined("x"))),
+      #("evidence", json.preprocessed_array([])),
+    ])
+    |> json.to_string
+  let assert Ok(old) =
+    entry.from_stored(
+      store.Stored(seq: 1, at: world.t0(), kind: "attempt_failed", event:),
+      wire.text(),
+    )
+  let assert entry.AttemptFailed(reads: [], ..) = old.event
+}
+
+// -- Reads keep repeats ------------------------------------------------------------
+
+pub fn reads_are_kept_as_received_test() {
+  let twice =
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("balance", "a")
+      let _ = sources.read("ledger", "b")
+      let _ = sources.read("balance", "a")
+      Ok(answer("x", []))
+    })
+  let assert Ok(recommended) = model.run(twice, context(), sources())
+  assert recommended.reads
+    == [read("balance", "a"), read("ledger", "b"), read("balance", "a")]
+
+  // A model that runs another inside it counts each read once.
+  let nested = model.new(fn(c, s) { model.run(twice, c, s) })
+  let assert Ok(outer) = model.run(nested, context(), sources())
+  assert outer.reads == recommended.reads
+
+  // The record keeps the repeat; the card shows the read once, and a read
+  // that changed drifts once.
+  let w = world.new()
+  let shown = recommend(w, "k2", recommended)
+  assert shown.recommendation.reads == recommended.reads
+  let assert Ok(card) =
+    world.in_tx(
+      w,
+      decisions.open(
+        desk(),
+        _,
+        occurrence: "k2",
+        by: world.felipe,
+        latest: fn(ref) {
+          case ref.kind {
+            "balance" -> "2"
+            _ -> ref.revision
+          }
+        },
+      ),
+    )
+  let assert Ok(last) = list.last(decisions.shown(card).entries)
+  let assert entry.Opened(
+    drifted: [Ref(kind: "balance", revision: "2", ..)],
+    ..,
+  ) = last.event
+  let card_view = view.of(card, content: fn(_) { Ok("body") })
+  assert list.map(card_view.pulled, fn(item) { item.ref })
+    == [read("balance", "a"), read("ledger", "b")]
+}
+
+// -- A cascade shows the stages that abstained -------------------------------------
+
+fn abstains(_, sources: model.Sources) {
+  let _ = sources.read("rule", "s1")
+  Ok(None)
+}
+
+fn declines() -> model.Stage(String) {
+  model.stage(
+    model.new(fn(_, sources: model.Sources) {
+      let _ = sources.read("classifier", "s2")
+      Error(model.Declined("unsure"))
+    }),
+  )
+}
+
+fn answers(_, sources: model.Sources) {
+  let _ = sources.read("llm", "s3")
+  Ok(Some(answer("x", [])))
+}
+
+fn cascade() -> model.Model(String) {
+  model.cascade([abstains, declines(), answers])
+}
+
+pub fn a_cascade_shows_the_stages_that_abstained_test() {
+  let assert Ok(recommended) = model.run(cascade(), context(), sources())
+  assert recommended.reads == [read("llm", "s3")]
+  let explanation =
+    Cascaded(
+      abstained: [
+        Abstention(reads: [read("rule", "s1")], reason: None),
+        Abstention(reads: [read("classifier", "s2")], reason: Some("unsure")),
+      ],
+      answer: RuleFired("probe"),
+    )
+  assert recommended.explanation == explanation
+  assert json.parse(
+      json.to_string(wire.explanation(explanation)),
+      wire.explanation_decoder(),
+    )
+    == Ok(explanation)
+
+  // A first stage that answers keeps its own explanation.
+  let assert Ok(direct) =
+    model.run(model.cascade([answers]), context(), sources())
+  assert direct.explanation == RuleFired("probe")
+
+  // No stage answers: declined, with every read the stages received.
+  let assert Error(failure) =
+    model.run(model.cascade([abstains, declines()]), context(), sources())
+  assert model.without_evidence(failure)
+    == model.Declined("no stage of the cascade answered")
+  assert model.reads_of(failure)
+    == [read("rule", "s1"), read("classifier", "s2")]
+
+  // A stage that fails stops the cascade with the reads so far.
+  let breaks = fn(_, sources: model.Sources) {
+    let _ = sources.read("llm", "s4")
+    Error(model.ProviderFailed("llm", "503"))
+  }
+  let assert Error(failure) =
+    model.run(model.cascade([abstains, breaks, answers]), context(), sources())
+  assert model.without_evidence(failure) == model.ProviderFailed("llm", "503")
+  assert model.reads_of(failure) == [read("rule", "s1"), read("llm", "s4")]
+
+  // The record keeps the abstentions.
+  let w = world.new()
+  assert recommend(w, "k3", recommended).recommendation.explanation
+    == explanation
+}
+
+fn archive() -> learning.Archive {
+  Archive(
+    render: fn(_) { Ok("prompt") },
+    reads: fn(_) { [] },
+    content: fn(ref: Ref) { Ok(ref.kind <> " " <> ref.id) },
+  )
+}
+
+pub fn the_export_holds_what_abstaining_stages_read_test() {
+  let w = world.new()
+  let assert Ok(recommended) = model.run(cascade(), context(), sources())
+  let _ = recommend(w, "k4", recommended)
+  let assert Ok(_) =
+    world.in_tx(w, world.open_and_decide(desk(), _, "k4", world.felipe, Approve))
+  let assert Ok(example) =
+    learning.example(
+      world.read(w, desk(), "k4"),
+      as_of: memory.now(w.db),
+      from: archive(),
+    )
+  assert list.map(example.reads, fn(pair) { { pair.0 }.argument })
+    == ["s1", "s2", "s3"]
+  // So the same cascade replays from the record alone.
+  assert learning.replay([example], cascade(), same: fn(a, b) { a == b })
+    == Replay(
+      tally: Tally(agreed: 1, judged: 1, rejected: 0, right: 0, assessed: 0),
+      unanswered: [],
+    )
+}
+
+// -- Which reads a point makes -----------------------------------------------------
+
+pub fn read_tally_counts_reads_per_name_by_judgment_test() {
+  let w = world.new()
+  let finance = world.felipe
+  let decide = fn(key, verdict) {
+    let assert Ok(_) =
+      world.in_tx(w, world.open_and_decide(desk(), _, key, finance, verdict))
+    Nil
+  }
+  // Agreed, after a failed attempt that read the balance.
+  fail(w, "o1", model.with_reads(model.Raised("x"), [read("balance", "a")]))
+  let _ =
+    recommend(
+      w,
+      "o1",
+      answer("x", [
+        read("balance", "a"),
+        read("ledger", "b"),
+        read("balance", "a"),
+      ]),
+    )
+  decide("o1", Approve)
+  // Corrected.
+  let _ = recommend(w, "o2", answer("y", [read("balance", "c")]))
+  decide("o2", Correct("z", Reason("wrong", None)))
+  // Rejected.
+  let _ = recommend(w, "o3", answer("w", [read("ledger", "d")]))
+  decide("o3", Reject(Reason("wrong", None)))
+  // Not judged yet.
+  let _ = recommend(w, "o4", answer("v", [read("fx", "e")]))
+
+  let examples =
+    list.map(["o1", "o2", "o3", "o4"], fn(key) {
+      let assert Ok(example) =
+        learning.example(
+          world.read(w, desk(), key),
+          as_of: memory.now(w.db),
+          from: archive(),
+        )
+      example
+    })
+  assert learning.read_tally(examples)
+    == [
+      #(
+        "balance",
+        ReadTally(
+          examples: 2,
+          times: 4,
+          agreed: 2,
+          corrected: 1,
+          rejected: 0,
+          unjudged: 0,
+          failed: 1,
+        ),
+      ),
+      #(
+        "ledger",
+        ReadTally(
+          examples: 2,
+          times: 2,
+          agreed: 1,
+          corrected: 0,
+          rejected: 1,
+          unjudged: 0,
+          failed: 0,
+        ),
+      ),
+      #(
+        "fx",
+        ReadTally(
+          examples: 1,
+          times: 1,
+          agreed: 0,
+          corrected: 0,
+          rejected: 0,
+          unjudged: 1,
+          failed: 0,
+        ),
+      ),
+    ]
+  assert learning.read_tally([]) == []
+}

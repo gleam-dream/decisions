@@ -104,6 +104,18 @@ pub type Explanation {
   RunAnswer(run: String)
   RunAction(run: String, action: String)
   OwnAct
+  /// A cascade's answer (`decisions/model.cascade`) after earlier stages
+  /// abstained: each abstaining stage in order, then the explanation of
+  /// the stage that answered. A cascade whose first stage answers keeps
+  /// that stage's explanation as it is.
+  Cascaded(abstained: List(Abstention), answer: Explanation)
+}
+
+/// A cascade stage that abstained: the reads it received, in order, and
+/// the reason it gave when it declined (`None` when it abstained without
+/// one).
+pub type Abstention {
+  Abstention(reads: List(Ref), reason: Option(String))
 }
 
 /// A value a policy may read. A policy reads nothing but named facts and

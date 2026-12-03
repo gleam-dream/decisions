@@ -644,7 +644,8 @@ pub fn c14_interface_corrections_test() {
   let assert Ok(last) = list.last(done.entries)
   let assert entry.Released(tool: "probe_tool", ..) = last.event
 
-  // A stage that read and then abstained leaves no read on the record.
+  // A stage that read and then abstained leaves no read on the
+  // recommendation; its reads are in the explanation (ADR 0079).
   let sources =
     model.Sources(
       resolve: fn(_) { Error(model.Declined("none")) },

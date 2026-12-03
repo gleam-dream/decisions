@@ -410,8 +410,11 @@ pub fn defect_10_a_raising_model_is_contained_test() {
       let _ = sources.read("balance", "first")
       panic as "the provider client crashed"
     })
-  let assert Error(model.Raised(reason)) = model.run(raising, context, sources)
+  let assert Error(failure) = model.run(raising, context, sources)
+  let assert model.Raised(reason) = model.without_evidence(failure)
   assert string.contains(reason, "the provider client crashed")
+  // The read it received before it raised stays with the failure.
+  let assert [Ref(kind: "balance", id: "first", ..)] = model.reads_of(failure)
   assert table_count() == before
 
   // A model that keeps its sources and reads after it returned.

@@ -15,6 +15,10 @@
 ////   whose tool can read and then fail uses this, so that a read the model
 ////   never received is never on the record.
 ////
+//// Reads are kept as received: in order, and a read made twice twice. A
+//// model that fails keeps the reads it received before it failed on its
+//// failure (`WithReads`), so a failed attempt's record says what it had.
+////
 //// `run` also contains a model that raises: the caller gets
 //// `Error(Raised(..))`, nothing the run set up is left behind, and a read
 //// made after the model returned answers without being recorded.
@@ -35,7 +39,8 @@
 //// foreign function on each for `run`.
 
 import decisions/vocabulary.{
-  type Manifest, type Recommendation, type Ref, Recommendation, Ref,
+  type Abstention, type Manifest, type Recommendation, type Ref, Abstention,
+  Cascaded, Recommendation, Ref,
 }
 import decisions/wire
 import gleam/bit_array
@@ -77,6 +82,11 @@ pub type Failure {
   /// `with_evidence`; `decisions.record_failure` records the evidence on
   /// the failed attempt.
   WithEvidence(failure: Failure, evidence: List(Ref))
+  /// `failure`, with the reads the model received before it failed, in
+  /// the order received. `run` adds the reads it observed; a reporting
+  /// model reports its own with `with_reads`. `decisions.record_failure`
+  /// records them on the failed attempt.
+  WithReads(failure: Failure, reads: List(Ref))
 }
 
 /// Whether trying the same model on the same context again can give a
@@ -89,7 +99,7 @@ pub fn retryable(failure: Failure) -> Bool {
     | Raised(_)
     | Undecodable(_) -> True
     NotRecorded(..) | Declined(_) -> False
-    WithEvidence(failure:, ..) -> retryable(failure)
+    WithEvidence(failure:, ..) | WithReads(failure:, ..) -> retryable(failure)
   }
 }
 
@@ -109,7 +119,7 @@ pub fn describe(failure: Failure) -> String {
       "the provider " <> provider <> " failed: " <> reason
     Undecodable(reason:) -> "the answer does not decode: " <> reason
     Declined(reason:) -> "the model declined: " <> reason
-    WithEvidence(failure:, ..) -> describe(failure)
+    WithEvidence(failure:, ..) | WithReads(failure:, ..) -> describe(failure)
   }
 }
 
@@ -133,17 +143,61 @@ pub fn with_evidence(failure: Failure, evidence: List(Ref)) -> Failure {
 /// The evidence a failure points at; empty for a failure without any.
 pub fn evidence_of(failure: Failure) -> List(Ref) {
   case failure {
-    WithEvidence(evidence:, ..) -> evidence
+    WithEvidence(failure:, evidence:) ->
+      list.append(evidence_of(failure), evidence)
+    WithReads(failure:, ..) -> evidence_of(failure)
     _ -> []
   }
 }
 
-/// The failure without the evidence it points at.
+/// `failure`, with reads the model received before it failed, after any
+/// it already carries. A reporting model (`reporting`, `over_reporting`)
+/// that fails reports what it received this way; `run` does it for an
+/// observed model. With no reads, the failure is returned unchanged.
+pub fn with_reads(failure: Failure, reads: List(Ref)) -> Failure {
+  case failure, reads {
+    _, [] -> failure
+    WithReads(failure: inner, reads: earlier), _ ->
+      WithReads(failure: inner, reads: list.append(earlier, reads))
+    WithEvidence(failure: inner, evidence:), _ ->
+      WithEvidence(failure: with_reads(inner, reads), evidence:)
+    _, _ -> WithReads(failure:, reads:)
+  }
+}
+
+/// The reads a failed model received before it failed, in the order
+/// received; empty for a failure without any.
+pub fn reads_of(failure: Failure) -> List(Ref) {
+  case failure {
+    WithReads(failure:, reads:) -> list.append(reads_of(failure), reads)
+    WithEvidence(failure:, ..) -> reads_of(failure)
+    _ -> []
+  }
+}
+
+/// The failure itself, without the evidence it points at or the reads it
+/// carries: the cause to decide on.
 pub fn without_evidence(failure: Failure) -> Failure {
   case failure {
-    WithEvidence(failure:, ..) -> without_evidence(failure)
+    WithEvidence(failure:, ..) | WithReads(failure:, ..) ->
+      without_evidence(failure)
     _ -> failure
   }
+}
+
+/// `failure` without the reads it carries, keeping its evidence.
+fn without_reads(failure: Failure) -> Failure {
+  case failure {
+    WithReads(failure:, ..) -> without_reads(failure)
+    WithEvidence(failure:, evidence:) ->
+      WithEvidence(failure: without_reads(failure), evidence:)
+    _ -> failure
+  }
+}
+
+/// `failure` with `reads` received before the reads it already carries.
+fn after_reads(reads: List(Ref), failure: Failure) -> Failure {
+  with_reads(without_reads(failure), merged(reads, reads_of(failure)))
 }
 
 /// What a read returned, and the reference to the evidence that holds it.
@@ -193,33 +247,71 @@ pub fn reporting(
   Model(counting: Reported, call:)
 }
 
-/// One step of a cascade: it recommends, or abstains with `None`.
+/// One step of a cascade: it recommends, or abstains with `None` or by
+/// declining (`Declined`).
 pub type Stage(output) =
   fn(Manifest, Sources) -> Result(Option(Recommendation(output)), Failure)
 
 /// A model whose first answering stage recommends. That stage's own
-/// recommender and explanation are kept, so the record shows which stage
-/// answered, and only the reads that stage received are recorded: a stage
-/// that abstained contributes none. When no stage answers the failure is
-/// `Declined`.
+/// recommender is kept, so the record shows which stage answered, and only
+/// the reads that stage received are on the recommendation. When stages
+/// abstained before it, the explanation is `vocabulary.Cascaded`: each
+/// abstaining stage in order, with the reads it received and the reason
+/// it declined, around the answering stage's own explanation. A cascade
+/// whose first stage answers has that stage's explanation unchanged. When
+/// no stage answers the failure is `Declined`, carrying every read the
+/// stages received; any other failure of a stage stops the cascade,
+/// carrying the reads received so far.
 pub fn cascade(stages: List(Stage(output))) -> Model(output) {
-  reporting(fn(context, sources) { first(stages, context, sources) })
+  reporting(fn(context, sources) { first(stages, context, sources, [], []) })
 }
 
 fn first(
   stages: List(Stage(output)),
   context: Manifest,
   sources: Sources,
+  abstained: List(Abstention),
+  received: List(Ref),
 ) -> Result(Recommendation(output), Failure) {
+  let abstain = fn(rest, reads, reason) {
+    first(
+      rest,
+      context,
+      sources,
+      [Abstention(reads:, reason:), ..abstained],
+      list.append(received, reads),
+    )
+  }
   case stages {
-    [] -> Error(Declined("no stage of the cascade answered"))
+    [] ->
+      Error(with_reads(Declined("no stage of the cascade answered"), received))
     [stage, ..rest] ->
       case observing(sources, fn(observed) { stage(context, observed) }) {
-        Error(failure) -> Error(failure)
-        Ok(#(Error(failure), _)) -> Error(failure)
-        Ok(#(Ok(None), _)) -> first(rest, context, sources)
-        Ok(#(Ok(Some(recommendation)), reads)) ->
-          Ok(with_reads(recommendation, reads))
+        Error(failure) -> Error(after_reads(received, failure))
+        Ok(#(Error(failure), reads)) ->
+          case without_evidence(failure) {
+            Declined(reason:) -> abstain(rest, reads, Some(reason))
+            _ ->
+              Error(after_reads(
+                received,
+                with_reads(failure, without_each(reads, reads_of(failure))),
+              ))
+          }
+        Ok(#(Ok(None), reads)) -> abstain(rest, reads, None)
+        Ok(#(Ok(Some(recommendation)), reads)) -> {
+          let recommendation = with_reads_on(recommendation, reads)
+          Ok(case abstained {
+            [] -> recommendation
+            _ ->
+              Recommendation(
+                ..recommendation,
+                explanation: Cascaded(
+                  abstained: list.reverse(abstained),
+                  answer: recommendation.explanation,
+                ),
+              )
+          })
+        }
       }
   }
 }
@@ -251,51 +343,96 @@ pub fn over_reporting(
   reporting(fn(manifest, sources) {
     case observing(sources, fn(observed) { reader(manifest, observed) }) {
       Error(failure) -> Error(failure)
-      Ok(#(Error(failure), _)) -> Error(failure)
+      Ok(#(Error(failure), read)) -> Error(after_reads(read, failure))
       Ok(#(Ok(context), read)) ->
-        decide(context)
-        |> result.map(fn(recommendation) {
-          Recommendation(
-            ..recommendation,
-            reads: list.unique(list.append(read, recommendation.reads)),
-          )
-        })
+        case decide(context) {
+          Ok(recommendation) ->
+            Ok(
+              Recommendation(
+                ..recommendation,
+                reads: merged(read, recommendation.reads),
+              ),
+            )
+          Error(failure) -> Error(after_reads(read, failure))
+        }
     }
   })
 }
 
 /// Run a model on a context and put the reads it received on its
-/// recommendation. A model that raises gives `Error(Raised(reason))`.
+/// recommendation, as received: in order, and a read made twice twice. A
+/// model that fails keeps them too: an observed model's failure carries
+/// the reads it received before it failed (`WithReads`, read with
+/// `reads_of`), and a reporting model's failure carries what it reported
+/// with `with_reads`. A model that raises gives `Error(Raised(reason))`,
+/// with the reads an observed model received before it raised. Match a
+/// failure's cause through `without_evidence`.
 pub fn run(
   model: Model(output),
   context: Manifest,
   sources: Sources,
 ) -> Result(Recommendation(output), Failure) {
   case observing(sources, fn(observed) { model.call(context, observed) }) {
-    Error(failure) -> Error(failure)
-    Ok(#(Error(failure), _)) -> Error(failure)
+    Error(failure) ->
+      Error(case model.counting {
+        // A reporting model that raised reported nothing, and what it
+        // observed may hold reads it never received (ADR 0009).
+        Reported -> without_reads(failure)
+        Observed -> failure
+      })
+    Ok(#(Error(failure), observed)) ->
+      Error(case model.counting {
+        Reported -> failure
+        Observed ->
+          with_reads(failure, without_each(observed, reads_of(failure)))
+      })
     Ok(#(Ok(recommendation), observed)) ->
       Ok(case model.counting {
         Reported -> recommendation
-        Observed -> with_reads(recommendation, observed)
+        Observed -> with_reads_on(recommendation, observed)
       })
   }
 }
 
-fn with_reads(
+/// The recommendation with the observed reads after the reads it already
+/// names. A read it names and was also observed is one read, so a model
+/// that runs another model inside it, whose recommendation names its own
+/// reads, does not count them twice.
+fn with_reads_on(
   recommendation: Recommendation(output),
-  reads: List(Ref),
+  observed: List(Ref),
 ) -> Recommendation(output) {
   Recommendation(
     ..recommendation,
-    reads: list.unique(list.append(recommendation.reads, reads)),
+    reads: merged(recommendation.reads, observed),
   )
 }
 
+/// `named`, then each of `observed` that `named` does not already account
+/// for, counting repeats: a read named once and observed twice is kept
+/// twice.
+fn merged(named: List(Ref), observed: List(Ref)) -> List(Ref) {
+  list.append(named, without_each(observed, named))
+}
+
+/// `from` without one occurrence of each of `taken`.
+fn without_each(from: List(Ref), taken: List(Ref)) -> List(Ref) {
+  list.fold(taken, from, fn(left, ref) { without_one(left, ref, []) })
+}
+
+fn without_one(left: List(Ref), ref: Ref, before: List(Ref)) -> List(Ref) {
+  case left {
+    [] -> list.reverse(before)
+    [first, ..rest] if first == ref -> list.append(list.reverse(before), rest)
+    [first, ..rest] -> without_one(rest, ref, [first, ..before])
+  }
+}
+
 /// Run `body` with sources that note every read they answer, and return
-/// what it returned with those reads. A raise becomes `Raised`, with its
-/// reason cut to `max_reason_bytes`: the reason is kept on the record, and a
-/// model may raise with a whole response body or state.
+/// what it returned with those reads. A raise becomes `Raised`, carrying
+/// the reads noted before it, with its reason cut to `max_reason_bytes`:
+/// the reason is kept on the record, and a model may raise with a whole
+/// response body or state.
 fn observing(
   sources: Sources,
   body: fn(Sources) -> a,
@@ -309,7 +446,10 @@ fn observing(
       }),
     )
   })
-  |> result.map_error(fn(reason) { Raised(bounded(reason)) })
+  |> result.map_error(fn(raised) {
+    let #(reason, reads) = raised
+    with_reads(Raised(bounded(reason)), reads)
+  })
 }
 
 /// The most bytes of a raise's reason the record keeps.
@@ -337,8 +477,10 @@ fn take(graphemes: List(String), budget: Int, kept: String) -> String {
 
 /// Sources that answer from a record and from nothing else. A reference or
 /// a read the record does not hold is `NotRecorded`. When the record holds
-/// several reads of one name and argument, the last one answers: it is the
-/// latest the model received.
+/// several reads of one name and argument, the last one answers every
+/// time: it is the latest the model received. So a model that read the
+/// same thing twice and saw it change replays with the later content both
+/// times.
 pub fn recorded(
   context context: List(#(Ref, String)),
   reads reads: List(#(Ref, String)),
@@ -398,23 +540,20 @@ pub fn digest(body: String) -> String {
 }
 
 /// A model as one stage of a cascade: it answers with its recommendation,
-/// a model that declines (`Declined`) abstains, and any other failure
-/// stops the cascade. Its reads are observed as the model's own are.
+/// a model that declines (`Declined`) abstains with its reason on the
+/// record, and any other failure stops the cascade. Its reads are counted
+/// as the model's own are.
 pub fn stage(model: Model(output)) -> Stage(output) {
-  fn(context, sources) {
-    case run(model, context, sources) {
-      Ok(recommendation) -> Ok(Some(recommendation))
-      Error(Declined(_)) -> Ok(None)
-      Error(failure) -> Error(failure)
-    }
-  }
+  fn(context, sources) { run(model, context, sources) |> result.map(Some) }
 }
 
 type Cell
 
 @external(erlang, "decisions_model_ffi", "with_cell")
 @external(javascript, "../decisions_model_ffi.mjs", "with_cell")
-fn with_cell(body: fn(Cell) -> a) -> Result(#(a, List(Ref)), String)
+fn with_cell(
+  body: fn(Cell) -> a,
+) -> Result(#(a, List(Ref)), #(String, List(Ref)))
 
 @external(erlang, "decisions_model_ffi", "push")
 @external(javascript, "../decisions_model_ffi.mjs", "push")
@@ -429,6 +568,11 @@ pub fn failure_to_json(failure: Failure) -> Json {
       wire.tagged("with_evidence", [
         #("failure", failure_to_json(failure)),
         #("evidence", json.array(evidence, wire.ref)),
+      ])
+    WithReads(failure:, reads:) ->
+      wire.tagged("with_reads", [
+        #("failure", failure_to_json(failure)),
+        #("reads", json.array(reads, wire.ref)),
       ])
     NotRecorded(read:, argument:) ->
       wire.tagged("not_recorded", [
@@ -466,6 +610,11 @@ pub fn failure_decoder() -> Decoder(Failure) {
       use failure <- decode.field("failure", failure_decoder())
       use evidence <- decode.field("evidence", decode.list(wire.ref_decoder()))
       decode.success(WithEvidence(failure:, evidence:))
+    }
+    "with_reads" -> {
+      use failure <- decode.field("failure", failure_decoder())
+      use reads <- decode.field("reads", decode.list(wire.ref_decoder()))
+      decode.success(WithReads(failure:, reads:))
     }
     "not_recorded" -> {
       use read <- decode.field("read", decode.string)
