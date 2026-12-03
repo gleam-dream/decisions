@@ -4,6 +4,7 @@
 //// remembered. The source here gives new content on every call, so a read
 //// that reached it twice would show it.
 
+import decisions/internal/carried
 import decisions/model.{type Sources, Captured, Sources}
 import decisions/vocabulary.{
   type Recommendation, type Ref, Abstention, Cascaded, Manifest, Recommendation,
@@ -202,7 +203,8 @@ pub fn a_run_carried_to_another_process_counts_as_if_it_ran_here_test() {
   let outer =
     model.new(fn(context, sources: Sources) {
       let own = body(sources.read("rate", "brl"))
-      let elsewhere = model.carried(fn() { model.run(agent, context, sources) })
+      let elsewhere =
+        carried.carried(fn() { model.run(agent, context, sources) })
       use inner <- result.map(in_another_process(elsewhere))
       Recommendation(..inner, output: own <> " " <> inner.output)
     })

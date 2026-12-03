@@ -7,8 +7,11 @@
 %% open around it, innermost first, so that a model which reports its own
 %% reads can stop the cells around it counting what it merely asked for
 %% (`suspend`) and hand them what it reports when it ends (`resume`). The
-%% count of suspensions lives in the cell, so a read made in another
-%% process meanwhile is not counted either.
+%% suspensions live in the cell, so a read made in another process meanwhile
+%% is not counted either. Each is kept under the process that suspended, and
+%% one whose process is dead is ignored: an isolated child killed while a
+%% reporting model runs in it never resumes, and the run around it counts
+%% again once it is gone, with no release step to forget.
 %%
 %% A run's snapshot is a public table too, keyed by a read's name and
 %% argument, so that a tool's process or an isolated child reading through
@@ -56,14 +59,21 @@ reads(Cell) ->
 
 push(Cell, Ref) ->
     try
-        case ets:lookup(Cell, suspended) of
-            [{suspended, Count}] when Count > 0 -> ok;
-            _ -> ets:insert(Cell, {erlang:unique_integer([monotonic]), Ref})
+        case suspended(Cell) of
+            true -> ok;
+            false -> ets:insert(Cell, {erlang:unique_integer([monotonic]), Ref})
         end
     catch
         error:badarg -> ok
     end,
     nil.
+
+%% Whether a live process holds a suspension of the cell.
+suspended(Cell) ->
+    Holders = ets:select(Cell, [
+        {{{suspended, '$1'}, '$2'}, [{'>', '$2', 0}], ['$1']}
+    ]),
+    lists:any(fun erlang:is_process_alive/1, Holders).
 
 %% Stop every cell open around the caller counting, and return them for
 %% `resume`.
@@ -83,8 +93,9 @@ resume(Cells, Reads) ->
     nil.
 
 suspended(Cell, By) ->
+    Key = {suspended, self()},
     try
-        ets:update_counter(Cell, suspended, By, {suspended, 0})
+        ets:update_counter(Cell, Key, By, {Key, 0})
     catch
         error:badarg -> 0
     end.

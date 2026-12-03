@@ -488,3 +488,43 @@ pub fn a_heap_limit_is_at_least_a_megabyte_test() {
   let assert Ok(heap) = isolated.heap_limit(megabytes: 1)
   assert isolated.heap_limit_megabytes(heap) == 1
 }
+
+pub fn a_model_after_a_killed_reporting_child_counts_its_own_reads_test() {
+  // An observed model runs an isolated agent that reports its reads. The
+  // agent reads, then hangs, and is killed at its deadline while it is
+  // stopping the caller's run counting. The model then reads the ledger
+  // itself: that read is its own and is on its record.
+  let rate = Ref("rate", "brl", "1")
+  let ledger = Ref("ledger", "ana", "1")
+  let sources =
+    model.recorded(context: [], reads: [#(rate, "5.1"), #(ledger, "800")])
+  let agent =
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("rate", "brl")
+      process.sleep_forever()
+      Error(model.failure(model.Declined("unreachable")))
+    })
+  let outer =
+    model.new(fn(context, sources: model.Sources) {
+      let assert Error(model.Failure(cause: model.Deadline(_), ..)) =
+        model.run(
+          isolated.model(
+            agent,
+            within: duration.milliseconds(30),
+            heap: lab.heap(),
+          ),
+          context,
+          sources,
+        )
+      use _ <- result.map(sources.read("ledger", "ana"))
+      Recommendation(
+        output: "after the kill",
+        by: Rules("r", "1"),
+        explanation: RuleFired("r"),
+        signals: [],
+        reads: [],
+      )
+    })
+  let assert Ok(recommendation) = model.run(outer, context(), sources)
+  assert recommendation.reads == [ledger]
+}

@@ -433,20 +433,6 @@ fn counted(
   }
 }
 
-/// `body` as a function that runs inside the runs under way around the
-/// caller now, from whichever process calls it: what it reads through the
-/// sources those runs handed out is counted by them as if it ran here, a
-/// reporting model it runs stops them counting what it does not report,
-/// and a `run` it makes reads through their snapshot. Build it in the
-/// process that runs the model, and call it in a process of its own, such
-/// as `decisions_otp`'s isolated child: the reads an observed model
-/// received there are then counted in the caller as they arrive, so they
-/// stay on the record when that process is killed before it answers.
-pub fn carried(body: fn() -> a) -> fn() -> a {
-  let around = open_now()
-  fn() { inside(around, body) }
-}
-
 /// The reads named and not observed first, then the observed reads in the
 /// order observed: a read named and observed is kept in its observed
 /// place. So a model that runs another model inside it and passes its
@@ -601,16 +587,6 @@ fn push(cell: Cell, ref: Ref) -> Nil
 /// answered with, shared by every process that holds the run's `Sources`,
 /// until the run ends.
 type Snapshot
-
-/// The cells open around the caller now, to be carried to another process.
-@external(erlang, "decisions_model_ffi", "open_now")
-@external(javascript, "../decisions_model_ffi.mjs", "open_now")
-fn open_now() -> Around
-
-/// Run `body` with `around` as the cells open around it, in this process.
-@external(erlang, "decisions_model_ffi", "inside")
-@external(javascript, "../decisions_model_ffi.mjs", "inside")
-fn inside(around: Around, body: fn() -> a) -> a
 
 /// Run `body` with a new snapshot, and forget the snapshot however `body`
 /// ends.
