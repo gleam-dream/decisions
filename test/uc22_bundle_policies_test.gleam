@@ -2470,3 +2470,46 @@ pub fn a_consulted_answer_does_not_release_what_the_delegates_rejected_test() {
   assert world.all(w.db, "sent") == []
   world.invariants_hold(w, [testing.audit_record(d)])
 }
+
+/// The fold accepts no bundle while an item is out, whatever the policy
+/// answers. An answer that asks for what the approvals already meet leaves
+/// the bundle waiting for its returns, as an answer that proceeds does.
+pub fn the_fold_accepts_nothing_while_an_item_is_out_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  let _ = recommend(w, d, "order-156", order_77())
+  let c = card(w, d, "order-156", ana)
+  // Ana judges the rest while the invoice is out: her approval stands.
+  let assert Ok(waiting) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c) |> bundle.keep(named("followup"), reason: None),
+    ))
+  assert waiting.status == occurrence.WaitingForReturns
+  assert occurrence.outstanding(waiting) == [#("invoice", "invoice-review")]
+  let answer = fn(outcome) {
+    occurrence.apply(
+      waiting,
+      entry.Entry(
+        seq: list.length(waiting.entries) + 1,
+        at: world.t0(),
+        event: entry.PolicyApplied(
+          version: 1,
+          outcome:,
+          sampled: False,
+          later: [],
+          items: [],
+          item_version: None,
+          standing: None,
+          deny_asks: None,
+        ),
+      ),
+    ).status
+  }
+  assert answer(Proceed(Never, None)) == occurrence.WaitingForReturns
+  // Her approval meets what this answer asks, and the invoice is still out.
+  assert answer(policy.Ask(AnyoneHolding("ops")))
+    == occurrence.WaitingForReturns
+}

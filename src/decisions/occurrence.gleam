@@ -450,15 +450,18 @@ fn transition(occurrence: Occurrence(o), entry: Entry(o)) -> Occurrence(o) {
             }
           // A later answer that asks may already be met by the approvals
           // given under the earlier one, unless an item still needs a
-          // person.
+          // person. While an item is out even that accepts nothing: the
+          // bundle waits for its return, as under an answer that proceeds.
           policy.Ask(eligible:) ->
             case
               is_met(occurrence, eligible) && !has_unjudged(occurrence),
-              list.last(approvals(occurrence))
+              list.last(approvals(occurrence)),
+              outstanding(occurrence)
             {
-              True, Ok(#(last, _)) ->
+              True, Ok(#(last, _)), [] ->
                 Accepted(standing(occurrence).0, ByValidator(last))
-              _, _ -> Awaiting(eligible:)
+              True, Ok(_), [_, ..] -> WaitingForReturns
+              _, _, _ -> Awaiting(eligible:)
             }
           policy.Consult(point:) -> Recommended(consulting: Some(point))
           // A deny that answered a delegate's return can refuse nobody's
