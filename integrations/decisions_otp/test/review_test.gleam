@@ -371,7 +371,7 @@ pub fn a_deadline_leaves_the_caller_s_mailbox_empty_test() {
           Rules("r", "1"),
           RuleFired("r"),
           [],
-          vocabulary.reads([]),
+          vocabulary.no_reads,
         ))
       })
     let outcome =

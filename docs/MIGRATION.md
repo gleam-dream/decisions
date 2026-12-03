@@ -92,8 +92,13 @@ is the read's name and whose id its argument. `learning.reads(example)` is
 
 A recommendation's, an abstention's and a failure's `reads` are
 `vocabulary.Reads`: each read once, in the order first received, with one
-content per read. Build them with `vocabulary.reads(list)`, which keeps the
-first content of each read, and read them with `vocabulary.received(reads)`.
+content per read. Take `vocabulary.no_reads` for none, build them with
+`vocabulary.reads(list)`, which returns `Result(Reads, vocabulary.TwoContents)`:
+a reference given twice is kept once, and two contents for one read are
+refused. Read them with `vocabulary.received(reads)`. A run whose reads give
+one read two contents, which only a model that receives one read from two
+worlds can make, fails with the new cause `model.Contradicted(read, argument)`;
+add it where you match every `model.Cause`.
 So a proposal built by hand is what the store gives back. `wire.reads` and
 `wire.reads_decoder` write and read `Reads`.
 
@@ -103,7 +108,7 @@ Recommendation(output:, by:, explanation:, signals: [], reads: [])
 assert recommendation.reads == [ref]
 
 // After
-Recommendation(output:, by:, explanation:, signals: [], reads: vocabulary.reads([]))
+Recommendation(output:, by:, explanation:, signals: [], reads: vocabulary.no_reads)
 assert vocabulary.received(recommendation.reads) == [ref]
 ```
 

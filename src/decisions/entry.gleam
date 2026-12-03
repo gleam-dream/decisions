@@ -684,7 +684,7 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
       // A record written before decisions 0.4 has no reads.
       use reads <- decode.optional_field(
         "reads",
-        vocabulary.reads([]),
+        vocabulary.no_reads,
         wire.reads_decoder(),
       )
       decode.success(AttemptFailed(

@@ -90,7 +90,7 @@ pub fn draft(
           about: world.ana,
           context:,
           recommending: Recommendation(
-            reads: vocabulary.reads([]),
+            reads: vocabulary.no_reads,
             output: draft_text,
             by: Agent(kind: "reply", version: "7"),
             explanation: RunAnswer(run),

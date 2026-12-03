@@ -19,6 +19,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
+import support/held
 import support/policies
 import support/refund.{Refund}
 import support/reply
@@ -228,7 +229,7 @@ pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
         Agent("billing", "3"),
         RunAnswer("r"),
         [],
-        vocabulary.reads([]),
+        vocabulary.no_reads,
       ),
     )
   let assert Ok(_) =
@@ -324,7 +325,7 @@ pub fn defect_8_a_reported_read_is_believed_test() {
         by: Agent("support", "1"),
         explanation: RunAnswer("run-8"),
         signals: [],
-        reads: vocabulary.reads(case report {
+        reads: held.reads(case report {
           True -> [kept]
           False -> []
         }),
@@ -364,7 +365,7 @@ pub fn defect_9_a_changed_read_is_flagged_test() {
           Agent("billing", "3"),
           RunAnswer("r"),
           [],
-          vocabulary.reads([read]),
+          held.reads([read]),
         ),
       ),
     ))
@@ -429,11 +430,11 @@ pub fn defect_10_a_raising_model_is_contained_test() {
         Agent("support", "1"),
         RunAnswer("run-10"),
         [],
-        vocabulary.reads([]),
+        vocabulary.no_reads,
       ))
     })
   let assert Ok(recommendation) = model.run(leaky, context, sources)
-  assert recommendation.reads == vocabulary.reads([])
+  assert recommendation.reads == vocabulary.no_reads
   let late = unstash()
   assert late("balance", "late") == Ok("balance late")
   assert table_count() == before
@@ -489,7 +490,7 @@ pub fn a_failed_attempt_is_on_the_record_test() {
           Agent("billing", "3"),
           RunAnswer("r"),
           [],
-          vocabulary.reads([]),
+          vocabulary.no_reads,
         ),
       ),
     ))

@@ -46,7 +46,7 @@ fn proposal(by) {
       by,
       RuleFired("r"),
       [],
-      vocabulary.reads([]),
+      vocabulary.no_reads,
     ),
   )
 }

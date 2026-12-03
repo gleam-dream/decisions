@@ -56,7 +56,7 @@ fn accountant() -> Model(String) {
       by: ModelCall("accounting", "3"),
       explanation: Receipt(Ref("llm_call", "call-1", "1")),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ))
   })
 }

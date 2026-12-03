@@ -55,7 +55,7 @@ fn echoing() -> model.Model(String) {
           Rules("echo", "1"),
           RuleFired("r"),
           [],
-          vocabulary.reads([]),
+          vocabulary.no_reads,
         ))
       _ -> Error(model.failure(model.Declined("no ref")))
     }
@@ -76,7 +76,7 @@ fn propose(db: Memory, desk, output: String, by) -> Occurrence(String) {
           by,
           RuleFired("r"),
           [],
-          vocabulary.reads([]),
+          vocabulary.no_reads,
         ),
       ),
     ))

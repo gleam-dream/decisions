@@ -55,7 +55,7 @@ pub fn killed_inside_the_verdict_after_the_tool_wrote_test() {
         by: vocabulary.Rules("test", "1"),
         explanation: vocabulary.RuleFired("test"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     )
   let assert Ok(waiting) = kit.tx(env, decisions.recommend(desk, _, proposal))
@@ -157,7 +157,7 @@ fn proposal_with(point: String, output: String) -> decisions.Proposal(String) {
       by: vocabulary.Rules("test", "1"),
       explanation: vocabulary.RuleFired("test"),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }

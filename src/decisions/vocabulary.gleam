@@ -177,38 +177,58 @@ pub type Abstention {
 /// name (`Ref.kind`) and an argument (`Ref.id`). A recommendation, a
 /// cascade's abstention and a failure carry them, and so does everything
 /// built from those: the stored form, the card and the export. `run`
-/// builds them; build them by hand with `reads`, and read them with
-/// `received`.
+/// builds them; build them by hand with `reads`, or take `no_reads`, and
+/// read them with `received`.
 ///
-/// Only one kind of value breaks the rule, and only by decoding: a record
-/// written before 0.5 can hold a read with two contents, as its run
-/// received it. It decodes, folds and shows as it was stored, and the
-/// export refuses it (`learning.TwoContents`).
+/// A record written before 0.5 can hold a read with two contents, as its
+/// run received it. The library reads such a record back as it was stored,
+/// so it folds and shows; `decisions.recommend`, `recommend_once` and
+/// `record_failure` refuse to write one, and the export refuses it
+/// (`learning.TwoContents`).
 pub opaque type Reads {
   Reads(received: List(Ref))
 }
 
-/// `received` as reads: each read once, in the order first received, and
-/// a read named again is the first one. Within one run a read answers
-/// with the content it gave first (the run's snapshot), so a later
-/// reference to the same name and argument names nothing the run
-/// received, and is dropped with the repeats.
-pub fn reads(received: List(Ref)) -> Reads {
-  Reads(received: first_of_each(received, [], []))
+/// One read, by its name and argument, given two contents: `first` and
+/// then `second`, in the order given.
+pub type TwoContents {
+  TwoContents(name: String, argument: String, first: Ref, second: Ref)
 }
 
-fn first_of_each(
+/// No reads.
+pub const no_reads = Reads(received: [])
+
+/// `received` as reads, each once, in the order first received: a
+/// reference given again is the same read and is kept once. Refused when
+/// two references name one read (a name and an argument) with two
+/// contents, which no run receives: within one run a read answers with the
+/// content it gave first.
+pub fn reads(received: List(Ref)) -> Result(Reads, TwoContents) {
+  one_each(received, [], [])
+}
+
+fn one_each(
   received: List(Ref),
-  seen: List(#(String, String)),
+  seen: List(#(#(String, String), Ref)),
   kept: List(Ref),
-) -> List(Ref) {
+) -> Result(Reads, TwoContents) {
   case received {
-    [] -> list.reverse(kept)
+    [] -> Ok(Reads(received: list.reverse(kept)))
     [read, ..rest] ->
-      case list.contains(seen, #(read.kind, read.id)) {
-        True -> first_of_each(rest, seen, kept)
-        False ->
-          first_of_each(rest, [#(read.kind, read.id), ..seen], [read, ..kept])
+      case list.key_find(seen, #(read.kind, read.id)) {
+        Ok(first) if first == read -> one_each(rest, seen, kept)
+        Ok(first) ->
+          Error(TwoContents(
+            name: read.kind,
+            argument: read.id,
+            first:,
+            second: read,
+          ))
+        Error(Nil) ->
+          one_each(rest, [#(#(read.kind, read.id), read), ..seen], [
+            read,
+            ..kept
+          ])
       }
   }
 }
@@ -218,11 +238,10 @@ pub fn received(reads: Reads) -> List(Ref) {
   reads.received
 }
 
-/// The reads as a record stored them, for decoding only (`wire` and the
-/// card's codec): a read repeated with one content is kept once, and a
-/// read with two contents, which only a record written before 0.5 holds,
-/// is kept as it was received. Not for application use: build reads with
-/// `reads`.
+/// The reads as a record stored them, for the library's own reading of its
+/// stored entries only: a reference repeated is kept once, and a read with
+/// two contents, which only a record written before 0.5 holds, is kept as
+/// it was received. Not for application use: build reads with `reads`.
 @internal
 pub fn stored_reads(stored: List(Ref)) -> Reads {
   Reads(received: list.unique(stored))

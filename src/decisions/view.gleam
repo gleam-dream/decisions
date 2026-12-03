@@ -561,7 +561,7 @@ fn recommendation_codec(
       blueprint.list(ref_codec()),
       decode: fn(refs) { Ok(vocabulary.stored_reads(refs)) },
       encode: fn(reads) { Ok(vocabulary.received(reads)) },
-      placeholder: vocabulary.reads([]),
+      placeholder: vocabulary.no_reads,
     ),
     get: fn(r: Recommendation(o)) { r.reads },
   )

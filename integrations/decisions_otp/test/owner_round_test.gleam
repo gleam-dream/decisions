@@ -47,7 +47,7 @@ fn sound() -> model.Model(String) {
       Rules("r", "1"),
       RuleFired("r"),
       [],
-      vocabulary.reads([]),
+      vocabulary.no_reads,
     ))
   })
 }
@@ -151,7 +151,7 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
       Error(model.Failure(
         cause: model.Undecodable("not json"),
         evidence: [exchange],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ))
     })
   let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =

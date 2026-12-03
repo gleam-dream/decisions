@@ -22,7 +22,7 @@ fn proposal(signals: vocabulary.Facts) -> decisions.Proposal(String) {
       by: vocabulary.ModelCall("scorer", "1"),
       explanation: RunAnswer("r"),
       signals:,
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }

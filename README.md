@@ -288,7 +288,7 @@ pub fn recommend(
         by: Agent(kind: "billing", version: "3"),
         explanation: RunAnswer(run: "run-41"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     )
   memory.transaction(store, decisions.recommend_once(
@@ -481,7 +481,7 @@ pub fn arrive(
         by: Classifier(name: "refund-classifier", version: "v5"),
         explanation: Receipt(Ref("classifier", fee, "1")),
         signals: [fact.set(confidence(), sure)],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     ),
   ))
@@ -689,7 +689,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
         by: Agent(kind: "billing", version: "3"),
         explanation: RunAnswer(run: "run-77"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     )
       |> decisions.asked_by("felipe"),
@@ -1076,7 +1076,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
           by: Rules("deploy-planner", "1"),
           explanation: RuleFired("plan"),
           signals: [],
-          reads: vocabulary.reads([]),
+          reads: vocabulary.no_reads,
         ),
       ),
     ))
@@ -1151,7 +1151,7 @@ pub fn replay() -> #(learning.BundleTally, learning.BundleReplay) {
         by: Rules("deploy-planner", "2"),
         explanation: RuleFired("plan"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ))
     })
   let assert [#(_, recorded)] = learning.bundle_tally([judged])
@@ -1383,7 +1383,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
           by: Rules("order-model", "1"),
           explanation: RuleFired("order"),
           signals: [],
-          reads: vocabulary.reads([]),
+          reads: vocabulary.no_reads,
         ),
       ),
     ))
@@ -1538,7 +1538,7 @@ pub fn recommend(
         by: Classifier(name: "refund-classifier", version: "v5"),
         explanation: Receipt(Ref("classifier", fee, "1")),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     ),
   ))
@@ -1666,7 +1666,7 @@ pub fn draft(
         by: Agent(kind: "reply", version: "1"),
         explanation: RuleFired("draft"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     ),
   ))
@@ -1810,7 +1810,7 @@ pub fn billing_model() -> model.Model(Refund) {
       by: ModelCall(configuration: "billing-llm", version: "2026-11"),
       explanation: Receipt(Ref("llm_call", "call-7", "1")),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ))
   })
 }
@@ -2015,7 +2015,7 @@ pub fn whole_fee(version: String) -> Model(Refund) {
       by: Rules(name: "whole-fee", version:),
       explanation: RuleFired("refund-the-line"),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ))
   })
 }

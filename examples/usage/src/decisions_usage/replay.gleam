@@ -42,7 +42,7 @@ pub fn whole_fee(version: String) -> Model(Refund) {
       by: Rules(name: "whole-fee", version:),
       explanation: RuleFired("refund-the-line"),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ))
   })
 }

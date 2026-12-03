@@ -450,7 +450,7 @@ pub fn proposal(
       by: Rules("test", "1"),
       explanation: RuleFired("test"),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }
@@ -471,7 +471,7 @@ pub fn own_act(
       by: Person(person),
       explanation: OwnAct,
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }

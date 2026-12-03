@@ -80,7 +80,7 @@ fn by_hand(w: World, n: Int) -> Occurrence(String) {
           by: Person("caio"),
           explanation: vocabulary.OwnAct,
           signals: [],
-          reads: vocabulary.reads([]),
+          reads: vocabulary.no_reads,
         ),
       ),
     ))

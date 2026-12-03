@@ -22,7 +22,7 @@ fn proposal(signals: vocabulary.Facts) -> decisions.Proposal(String) {
       by: vocabulary.ModelCall("payer", "1"),
       explanation: RunAnswer("r"),
       signals:,
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }
@@ -143,7 +143,7 @@ pub fn a_name_has_one_source_test() {
       by: vocabulary.ModelCall("payer", "1"),
       explanation: RunAnswer("r"),
       signals: [fact.set(cleared(), True)],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     )
   assert decisions.policy_facts(point, recommendation, informed: []) == []
 }

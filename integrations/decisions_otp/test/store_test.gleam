@@ -165,7 +165,7 @@ pub fn the_asker_does_not_see_their_own_card_test() {
             by: Rules("rules", "1"),
             explanation: RuleFired("r"),
             signals: [fact.set(lab.score(), 0.5)],
-            reads: vocabulary.reads([]),
+            reads: vocabulary.no_reads,
           ),
         )
           |> decisions.asked_by("bia"),

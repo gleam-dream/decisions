@@ -85,7 +85,7 @@ pub fn an_exact_correction_reaches_the_tool_unchanged_test() {
         by: vocabulary.ModelCall("reader", "1"),
         explanation: RunAnswer("r"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     )
   let assert Ok(made) =
@@ -152,7 +152,7 @@ fn stored_exactly(exact: String) -> Nil {
         by: vocabulary.ModelCall("reader", "1"),
         explanation: RunAnswer("r"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     )
   let assert Ok(made) =

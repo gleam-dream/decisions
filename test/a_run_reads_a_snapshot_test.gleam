@@ -14,6 +14,7 @@ import gleam/int
 import gleam/list
 import gleam/result
 import gleam/string
+import support/held
 
 type Counter
 
@@ -60,7 +61,7 @@ fn answer(output: String) -> Recommendation(String) {
     Rules("probe", "1"),
     RuleFired("probe"),
     [],
-    vocabulary.reads([]),
+    vocabulary.no_reads,
   )
 }
 
@@ -94,10 +95,10 @@ pub fn two_cascade_stages_reading_one_read_receive_the_first_content_test() {
       moving(new_counter()),
     )
   assert recommendation.output == "v1"
-  assert recommendation.reads == vocabulary.reads([rate("1")])
+  assert recommendation.reads == held.reads([rate("1")])
   assert recommendation.explanation
     == Cascaded(
-      first: Abstention(reads: vocabulary.reads([rate("1")]), reason: "v1"),
+      first: Abstention(reads: held.reads([rate("1")]), reason: "v1"),
       rest: [],
       answer: RuleFired("probe"),
     )
@@ -135,7 +136,7 @@ pub fn a_tool_reading_from_another_process_receives_the_runs_content_test() {
       Ok(
         Recommendation(
           ..answer(first <> " " <> own <> " " <> again),
-          reads: vocabulary.reads([
+          reads: held.reads([
             model.reference(name: "rate", argument: "brl", content: first),
           ]),
         ),
@@ -144,7 +145,7 @@ pub fn a_tool_reading_from_another_process_receives_the_runs_content_test() {
   let assert Ok(recommendation) =
     model.run(agent, context(), moving(new_counter()))
   assert recommendation.output == "v1 v1 v1"
-  assert recommendation.reads == vocabulary.reads([rate("1")])
+  assert recommendation.reads == held.reads([rate("1")])
 }
 
 pub fn a_failed_read_is_not_remembered_and_its_retry_is_test() {
@@ -169,7 +170,7 @@ pub fn a_failed_read_is_not_remembered_and_its_retry_is_test() {
   let assert Ok(recommendation) = model.run(retrying, context(), flaky)
   assert recommendation.output == "read rate(brl) failed: timeout | v2 | v2"
   // The failed read was never received, so only the retry is recorded.
-  assert recommendation.reads == vocabulary.reads([rate("2")])
+  assert recommendation.reads == held.reads([rate("2")])
 }
 
 pub fn a_model_that_polls_varies_the_argument_test() {
@@ -216,7 +217,7 @@ pub fn a_run_carried_to_another_process_counts_as_if_it_ran_here_test() {
   let assert Ok(recommendation) =
     model.run(outer, context(), moving(new_counter()))
   assert recommendation.output == "v1 v1"
-  assert recommendation.reads == vocabulary.reads([rate("1")])
+  assert recommendation.reads == held.reads([rate("1")])
 }
 
 /// A model that reads the rate twice and answers with both.
@@ -264,7 +265,7 @@ pub fn a_run_inside_a_run_over_its_sources_answers_as_the_outer_one_test() {
   let assert Ok(recommendation) =
     model.run(outer, context(), moving(new_counter()))
   assert recommendation.output == "v1 v1 v1"
-  assert recommendation.reads == vocabulary.reads([rate("1")])
+  assert recommendation.reads == held.reads([rate("1")])
 }
 
 pub fn processes_racing_on_a_first_read_all_receive_one_content_test() {
@@ -282,7 +283,7 @@ pub fn processes_racing_on_a_first_read_all_receive_one_content_test() {
     model.run(racing, context(), moving(new_counter()))
   // One content, and the record names the read that gave it.
   assert recommendation.reads
-    == vocabulary.reads([
+    == held.reads([
       model.reference(
         name: "rate",
         argument: "brl",
@@ -305,7 +306,7 @@ pub fn a_tool_reading_after_the_run_ended_falls_through_unrecorded_test() {
   let later = in_another_process(fn() { body(kept.read("rate", "brl")) })
   assert recommendation.output == "v1"
   assert later == "v2"
-  assert recommendation.reads == vocabulary.reads([rate("1")])
+  assert recommendation.reads == held.reads([rate("1")])
 }
 
 pub fn a_read_is_named_by_the_call_that_made_it_test() {
@@ -338,7 +339,7 @@ pub fn a_read_named_at_another_revision_keeps_its_observed_place_test() {
       Ok(
         Recommendation(
           ..answer(content),
-          reads: vocabulary.reads([vocabulary.Ref("rate", "brl", "v7")]),
+          reads: held.reads([vocabulary.Ref("rate", "brl", "v7")]),
         ),
       )
     })

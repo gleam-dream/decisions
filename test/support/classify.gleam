@@ -143,7 +143,7 @@ pub fn cascade() -> Model(String) {
             Rules("fee-rules", "v1"),
             RuleFired("pix-tarifa"),
             [fact.set(score(), 1.0)],
-            vocabulary.reads([]),
+            vocabulary.no_reads,
           ))
         _ -> None
       }
@@ -156,7 +156,7 @@ pub fn cascade() -> Model(String) {
             Classifier("tx-classifier", "v3"),
             Receipt(Ref("receipt", "classifier-" <> int.to_string(n), "1")),
             [fact.set(score(), 0.97)],
-            vocabulary.reads([]),
+            vocabulary.no_reads,
           ))
         _ -> None
       }
@@ -171,7 +171,7 @@ pub fn cascade() -> Model(String) {
         ModelCall("classify-llm", "v2"),
         Receipt(Ref("receipt", "llm-" <> int.to_string(n), "1")),
         [fact.set(score(), score_value)],
-        vocabulary.reads([]),
+        vocabulary.no_reads,
       ))
     }),
   ])

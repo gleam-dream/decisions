@@ -43,7 +43,7 @@ pub fn from_balance(provider_up: Bool) -> Model(Refund) {
           by: Rules(name: "from-balance", version: "1"),
           explanation: RuleFired("refund-the-balance"),
           signals: [],
-          reads: vocabulary.reads([]),
+          reads: vocabulary.no_reads,
         ))
     }
   })

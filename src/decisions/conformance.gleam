@@ -1088,7 +1088,7 @@ fn proposal(name: String) -> decisions.Proposal(String) {
       by: Person("caio"),
       explanation: OwnAct,
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }

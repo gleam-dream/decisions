@@ -34,6 +34,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import json/blueprint/codec
+import support/held
 import support/policies
 import support/world.{type World}
 
@@ -172,7 +173,7 @@ fn proposal(
       by: Rules("order-model", "1"),
       explanation: RuleFired("order"),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }
@@ -1915,7 +1916,7 @@ fn direct(key: String, command: Command) -> decisions.Proposal(Command) {
       by: Rules("order-model", "1"),
       explanation: RuleFired("order"),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }
@@ -2055,7 +2056,7 @@ pub fn an_occurrence_of_the_applications_own_is_never_a_delegate_test() {
         by: Rules("order-model", "1"),
         explanation: RuleFired("order"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     )
     |> decisions.hanging_from(vocabulary.ParentOccurrence("order-1"))
@@ -2085,7 +2086,7 @@ pub fn an_occurrence_of_the_applications_own_is_never_a_delegate_test() {
         by: Rules("order-model", "1"),
         explanation: RuleFired("order"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     )
     |> decisions.hanging_from(vocabulary.ParentBundle("order-1"))
@@ -2566,7 +2567,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   let explanation =
     vocabulary.Cascaded(
       first: vocabulary.Abstention(
-        reads: vocabulary.reads([vocabulary.Ref("price_list", "2026", "1")]),
+        reads: held.reads([vocabulary.Ref("price_list", "2026", "1")]),
         reason: "no rule for an invoice",
       ),
       rest: [],
@@ -2586,7 +2587,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
           by: Rules("order-model", "1"),
           explanation:,
           signals: [],
-          reads: vocabulary.reads(reads),
+          reads: held.reads(reads),
         ),
       ),
     ))
@@ -2602,7 +2603,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
     ))
   let handed = world.read(w, review_desk(False), "order-150/invoice/1")
   assert handed.recommendation.output == IssueInvoice(1200)
-  assert handed.recommendation.reads == vocabulary.reads(reads)
+  assert handed.recommendation.reads == held.reads(reads)
   assert handed.recommendation.explanation == explanation
   assert handed.recommendation.signals == []
 
@@ -2682,7 +2683,7 @@ fn answering(
           by: Rules("candidate", "2"),
           explanation: RuleFired("candidate"),
           signals: [],
-          reads: vocabulary.reads([]),
+          reads: vocabulary.no_reads,
         ))
       Error(Nil) ->
         Error(model.failure(model.Declined("no list for " <> ref.id)))
@@ -3885,7 +3886,7 @@ fn reviewed_after_release(
           by: Rules("order-model", "1"),
           explanation: RuleFired("order"),
           signals: [],
-          reads: vocabulary.reads([vocabulary.Ref("balance", key, "1")]),
+          reads: held.reads([vocabulary.Ref("balance", key, "1")]),
         ),
       ),
     ))

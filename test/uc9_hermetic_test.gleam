@@ -16,6 +16,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
+import support/held
 import support/invoice.{type Invoice, Invoice}
 import support/world.{type World}
 
@@ -60,7 +61,7 @@ fn accounting(number: String) -> Model(Invoice) {
     }
     Ok(
       Recommendation(
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
         output: Invoice(taker: "clinica-x", cents: 80_000, service_code:),
         by: Agent(kind: "accounting", version: "3"),
         explanation: RunAction(run: "run-9", action: "a2"),
@@ -116,7 +117,7 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
   // retained in its run. The portal was called once.
   let assert [evidence] = world.reads(w)(recommended.recommendation.explanation)
   assert #(evidence.kind, evidence.id) == #("tax_standing", cnpj)
-  assert recommended.recommendation.reads == vocabulary.reads([evidence])
+  assert recommended.recommendation.reads == held.reads([evidence])
   assert world.commit(w.db, memory.evidence().get(_, evidence)) == Ok(standing)
   assert world.count(w.outside, "portal.calls") == 1
 

@@ -64,7 +64,7 @@ fn proposal(output: String, by) {
       by,
       RuleFired("r"),
       [],
-      vocabulary.reads([]),
+      vocabulary.no_reads,
     ),
   )
 }
@@ -266,7 +266,7 @@ fn small(output: String) {
       Agent("treasury", "2"),
       RuleFired("r"),
       [fact.set(fact_small(), True)],
-      vocabulary.reads([]),
+      vocabulary.no_reads,
     ),
   )
 }
@@ -366,7 +366,7 @@ pub fn e_a_provider_failure_is_recorded_with_its_evidence_test() {
       ),
     )
   assert attempt.failure
-    == model.Failure(cause:, evidence: [exchange], reads: vocabulary.reads([]))
+    == model.Failure(cause:, evidence: [exchange], reads: vocabulary.no_reads)
   // Read back from the store, the evidence is still there.
   let assert Error(decisions.NotRecommended([read_back])) =
     memory.transaction(db, decisions.read(d, _, occurrence: "app.payout:req-9"))
@@ -726,7 +726,7 @@ pub fn n_a_model_as_a_stage_and_a_revision_now_test() {
         Agent("m", "1"),
         RuleFired("r"),
         [],
-        vocabulary.reads([]),
+        vocabulary.no_reads,
       ))
     })
   let sources = model.recorded([], [])

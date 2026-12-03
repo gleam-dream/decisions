@@ -37,7 +37,7 @@ fn candidate() -> Model(String) {
       Classifier("tx-classifier", "v4"),
       RuleFired("n/a"),
       [],
-      vocabulary.reads([]),
+      vocabulary.no_reads,
     ))
   })
 }

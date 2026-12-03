@@ -135,7 +135,7 @@ fn recommend(
         by:,
         explanation: RuleFired("scale"),
         signals: [fact.set(score(), value)],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     ),
   )
@@ -398,7 +398,7 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
                 by: Rules("rules", "1"),
                 explanation: RuleFired("scale"),
                 signals: [fact.set(score(), 0.5)],
-                reads: vocabulary.reads([]),
+                reads: vocabulary.no_reads,
               ),
             ),
           )
@@ -547,7 +547,7 @@ pub fn h6(
         Rules("candidate", "1"),
         RuleFired("r"),
         [],
-        vocabulary.reads([]),
+        vocabulary.no_reads,
       ))
     })
   let same = fn(a, b) { a == b }

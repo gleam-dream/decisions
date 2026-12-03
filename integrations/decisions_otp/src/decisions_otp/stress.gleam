@@ -499,7 +499,7 @@ fn recommend(
         by:,
         explanation: RuleFired("stress"),
         signals: [fact.set(score(), value)],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ),
     ),
   )
@@ -2794,7 +2794,7 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
         by: Rules("rules", "1"),
         explanation: RuleFired("stress"),
         signals: [fact.set(score(), 1.0)],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ))
     })
     |> isolated.model(within: duration.seconds(2), heap: stress_heap())
@@ -3203,7 +3203,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
         Rules("r", "1"),
         RuleFired("r"),
         [fact.set(score(), 1.0)],
-        vocabulary.reads([]),
+        vocabulary.no_reads,
       ))
     })
   let run = fn(chosen, ms) {

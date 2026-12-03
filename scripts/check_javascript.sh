@@ -106,7 +106,7 @@ pub fn main() -> Nil {
     model.new(fn(context: vocabulary.Manifest, sources: model.Sources) {
       let assert [ref] = context.refs
       use text <- result.map(sources.resolve(ref))
-      vocabulary.Recommendation(Reply(text, False), vocabulary.Rules("echo", "1"), vocabulary.RuleFired("echo"), [fact.set(fact.number("score"), 1.0)], vocabulary.reads([]))
+      vocabulary.Recommendation(Reply(text, False), vocabulary.Rules("echo", "1"), vocabulary.RuleFired("echo"), [fact.set(fact.number("score"), 1.0)], vocabulary.no_reads)
     })
   let assert Ok(recommendation) = model.run(echo_model, context, sources)
   // A model that raises after a read keeps the read on its failure.
@@ -126,7 +126,7 @@ pub fn main() -> Nil {
   let assert Ok(leaked) =
     model.run(
       model.new(fn(_, sources: model.Sources) {
-        Ok(vocabulary.Recommendation(sources.read, vocabulary.Rules("leak", "1"), vocabulary.RuleFired("r"), [], vocabulary.reads([])))
+        Ok(vocabulary.Recommendation(sources.read, vocabulary.Rules("leak", "1"), vocabulary.RuleFired("r"), [], vocabulary.no_reads))
       }),
       context,
       sources,
@@ -147,7 +147,7 @@ pub fn main() -> Nil {
   let answering =
     model.new(fn(_, sources: model.Sources) {
       use rate <- result.map(sources.read("rate", "brl"))
-      vocabulary.Recommendation(rate, vocabulary.Rules("rate", "1"), vocabulary.RuleFired("r"), [], vocabulary.reads([]))
+      vocabulary.Recommendation(rate, vocabulary.Rules("rate", "1"), vocabulary.RuleFired("r"), [], vocabulary.no_reads)
     })
   let assert Ok(cascaded) = model.run(model.cascade([abstaining, answering]), context, moving)
   let assert "rate 1" = cascaded.output
@@ -209,7 +209,7 @@ pub fn main() -> Nil {
     memory.transaction(store, decisions.recommend(
       plan_desk,
       _,
-      decisions.proposal(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), context:, recommending: vocabulary.Recommendation(proposed, vocabulary.Rules("planner", "1"), vocabulary.RuleFired("plan"), [], vocabulary.reads([]))),
+      decisions.proposal(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), context:, recommending: vocabulary.Recommendation(proposed, vocabulary.Rules("planner", "1"), vocabulary.RuleFired("plan"), [], vocabulary.no_reads)),
     ))
   let assert Ok(deployed) =
     memory.transaction(store, fn(tx) {

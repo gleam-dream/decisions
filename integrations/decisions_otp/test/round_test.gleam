@@ -354,7 +354,7 @@ pub fn a_precondition_that_fails_recommends_nothing_test() {
         Rules("r", "1"),
         RuleFired("r"),
         [],
-        vocabulary.reads([]),
+        vocabulary.no_reads,
       ))
     })
   // The precondition reads the store in the same transaction.

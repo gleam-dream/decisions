@@ -39,7 +39,7 @@ fn poll(
         by: Rules(name: "settled", version: "1"),
         explanation: RuleFired("refund-what-settled"),
         signals: [],
-        reads: vocabulary.reads([]),
+        reads: vocabulary.no_reads,
       ))
   }
 }

@@ -65,7 +65,7 @@ pub fn ask(store: Memory, fee: String) -> String {
           by: Agent(kind: "billing", version: "3"),
           explanation: RunAnswer(run: "run-90"),
           signals: [],
-          reads: vocabulary.reads([]),
+          reads: vocabulary.no_reads,
         ),
       ),
     ))

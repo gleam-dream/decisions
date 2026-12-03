@@ -46,7 +46,7 @@ pub fn billing_model() -> model.Model(Refund) {
       by: ModelCall(configuration: "billing-llm", version: "2026-11"),
       explanation: Receipt(Ref("llm_call", "call-7", "1")),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ))
   })
 }

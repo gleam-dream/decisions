@@ -90,6 +90,13 @@ pub type Cause {
   /// The model declined to recommend, or no stage of a cascade answered. A
   /// retry with the same context cannot help.
   Declined(reason: String)
+  /// The reads of one run give the read `read(argument)` two contents: the
+  /// model received it from two worlds, such as through sources of its own
+  /// in a run inside the run, or named a read the run never answered at
+  /// two revisions. No replay could give each reader what it received, so
+  /// the run fails and keeps no reads. A retry with the same model cannot
+  /// help.
+  Contradicted(read: String, argument: String)
 }
 
 /// A model, or a source it reads, that failed: why, and what the model had
@@ -114,7 +121,7 @@ pub type Failure {
 
 /// A failure with this cause, no evidence and no reads.
 pub fn failure(cause: Cause) -> Failure {
-  Failure(cause:, evidence: [], reads: vocabulary.reads([]))
+  Failure(cause:, evidence: [], reads: vocabulary.no_reads)
 }
 
 /// Whether trying the same model on the same context again can give a
@@ -126,7 +133,7 @@ pub fn retryable(cause: Cause) -> Bool {
     | Deadline(_)
     | Raised(_)
     | Undecodable(_) -> True
-    NotRecorded(..) | Declined(_) -> False
+    NotRecorded(..) | Declined(_) | Contradicted(..) -> False
   }
 }
 
@@ -146,6 +153,8 @@ pub fn describe(cause: Cause) -> String {
       "the provider " <> provider <> " failed: " <> reason
     Undecodable(reason:) -> "the answer does not decode: " <> reason
     Declined(reason:) -> "the model declined: " <> reason
+    Contradicted(read:, argument:) ->
+      "the run received two contents for " <> read <> "(" <> argument <> ")"
   }
 }
 
@@ -249,11 +258,15 @@ fn first(
 ) -> Result(Recommendation(output), Failure) {
   case stages {
     [] ->
-      Error(Failure(
-        cause: Declined("no stage of the cascade answered"),
-        evidence: [],
-        reads: vocabulary.reads(received),
-      ))
+      case held(received) {
+        Ok(reads) ->
+          Error(Failure(
+            cause: Declined("no stage of the cascade answered"),
+            evidence: [],
+            reads:,
+          ))
+        Error(contradicted) -> Error(contradicted)
+      }
     [stage, ..rest] ->
       case run(stage, context, sources) {
         Ok(recommendation) ->
@@ -314,21 +327,24 @@ pub fn over_reporting(
         // `decide` is observed only to keep the reader's reads when it
         // raises; what it observed is not counted (it reports).
         case observing(sources, fn(_) { decide(context) }) {
-          Ok(#(Ok(recommendation), _)) ->
-            Ok(
-              Recommendation(
-                ..recommendation,
-                reads: vocabulary.reads(list.append(
-                  read,
-                  vocabulary.received(recommendation.reads),
-                )),
-              ),
-            )
+          Ok(#(Ok(recommendation), _)) -> {
+            // A read `decide` names that the reader made keeps the
+            // reader's place and name, as in `run`.
+            use reads <- result.map(in_order(
+              named: vocabulary.received(recommendation.reads),
+              observed: read,
+              observed_first: True,
+            ))
+            Recommendation(..recommendation, reads:)
+          }
           Ok(#(Error(failure), _)) -> Error(after(read, failure))
           // What `decide` observed before it raised is not what it
           // received (it reports), so only the reader's reads are kept.
           Error(raised) ->
-            Error(Failure(..raised, reads: vocabulary.reads(read)))
+            case held(read) {
+              Ok(reads) -> Error(Failure(..raised, reads:))
+              Error(contradicted) -> Error(contradicted)
+            }
         }
     }
   })
@@ -346,8 +362,14 @@ pub fn over_reporting(
 /// answers with the same content for the rest of the run, from any process
 /// that holds the `Sources` the model was handed. Every run takes one, a
 /// run inside another run too: over the sources the outer run handed out
-/// it answers as the outer one does. A read that failed is not remembered. A read made after the run ended is answered by
-/// `sources` and is neither remembered nor recorded.
+/// it answers as the outer one does. A read that failed is not remembered.
+/// A read made after the run ended is answered by `sources` and is neither
+/// remembered nor recorded.
+///
+/// The library names every read the run answered, also one the model
+/// names at a revision of its own (ADR 0089). A run whose reads, with
+/// those of the cascade stages that abstained, still give one read two
+/// contents fails with `Contradicted` (ADR 0090).
 pub fn run(
   model: Model(output),
   context: Manifest,
@@ -360,7 +382,42 @@ pub fn run(
   // it answers with what the outer one answered; over sources of its own,
   // it is consistent with itself.
   use snapshot <- with_snapshot
-  counted(model, context, snapshot_of(sources, snapshot))
+  // The library names every read this run answered (ADR 0089), also one
+  // a model names itself at a revision of its own.
+  let named = fn(reads: Reads) {
+    list.map(vocabulary.received(reads), fn(read: Ref) {
+      case remembered(snapshot, read.kind, read.id) {
+        Ok(content) -> reference(name: read.kind, argument: read.id, content:)
+        Error(Nil) -> read
+      }
+    })
+  }
+  use recommendation <- result.try(counted(
+    model,
+    context,
+    snapshot_of(sources, snapshot),
+    named,
+  ))
+  // The stages that abstained and the answer are one run's reads: they
+  // hold one content per read, as every record does.
+  vocabulary.abstained(recommendation.explanation)
+  |> list.flat_map(fn(stage) { vocabulary.received(stage.reads) })
+  |> list.append(vocabulary.received(recommendation.reads))
+  |> held
+  |> result.replace(recommendation)
+}
+
+/// `received` as one run's reads, or the failure of a run whose reads give
+/// one read two contents (`Contradicted`), which keeps no reads.
+fn held(received: List(Ref)) -> Result(Reads, Failure) {
+  vocabulary.reads(received)
+  |> result.map_error(fn(two: vocabulary.TwoContents) {
+    Failure(
+      cause: Contradicted(read: two.name, argument: two.argument),
+      evidence: [],
+      reads: vocabulary.no_reads,
+    )
+  })
 }
 
 /// `sources` whose `read` answers a name and argument that already answered
@@ -384,6 +441,7 @@ fn counted(
   model: Model(output),
   context: Manifest,
   sources: Sources,
+  named: fn(Reads) -> List(Ref),
 ) -> Result(Recommendation(output), Failure) {
   let call = fn(observed) { model.call(context, observed) }
   case model.counting {
@@ -391,16 +449,24 @@ fn counted(
       case observing(sources, call) {
         Error(failure) -> Error(failure)
         Ok(#(Error(failure), observed)) ->
-          Error(
-            Failure(..failure, reads: in_order(named: failure.reads, observed:)),
-          )
-        Ok(#(Ok(recommendation), observed)) ->
-          Ok(
-            Recommendation(
-              ..recommendation,
-              reads: in_order(named: recommendation.reads, observed:),
-            ),
-          )
+          case
+            in_order(
+              named: named(failure.reads),
+              observed:,
+              observed_first: False,
+            )
+          {
+            Ok(reads) -> Error(Failure(..failure, reads:))
+            Error(contradicted) -> Error(contradicted)
+          }
+        Ok(#(Ok(recommendation), observed)) -> {
+          use reads <- result.map(in_order(
+            named: named(recommendation.reads),
+            observed:,
+            observed_first: False,
+          ))
+          Recommendation(..recommendation, reads:)
+        }
       }
     // A reporting model owns the count of what it reads, also when a model
     // that is observed runs it: the models around it stop observing while
@@ -413,8 +479,18 @@ fn counted(
       let ran = case observing(sources, call) {
         // A reporting model that raised reported nothing, and what it
         // observed may hold reads it never received.
-        Error(failure) -> Error(Failure(..failure, reads: vocabulary.reads([])))
-        Ok(#(ran, _)) -> ran
+        Error(failure) -> Error(Failure(..failure, reads: vocabulary.no_reads))
+        // What it reports is believed, named as the library names a read
+        // this run answered.
+        Ok(#(Ok(recommendation), _)) -> {
+          use reads <- result.map(held(named(recommendation.reads)))
+          Recommendation(..recommendation, reads:)
+        }
+        Ok(#(Error(failure), _)) ->
+          case held(named(failure.reads)) {
+            Ok(reads) -> Error(Failure(..failure, reads:))
+            Error(contradicted) -> Error(contradicted)
+          }
       }
       resume(
         around,
@@ -435,23 +511,31 @@ fn counted(
 /// names that model's reads, keeps them where they were read, and a model
 /// that names a read it made at a revision of its own cannot displace what
 /// it received (ADR 0089). Each read is kept once (`vocabulary.reads`).
-fn in_order(named named: Reads, observed observed: List(Ref)) -> Reads {
+///
+/// With `observed_first`, the observed reads come first: a reader's, before
+/// what the model it feeds reports.
+fn in_order(
+  named named: List(Ref),
+  observed observed: List(Ref),
+  observed_first observed_first: Bool,
+) -> Result(Reads, Failure) {
   let made = list.map(observed, fn(read) { #(read.kind, read.id) })
-  vocabulary.received(named)
-  |> list.filter(fn(read) { !list.contains(made, #(read.kind, read.id)) })
-  |> list.append(observed)
-  |> vocabulary.reads
+  let rest =
+    named
+    |> list.filter(fn(read) { !list.contains(made, #(read.kind, read.id)) })
+  case observed_first {
+    True -> list.append(observed, rest)
+    False -> list.append(rest, observed)
+  }
+  |> held
 }
 
 /// `failure` with `reads` received before the reads it names.
 fn after(reads: List(Ref), failure: Failure) -> Failure {
-  Failure(
-    ..failure,
-    reads: vocabulary.reads(list.append(
-      reads,
-      vocabulary.received(failure.reads),
-    )),
-  )
+  case held(list.append(reads, vocabulary.received(failure.reads))) {
+    Ok(reads) -> Failure(..failure, reads:)
+    Error(contradicted) -> contradicted
+  }
 }
 
 /// Run `body` with sources that note every read they answer, and return
@@ -480,11 +564,10 @@ fn observing(
   })
   |> result.map_error(fn(raised) {
     let #(reason, reads) = raised
-    Failure(
-      cause: Raised(bounded(reason)),
-      evidence: [],
-      reads: vocabulary.reads(reads),
-    )
+    case held(reads) {
+      Ok(reads) -> Failure(cause: Raised(bounded(reason)), evidence: [], reads:)
+      Error(contradicted) -> contradicted
+    }
   })
 }
 
@@ -670,6 +753,11 @@ pub fn cause_to_json(cause: Cause) -> Json {
       wire.tagged("undecodable", [#("reason", json.string(reason))])
     Declined(reason:) ->
       wire.tagged("declined", [#("reason", json.string(reason))])
+    Contradicted(read:, argument:) ->
+      wire.tagged("contradicted", [
+        #("read", json.string(read)),
+        #("argument", json.string(argument)),
+      ])
   }
 }
 
@@ -708,6 +796,11 @@ pub fn cause_decoder() -> Decoder(Cause) {
     "declined" -> {
       use reason <- decode.field("reason", decode.string)
       decode.success(Declined(reason:))
+    }
+    "contradicted" -> {
+      use read <- decode.field("read", decode.string)
+      use argument <- decode.field("argument", decode.string)
+      decode.success(Contradicted(read:, argument:))
     }
     _ -> decode.failure(Declined(""), "Cause")
   }

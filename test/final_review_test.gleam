@@ -60,7 +60,7 @@ fn proposal(output: String) {
       by: Rules("r", "1"),
       explanation: RuleFired("r"),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }

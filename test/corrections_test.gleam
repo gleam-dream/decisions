@@ -29,6 +29,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
+import support/held
 import support/policies
 import support/world
 
@@ -77,7 +78,7 @@ fn proposal(output: String) {
       by: Rules("r", "1"),
       explanation: RuleFired("r"),
       signals: [],
-      reads: vocabulary.reads([]),
+      reads: vocabulary.no_reads,
     ),
   )
 }
@@ -368,7 +369,7 @@ pub fn c7_four_eyes_cannot_be_bypassed_with_asked_by_test() {
         Person("caio"),
         vocabulary.OwnAct,
         [],
-        vocabulary.reads([]),
+        vocabulary.no_reads,
       ),
     )
     |> decisions.asked_by("bia")
@@ -665,7 +666,7 @@ pub fn c14_interface_corrections_test() {
         Rules("r", "1"),
         RuleFired("r"),
         [],
-        vocabulary.reads([
+        held.reads([
           model.reference(name: "balance", argument: "answered", content:),
         ]),
       )
@@ -685,7 +686,7 @@ pub fn c14_interface_corrections_test() {
         Rules("r", "1"),
         RuleFired("r"),
         [],
-        vocabulary.reads([
+        held.reads([
           Ref("balance", "kept", "1"),
         ]),
       ))

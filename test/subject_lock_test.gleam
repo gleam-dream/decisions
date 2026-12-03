@@ -69,7 +69,7 @@ fn proposal(text: String) {
       Agent("reply", "1"),
       RuleFired("r"),
       [],
-      vocabulary.reads([]),
+      vocabulary.no_reads,
     ),
   )
 }
