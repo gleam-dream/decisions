@@ -100,7 +100,7 @@ pub fn main() -> Nil {
   let sources =
     model.Sources(
       resolve: fn(_) { Ok("olá") },
-      read: fn(name, argument) { Ok(model.Captured(vocabulary.Ref(name, argument, "1"), "balance")) },
+      read: fn(_, _) { Ok("balance") },
     )
   let echo_model =
     model.new(fn(context: vocabulary.Manifest, sources: model.Sources) {
@@ -132,23 +132,22 @@ pub fn main() -> Nil {
       sources,
     )
   let assert [] = leaked.reads
-  let assert Ok(model.Captured(body: "balance", ..)) = leaked.output("balance", "late")
+  let assert Ok("balance") = leaked.output("balance", "late")
   // A run reads a snapshot: two cascade stages that read the rate from a
   // source that moves on every call both receive its first content.
   let moving =
-    model.Sources(resolve: fn(_) { Ok("") }, read: fn(name, argument) {
-      let n = int.to_string(next())
-      Ok(model.Captured(vocabulary.Ref(name, argument, n), "rate " <> n))
+    model.Sources(resolve: fn(_) { Ok("") }, read: fn(_, _) {
+      Ok("rate " <> int.to_string(next()))
     })
   let abstaining =
     model.new(fn(_, sources: model.Sources) {
       use rate <- result.try(sources.read("rate", "brl"))
-      Error(model.failure(model.Declined(rate.body)))
+      Error(model.failure(model.Declined(rate)))
     })
   let answering =
     model.new(fn(_, sources: model.Sources) {
       use rate <- result.map(sources.read("rate", "brl"))
-      vocabulary.Recommendation(rate.body, vocabulary.Rules("rate", "1"), vocabulary.RuleFired("r"), [], [])
+      vocabulary.Recommendation(rate, vocabulary.Rules("rate", "1"), vocabulary.RuleFired("r"), [], [])
     })
   let assert Ok(cascaded) = model.run(model.cascade([abstaining, answering]), context, moving)
   let assert "rate 1" = cascaded.output

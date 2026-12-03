@@ -2298,7 +2298,8 @@ pub fn surface(card: Card(o)) -> Option(Surface) {
 }
 
 /// The validator opened more than the card showed. `result` is the
-/// captured evidence of what that read returned (see `model.capture`).
+/// reference to the evidence of what that read returned, named as the
+/// library names a read (`model.reference`; `model.capture` stores it).
 pub fn expand(
   desk: Desk(o, k, tx),
   tx: tx,

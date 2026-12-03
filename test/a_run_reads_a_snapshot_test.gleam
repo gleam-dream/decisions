@@ -5,10 +5,10 @@
 //// that reached it twice would show it.
 
 import decisions/internal/carried
-import decisions/model.{type Sources, Captured, Sources}
+import decisions/model.{type Sources, Sources}
 import decisions/vocabulary.{
   type Recommendation, type Ref, Abstention, Cascaded, Manifest, Recommendation,
-  Ref, RuleFired, Rules,
+  RuleFired, Rules,
 }
 import gleam/int
 import gleam/list
@@ -38,16 +38,16 @@ fn stash(value: a) -> Nil
 fn unstash() -> a
 
 /// A source whose content changes every time it is asked: the n-th call
-/// answers `v<n>`, at revision `<n>`.
+/// answers `v<n>`.
 fn moving(counter: Counter) -> Sources {
-  Sources(resolve: fn(_) { Ok("") }, read: fn(name, argument) {
-    let n = int.to_string(next(counter))
-    Ok(Captured(ref: Ref(kind: name, id: argument, revision: n), body: "v" <> n))
+  Sources(resolve: fn(_) { Ok("") }, read: fn(_, _) {
+    Ok("v" <> int.to_string(next(counter)))
   })
 }
 
-fn rate(revision: String) -> Ref {
-  Ref(kind: "rate", id: "brl", revision:)
+/// The read of the rate that answered `v<n>`.
+fn rate(n: String) -> Ref {
+  model.reference(name: "rate", argument: "brl", content: "v" <> n)
 }
 
 fn context() -> vocabulary.Manifest {
@@ -58,9 +58,9 @@ fn answer(output: String) -> Recommendation(String) {
   Recommendation(output, Rules("probe", "1"), RuleFired("probe"), [], [])
 }
 
-fn body(read: Result(model.Captured, model.Failure)) -> String {
+fn body(read: Result(String, model.Failure)) -> String {
   case read {
-    Ok(captured) -> captured.body
+    Ok(content) -> content
     Error(failure) -> model.describe(failure.cause)
   }
 }
@@ -127,10 +127,9 @@ pub fn a_tool_reading_from_another_process_receives_the_runs_content_test() {
       let assert Ok(own) = sources.read("rate", "brl")
       let assert Ok(again) = in_another_process(tool)
       Ok(
-        Recommendation(
-          ..answer(first.body <> " " <> own.body <> " " <> again.body),
-          reads: [first.ref],
-        ),
+        Recommendation(..answer(first <> " " <> own <> " " <> again), reads: [
+          model.reference(name: "rate", argument: "brl", content: first),
+        ]),
       )
     })
   let assert Ok(recommendation) =
@@ -148,10 +147,7 @@ pub fn a_failed_read_is_not_remembered_and_its_retry_is_test() {
     Sources(resolve: fn(_) { Ok("") }, read: fn(name, argument) {
       case next(counter) {
         1 -> Error(model.failure(model.ReadFailed(name, argument, "timeout")))
-        n -> {
-          let n = int.to_string(n)
-          Ok(Captured(ref: Ref(name, argument, n), body: "v" <> n))
-        }
+        n -> Ok("v" <> int.to_string(n))
       }
     })
   let retrying =
@@ -275,8 +271,15 @@ pub fn processes_racing_on_a_first_read_all_receive_one_content_test() {
     })
   let assert Ok(recommendation) =
     model.run(racing, context(), moving(new_counter()))
-  let assert [read] = recommendation.reads
-  assert recommendation.output == "v" <> read.revision
+  // One content, and the record names the read that gave it.
+  assert recommendation.reads
+    == [
+      model.reference(
+        name: "rate",
+        argument: "brl",
+        content: recommendation.output,
+      ),
+    ]
 }
 
 pub fn a_tool_reading_after_the_run_ended_falls_through_unrecorded_test() {
@@ -294,4 +297,22 @@ pub fn a_tool_reading_after_the_run_ended_falls_through_unrecorded_test() {
   assert recommendation.output == "v1"
   assert later == "v2"
   assert recommendation.reads == [rate("1")]
+}
+
+pub fn a_read_is_named_by_the_call_that_made_it_test() {
+  // A source answers today's rate and the rate of a date, which are one
+  // value today. It returns content only: the library names each read by
+  // the call that made it, so a source cannot put a read under another
+  // read's name, and a replay that answers a read by its name and argument
+  // finds one content each.
+  let dated = moving(new_counter())
+  let both =
+    model.new(fn(_, sources: Sources) {
+      let today = body(sources.read("rate", "today"))
+      let dated = body(sources.read("rate", "2026-12-03"))
+      Ok(answer(today <> " " <> dated))
+    })
+  let assert Ok(recommendation) = model.run(both, context(), dated)
+  assert list.map(recommendation.reads, fn(read) { #(read.kind, read.id) })
+    == [#("rate", "today"), #("rate", "2026-12-03")]
 }

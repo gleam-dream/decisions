@@ -317,6 +317,8 @@ pub fn defect_8_a_reported_read_is_believed_test() {
       // received it; the retried call is what it received.
       use _lost <- result.try(sources.read("balance", "first"))
       use kept <- result.try(sources.read("balance", "second"))
+      let kept =
+        model.reference(name: "balance", argument: "second", content: kept)
       Ok(
         Recommendation(
           output: "ok",
@@ -324,7 +326,7 @@ pub fn defect_8_a_reported_read_is_believed_test() {
           explanation: RunAnswer("run-8"),
           signals: [],
           reads: case report {
-            True -> [kept.ref]
+            True -> [kept]
             False -> []
           },
         ),
@@ -393,7 +395,7 @@ fn table_count() -> Int
 fn stash(value: a) -> Nil
 
 @external(erlang, "decisions_test_ffi", "unstash")
-fn unstash() -> fn(String, String) -> Result(model.Captured, model.Failure)
+fn unstash() -> fn(String, String) -> Result(String, model.Failure)
 
 /// 10. A model that raises leaves nothing behind and is a typed failure,
 /// and a read made after the model returned does not crash.
@@ -428,8 +430,7 @@ pub fn defect_10_a_raising_model_is_contained_test() {
   let assert Ok(recommendation) = model.run(leaky, context, sources)
   assert recommendation.reads == []
   let late = unstash()
-  let assert Ok(captured) = late("balance", "late")
-  assert captured.body == "balance late"
+  assert late("balance", "late") == Ok("balance late")
   assert table_count() == before
 }
 

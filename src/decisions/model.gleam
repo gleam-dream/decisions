@@ -156,20 +156,31 @@ pub fn describe(cause: Cause) -> String {
 pub type Resolver =
   fn(Ref) -> Result(String, Failure)
 
-/// What a read returned, and the reference to the evidence that holds it.
-pub type Captured {
-  Captured(ref: Ref, body: String)
-}
-
 /// Everything a model may read.
 pub type Sources {
   Sources(
     /// The content of a reference in the context.
     resolve: fn(Ref) -> Result(String, Failure),
-    /// A named read beyond the context, with one argument. It returns the
-    /// content with the reference to the evidence that holds it.
-    read: fn(String, String) -> Result(Captured, Failure),
+    /// A named read beyond the context, with one argument: the content it
+    /// returned. The library names the read itself, by the name and
+    /// argument it was called with and the digest of the content
+    /// (`reference`), so a read cannot be recorded under another read's
+    /// name. Keep the content as evidence under that reference before
+    /// returning it, so the record can be resolved later: `capture` does.
+    read: fn(String, String) -> Result(String, Failure),
   )
+}
+
+/// The reference the library gives a read of `name` with `argument` that
+/// returned `content`: the read's name as its kind, its argument as its id,
+/// and `digest(content)` as its revision. `capture` stores evidence under
+/// it, and the record names the read by it.
+pub fn reference(
+  name name: String,
+  argument argument: String,
+  content content: String,
+) -> Ref {
+  Ref(kind: name, id: argument, revision: digest(content))
 }
 
 type Counting {
@@ -379,10 +390,10 @@ fn once(
 fn snapshot_of(sources: Sources, snapshot: Snapshot) -> Sources {
   Sources(..sources, read: fn(name, argument) {
     case remembered(snapshot, name, argument) {
-      Ok(captured) -> Ok(captured)
+      Ok(content) -> Ok(content)
       Error(Nil) -> {
-        use captured <- result.map(sources.read(name, argument))
-        remember(snapshot, name, argument, captured)
+        use content <- result.map(sources.read(name, argument))
+        remember(snapshot, name, argument, content)
       }
     }
   })
@@ -468,9 +479,9 @@ fn observing(
   with_cell(fn(cell) {
     body(
       Sources(resolve: sources.resolve, read: fn(name, argument) {
-        use captured <- result.map(sources.read(name, argument))
-        push(cell, captured.ref)
-        captured
+        use content <- result.map(sources.read(name, argument))
+        push(cell, reference(name:, argument:, content:))
+        content
       }),
     )
   })
@@ -527,7 +538,7 @@ pub fn recorded(
       |> list.find(fn(pair) {
         { pair.0 }.kind == name && { pair.0 }.id == argument
       })
-      |> result.map(fn(pair) { Captured(ref: pair.0, body: pair.1) })
+      |> result.map(fn(pair) { pair.1 })
       |> result.replace_error(failure(NotRecorded(read: name, argument:)))
     },
   )
@@ -544,20 +555,25 @@ pub type Evidence(tx) {
   )
 }
 
-/// Read `request` from `source` through `fetch`, store the response as
-/// evidence under a reference that names its content, and only then
-/// return it. A failed fetch stores nothing.
+/// Read `argument` from the outside system `name` through `fetch`, store
+/// the response as evidence under the reference the library gives that
+/// read (`reference`), and only then return it. A failed fetch stores
+/// nothing. Call it from `Sources.read` with the name and argument the read
+/// was called with.
 pub fn capture(
   evidence: Evidence(tx),
   tx: tx,
-  source source: String,
-  request request: String,
+  name name: String,
+  argument argument: String,
   fetch fetch: fn() -> Result(String, String),
-) -> Result(Captured, String) {
-  use body <- result.try(fetch())
-  let ref = Ref(kind: source, id: request, revision: digest(body))
-  use Nil <- result.try(evidence.put(tx, ref, body))
-  Ok(Captured(ref:, body:))
+) -> Result(String, String) {
+  use content <- result.try(fetch())
+  use Nil <- result.try(evidence.put(
+    tx,
+    reference(name:, argument:, content:),
+    content,
+  ))
+  Ok(content)
 }
 
 /// The revision `capture` gives a content: the SHA-256 of its text, in
@@ -602,18 +618,18 @@ fn remembered(
   snapshot: Snapshot,
   name: String,
   argument: String,
-) -> Result(Captured, Nil)
+) -> Result(String, Nil)
 
-/// Remember `captured` for this read unless the snapshot already holds one,
-/// and return the one it holds; after the run ended, `captured`.
+/// Remember `content` for this read unless the snapshot already holds one,
+/// and return the one it holds; after the run ended, `content`.
 @external(erlang, "decisions_model_ffi", "remember")
 @external(javascript, "../decisions_model_ffi.mjs", "remember")
 fn remember(
   snapshot: Snapshot,
   name: String,
   argument: String,
-  captured: Captured,
-) -> Captured
+  content: String,
+) -> String
 
 /// The cells open around the caller, which stop counting until `resume`.
 type Around

@@ -36,7 +36,7 @@ import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
 import decisions/vocabulary.{
   type Explanation, type Manifest, type Recommendation, type Recommender,
-  type Ref, Approve, Correct, ParentBundle, Person, Ref, Reject, Right, Wrong,
+  type Ref, Approve, Correct, ParentBundle, Person, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
 import gleam/int
@@ -685,11 +685,6 @@ fn ratio(part: Int, whole: Int) -> Result(Float, Nil) {
   }
 }
 
-/// A read a model made, with the evidence it returned.
-pub type Read {
-  Read(name: String, argument: String, result: Ref)
-}
-
 /// Where an example's parts are resolved from at export time.
 pub type Archive {
   Archive(
@@ -700,11 +695,13 @@ pub type Archive {
     /// and return its content here through the same resolver.
     render: fn(Manifest) -> Result(String, String),
     /// Reads retained elsewhere, such as in the run an explanation points
-    /// into. It is given the explanation of the recommender that answered
-    /// (inside a `Cascaded` one). Return `[]` when the recommendation's own
-    /// reads are the whole story. A read it returns that the record already
-    /// holds is not added again, however often it returns it.
-    reads: fn(Explanation) -> List(Read),
+    /// into, each named as the library names a read: its name as the
+    /// reference's kind and its argument as its id (`model.reference`). It
+    /// is given the explanation of the recommender that answered (inside a
+    /// `Cascaded` one). Return `[]` when the recommendation's own reads are
+    /// the whole story. A read it returns that the record already holds is
+    /// not added again, however often it returns it.
+    reads: fn(Explanation) -> List(Ref),
     /// The content of a reference to immutable data or evidence: the same
     /// resolver a card uses.
     content: Resolver,
@@ -736,7 +733,9 @@ pub type Example(output) {
     known: Occurrence(output),
     prompt: String,
     context: List(#(Ref, String)),
-    reads: List(#(Read, String)),
+    /// Each read the model received, named by its name (`kind`) and
+    /// argument (`id`), with its content.
+    reads: List(#(Ref, String)),
     /// What validators opened beyond the card, as `#(read, content)`.
     expansions: List(#(String, String)),
   )
@@ -778,13 +777,12 @@ pub fn example(
     vocabulary.abstained(explanation)
     |> list.flat_map(fn(stage) { stage.reads })
     |> list.append(known.recommendation.reads)
-    |> list.map(read_of)
     |> list.append(archive.reads(vocabulary.answering(explanation)))
     |> list.unique
   use Nil <- result.try(one_content_each(all_reads))
   use reads <- result.try(
     list.try_map(all_reads, fn(read) {
-      resolve(read.result) |> result.map(fn(content) { #(read, content) })
+      resolve(read) |> result.map(fn(content) { #(read, content) })
     }),
   )
   use expansions <- result.try(
@@ -798,26 +796,22 @@ pub fn example(
 
 /// `Ok(Nil)` when no two reads of one name and argument name different
 /// content, or the first two that do.
-fn one_content_each(reads: List(Read)) -> Result(Nil, ExportError) {
+fn one_content_each(reads: List(Ref)) -> Result(Nil, ExportError) {
   list.try_fold(reads, [], fn(seen, read) {
-    let key = #(read.name, read.argument)
+    let key = #(read.kind, read.id)
     case list.key_find(seen, key) {
-      Ok(first) if first != read.result ->
+      Ok(first) if first != read ->
         Error(TwoContents(
-          name: read.name,
-          argument: read.argument,
+          name: read.kind,
+          argument: read.id,
           first:,
-          second: read.result,
+          second: read,
         ))
       Ok(_) -> Ok(seen)
-      Error(Nil) -> Ok([#(key, read.result), ..seen])
+      Error(Nil) -> Ok([#(key, read), ..seen])
     }
   })
   |> result.replace(Nil)
-}
-
-fn read_of(ref: Ref) -> Read {
-  Read(name: ref.kind, argument: ref.id, result: ref)
 }
 
 /// Which reads a point's model makes, for one read name: what an
@@ -904,10 +898,7 @@ fn count_reads(
       list.flat_map(known.attempts, fn(attempt) {
         list.map(attempt.failure.reads, fn(ref) { #(ref.kind, Failed) })
       }),
-      list.map(example.reads, fn(pair) {
-        let read: Read = pair.0
-        #(read.name, judged)
-      }),
+      list.map(example.reads, fn(pair) { #({ pair.0 }.kind, judged) }),
     )
   let tallies =
     list.fold(made, tallies, fn(tallies, one) {
@@ -1042,11 +1033,11 @@ pub fn example_to_json(
     plain(
       "reads",
       json.array(example.reads, fn(pair) {
-        let read: Read = pair.0
+        let read: Ref = pair.0
         json.object([
-          #("name", json.string(read.name)),
-          #("argument", json.string(read.argument)),
-          #("result", wire.ref(read.result)),
+          #("name", json.string(read.kind)),
+          #("argument", json.string(read.id)),
+          #("result", wire.ref(read)),
           #("content", json.string(pair.1)),
         ])
       }),
@@ -1460,16 +1451,7 @@ pub fn merge(replays: List(Replay)) -> Replay {
 /// (`example` refuses a record that holds two), so the replay gives every
 /// reader, every stage of a cascade included, what it received.
 pub fn sources(example: Example(o)) -> model.Sources {
-  model.recorded(
-    context: example.context,
-    reads: list.map(example.reads, fn(pair) {
-      let read: Read = pair.0
-      #(
-        Ref(kind: read.name, id: read.argument, revision: read.result.revision),
-        pair.1,
-      )
-    }),
-  )
+  model.recorded(context: example.context, reads: example.reads)
 }
 
 /// The example with what validators opened beyond the card laid over what
@@ -1484,21 +1466,18 @@ pub fn widened(example: Example(o)) -> Example(o) {
     list.zip(occurrence.expansions(example.known), example.expansions)
     |> list.fold([], fn(opened, pair) {
       let #(#(_, ref), #(_, content)) = pair
-      list.key_set(opened, #(ref.kind, ref.id), #(
-        Read(name: ref.kind, argument: ref.id, result: ref),
-        content,
-      ))
+      list.key_set(opened, #(ref.kind, ref.id), #(ref, content))
     })
   let laid =
     list.map(example.reads, fn(pair) {
-      let read: Read = pair.0
-      list.key_find(opened, #(read.name, read.argument))
+      let read: Ref = pair.0
+      list.key_find(opened, #(read.kind, read.id))
       |> result.unwrap(pair)
     })
   let added =
     list.filter(opened, fn(one) {
       !list.any(example.reads, fn(pair) {
-        #({ pair.0 }.name, { pair.0 }.argument) == one.0
+        #({ pair.0 }.kind, { pair.0 }.id) == one.0
       })
     })
     |> list.map(fn(one) { one.1 })

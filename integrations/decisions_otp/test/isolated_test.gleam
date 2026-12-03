@@ -66,10 +66,10 @@ pub fn a_model_that_hangs_is_killed_at_its_deadline_test() {
 pub fn the_reads_a_model_received_are_on_its_recommendation_test() {
   let reading =
     model.new(fn(_, sources: model.Sources) {
-      use captured <- result.try(sources.read("customer", "ana"))
+      use content <- result.try(sources.read("customer", "ana"))
       Ok(
         Recommendation(
-          output: captured.body,
+          output: content,
           by: Rules("r", "1"),
           explanation: RuleFired("r"),
           signals: [],
@@ -77,7 +77,7 @@ pub fn the_reads_a_model_received_are_on_its_recommendation_test() {
         ),
       )
     })
-  let ref = Ref("customer", "ana", "7")
+  let ref = model.reference(name: "customer", argument: "ana", content: "Ana")
   let assert Ok(recommendation) =
     model.run(
       isolated.model(reading, within: duration.seconds(1), heap: lab.heap()),
@@ -89,7 +89,7 @@ pub fn the_reads_a_model_received_are_on_its_recommendation_test() {
 }
 
 pub fn the_reads_a_model_received_cross_back_as_received_test() {
-  let ref = Ref("customer", "ana", "7")
+  let ref = model.reference(name: "customer", argument: "ana", content: "Ana")
   let sources = model.recorded(context: [], reads: [#(ref, "Ana")])
   let isolate = fn(inner) {
     isolated.model(inner, within: duration.seconds(1), heap: lab.heap())
@@ -199,7 +199,7 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
   // An observed model whose agent reports its own reads keeps that count
   // across the boundary: a read the agent asked for and did not report is
   // on no record, whether the model answers or is killed.
-  let ledger = Ref("ledger", "ana", "7")
+  let ledger = model.reference(name: "ledger", argument: "ana", content: "800")
   let both =
     model.recorded(context: [], reads: [#(ref, "Ana"), #(ledger, "800")])
   let agent =
@@ -235,15 +235,11 @@ pub fn an_isolated_child_reads_the_snapshot_of_the_run_around_it_test() {
   // it again: all three receive the first content (ADR 0082).
   let calls = process.new_subject()
   let moving =
-    model.Sources(resolve: fn(_) { Ok("") }, read: fn(name, argument) {
+    model.Sources(resolve: fn(_) { Ok("") }, read: fn(_, _) {
       process.send(calls, Nil)
-      let n = int.to_string(unique())
-      Ok(model.Captured(ref: Ref(name, argument, n), body: "rate " <> n))
+      Ok("rate " <> int.to_string(unique()))
     })
-  let rate = fn(sources: model.Sources) {
-    sources.read("rate", "brl")
-    |> result.map(fn(captured) { captured.body })
-  }
+  let rate = fn(sources: model.Sources) { sources.read("rate", "brl") }
   let child =
     isolated.model(
       model.new(fn(_, sources) {
@@ -294,7 +290,7 @@ fn unique() -> Int
 pub fn a_failed_isolated_model_records_what_it_received_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("lab.received", None), lab.proceeding())
-  let ref = Ref("customer", "ana", "7")
+  let ref = model.reference(name: "customer", argument: "ana", content: "Ana")
   let fails =
     model.new(fn(_, sources: model.Sources) {
       let _ = sources.read("customer", "ana")
@@ -494,8 +490,8 @@ pub fn a_model_after_a_killed_reporting_child_counts_its_own_reads_test() {
   // agent reads, then hangs, and is killed at its deadline while it is
   // stopping the caller's run counting. The model then reads the ledger
   // itself: that read is its own and is on its record.
-  let rate = Ref("rate", "brl", "1")
-  let ledger = Ref("ledger", "ana", "1")
+  let rate = model.reference(name: "rate", argument: "brl", content: "5.1")
+  let ledger = model.reference(name: "ledger", argument: "ana", content: "800")
   let sources =
     model.recorded(context: [], reads: [#(rate, "5.1"), #(ledger, "800")])
   let agent =

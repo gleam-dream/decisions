@@ -2643,7 +2643,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   let assert Ok(widened) =
     learning.example(reread, as_of: memory.now(w.db), from: archive())
     |> result.map(learning.widened)
-  assert list.any(widened.reads, fn(pair) { { pair.0 }.name == "tax_table" })
+  assert list.any(widened.reads, fn(pair) { { pair.0 }.kind == "tax_table" })
   assert learning.read_tally([widened]) == []
 }
 

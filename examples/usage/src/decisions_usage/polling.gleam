@@ -6,7 +6,7 @@
 
 import decisions/model.{type Model}
 import decisions/vocabulary.{
-  type Ref, Manifest, Recommendation, Ref, RuleFired, Rules,
+  type Ref, Manifest, Recommendation, RuleFired, Rules,
 }
 import gleam/int
 import gleam/list
@@ -29,7 +29,7 @@ fn poll(
     "job",
     job <> "#" <> int.to_string(attempt),
   ))
-  case status.body, attempt < 5 {
+  case status, attempt < 5 {
     "running", True -> poll(sources, job, attempt + 1)
     "running", False ->
       Error(model.failure(model.Declined("the job is still running")))
@@ -52,12 +52,11 @@ fn ledger() -> model.Sources {
     resolve: fn(ref: Ref) {
       Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
     },
-    read: fn(name, argument) {
-      let body = case argument {
-        "job-7#1" | "job-7#2" -> "running"
-        _ -> "8000"
+    read: fn(_, argument) {
+      case argument {
+        "job-7#1" | "job-7#2" -> Ok("running")
+        _ -> Ok("8000")
       }
-      Ok(model.Captured(ref: Ref(name, argument, body), body:))
     },
   )
 }

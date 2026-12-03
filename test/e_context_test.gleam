@@ -39,7 +39,7 @@ fn reader() -> Reader(Brief) {
       [message, ..] -> {
         use request <- result.try(sources.resolve(message))
         use standing <- result.try(sources.read("tax_standing", "clinica-x"))
-        Ok(Brief(request:, standing: standing.body))
+        Ok(Brief(request:, standing:))
       }
       [] -> Error(model.failure(model.Declined("the context names no message")))
     }
@@ -211,7 +211,7 @@ pub fn the_card_shows_what_the_model_read_after_the_world_has_changed_test() {
   let greedy = fn(manifest: Manifest, sources: Sources) {
     use brief <- result.try(reader()(manifest, sources))
     use score <- result.try(sources.read("credit_score", "clinica-x"))
-    Ok(#(brief, score.body))
+    Ok(#(brief, score))
   }
   assert view.context(decisions.shown(card), with: greedy, content: content(w))
     == Error(
@@ -312,17 +312,21 @@ pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
         model.capture(
           memory.evidence(),
           tx,
-          source: "tax_standing",
-          request: "clinica-x",
+          name: "tax_standing",
+          argument: "clinica-x",
           fetch: fn() { tax_api(w)("tax_standing", "clinica-x") },
         )
-      assert looked.body == "IRREGULAR since last week"
+      assert looked == "IRREGULAR since last week"
       use card <- result.try(decisions.expand(
         desk(),
         tx,
         card,
         read: "tax_standing",
-        result: looked.ref,
+        result: model.reference(
+          name: "tax_standing",
+          argument: "clinica-x",
+          content: looked,
+        ),
       ))
       decisions.note(desk(), tx, card, "the standing changed last week")
     })
@@ -377,9 +381,8 @@ pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
   let assert [#(model_read, _)] = example.reads
   let assert [#(opened, "IRREGULAR since last week")] =
     learning.widened(example).reads
-  assert #(opened.name, opened.argument)
-    == #(model_read.name, model_read.argument)
-  assert opened.result != model_read.result
+  assert #(opened.kind, opened.id) == #(model_read.kind, model_read.id)
+  assert opened != model_read
   // Every entry has its kind and its time.
   assert list.map(decided.entries, fn(e) { entry.kind(e.event) })
     == [

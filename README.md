@@ -1797,7 +1797,7 @@ pub fn read_dossier() -> Reader(Dossier) {
       [] -> Error(model.failure(model.Declined("the context names no message")))
     })
     use balance <- result.try(sources.read("balance", "ana"))
-    Ok(Dossier(message:, balance: balance.body))
+    Ok(Dossier(message:, balance:))
   }
 }
 
@@ -1833,8 +1833,8 @@ pub fn live(store: Memory, balance: fn() -> Result(String, String)) -> Sources {
       memory.transaction(store, model.capture(
         memory.evidence(),
         _,
-        source: name,
-        request: argument,
+        name:,
+        argument:,
         fetch: balance,
       ))
       |> result.map_error(model.ReadFailed(name, argument, _))

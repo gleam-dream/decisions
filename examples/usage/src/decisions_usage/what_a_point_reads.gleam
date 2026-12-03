@@ -39,7 +39,7 @@ pub fn from_balance(provider_up: Bool) -> Model(Refund) {
           Recommendation(
             output: Refund(
               fee: line.id,
-              cents: int.parse(balance.body) |> result.unwrap(0),
+              cents: int.parse(balance) |> result.unwrap(0),
             ),
             by: Rules(name: "from-balance", version: "1"),
             explanation: RuleFired("refund-the-balance"),
@@ -107,9 +107,7 @@ fn balances() -> model.Sources {
     resolve: fn(ref: Ref) {
       Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
     },
-    read: fn(name, argument) {
-      Ok(model.Captured(ref: Ref(name, argument, "1"), body: "8000"))
-    },
+    read: fn(_, _) { Ok("8000") },
   )
 }
 

@@ -127,7 +127,7 @@ with_snapshot(Body) ->
 
 remembered(Snapshot, Name, Argument) ->
     try ets:lookup(Snapshot, {Name, Argument}) of
-        [{_, Captured}] -> {ok, Captured};
+        [{_, Content}] -> {ok, Content};
         [] -> {error, nil}
     catch
         error:badarg -> {error, nil}
@@ -135,14 +135,14 @@ remembered(Snapshot, Name, Argument) ->
 
 %% The first content remembered wins: of two reads that missed at once, the
 %% later one receives what the earlier one remembered.
-remember(Snapshot, Name, Argument, Captured) ->
+remember(Snapshot, Name, Argument, Content) ->
     try
-        case ets:insert_new(Snapshot, {{Name, Argument}, Captured}) of
-            true -> Captured;
+        case ets:insert_new(Snapshot, {{Name, Argument}, Content}) of
+            true -> Content;
             false -> ets:lookup_element(Snapshot, {Name, Argument}, 2)
         end
     catch
-        error:badarg -> Captured
+        error:badarg -> Content
     end.
 
 describe(_Class, #{message := Message}) when is_binary(Message) ->

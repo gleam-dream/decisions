@@ -650,9 +650,7 @@ pub fn c14_interface_corrections_test() {
   let sources =
     model.Sources(
       resolve: fn(_) { Error(model.failure(model.Declined("none"))) },
-      read: fn(name, argument) {
-        Ok(model.Captured(Ref(name, argument, "1"), "body"))
-      },
+      read: fn(_, _) { Ok("body") },
     )
   let abstains =
     model.new(fn(_, sources: model.Sources) {
@@ -661,8 +659,10 @@ pub fn c14_interface_corrections_test() {
     })
   let answers =
     model.new(fn(_, sources: model.Sources) {
-      use read <- result.map(sources.read("balance", "answered"))
-      Recommendation("1", Rules("r", "1"), RuleFired("r"), [], [read.ref])
+      use content <- result.map(sources.read("balance", "answered"))
+      Recommendation("1", Rules("r", "1"), RuleFired("r"), [], [
+        model.reference(name: "balance", argument: "answered", content:),
+      ])
     })
   let assert Ok(recommended) =
     model.run(model.cascade([abstains, answers]), Manifest([], "r"), sources)
@@ -670,9 +670,7 @@ pub fn c14_interface_corrections_test() {
 
   // A typed reader whose reads are observed, with an agent loop that
   // reports what it received.
-  let reader = fn(_, sources: model.Sources) {
-    sources.read("profile", "ana") |> result.map(fn(c) { c.body })
-  }
+  let reader = fn(_, sources: model.Sources) { sources.read("profile", "ana") }
   let agent =
     model.over_reporting(reader, fn(_profile) {
       Ok(

@@ -4,7 +4,7 @@
 
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/entry
-import decisions/learning.{Archive, Read, ReadTally, Replay, Tally}
+import decisions/learning.{Archive, ReadTally, Replay, Tally}
 import decisions/memory.{type Tx}
 import decisions/model
 import decisions/occurrence
@@ -30,17 +30,13 @@ import support/world
 fn sources() -> model.Sources {
   model.Sources(
     resolve: fn(ref: Ref) { Ok("content of " <> ref.id) },
-    read: fn(name, argument) {
-      Ok(model.Captured(
-        ref: read(name, argument),
-        body: name <> " " <> argument,
-      ))
-    },
+    read: fn(name, argument) { Ok(name <> " " <> argument) },
   )
 }
 
+/// The read of `name` with `argument`, as `sources` answers it.
 fn read(name: String, argument: String) -> Ref {
-  Ref(kind: name, id: argument, revision: "1")
+  model.reference(name:, argument:, content: name <> " " <> argument)
 }
 
 fn context() -> Manifest {
@@ -163,9 +159,7 @@ pub fn a_reporting_model_reports_what_it_received_before_failing_test() {
   // A typed reader's reads are observed, before what `decide` reports.
   let typed =
     model.over_reporting(
-      fn(_, sources: model.Sources) {
-        sources.read("profile", "ana") |> result.map(fn(c) { c.body })
-      },
+      fn(_, sources: model.Sources) { sources.read("profile", "ana") },
       fn(_) {
         Error(
           model.Failure(
@@ -681,9 +675,7 @@ pub fn reads_keep_the_order_received_around_an_inner_run_test() {
 pub fn a_typed_reader_keeps_its_reads_when_decide_raises_test() {
   let typed =
     model.over_reporting(
-      fn(_, sources: model.Sources) {
-        sources.read("profile", "ana") |> result.map(fn(c) { c.body })
-      },
+      fn(_, sources: model.Sources) { sources.read("profile", "ana") },
       fn(_) { panic as "boom" },
     )
   let assert Error(failure) = model.run(typed, context(), sources())
@@ -711,7 +703,7 @@ pub fn the_export_holds_what_abstaining_stages_read_test() {
       as_of: memory.now(w.db),
       from: archive(),
     )
-  assert list.map(example.reads, fn(pair) { { pair.0 }.argument })
+  assert list.map(example.reads, fn(pair) { { pair.0 }.id })
     == ["s1", "s2", "s3"]
   // So the same cascade replays from the record alone.
   assert learning.replay([example], cascade(), same: fn(a, b) { a == b })
@@ -735,9 +727,8 @@ pub fn an_archive_read_is_kept_once_test() {
   // all, and the second is added once.
   let w = world.new()
   let balance = read("balance", "a")
-  let elsewhere =
-    Read(name: "ledger", argument: "b", result: read("ledger", "b"))
-  let on_record = Read(name: "balance", argument: "a", result: balance)
+  let elsewhere = read("ledger", "b")
+  let on_record = balance
   let _ = recommend(w, "k6", answer("x", [balance]))
   let assert Ok(example) =
     learning.example(
@@ -766,26 +757,28 @@ pub fn a_read_two_stages_made_replays_as_both_received_it_test() {
   // snapshot: the stage that abstained and the stage that answered both
   // received revision 1. So the export holds one content for the read, and
   // a replay of the same cascade gives each stage what it received.
-  let rate = fn(revision) { Ref(kind: "rate", id: "brl", revision:) }
+  let rate = fn(revision) {
+    model.reference(
+      name: "rate",
+      argument: "brl",
+      content: "rate at revision " <> revision,
+    )
+  }
   let moving = fn() {
     let counter = new_counter()
-    model.Sources(..sources(), read: fn(name, argument) {
-      let revision = int.to_string(next(counter))
-      Ok(model.Captured(
-        ref: Ref(kind: name, id: argument, revision:),
-        body: "rate at revision " <> revision,
-      ))
+    model.Sources(..sources(), read: fn(_, _) {
+      Ok("rate at revision " <> int.to_string(next(counter)))
     })
   }
   let abstaining =
     model.new(fn(_, sources: model.Sources) {
-      use captured <- result.try(sources.read("rate", "brl"))
-      Error(model.failure(model.Declined(captured.body)))
+      use content <- result.try(sources.read("rate", "brl"))
+      Error(model.failure(model.Declined(content)))
     })
   let answering =
     model.new(fn(_, sources: model.Sources) {
-      use captured <- result.map(sources.read("rate", "brl"))
-      answer(captured.body, [])
+      use content <- result.map(sources.read("rate", "brl"))
+      answer(content, [])
     })
   let cascade = model.cascade([abstaining, answering])
   let assert Ok(recommended) = model.run(cascade, context(), moving())
@@ -798,7 +791,13 @@ pub fn a_read_two_stages_made_replays_as_both_received_it_test() {
 
   let w = world.new()
   let _ = recommend(w, "k5", recommended)
-  let content = fn(ref: Ref) { Ok("rate at revision " <> ref.revision) }
+  // The evidence of the first content, as `capture` would have kept it.
+  let content = fn(ref: Ref) {
+    case ref == rate("1") {
+      True -> Ok("rate at revision 1")
+      False -> Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
+    }
+  }
   let assert Ok(example) =
     learning.example(
       world.read(w, desk(), "k5"),
@@ -876,16 +875,14 @@ pub fn a_record_with_one_read_of_two_contents_is_not_exported_test() {
   let _ = recommend(w, "k7", answer("x", [rate("1"), rate("1")]))
   let assert Ok(example) = export(w, "k7")
   assert learning.sources(example).read("rate", "brl")
-    == Ok(model.Captured(ref: rate("1"), body: "rate at revision 1"))
+    == Ok("rate at revision 1")
 
   // A read the archive returns falls under the same rule: one the record
   // holds at another revision is refused.
   assert learning.example(
       world.read(w, desk(), "k7"),
       as_of: memory.now(w.db),
-      from: Archive(..archive, reads: fn(_) {
-        [Read(name: "rate", argument: "brl", result: rate("3"))]
-      }),
+      from: Archive(..archive, reads: fn(_) { [rate("3")] }),
     )
     == Error(learning.TwoContents(
       name: "rate",

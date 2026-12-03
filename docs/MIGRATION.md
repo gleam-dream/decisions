@@ -1,16 +1,17 @@
 # Migrating to decisions 0.5
 
 decisions 0.5.0, decisions_otp 0.5.0 and decisions_postgres 0.6.0 are
-breaking releases. A run reads a snapshot (ADR-0082), every exported
+breaking releases. A source returns the content of a read and the library
+names it (ADR-0089), a run reads a snapshot (ADR-0082), every exported
 example replays exactly (ADR-0083), and each read is kept once (ADR-0084). The integrations expose
 the core's types, so each accepts only core 0.5; they are tagged once core
 0.5.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                                                                |
-| -------------------- | ----- | ----- | ----------------------------------------------------------------------------------------------- |
-| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once |
-| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads          |
-| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                |
+| Package              | From  | To    | What changes for the application                                                                                                |
+| -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `decisions`          | 0.4.0 | 0.5.0 | `Sources.read` returns content; a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                                          |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                                                |
 
 ```toml
 [dependencies]
@@ -20,6 +21,72 @@ decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref
 ```
 
 ## decisions
+
+### A source returns content, and the library names the read
+
+`Sources.read(name, argument)` returns `Result(String, Failure)`: the
+content the read returned. The library names the read from the call,
+`Ref(kind: name, id: argument, revision: model.digest(content))`, which
+`model.reference(name:, argument:, content:)` gives. A source can no longer
+put a read under another read's name, so the snapshot, the record and a
+replay key every read alike. `model.Captured` is removed.
+
+`model.capture` takes `name:` and `argument:` (for `source:` and
+`request:`), stores the content under `model.reference` of them and returns
+the content. A source built on it changes only in its labels:
+
+```gleam
+// Before
+read: fn(name, argument) {
+  memory.transaction(store, model.capture(
+    memory.evidence(),
+    _,
+    source: name,
+    request: argument,
+    fetch: balance,
+  ))
+  // Result(model.Captured, String): `captured.ref` and `captured.body`
+  |> result.map_error(model.ReadFailed(name, argument, _))
+  |> result.map_error(model.failure)
+}
+
+// After
+read: fn(name, argument) {
+  memory.transaction(store, model.capture(
+    memory.evidence(),
+    _,
+    name:,
+    argument:,
+    fetch: balance,
+  ))
+  // Result(String, String): the content
+  |> result.map_error(model.ReadFailed(name, argument, _))
+  |> result.map_error(model.failure)
+}
+```
+
+A source written by hand returns the content and drops its `Ref`:
+
+```gleam
+// Before
+read: fn(name, argument) {
+  Ok(model.Captured(ref: Ref(name, argument, "1"), body: "8000"))
+}
+
+// After
+read: fn(_name, _argument) { Ok("8000") }
+```
+
+A model reads the content directly: `sources.read("balance", id)` is the
+content where it was `captured.body`. Where an application needs the
+reference of content it captured itself, such as for `decisions.expand`,
+it calls `model.reference`. A source that kept evidence under a revision
+of its own keeps it under the digest instead.
+
+`learning.Read` is removed: the export's read is its reference, whose kind
+is the read's name and whose id its argument. `Example.reads` is
+`List(#(Ref, String))` and `Archive.reads` returns `List(Ref)`. The
+`decision-example.v2` document is unchanged.
 
 ### A run reads a snapshot
 
@@ -46,7 +113,7 @@ let status = sources.read("job", id)
 let status = sources.read("job", id <> "#" <> int.to_string(attempt))
 ```
 
-No type changes. Because one run never receives two contents for one read,
+The snapshot changes no type. Because one run never receives two contents for one read,
 a replay of a record written by 0.5 gives every reader, every stage of a
 cascade included, the content it received.
 

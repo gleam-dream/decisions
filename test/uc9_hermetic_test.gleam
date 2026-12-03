@@ -2,7 +2,7 @@
 //// labelled with what was known then, and replay needs no network.
 
 import decisions
-import decisions/learning.{type Archive, Archive, Read}
+import decisions/learning.{type Archive, Archive}
 import decisions/memory
 import decisions/model.{type Model, type Sources}
 import decisions/occurrence
@@ -54,7 +54,7 @@ fn context() -> Manifest {
 fn accounting(number: String) -> Model(Invoice) {
   model.new(fn(_context: Manifest, sources: Sources) {
     use found <- result.try(sources.read("tax_standing", number))
-    let service_code = case string.starts_with(found.body, "REGULAR") {
+    let service_code = case string.starts_with(found, "REGULAR") {
       True -> "4.03"
       False -> "17.01"
     }
@@ -114,9 +114,8 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
 
   // The response is immutable evidence, named on the recommendation and
   // retained in its run. The portal was called once.
-  let assert [Read(name: "tax_standing", argument:, result: evidence)] =
-    world.reads(w)(recommended.recommendation.explanation)
-  assert argument == cnpj
+  let assert [evidence] = world.reads(w)(recommended.recommendation.explanation)
+  assert #(evidence.kind, evidence.id) == #("tax_standing", cnpj)
   assert recommended.recommendation.reads == [evidence]
   assert world.commit(w.db, memory.evidence().get(_, evidence)) == Ok(standing)
   assert world.count(w.outside, "portal.calls") == 1
@@ -126,12 +125,12 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
   let assert Ok(card) =
     world.in_tx(w, fn(tx) {
       let assert Ok(card) = world.open(desk, tx, recommended.id, world.felipe)
-      let assert Ok(captured) =
+      let assert Ok(content) =
         model.capture(
           memory.evidence(),
           tx,
-          source: "representations",
-          request: "clinica-x",
+          name: "representations",
+          argument: "clinica-x",
           fetch: fn() { Ok("Ana representa a Clínica X (lastreada).") },
         )
       decisions.expand(
@@ -139,7 +138,11 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
         tx,
         card,
         read: "representations",
-        result: captured.ref,
+        result: model.reference(
+          name: "representations",
+          argument: "clinica-x",
+          content:,
+        ),
       )
     })
   assert list.map(occurrence.expansions(decisions.shown(card)), fn(e) { e.0 })
