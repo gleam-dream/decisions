@@ -817,7 +817,7 @@ list after their changes (a command kept, corrected, removed, added at a
 place, or moved) and `reasons` a reason for each item they changed; every
 corrected, removed or added item needs one (`ReasonMissing`), a move alone
 does not. A list equal to the one shown is an `Approve`; any other is a
-`Correct` to `final`, with the category `"revised"`, and the item reasons
+`Correct` to `final`, with the category `decisions.revised`, and the item reasons
 are kept on the `decided` entry (`occurrence.item_reasons`, with who gave
 each). A correction asks the policy again on the facts of the final list:
 an operator who adds a large invoice to a reply releases nothing until the

@@ -345,7 +345,7 @@ pub fn the_worked_example_test() {
     })
   assert decided
     == [
-      #(Correct(deploy_9_final(), Reason("revised", None)), [
+      #(Correct(deploy_9_final(), Reason(decisions.revised, None)), [
         #(named("build"), Reason("needs the release flag", None)),
         #(named("deploy"), Reason("deploys tomorrow", None)),
         #(named("smoke"), Reason("missed the smoke test", None)),

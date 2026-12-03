@@ -897,6 +897,13 @@ pub fn stop_for(refusal: Refusal) -> Stop {
 /// something the card does not show and must say what.
 pub const missing_context = "missing_context"
 
+/// The reason category of every correction a bundle verb records
+/// (`decide_bundle`, `review_bundle`), with no note: the verdict says only
+/// that the list was revised, and the reason for each change is the item
+/// reason beside it (`occurrence.item_reasons`). An application that
+/// counts verdict reasons reads this category as "see the item reasons".
+pub const revised = "revised"
+
 /// A refusal as one line of text, for a person.
 pub fn describe(refusal: Refusal) -> String {
   case refusal {
@@ -1809,7 +1816,7 @@ pub fn decide(
 /// the list as it stands after their changes (commands kept, corrected,
 /// removed, added or moved), and `reasons` a reason for each item they
 /// changed. It is `Approve` when `final` equals the list the card showed,
-/// and otherwise `Correct(output: final, reason: Reason("revised", None))`,
+/// and otherwise `Correct(output: final, reason: Reason(revised, None))`,
 /// given with all the checks and refusals of `decide`; the item
 /// reasons are kept on the `decided` entry (`occurrence.item_reasons`). A
 /// correction asks the policy again on the final list (`bundle_point`).
@@ -1837,10 +1844,7 @@ pub fn decide_bundle(
   reasons reasons: List(#(Item, Reason)),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
   let shown = shown_at(card)
-  let verdict = case final == shown {
-    True -> Approve
-    False -> Correct(output: final, reason: vocabulary.Reason("revised", None))
-  }
+  let verdict = bundle_verdict(shown, final)
   decide_with(
     desk,
     tx,
@@ -1876,7 +1880,7 @@ pub fn reject_bundle(
 /// bundle: `Approve` when `final` equals the list the card showed (the
 /// released list, or the list an earlier review's correction left:
 /// `occurrence.reviewed`), otherwise a
-/// correction to `final` with the category `"revised"`, with all the
+/// correction to `final` with the category `revised`, with all the
 /// checks and refusals of `review`. The same reasons are required and
 /// refused as for `decide_bundle`, and they are kept on the `reviewed`
 /// entry. A review releases nothing and asks no policy; it is what
@@ -1890,10 +1894,7 @@ pub fn review_bundle(
   reasons reasons: List(#(Item, Reason)),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
   let shown = shown_at(card)
-  let verdict = case final == shown {
-    True -> Approve
-    False -> Correct(output: final, reason: vocabulary.Reason("revised", None))
-  }
+  let verdict = bundle_verdict(shown, final)
   review_with(
     desk,
     tx,
@@ -1923,6 +1924,21 @@ pub fn reject_reviewed_bundle(
     Reject(reason),
     bundle_reasons(shown, shown, reasons, card.validator, required: False),
   )
+}
+
+/// The verdict a bundle verb gives for `final` on a card that showed
+/// `shown`: an approval of the same list, and otherwise a correction to
+/// `final` whose reason is the category `revised`. The whole correction
+/// carries no reason of its own, because every change in it has one.
+fn bundle_verdict(shown: Bundle(o), final: Bundle(o)) -> Verdict(Bundle(o)) {
+  case final == shown {
+    True -> Approve
+    False ->
+      Correct(
+        output: final,
+        reason: vocabulary.Reason(category: revised, note: None),
+      )
+  }
 }
 
 /// The output that stood when the card was shown: the output of the

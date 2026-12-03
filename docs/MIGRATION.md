@@ -83,7 +83,8 @@ decisions.decide_bundle(desk, tx, card, final: edited, reasons: [
 ```
 
 - `decide_bundle` gives `Approve` when `final` equals the list shown, and
-  otherwise `Correct(final, Reason("revised", None))`. Every corrected,
+  otherwise `Correct(final, Reason(decisions.revised, None))`: the
+  category `"revised"`, with no reason for the whole. Every corrected,
   removed or added item needs a reason; a move alone does not. Reject
   outright with `reject_bundle(desk, tx, card, reason:, reasons:)`, and
   review a sampled release with `review_bundle` or
