@@ -2101,12 +2101,11 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   ]
   let explanation =
     vocabulary.Cascaded(
-      abstained: [
-        vocabulary.Abstention(
-          reads: [vocabulary.Ref("price_list", "2026", "1")],
-          reason: "no rule for an invoice",
-        ),
-      ],
+      first: vocabulary.Abstention(
+        reads: [vocabulary.Ref("price_list", "2026", "1")],
+        reason: "no rule for an invoice",
+      ),
+      rest: [],
       answer: RuleFired("order"),
     )
   let assert Ok(_) =

@@ -311,10 +311,8 @@ pub fn a_cascade_shows_the_stages_that_abstained_test() {
   assert recommended.reads == [read("llm", "s3")]
   let explanation =
     Cascaded(
-      abstained: [
-        Abstention(reads: [read("rule", "s1")], reason: "no rule"),
-        Abstention(reads: [read("classifier", "s2")], reason: "unsure"),
-      ],
+      first: Abstention(reads: [read("rule", "s1")], reason: "no rule"),
+      rest: [Abstention(reads: [read("classifier", "s2")], reason: "unsure")],
       answer: RuleFired("probe"),
     )
   assert recommended.explanation == explanation
@@ -323,6 +321,14 @@ pub fn a_cascade_shows_the_stages_that_abstained_test() {
       wire.explanation_decoder(),
     )
     == Ok(explanation)
+
+  // A stored cascade that names no abstention is no explanation: a
+  // cascade whose first stage answers keeps that stage's own.
+  let assert Error(_) =
+    json.parse(
+      "{\"t\":\"cascaded\",\"abstained\":[],\"answer\":{\"t\":\"own_act\"}}",
+      wire.explanation_decoder(),
+    )
 
   // A first stage that answers keeps its own explanation.
   let assert Ok(direct) =
@@ -379,7 +385,8 @@ pub fn a_nested_cascade_keeps_abstaining_reads_off_the_recommendation_test() {
   let inner = model.cascade([abstains(), answers()])
   let expected =
     Cascaded(
-      abstained: [Abstention(reads: [read("rule", "s1")], reason: "no rule")],
+      first: Abstention(reads: [read("rule", "s1")], reason: "no rule"),
+      rest: [],
       answer: RuleFired("probe"),
     )
   // As a stage of another cascade, and run inside another model.
@@ -415,7 +422,7 @@ pub fn a_reporting_stage_is_believed_test() {
   }
   let assert Ok(abstained) =
     model.run(model.cascade([agent(False), answers()]), context(), sources())
-  let assert Cascaded(abstained: [Abstention(reads:, reason: "no")], ..) =
+  let assert Cascaded(first: Abstention(reads:, reason: "no"), rest: [], ..) =
     abstained.explanation
   assert reads == [read("tool", "kept")]
   let assert Ok(answered) =
@@ -450,7 +457,8 @@ pub fn a_reporting_stage_that_reports_no_reads_has_none_test() {
   assert after.reads == []
   assert after.explanation
     == Cascaded(
-      abstained: [Abstention(reads: [], reason: "no")],
+      first: Abstention(reads: [], reason: "no"),
+      rest: [],
       answer: RuleFired("probe"),
     )
   assert model.run(model.cascade([declining]), context(), sources())

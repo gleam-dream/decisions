@@ -214,8 +214,8 @@ A model run keeps what it received (ADR-0079).
   `attempt.failure.reads`, and the cause `attempt.failure.cause`. The stored
   entry is unchanged but for its new `reads` member, and attempts written by
   0.3 decode with none.
-- `vocabulary.Explanation` gains `Cascaded(abstained, answer)`: add a branch
-  where you match every variant.
+- `vocabulary.Explanation` gains `Cascaded(first, rest, answer)`: add a
+  branch where you match every variant.
 - A recommendation's reads keep repeats, in the order received.
 - `model.cascade` takes models: `cascade(stages: List(Model(output)))`.
   `model.Stage` and `model.stage` are removed. Pass a model where you passed

@@ -100,10 +100,11 @@ pub type Explanation {
   RunAction(run: String, action: String)
   OwnAct
   /// A cascade's answer (`decisions/model.cascade`) after earlier stages
-  /// abstained: each abstaining stage in order, then the explanation of
-  /// the stage that answered. A cascade whose first stage answers keeps
-  /// that stage's explanation as it is.
-  Cascaded(abstained: List(Abstention), answer: Explanation)
+  /// abstained: the first stage that abstained, the stages that abstained
+  /// after it in order, then the explanation of the stage that answered.
+  /// At least one stage abstained: a cascade whose first stage answers
+  /// keeps that stage's explanation as it is.
+  Cascaded(first: Abstention, rest: List(Abstention), answer: Explanation)
 }
 
 /// A cascade stage that abstained: the reads it received, in order, and

@@ -236,11 +236,12 @@ fn first(
         Ok(recommendation) ->
           Ok(case list.reverse(abstained) {
             [] -> recommendation
-            abstained ->
+            [first, ..rest] ->
               Recommendation(
                 ..recommendation,
                 explanation: Cascaded(
-                  abstained:,
+                  first:,
+                  rest:,
                   answer: recommendation.explanation,
                 ),
               )
@@ -368,8 +369,8 @@ fn in_order(named named: List(Ref), observed observed: List(Ref)) -> List(Ref) {
 /// The reads of the cascade stages that abstained, in the order received.
 fn abstained_reads(explanation: Explanation) -> List(Ref) {
   case explanation {
-    Cascaded(abstained:, answer:) ->
-      list.flat_map(abstained, fn(stage) { stage.reads })
+    Cascaded(first:, rest:, answer:) ->
+      list.flat_map([first, ..rest], fn(stage) { stage.reads })
       |> list.append(abstained_reads(answer))
     _ -> []
   }

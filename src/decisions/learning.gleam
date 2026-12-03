@@ -708,8 +708,8 @@ fn read_of(ref: Ref) -> Read {
 /// the order they were received.
 fn abstained_reads(explanation: Explanation) -> List(Ref) {
   case explanation {
-    Cascaded(abstained:, answer:) ->
-      list.flat_map(abstained, fn(stage) { stage.reads })
+    Cascaded(first:, rest:, answer:) ->
+      list.flat_map([first, ..rest], fn(stage) { stage.reads })
       |> list.append(abstained_reads(answer))
     _ -> []
   }
