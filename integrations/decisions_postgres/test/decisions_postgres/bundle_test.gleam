@@ -298,6 +298,7 @@ fn orders(
     )
   decisions.desk(
     decisions.bundle_point(point, of: wire.text())
+      |> decisions.hands_to(review_point)
       |> decisions.item_fact(kind(), fn(command) {
         string.split(command, " ") |> list.first |> result.unwrap("")
       }),
@@ -324,12 +325,7 @@ fn orders(
   |> decisions.item_policy(under: fn(_) { Ok(items) })
   |> decisions.handing_over(
     hand: fn(tx, h) {
-      decisions.recommend_once(
-        review(env, review_point, point),
-        tx,
-        key: h.key,
-        proposal: decisions.delegated(h),
-      )
+      decisions.take(review(env, review_point, point), tx, h)
       |> result.map(fn(_) { Nil })
       |> result.map_error(decisions.DeskRefused)
     },

@@ -71,6 +71,7 @@ fn orders() -> Desk(Bundle(String), Bundled, Tx) {
     )
   decisions.desk(
     decisions.bundle_point("orders", of: wire.text())
+      |> decisions.hands_to("invoice-review")
       |> decisions.item_fact(kind(), fn(command) {
         string.split(command, " ") |> list.first |> result.unwrap("")
       }),
@@ -93,12 +94,7 @@ fn orders() -> Desk(Bundle(String), Bundled, Tx) {
   |> decisions.item_policy(under: fn(_) { Ok(items) })
   |> decisions.handing_over(
     hand: fn(tx, h) {
-      decisions.recommend_once(
-        review(),
-        tx,
-        key: h.key,
-        proposal: decisions.delegated(h),
-      )
+      decisions.take(review(), tx, h)
       |> result.map(fn(_) { Nil })
       |> result.map_error(decisions.DeskRefused)
     },

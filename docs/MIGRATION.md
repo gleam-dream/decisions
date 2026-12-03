@@ -144,12 +144,16 @@ A desk without an item policy behaves as before. With one
 each command is pre-judged and a bundle with an item still needing a person
 never proceeds. Every bundle point declares seven judgment counts
 (`fact.pending()` and the others): an application fact of one of those names
-on a bundle point is refused by `publishable`. Hand-over needs
+on a bundle point is refused by `publishable`. Hand-over needs the delegate
+points declared on the bundle point (`decisions.hands_to`),
 `decisions.handing_over` on the bundle desk and `decisions.returning` on the
 delegate desk, whose handlers fail with `HandlerFailure` (wrap a verb's
-refusal in `DeskRefused`), and a delegate desk that drives
-`decisions.returns_only()`. `Return` and `Recall` are opaque: pass them to
-`returned` and `recall` as the handlers receive them. A return only records:
+refusal in `DeskRefused`). `HandOver`, `Return` and `Recall` are opaque:
+pass them to `take`, `returned` and `recall` as the handlers receive them.
+`take` recommends the delegate occurrence itself, and its release runs no
+tool: a delegate desk drives whatever tool its point has for occurrences
+recommended at it directly. `recommend` and `recommend_once` refuse the
+trigger kind `hand_over` (`ReservedTrigger`). A return only records:
 the bundle is then due at once, and its next wake-up asks the policy again
 and releases the list it lets through, so deliver wake-ups.
 
@@ -163,8 +167,8 @@ and releases the list it lets through, so deliver wake-ups.
   Records written by 0.3 decode with them empty.
 - `vocabulary.ExpiryCause` gains `Recalled`.
 - `Refusal` gains `PolicyDenies`, `ItemUnjudged`, `BadJudgment`, `NothingLeft`,
-  `ItemHandedOver`, `NotHandedOver`, `HandOverFailed`, `ReturnFailed` and
-  `RecallFailed`; `disposition` classifies each.
+  `ItemHandedOver`, `NotHandedOver`, `HandOverFailed`, `ReturnFailed`,
+  `RecallFailed` and `ReservedTrigger`; `disposition` classifies each.
 - `occurrence.Status` gains `WaitingForReturns`, for a bundle that waits
   for the items it handed over (a head keeps it as `recommended`), and
   `ItemState` is as ADR-0078 describes; the card

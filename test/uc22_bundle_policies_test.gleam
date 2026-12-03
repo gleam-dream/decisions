@@ -658,11 +658,7 @@ fn review_desk_with(
 ) -> Desk(Command, Ordinary, Tx) {
   decisions.desk(
     review_point(),
-    drives: fn(_) {
-      Gated(name: "return", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-        Ok(Nil)
-      })
-    },
+    drives: invoicer,
     under: fn(_) {
       Ok(policies.checked(
         version: 1,
@@ -689,7 +685,9 @@ fn order_desk_with(
   strict: Bool,
 ) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
-    itemised() |> decisions.valid_for(duration.hours(72)),
+    itemised()
+      |> decisions.hands_to("invoice-review")
+      |> decisions.valid_for(duration.hours(72)),
     drives: fn(_) {
       Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
         Ok(world.push(
@@ -726,12 +724,7 @@ fn order_desk_with(
   |> decisions.item_policy(under: fn(_) { Ok(handing_rules(hand_large)) })
   |> decisions.handing_over(
     hand: fn(tx, h) {
-      decisions.recommend_once(
-        review_desk_with(hand_large, strict),
-        tx,
-        key: h.key,
-        proposal: decisions.delegated(h),
-      )
+      decisions.take(review_desk_with(hand_large, strict), tx, h)
       |> result.map(fn(_) { Nil })
       |> result.map_error(decisions.DeskRefused)
     },
@@ -740,6 +733,14 @@ fn order_desk_with(
       |> result.map_error(decisions.DeskRefused)
     },
   )
+}
+
+/// The delegate point's own tool: it issues an invoice recommended at the
+/// point directly. A handed-over item never reaches it.
+fn invoicer(_: Command) -> decisions.Gated(Command, Tx) {
+  Gated(name: "invoicer", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
+    Ok(world.push(tx, "invoiced", show(decisions.output(out))))
+  })
 }
 
 fn show(command: Command) -> String {
@@ -1532,7 +1533,8 @@ pub fn a_judgment_answers_the_card_it_was_started_from_test() {
   // Applied to a list of the caller's making, it shows what it would do
   // there and decides nothing.
   let elsewhere = order([#("invoice", IssueInvoice(9000))])
-  let applied = bundle.apply(judgment, to: elsewhere, set_aside: [], out: [])
+  let applied =
+    bundle.apply(judgment, to: elsewhere, set_aside: [], out: [], delegates: [])
   assert bundle.outcome(applied) == Ok(elsewhere)
   assert bundle.faults(applied) == []
   let assert Ok(released) =
@@ -1569,11 +1571,7 @@ fn review_desk_to(
 ) -> Desk(Command, Ordinary, Tx) {
   decisions.desk(
     review_point(),
-    drives: fn(_) {
-      Gated(name: "return", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-        Ok(Nil)
-      })
-    },
+    drives: invoicer,
     under: fn(_) {
       Ok(policies.checked(
         version: 1,
@@ -1599,6 +1597,7 @@ fn order_desk_under(
   let finance = fn() { review_desk_to(fn() { order_desk_under(read) }) }
   decisions.desk(
     itemised()
+      |> decisions.hands_to("invoice-review")
       |> decisions.answer(credit_ok(), from: "credit.check")
       |> decisions.valid_for(duration.hours(72)),
     drives: sender,
@@ -1609,12 +1608,7 @@ fn order_desk_under(
   |> decisions.consulting(fn(_, _) { Ok(Nil) })
   |> decisions.handing_over(
     hand: fn(tx, h) {
-      decisions.recommend_once(
-        finance(),
-        tx,
-        key: h.key,
-        proposal: decisions.delegated(h),
-      )
+      decisions.take(finance(), tx, h)
       |> result.map(fn(_) { Nil })
       |> result.map_error(decisions.DeskRefused)
     },
@@ -1790,4 +1784,213 @@ pub fn several_approvals_are_counted_afresh_after_a_return_test() {
   assert world.all(w.db, "sent")
     == ["reply=thanks,invoice=invoice 1200,followup=followup 7"]
   world.invariants_hold(w, [testing.audit_record(d)])
+}
+
+// -- The library owns the delegate ----------------------------------------------------
+
+/// A bundle desk that hands invoices of 1000 or more to `invoice-review`
+/// through `hand`.
+fn order_desk_handing(
+  hand: fn(Tx, decisions.HandOver(Command)) ->
+    Result(Nil, decisions.HandlerFailure),
+) -> Desk(Bundle(Command), Bundled, Tx) {
+  decisions.desk(
+    itemised()
+      |> decisions.hands_to("invoice-review")
+      |> decisions.valid_for(duration.hours(72)),
+    drives: sender,
+    under: fn(_) { Ok(bundle_rules()) },
+    over: memory.port(),
+  )
+  |> decisions.item_policy(under: fn(_) { Ok(handing_rules(True)) })
+  |> decisions.handing_over(hand:, recall: fn(_, _) { Ok(Nil) })
+}
+
+/// A proposal of one command, as an application recommends one directly.
+fn direct(key: String, command: Command) -> decisions.Proposal(Command) {
+  decisions.proposal(
+    trigger: Trigger(kind: "message", id: key),
+    about: world.ana,
+    context: Manifest(refs: [], renderer: "invoice-1"),
+    recommending: Recommendation(
+      output: command,
+      by: Rules("order-model", "1"),
+      explanation: RuleFired("order"),
+      signals: [],
+      reads: [],
+    ),
+  )
+}
+
+/// The delegate desk drives a real tool, and a handed-over command still
+/// reaches the world once: the delegate's release runs no tool, and the
+/// bundle's tool runs the list.
+pub fn a_handed_over_command_is_released_once_by_the_bundle_test() {
+  let w = world.new()
+  let d = order_desk(True)
+  let finance = review_desk(True)
+  let _ = recommend(w, d, "order-139", order_77())
+  let c = card(w, d, "order-139", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c) |> bundle.keep(named("followup"), reason: None),
+    ))
+  let assert Ok(judged) =
+    review_by_bo(w, finance, "order-139/invoice/1", vocabulary.Approve)
+  let assert occurrence.Released(..) = judged.status
+  // Its release names the return in place of a tool, and ran none.
+  let assert Ok(entry.Entry(event: entry.Released(tool:, relied:, ..), ..)) =
+    list.last(judged.entries)
+  assert tool == decisions.return_tool
+  assert relied == []
+  assert world.all(w.db, "invoiced") == []
+  wake_bundle(w, d, "order-139")
+  assert world.all(w.db, "sent")
+    == ["reply=thanks,invoice=invoice 1200,followup=followup 7"]
+  assert world.all(w.db, "invoiced") == []
+  // An invoice recommended at the point directly is an ordinary
+  // occurrence: its release runs the point's tool.
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_once(
+      finance,
+      _,
+      key: "invoice-9",
+      proposal: direct("invoice-9", IssueInvoice(30)),
+    ))
+  let assert Ok(_) = review_by_bo(w, finance, "invoice-9", vocabulary.Approve)
+  assert world.all(w.db, "invoiced") == ["invoice 30"]
+}
+
+/// The delegate occurrence is the library's: its id is the hand-over's
+/// key, and a hand-over taken again makes no second one.
+pub fn a_hand_over_taken_again_makes_no_second_delegate_test() {
+  let w = world.new()
+  let finance = review_desk(True)
+  let d =
+    order_desk_handing(fn(tx, h) {
+      let first = decisions.take(finance, tx, h)
+      let again = decisions.take(finance, tx, h)
+      world.push(tx, "taken", case first, again {
+        Ok(a), Ok(b) if a == b -> a.id
+        _, _ -> "the second differs"
+      })
+      Ok(Nil)
+    })
+  let _ = recommend(w, d, "order-136", reply_and_invoice())
+  assert world.all(w.db, "taken") == ["order-136/invoice/1"]
+  let taken = world.read(w, finance, "order-136/invoice/1")
+  assert kinds(taken) == ["recommended", "policy_applied"]
+  assert taken.parent == Some(vocabulary.ParentOccurrence("order-136"))
+  assert taken.recommendation.output == IssueInvoice(1200)
+}
+
+/// A hand-over is taken only at the point it names, and only under a key
+/// that holds nothing else.
+pub fn a_hand_over_is_taken_only_at_its_point_and_key_test() {
+  let w = world.new()
+  let refunds =
+    decisions.desk(
+      decisions.point("refund-review", command_codec()),
+      drives: invoicer,
+      under: fn(_) { Ok(deny_policy()) },
+      over: memory.port(),
+    )
+  let misrouted =
+    order_desk_handing(fn(tx, h) {
+      decisions.take(refunds, tx, h)
+      |> result.replace(Nil)
+      |> result.map_error(decisions.DeskRefused)
+    })
+  assert world.in_tx(w, decisions.recommend_once(
+      misrouted,
+      _,
+      key: "order-137",
+      proposal: proposal("order-137", reply_and_invoice()),
+    ))
+    == Error(decisions.HandOverFailed(
+      point: "invoice-review",
+      reason: "the hand-over was given to the desk of refund-review",
+    ))
+  // An occurrence already under the delegate key is not this hand-over's.
+  let finance = review_desk(True)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_once(
+      finance,
+      _,
+      key: "order-138/invoice/1",
+      proposal: direct("order-138/invoice/1", IssueInvoice(30)),
+    ))
+  let routed =
+    order_desk_handing(fn(tx, h) {
+      assert decisions.hand_over_point(h) == "invoice-review"
+      decisions.take(finance, tx, h)
+      |> result.replace(Nil)
+      |> result.map_error(decisions.DeskRefused)
+    })
+  assert world.in_tx(w, decisions.recommend_once(
+      routed,
+      _,
+      key: "order-138",
+      proposal: proposal("order-138", reply_and_invoice()),
+    ))
+    == Error(decisions.KeyTaken("invoice-review"))
+}
+
+/// Only `take` recommends a delegate occurrence: an application's proposal
+/// with the library's trigger kind is refused, since its release would run
+/// no tool.
+pub fn an_application_cannot_recommend_a_delegate_occurrence_test() {
+  let w = world.new()
+  let forged =
+    decisions.proposal(
+      trigger: Trigger(kind: "hand_over", id: "order-1/invoice/1"),
+      about: world.ana,
+      context: Manifest(refs: [], renderer: "invoice-1"),
+      recommending: Recommendation(
+        output: IssueInvoice(30),
+        by: Rules("order-model", "1"),
+        explanation: RuleFired("order"),
+        signals: [],
+        reads: [],
+      ),
+    )
+    |> decisions.hanging_from(vocabulary.ParentOccurrence("order-1"))
+  assert world.in_tx(w, decisions.recommend(review_desk(True), _, forged))
+    == Error(decisions.ReservedTrigger("hand_over"))
+  assert world.in_tx(w, decisions.recommend_once(
+      review_desk(True),
+      _,
+      key: "order-1/invoice/1",
+      proposal: forged,
+    ))
+    == Error(decisions.ReservedTrigger("hand_over"))
+}
+
+/// An item goes only to a delegate point the bundle point declares: an
+/// item policy that names another is not publishable, and a judgment that
+/// names another is refused.
+pub fn an_item_is_handed_only_to_a_declared_delegate_point_test() {
+  assert decisions.item_publishable(itemised(), handing_rules(True))
+    == Error([policy.UndeclaredDelegate("invoice-review")])
+  let declaring = itemised() |> decisions.hands_to("invoice-review")
+  assert decisions.item_publishable(declaring, handing_rules(True)) == Ok(Nil)
+  assert decisions.delegates(declaring) == ["invoice-review"]
+  let w = world.new()
+  let d = order_desk(False)
+  let _ = recommend(w, d, "order-140", order_77())
+  let c = card(w, d, "order-140", ana)
+  let judgment =
+    decisions.judging(c)
+    |> bundle.keep(named("followup"), reason: None)
+    |> bundle.hand_over(named("invoice"), to: "legal-review")
+  assert world.in_tx(w, decisions.preview(d, _, c, judgment))
+    == Error(decisions.BadJudgment(bundle.NotADelegate("legal-review")))
+  assert world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+    == Error(decisions.BadJudgment(bundle.NotADelegate("legal-review")))
+  // Nothing was written, and no delegate occurrence exists.
+  assert kinds(world.read(w, d, "order-140"))
+    == ["recommended", "policy_applied", "opened"]
 }

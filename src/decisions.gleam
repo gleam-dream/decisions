@@ -149,6 +149,8 @@ type BundleOps(output) {
     /// Whether the item named holds the same command in both lists.
     same_item: fn(output, output, String) -> Bool,
     item_facts: List(#(String, Kind, fn(output, String) -> Result(Fact, Nil))),
+    /// The points an item of this bundle may be handed to (`hands_to`).
+    delegates: List(String),
   )
 }
 
@@ -257,7 +259,7 @@ pub fn bundle_point(
     reviewers: None,
     withdrawers: None,
     after_correction: AsksAgain(
-      BundleOps(names:, without:, same_item:, item_facts: []),
+      BundleOps(names:, without:, same_item:, item_facts: [], delegates: []),
     ),
   )
 }
@@ -292,6 +294,41 @@ pub fn item_fact(
   }
 }
 
+/// Declare a delegate point of this bundle point (ADR 0078): a point an
+/// item may be handed to, by an operator's `bundle.hand_over` or by an item
+/// policy's `HandTo`. A hand-over to any other point is refused: an item
+/// policy that names one is not publishable (`item_publishable`), and a
+/// judgment that names one is a `BadJudgment`. So a point that nobody
+/// wired to judge an item is found when the policy is published, not at
+/// every admission. Wire each declared point with `handing_over`.
+pub fn hands_to(
+  point: Point(Bundle(o), Bundled),
+  name: String,
+) -> Point(Bundle(o), Bundled) {
+  case point.after_correction {
+    KeepsTheAnswer -> point
+    AsksAgain(items: ops) ->
+      Point(
+        ..point,
+        after_correction: AsksAgain(
+          BundleOps(
+            ..ops,
+            delegates: list.unique(list.append(ops.delegates, [name])),
+          ),
+        ),
+      )
+  }
+}
+
+/// The delegate points this point declares (`hands_to`), in the order
+/// declared: the points a screen may offer for handing an item over.
+pub fn delegates(point: Point(o, k)) -> List(String) {
+  case point.after_correction {
+    AsksAgain(items: ops) -> ops.delegates
+    KeepsTheAnswer -> []
+  }
+}
+
 /// Every fact an item policy for this point may read, with its type.
 pub fn item_declared(point: Point(o, k)) -> List(#(String, Kind)) {
   case point.after_correction {
@@ -317,13 +354,18 @@ pub fn item_facts(point: Point(o, k), output: o, item: String) -> Facts {
 }
 
 /// Whether an item policy may be published for this point: it reads only
-/// item facts the point declares, each as its declared type. The desk
-/// checks it again each time it reads one.
+/// item facts the point declares, each as its declared type, and hands
+/// commands only to the delegate points the point declares (`hands_to`).
+/// The desk checks it again each time it reads one.
 pub fn item_publishable(
   point: Point(o, k),
   policy: ItemPolicy,
 ) -> Result(Nil, List(Fault)) {
-  item_policy.check(policy, declared: item_declared(point))
+  item_policy.check(
+    policy,
+    declared: item_declared(point),
+    delegates: delegates(point),
+  )
 }
 
 /// Where a declared fact comes from. Each name a point declares has one
@@ -715,27 +757,33 @@ pub fn desk(
 }
 
 /// One item of a bundle handed to a delegate point, as the bundle desk's
-/// `handing_over` handler receives it (ADR 0078): recommend it at the
-/// delegate point under `key` with `delegated(hand_over)`, in the same
-/// transaction.
-pub type HandOver(o) {
+/// `handing_over` handler receives it (ADR 0078): pass it to `take` on the
+/// desk of the delegate point it names (`hand_over_point`), in the same
+/// transaction. Only the library builds one and only `take` reads it, so
+/// the delegate occurrence is always the library's own: its id is the key
+/// the bundle later recalls and matches its return by.
+pub opaque type HandOver(o) {
   HandOver(
     /// The bundle occurrence the item belongs to.
     bundle: String,
-    item: Item,
     point: String,
-    /// The key to recommend the delegate occurrence under: the bundle's id,
-    /// the item's name and the how-manieth hand-over of the item this is.
+    /// The id of the delegate occurrence: the bundle's id, the item's name
+    /// and the how-manieth hand-over of the item this is.
     key: String,
-    command: o,
     subject: Subject,
     /// The bundle recommendation's context, whole, and a reference to the
     /// bundle's record at its recommendation (`Ref("occurrence", bundle,
     /// seq)`), so the delegate's card can show the other commands as
     /// recommended and none of the operators' judgments.
     context: Manifest,
+    /// The one command, with the bundle's recommender and no signals.
     recommendation: Recommendation(o),
   )
+}
+
+/// The delegate point a hand-over goes to: the desk to `take` it at.
+pub fn hand_over_point(hand_over: HandOver(o)) -> String {
+  hand_over.point
 }
 
 /// A delegate occurrence the bundle no longer needs, because the bundle
@@ -798,26 +846,30 @@ fn delegate_key(bundle: String, item: String, n: Int) -> String {
   bundle <> "/" <> escaped <> "/" <> int.to_string(n)
 }
 
-/// A gated tool for a delegate point (ADR 0078): its release is the return
-/// to the bundle, so it runs nothing. Wire it as the delegate desk's
-/// `drives`; a tool that ran the command would run it twice, once here
-/// and once with the bundle.
-pub fn returns_only() -> fn(o) -> Gated(o, tx) {
-  fn(_) {
-    Gated(name: "return", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-      Ok(Nil)
-    })
+/// The trigger kind of a delegate occurrence's proposal. Only `take`
+/// recommends with it: `recommend` and `recommend_once` refuse it
+/// (`ReservedTrigger`), because the release of a delegate occurrence runs
+/// no tool.
+const hand_over_kind = "hand_over"
+
+/// The name a delegate occurrence's `released` entry gives in place of a
+/// gated tool: its release is the return to its bundle.
+pub const return_tool = "return"
+
+/// Whether the occurrence is a delegate occurrence: one `take` recommended
+/// for an item a bundle handed over.
+fn is_delegate(current: Occurrence(o)) -> Bool {
+  case current.parent, current.trigger.kind == hand_over_kind {
+    Some(vocabulary.ParentOccurrence(_)), True -> True
+    _, _ -> False
   }
 }
 
-/// The trigger kind of a delegate occurrence's proposal.
-const hand_over_kind = "hand_over"
-
 /// How a bundle point's desk hands an item to a delegate point and takes
-/// one back (ADR 0078). `hand` recommends at the delegate point, usually
-/// `decisions.recommend_once(delegate, tx, key: h.key, proposal:
-/// decisions.delegated(h))`; `recall` expires a delegate occurrence whose
-/// bundle settled first, with `decisions.recall`. Both run in the
+/// one back (ADR 0078). `hand` passes the hand-over to `decisions.take` on
+/// the desk of the delegate point it names (`hand_over_point`); `recall`
+/// expires a delegate occurrence whose bundle settled first, with
+/// `decisions.recall` on that desk (`recall_point`). Both run in the
 /// transaction of the verb that needs them.
 pub fn handing_over(
   desk: Desk(Bundle(o), Bundled, tx),
@@ -833,19 +885,17 @@ pub fn handing_over(
     {
       Error(Nil) ->
         Error(ApplicationFailed("the bundle holds no item " <> name))
-      Ok(#(item, command)) ->
+      Ok(#(_, command)) ->
         hand(
           tx,
           HandOver(
             bundle: current.id,
-            item:,
             point:,
             key: delegate_key(
               current.id,
               name,
               occurrence.hand_overs(current, name),
             ),
-            command:,
             subject: current.subject,
             context: vocabulary.Manifest(
               ..current.context,
@@ -882,21 +932,57 @@ fn recommended_seq(current: Occurrence(o)) -> Int {
   |> result.unwrap(1)
 }
 
-/// The proposal of a handed-over item at its delegate point: its trigger
-/// names the hand-over, it hangs from the bundle, and it carries the
-/// bundle's context and recommender with the one command as its output.
-pub fn delegated(hand_over: HandOver(o)) -> Proposal(o) {
-  proposal(
-    trigger: vocabulary.Trigger(kind: hand_over_kind, id: hand_over.key),
-    about: hand_over.subject,
-    context: hand_over.context,
-    recommending: hand_over.recommendation,
+/// Recommend the delegate occurrence of a hand-over at its delegate point
+/// (ADR 0078), in the transaction of the hand-over: the bundle desk's
+/// `hand` handler calls it with the hand-over it received, on the desk of
+/// the point the hand-over names.
+///
+/// The occurrence is the library's own. Its id is the hand-over's key, its
+/// trigger names the hand-over, it hangs from the bundle, and it carries
+/// the bundle's context and recommender with the one command as its
+/// output. It is judged with the ordinary verbs; its release runs no tool
+/// and is the return to the bundle.
+///
+/// A hand-over taken again finds the occurrence it made and writes
+/// nothing. A desk of another point than the hand-over names is refused
+/// `HandOverFailed`, and a key that already holds an occurrence which is
+/// not this hand-over's `KeyTaken`.
+pub fn take(
+  desk: Desk(o, Ordinary, tx),
+  tx: tx,
+  hand_over: HandOver(o),
+) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(check(
+    desk.point.name == hand_over.point,
+    HandOverFailed(
+      point: hand_over.point,
+      reason: "the hand-over was given to the desk of " <> desk.point.name,
+    ),
+  ))
+  let trigger = vocabulary.Trigger(kind: hand_over_kind, id: hand_over.key)
+  let parent = vocabulary.ParentOccurrence(hand_over.bundle)
+  use taken <- result.try(recommend_keyed(
+    desk,
+    tx,
+    hand_over.key,
+    proposal(
+      trigger:,
+      about: hand_over.subject,
+      context: hand_over.context,
+      recommending: hand_over.recommendation,
+    )
+      |> hanging_from(parent),
+  ))
+  // An occurrence already under the key must be this hand-over's own.
+  check(
+    taken.trigger == trigger && taken.parent == Some(parent),
+    KeyTaken(point: taken.point),
   )
-  |> hanging_from(vocabulary.ParentOccurrence(hand_over.bundle))
+  |> result.replace(taken)
 }
 
 /// How a delegate point's desk returns its results (ADR 0078): when an
-/// occurrence it recommended from `delegated` settles, `with` runs in the
+/// occurrence `take` recommended at it settles, `with` runs in the
 /// same transaction and passes the `Return` to `returned` on the bundle
 /// desk. A recalled occurrence returns nothing.
 pub fn returning(
@@ -913,9 +999,9 @@ pub fn returning(
 }
 
 /// The return a settled delegate occurrence sends its bundle, or `None`
-/// when it is not a delegate occurrence (one recommended from
-/// `delegated`), has not settled, or was recalled. Only the library builds
-/// a `Return`, from the record, so none can be forged.
+/// when it is not a delegate occurrence (one `take` recommended), has not
+/// settled, or was recalled. Only the library builds a `Return`, from the
+/// record, so none can be forged.
 pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
   case current.parent, current.trigger.kind == hand_over_kind {
     Some(vocabulary.ParentOccurrence(id: bundle)), True -> {
@@ -926,7 +1012,7 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
       let sent = fn(outcome) {
         Some(Return(
           bundle:,
-          key: current.trigger.id,
+          key: current.id,
           from: current.point,
           by:,
           outcome:,
@@ -1184,8 +1270,13 @@ pub type Refusal {
   DeadlinePassedBefore(deadline: Timestamp)
   /// `recommend_once` or `record_failure` was given a key that an
   /// occurrence of another point already holds. Keys are one namespace
-  /// across every point of a store.
+  /// across every point of a store. `take` refuses with it a key whose
+  /// occurrence is not the hand-over's own.
   KeyTaken(point: String)
+  /// `recommend` or `recommend_once` was given a proposal whose trigger
+  /// has a kind the library keeps for itself: `hand_over`, the trigger of
+  /// a delegate occurrence, which only `take` recommends.
+  ReservedTrigger(kind: String)
   /// The policy could not be read.
   NoPolicy(reason: String)
   /// The policy read for this point fails `publishable`.
@@ -1306,7 +1397,8 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | Unpublishable(_)
     | InvalidFacts(_)
     | Unencodable(_)
-    | KeyTaken(_) -> Poisoned
+    | KeyTaken(_)
+    | ReservedTrigger(_) -> Poisoned
     UnknownOccurrence
     | NotRecommended(_)
     | NotAwaiting
@@ -1412,6 +1504,10 @@ pub fn describe(refusal: Refusal) -> String {
       "the judgment names " <> item <> ", which is out with its delegate point"
     BadJudgment(fault: bundle.HandedAndJudged(item:)) ->
       "the judgment both hands " <> item <> " over and judges it"
+    BadJudgment(fault: bundle.NotADelegate(point:)) ->
+      "the judgment hands an item to "
+      <> point
+      <> ", which the point does not declare as a delegate"
     NothingLeft -> "the judgment leaves no command; reject the list instead"
     ItemHandedOver(item:) ->
       "the item " <> item <> " is out with its delegate point"
@@ -1421,6 +1517,8 @@ pub fn describe(refusal: Refusal) -> String {
     RecallFailed(point:, reason:) ->
       "recalling the item at " <> point <> " failed: " <> reason
     KeyTaken(point:) -> "the key is taken by an occurrence of " <> point
+    ReservedTrigger(kind:) ->
+      "the trigger kind " <> kind <> " is the library's own"
     SupersededBefore(event:) ->
       "superseded by " <> event <> " before it was recommended"
     DeadlinePassedBefore(deadline:) ->
@@ -1449,9 +1547,19 @@ pub fn recommend(
   tx: tx,
   proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(own_trigger(proposal))
   let id = desk.port.new_id(tx)
   use now <- result.try(clock(desk, tx))
   begin(desk, tx, id, proposal, [], None, now)
+}
+
+/// A proposal an application recommends carries no trigger kind the
+/// library keeps for itself.
+fn own_trigger(proposal: Proposal(o)) -> Result(Nil, Refusal) {
+  check(
+    proposal.trigger.kind != hand_over_kind,
+    ReservedTrigger(kind: hand_over_kind),
+  )
 }
 
 /// `recommend`, at most once per `key`, which becomes the occurrence's id.
@@ -1487,6 +1595,18 @@ pub fn recommend_once(
   tx: tx,
   key key: String,
   proposal proposal: Proposal(o),
+) -> Result(Occurrence(o), Refusal) {
+  use Nil <- result.try(own_trigger(proposal))
+  recommend_keyed(desk, tx, key, proposal)
+}
+
+/// `recommend_once`, for the application's proposals and for the
+/// library's own (`take`).
+fn recommend_keyed(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key: String,
+  proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
@@ -2312,6 +2432,7 @@ pub fn judging(card: Card(Bundle(o))) -> bundle.Judgment(o) {
 /// pre-denied, each with the recommended items before it, and the items
 /// out with a delegate point. The judgment supplies none of them.
 fn applied(
+  desk: Desk(Bundle(o), Bundled, tx),
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
 ) -> bundle.Applied(o) {
@@ -2344,6 +2465,7 @@ fn applied(
     to: shown_at(card),
     set_aside:,
     out: list.map(occurrence.outstanding(at_showing), fn(pair) { pair.0 }),
+    delegates: delegates(desk.point),
   )
 }
 
@@ -2378,6 +2500,7 @@ pub fn decide_bundle(
   judgment: bundle.Judgment(o),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
   use #(verdict, checks, judged, to) <- result.try(judgment_verdict(
+    desk,
     card,
     judgment,
   ))
@@ -2396,6 +2519,7 @@ pub fn preview(
   judgment: bundle.Judgment(o),
 ) -> Result(Preview(Bundle(o)), Refusal) {
   use #(verdict, checks, judged, to) <- result.try(judgment_verdict(
+    desk,
     card,
     judgment,
   ))
@@ -2428,6 +2552,7 @@ pub type Preview(output) {
 /// record under the lock, and the items it judged; or a refusal its
 /// mistakes earn before anything is loaded.
 fn judgment_verdict(
+  desk: Desk(Bundle(o), Bundled, tx),
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
 ) -> Result(
@@ -2446,7 +2571,7 @@ fn judgment_verdict(
     bundle.showing(judgment) == #(card.occurrence.id, card.seen),
     OutputChanged,
   ))
-  let judgment = applied(card, judgment)
+  let judgment = applied(desk, card, judgment)
   use Nil <- result.try(case bundle.faults(judgment) {
     // Only its delegate judges an item that is out.
     [bundle.ItemIsOut(item:), ..] -> Error(ItemHandedOver(item))
@@ -4523,7 +4648,20 @@ fn release(
   on_refusal: Option(#(Validator, Int, Verdict(o))),
 ) -> Result(Draft(o), Refusal) {
   let current = draft.occurrence
+  let returns = is_delegate(current)
   case current.status {
+    // A delegate occurrence's release is the return to its bundle: the
+    // command reaches a gated tool once, with the bundle's list, so no
+    // guard, check or executor runs here (ADR 0078).
+    occurrence.Accepted(..) | occurrence.Held(..) if returns ->
+      Ok(add(
+        draft,
+        entry.Released(
+          key: "release:" <> current.id,
+          tool: return_tool,
+          relied: [],
+        ),
+      ))
     occurrence.Accepted(final:, by:) | occurrence.Held(final:, by:, ..) -> {
       let tool = desk.tool(final)
       let key = "release:" <> current.id

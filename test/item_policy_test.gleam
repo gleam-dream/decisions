@@ -72,13 +72,28 @@ pub fn what_is_unknown_is_never_pre_approved_test() {
 }
 
 pub fn an_item_policy_reads_only_declared_item_facts_test() {
-  assert item_policy.check(items(), declared: [
-      #("kind", fact.TextFact),
-      #("amount", fact.NumberFact),
-    ])
+  assert item_policy.check(
+      items(),
+      declared: [#("kind", fact.TextFact), #("amount", fact.NumberFact)],
+      delegates: ["invoice-review"],
+    )
     == Ok(Nil)
-  assert item_policy.check(items(), declared: [#("kind", fact.TextFact)])
+  assert item_policy.check(
+      items(),
+      declared: [#("kind", fact.TextFact)],
+      delegates: ["invoice-review"],
+    )
     == Error([policy.UndeclaredFact("amount")])
+  // It hands a command only to a point the bundle point declares.
+  assert item_policy.check(
+      items(),
+      declared: [#("kind", fact.TextFact)],
+      delegates: ["refund-review"],
+    )
+    == Error([
+      policy.UndeclaredFact("amount"),
+      policy.UndeclaredDelegate("invoice-review"),
+    ])
   assert item_policy.reads(items()) == ["kind", "amount"]
 }
 

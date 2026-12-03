@@ -70,6 +70,7 @@ fn kind() -> fact.Key(String) {
 pub fn orders() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
   decisions.desk(
     decisions.bundle_point("order.reply", of: command())
+      |> decisions.hands_to("invoice-review")
       |> decisions.item_fact(kind(), fn(command) {
         case command {
           Reply(_) -> "reply"
@@ -112,12 +113,7 @@ pub fn orders() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
   })
   |> decisions.handing_over(
     hand: fn(tx, hand_over) {
-      decisions.recommend_once(
-        invoice_review(),
-        tx,
-        key: hand_over.key,
-        proposal: decisions.delegated(hand_over),
-      )
+      decisions.take(invoice_review(), tx, hand_over)
       |> result.replace(Nil)
       |> result.map_error(decisions.DeskRefused)
     },
@@ -134,8 +130,19 @@ pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
   decisions.desk(
     decisions.point("invoice-review", command())
       |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
-    // Its release is the return to the order: it runs nothing itself.
-    drives: decisions.returns_only(),
+    // The tool of an invoice recommended at this point directly. The
+    // release of a handed-over item is its return to the order, and runs
+    // no tool here: the order's tool runs the command, once.
+    drives: fn(_) {
+      decisions.Gated(
+        name: "invoicer",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(tx, released) {
+          memory.put(tx, "invoiced", decisions.occurrence_of(released))
+          Ok(Nil)
+        },
+      )
+    },
     under: fn(_) {
       Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("finance"))))
     },

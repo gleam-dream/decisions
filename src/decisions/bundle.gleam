@@ -29,6 +29,7 @@
 
 import decisions/vocabulary.{type Item, type Reason}
 import decisions/wire.{type Codec}
+import gleam/bool
 import gleam/dict
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -334,6 +335,8 @@ pub opaque type Applied(o) {
     hand_over: List(#(Item, String)),
     /// Items out with a delegate point: only their delegate judges them.
     out: List(String),
+    /// The points an item may be handed to.
+    delegates: List(String),
     faults: List(JudgmentFault),
   )
 }
@@ -349,6 +352,9 @@ pub type JudgmentFault {
   ItemIsOut(item: String)
   /// The judgment both hands an item over and judges it.
   HandedAndJudged(item: String)
+  /// The judgment hands an item to a point the bundle point does not
+  /// declare as a delegate (`decisions.hands_to`).
+  NotADelegate(point: String)
 }
 
 /// A judgment that names nothing yet, answering the showing numbered
@@ -446,14 +452,17 @@ pub fn whole(
 /// holds the items the item policy pre-denied, each with the names of the
 /// recommended items before it, so keeping one puts it back where it was
 /// recommended; `out` names the items out with a delegate point, which a
-/// judgment may not name. `decisions.decide_bundle` and `decisions.preview`
-/// read all three from the record; a caller that supplies its own learns
-/// what the judgment would do to that list, and decides nothing.
+/// judgment may not name; `delegates` names the points an item may be
+/// handed to. `decisions.decide_bundle` and `decisions.preview` read the
+/// first three from the record and the last from the point; a caller that
+/// supplies its own learns what the judgment would do to that list, and
+/// decides nothing.
 pub fn apply(
   judgment: Judgment(o),
   to shown: Bundle(o),
   set_aside set_aside: List(#(#(Item, o), List(String))),
   out out: List(String),
+  delegates delegates: List(String),
 ) -> Applied(o) {
   let start =
     Applied(
@@ -464,6 +473,7 @@ pub fn apply(
       reasons: [],
       hand_over: [],
       out:,
+      delegates:,
       faults: [],
     )
   list.fold(list.reverse(judgment.acts), start, fn(applied, act) {
@@ -618,6 +628,9 @@ fn apply_hand_over(
   point: String,
 ) -> Applied(o) {
   let name = vocabulary.item_name(item)
+  use <- bool.lazy_guard(!list.contains(judgment.delegates, point), fn() {
+    fault(judgment, NotADelegate(point))
+  })
   case
     holds(judgment.items, name),
     list.contains(judgment.out, name),

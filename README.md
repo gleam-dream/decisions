@@ -1067,12 +1067,16 @@ The operator judges every item that needs them, explicitly
 (`ItemUnjudged` otherwise), and every override of a pre-judgment needs a
 reason. `decisions.preview(desk, tx, card, judgment)` says what submitting
 would do without writing anything. An item can be handed to a delegate
-point with `bundle.hand_over`, or by the item policy's `HandTo`: the desk's
-`handing_over` handler recommends an ordinary occurrence there whose output
-is the one command and whose context is the order's, the operators judge the
-other items meanwhile, and when the delegate occurrence settles its desk's
-`returning` handler calls `decisions.returned` on the bundle in the same
-transaction. After the last return the policy is asked again; a bundle that
+point the bundle point declares (`decisions.hands_to`), with
+`bundle.hand_over` or by the item policy's `HandTo`: the desk's
+`handing_over` handler passes the hand-over to `decisions.take` on that
+point's desk, which recommends an ordinary occurrence there whose output is
+the one command and whose context is the order's. The operators judge the
+other items meanwhile. When the delegate occurrence settles, its release
+runs no tool: its desk's `returning` handler calls `decisions.returned` on
+the bundle in the same transaction, which only records the result. The
+bundle is then due at once, and its next wake-up asks the policy again and
+releases the list, so the command runs once, with the bundle; a bundle that
 settles first recalls its delegates. `learning.policy_tally`,
 `learning.deny_tally` and `learning.escalations` measure the policies and the
 delegates, apart from the model.
@@ -1143,6 +1147,7 @@ fn kind() -> fact.Key(String) {
 pub fn orders() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
   decisions.desk(
     decisions.bundle_point("order.reply", of: command())
+      |> decisions.hands_to("invoice-review")
       |> decisions.item_fact(kind(), fn(command) {
         case command {
           Reply(_) -> "reply"
@@ -1185,12 +1190,7 @@ pub fn orders() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
   })
   |> decisions.handing_over(
     hand: fn(tx, hand_over) {
-      decisions.recommend_once(
-        invoice_review(),
-        tx,
-        key: hand_over.key,
-        proposal: decisions.delegated(hand_over),
-      )
+      decisions.take(invoice_review(), tx, hand_over)
       |> result.replace(Nil)
       |> result.map_error(decisions.DeskRefused)
     },
@@ -1207,8 +1207,19 @@ pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
   decisions.desk(
     decisions.point("invoice-review", command())
       |> decisions.allowing(vocabulary.ApproveRejectOrCorrect),
-    // Its release is the return to the order: it runs nothing itself.
-    drives: decisions.returns_only(),
+    // The tool of an invoice recommended at this point directly. The
+    // release of a handed-over item is its return to the order, and runs
+    // no tool here: the order's tool runs the command, once.
+    drives: fn(_) {
+      decisions.Gated(
+        name: "invoicer",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(tx, released) {
+          memory.put(tx, "invoiced", decisions.occurrence_of(released))
+          Ok(Nil)
+        },
+      )
+    },
     under: fn(_) {
       Ok(clinic.well_formed(policy.new(1, [], AnyoneHolding("finance"))))
     },
