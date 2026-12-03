@@ -45,4 +45,4 @@ Recorded on 2026-12-03. Refines [ADR-0009](0009-record-the-reads-a-model-receive
 
 ## What changes for consumers
 
-- `decisions` 0.4: `model.Failure` is a record and its causes are `model.Cause`; `model.failure`; `vocabulary.Cascaded`, `vocabulary.Abstention`, `learning.ReadTally`, `learning.read_tally`, `learning.times`; `entry.AttemptFailed` and `occurrence.Attempt` hold the failure whole. Exhaustive matches on `vocabulary.Explanation` need a branch for the new variant. No storage migration: the attempt's reads are a new member of the entry's JSON.
+- `decisions` 0.4: `model.Failure` is a record and its causes are `model.Cause`; `model.failure`; `vocabulary.Cascaded`, `vocabulary.Abstention`, `vocabulary.abstained`, `vocabulary.answering`, `learning.ReadTally`, `learning.read_tally`, `learning.times`; `entry.AttemptFailed` and `occurrence.Attempt` hold the failure whole. Exhaustive matches on `vocabulary.Explanation` need a branch for the new variant. No storage migration: the attempt's reads are a new member of the entry's JSON.

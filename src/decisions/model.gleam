@@ -41,9 +41,10 @@
 //// Target-independent: builds for Erlang and JavaScript, with a small
 //// foreign function on each for `run`.
 
+import decisions/internal/received
 import decisions/vocabulary.{
-  type Abstention, type Explanation, type Manifest, type Recommendation,
-  type Ref, Abstention, Cascaded, Recommendation, Ref,
+  type Abstention, type Manifest, type Recommendation, type Ref, Abstention,
+  Cascaded, Recommendation, Ref,
 }
 import decisions/wire
 import gleam/bit_array
@@ -351,8 +352,10 @@ fn with_reads_on(
   recommendation: Recommendation(output),
   observed: List(Ref),
 ) -> Recommendation(output) {
-  let observed =
-    without_each(observed, abstained_reads(recommendation.explanation))
+  let abstained =
+    vocabulary.abstained(recommendation.explanation)
+    |> list.flat_map(fn(stage) { stage.reads })
+  let observed = received.without_each(observed, abstained)
   Recommendation(
     ..recommendation,
     reads: in_order(named: recommendation.reads, observed:),
@@ -363,42 +366,19 @@ fn with_reads_on(
 /// the order observed: a read named and observed counts once, in its
 /// observed place.
 fn in_order(named named: List(Ref), observed observed: List(Ref)) -> List(Ref) {
-  list.append(without_each(named, observed), observed)
-}
-
-/// The reads of the cascade stages that abstained, in the order received.
-fn abstained_reads(explanation: Explanation) -> List(Ref) {
-  case explanation {
-    Cascaded(first:, rest:, answer:) ->
-      list.flat_map([first, ..rest], fn(stage) { stage.reads })
-      |> list.append(abstained_reads(answer))
-    _ -> []
-  }
+  list.append(received.without_each(named, observed), observed)
 }
 
 /// `named`, then each of `observed` that `named` does not already account
 /// for, counting repeats: a read named once and observed twice is kept
 /// twice.
 fn merged(named: List(Ref), observed: List(Ref)) -> List(Ref) {
-  list.append(named, without_each(observed, named))
+  list.append(named, received.without_each(observed, named))
 }
 
 /// `failure` with `reads` received before the reads it names.
 fn after(reads: List(Ref), failure: Failure) -> Failure {
   Failure(..failure, reads: merged(reads, failure.reads))
-}
-
-/// `from` without one occurrence of each of `taken`.
-fn without_each(from: List(Ref), taken: List(Ref)) -> List(Ref) {
-  list.fold(taken, from, fn(left, ref) { without_one(left, ref, []) })
-}
-
-fn without_one(left: List(Ref), ref: Ref, before: List(Ref)) -> List(Ref) {
-  case left {
-    [] -> list.reverse(before)
-    [first, ..rest] if first == ref -> list.append(list.reverse(before), rest)
-    [first, ..rest] -> without_one(rest, ref, [first, ..before])
-  }
 }
 
 /// Run `body` with sources that note every read they answer, and return

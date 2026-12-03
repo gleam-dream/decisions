@@ -27,14 +27,14 @@ import decisions.{type Point}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/internal/exact
+import decisions/internal/received
 import decisions/item_policy
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
 import decisions/vocabulary.{
   type Explanation, type Manifest, type Recommendation, type Recommender,
-  type Ref, type Verdict, Approve, Cascaded, Correct, Person, Ref, Reject, Right,
-  Wrong,
+  type Ref, type Verdict, Approve, Correct, Person, Ref, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
 import gleam/int
@@ -679,12 +679,17 @@ pub fn example(
   // Stages of a cascade that abstained read first; the answering stage's
   // reads are on the recommendation. A read made twice is kept twice.
   let on_record =
-    list.append(abstained_reads(explanation), known.recommendation.reads)
+    vocabulary.abstained(explanation)
+    |> list.flat_map(fn(stage) { stage.reads })
+    |> list.append(known.recommendation.reads)
     |> list.map(read_of)
   let all_reads =
     list.append(
       on_record,
-      without_each(archive.reads(answering(explanation)), on_record),
+      received.without_each(
+        archive.reads(vocabulary.answering(explanation)),
+        on_record,
+      ),
     )
   use reads <- result.try(
     list.try_map(all_reads, fn(read) {
@@ -702,36 +707,6 @@ pub fn example(
 
 fn read_of(ref: Ref) -> Read {
   Read(name: ref.kind, argument: ref.id, result: ref)
-}
-
-/// The reads of the cascade stages that abstained before the answer, in
-/// the order they were received.
-fn abstained_reads(explanation: Explanation) -> List(Ref) {
-  case explanation {
-    Cascaded(first:, rest:, answer:) ->
-      list.flat_map([first, ..rest], fn(stage) { stage.reads })
-      |> list.append(abstained_reads(answer))
-    _ -> []
-  }
-}
-
-/// The explanation of the stage that answered.
-fn answering(explanation: Explanation) -> Explanation {
-  case explanation {
-    Cascaded(answer:, ..) -> answering(answer)
-    _ -> explanation
-  }
-}
-
-/// `from` without one occurrence of each of `taken`: what `from` adds to
-/// `taken`, counting repeats.
-fn without_each(from: List(Read), taken: List(Read)) -> List(Read) {
-  list.fold(taken, from, fn(left, read) {
-    case list.split_while(left, fn(one) { one != read }) {
-      #(before, [_, ..after]) -> list.append(before, after)
-      #(_, []) -> left
-    }
-  })
 }
 
 /// Which reads a point's model makes, for one read name: what an

@@ -402,6 +402,20 @@ pub fn a_nested_cascade_keeps_abstaining_reads_off_the_recommendation_test() {
     )
   assert wrapped.reads == [read("llm", "s3")]
   assert wrapped.explanation == expected
+
+  // One reading of the explanation serves the model, the export and an
+  // application: the abstentions in the order the stages ran, through the
+  // cascade inside, and the explanation of the stage that answered.
+  let assert Ok(outer) =
+    model.run(model.cascade([declines(), inner]), context(), sources())
+  assert vocabulary.abstained(outer.explanation)
+    == [
+      Abstention(reads: [read("classifier", "s2")], reason: "unsure"),
+      Abstention(reads: [read("rule", "s1")], reason: "no rule"),
+    ]
+  assert vocabulary.answering(outer.explanation) == RuleFired("probe")
+  assert vocabulary.abstained(RuleFired("probe")) == []
+  assert vocabulary.answering(RuleFired("probe")) == RuleFired("probe")
 }
 
 pub fn a_reporting_stage_is_believed_test() {
