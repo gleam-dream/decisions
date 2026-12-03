@@ -148,6 +148,18 @@ pub fn run(
   ensure(fn() { body(env) }, fn() { stop(env) })
 }
 
+/// `run` with the package's tables in a new schema of their own, for a
+/// test that changes the schema itself.
+pub fn run_in_own_schema(
+  name: process.Name(grind.Message),
+  store: Store,
+  body: fn(Env) -> a,
+) -> a {
+  let tables = "tables_" <> int.to_string(unique())
+  let env = start_with(name, store, tables, options(), [], [])
+  ensure(fn() { body(env) }, fn() { stop(env) })
+}
+
 /// `run` with workers of the test's own: `configure` adds them to the
 /// Grind configuration before the runtime starts.
 pub fn run_configured(

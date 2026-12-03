@@ -325,9 +325,8 @@ fn in_transaction(
 ///   release, which the port reports as `store.Conflict`. An occurrence id
 ///   or point name longer than `max_name_bytes` (255) is refused at once
 ///   with a `store.Conflict` that says so. With no entries, the head is
-///   replaced. The head's `bundle_key` and `bundle_size` columns, which
-///   schema version 2 added for the 0.3 member bundles, are written NULL
-///   and never read.
+///   replaced. It is the append of fifteen arguments that schema version
+///   1 defines, so it runs at every schema version.
 /// - `schedule` keeps the pending wake-ups whose time is still wanted,
 ///   removes the others, and admits a Grind job for each new one.
 /// - `settled` admits the notice, and a Grind job for it when the point
@@ -418,7 +417,7 @@ fn append(
     False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
-        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
       )
       |> pog.parameter(pog.text(id))
       |> pog.parameter(pog.text(head.point))
@@ -435,9 +434,6 @@ fn append(
       |> pog.parameter(pog.array(sql.at, list.map(entries, fn(e) { e.at })))
       |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.kind })))
       |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.event })))
-      // The bundle key and size of schema version 2, unused since 0.4.
-      |> pog.parameter(pog.null())
-      |> pog.parameter(pog.null())
       |> sql.run(tx)
       |> result.replace(Nil)
   }

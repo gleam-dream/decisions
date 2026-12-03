@@ -11,6 +11,7 @@ import gleam/dynamic/decode
 import gleam/list
 import gleam/string
 import kit
+import pog
 
 /// The SQL file a migration ships, as `migrations.all` states it.
 fn expected_file(migration: migrations.Migration) -> String {
@@ -83,5 +84,68 @@ pub fn migrate_again_and_at_once_applies_each_step_once_test() {
       [],
       decode.list(decode.int),
     )
-  assert versions == [1, 2]
+  assert versions == [1, 2, 3]
+}
+
+/// What is left of the bundle state of version 2 in the schema the
+/// connection resolves first: the head's bundle columns, the check and
+/// index named `decisions_occurrences_bundle`, and the argument counts of
+/// every `decisions_append`.
+fn bundle_state(db: pog.Connection) -> #(Int, Int, List(Int)) {
+  #(
+    kit.scalar(
+      db,
+      "SELECT count(*)::int FROM information_schema.columns
+       WHERE table_schema = current_schema()
+         AND table_name = 'decisions_occurrences'
+         AND column_name IN ('bundle_key', 'bundle_size')",
+      [],
+      decode.int,
+    ),
+    kit.scalar(
+      db,
+      "SELECT (SELECT count(*) FROM pg_constraint c
+                WHERE c.connamespace = current_schema()::regnamespace
+                  AND c.conname = 'decisions_occurrences_bundle')::int
+            + (SELECT count(*) FROM pg_indexes i
+                WHERE i.schemaname = current_schema()
+                  AND i.indexname = 'decisions_occurrences_bundle')::int",
+      [],
+      decode.int,
+    ),
+    kit.scalar(
+      db,
+      "SELECT coalesce(array_agg(p.pronargs::int ORDER BY p.pronargs), '{}')
+         FROM pg_proc p
+        WHERE p.pronamespace = current_schema()::regnamespace
+          AND p.proname = 'decisions_append'",
+      [],
+      decode.list(decode.int),
+    ),
+  )
+}
+
+fn run_statements(db: pog.Connection, statements: List(String)) -> Nil {
+  let assert Ok(Nil) =
+    pog.transaction(db, fn(tx) {
+      list.try_each(statements, fn(statement) {
+        pog.query(statement) |> pog.execute(tx)
+      })
+    })
+  Nil
+}
+
+/// Version 3 removes everything version 2 added, and its `down` puts it
+/// back: the columns, their check, their index and the append of
+/// seventeen arguments.
+pub fn version_3_removes_the_bundle_state_and_its_down_restores_it_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  assert bundle_state(env.db) == #(0, 0, [15])
+  let assert Ok(third) =
+    list.find(migrations.all(), fn(migration) { migration.version == 3 })
+  run_statements(env.db, third.down)
+  assert bundle_state(env.db) == #(2, 2, [15, 17])
+  assert decisions_postgres.migrate(env.pool) == Ok(Nil)
+  assert bundle_state(env.db) == #(0, 0, [15])
 }

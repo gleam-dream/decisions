@@ -10,7 +10,7 @@ tagged once core 0.4.0 is on Hex.
 | -------------------- | ----- | ----- | ----------------------------------------------------------------------------------------------------------------- |
 | `decisions`          | 0.3.0 | 0.4.0 | member bundles removed; `decisions/bundle`, `bundle_point`, `decide_bundle` added; `Point` and `Desk` take a kind |
 | `decisions_otp`      | 0.3.0 | 0.4.0 | accepts core 0.4; no bundle index and no bundle stress scenario                                                   |
-| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no `members`; the head's bundle columns are written NULL, unread; `decide_with`                 |
+| `decisions_postgres` | 0.4.0 | 0.5.0 | accepts core 0.4; no `members`; migration 3 drops the head's bundle columns; `decide_with`                        |
 
 ```toml
 [dependencies]
@@ -117,11 +117,15 @@ Reason))`; a pattern that lists every field needs it.
 - An adapter of your own drops `members` from its `Port` and `bundle` from
   its `Head`. The conformance suite has twenty-two checks, and the invariant
   check I1 to I8.
-- decisions_postgres needs **no migration**. The head's `bundle_key` and
-  `bundle_size` columns of migration 2 stay; the store passes NULL for them
-  to the version 2 `decisions_append` and never reads them, so a row a 0.3
-  node wrote with them set still decodes, and its next append clears them.
-  Their partial index stays and is harmless. The version 1 append stays.
+- decisions_postgres has **migration 3**
+  (`priv/migrations/20261203000000-decisions_postgres_v3.sql`). It drops
+  what migration 2 added for member bundles: the head's `bundle_key` and
+  `bundle_size` columns, their check, their index and the `decisions_append`
+  of seventeen arguments. **Upgrade every node to 0.5.0 first, then apply
+  it**: 0.5.0 calls the append of fifteen arguments, which exists at schema
+  version 2 and 3, and a 0.4.0 node calls the one the migration drops, so
+  it would refuse every append afterwards. Dropping the columns rewrites
+  nothing. Run `migrate(db)`, or the SQL file with the application's tool.
 - `decisions_postgres.decide` takes an ordinary point's desk.
   `decisions_postgres.decide_with(db, desk, give)` runs any verdict verb,
   such as `decide_bundle`, in a transaction of its own and keeps a tool's

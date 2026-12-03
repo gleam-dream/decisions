@@ -4,8 +4,8 @@
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
 > **Breaking:** decisions_postgres 0.5.0 (unreleased) requires decisions 0.4,
-> whose port has no `members`. It needs no migration: the head's bundle columns
-> stay, written NULL and never read. See the
+> whose port has no `members`. Its migration 3 drops the head's bundle columns;
+> apply it once every node runs 0.5.0. See the
 > [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
 
 The PostgreSQL store for [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): the storage port over
@@ -216,6 +216,19 @@ An application's own worker settles its abandoned jobs the same way with
 Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
+
+## Upgrading to 0.5.0
+
+- Take decisions 0.4 (`decisions = ">= 0.4.0 and < 0.5.0"`) and follow its
+  part of the migration guide.
+- Upgrade every node, then apply this package's migration 3: `migrate(db)`,
+  or `priv/migrations/20261203000000-decisions_postgres_v3.sql` with the
+  application's tool. It drops the head's bundle columns, their check, their
+  index and the `decisions_append` of seventeen arguments. 0.5.0 writes at
+  schema version 2 and 3; a 0.4.0 node calls the append this migration
+  drops, so applying it first would refuse that node's every append.
+- Give a bundle's verdict with `decide_with(db, desk, give)`; `decide` takes
+  an ordinary point's desk.
 
 ## Upgrading to 0.4.0
 
