@@ -68,10 +68,6 @@ export function inside(cells, body) {
   }
 }
 
-export function inside_run() {
-  return open.length > 0;
-}
-
 export function with_snapshot(body) {
   const snapshot = { open: true, held: new Map() };
   try {

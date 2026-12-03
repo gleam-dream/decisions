@@ -10,7 +10,9 @@ import decisions/vocabulary.{
   Ref, RuleFired, Rules,
 }
 import gleam/int
+import gleam/list
 import gleam/result
+import gleam/string
 
 type Counter
 
@@ -22,6 +24,17 @@ fn next(counter: Counter) -> Int
 
 @external(erlang, "decisions_test_ffi", "in_another_process")
 fn in_another_process(body: fn() -> a) -> a
+
+/// `body` run in `count` processes released together, their answers in
+/// the order they arrived.
+@external(erlang, "decisions_test_ffi", "all_at_once")
+fn all_at_once(count: Int, body: fn() -> a) -> List(a)
+
+@external(erlang, "decisions_test_ffi", "stash")
+fn stash(value: a) -> Nil
+
+@external(erlang, "decisions_test_ffi", "unstash")
+fn unstash() -> a
 
 /// A source whose content changes every time it is asked: the n-th call
 /// answers `v<n>`, at revision `<n>`.
@@ -196,5 +209,87 @@ pub fn a_run_carried_to_another_process_counts_as_if_it_ran_here_test() {
   let assert Ok(recommendation) =
     model.run(outer, context(), moving(new_counter()))
   assert recommendation.output == "v1 v1"
+  assert recommendation.reads == [rate("1")]
+}
+
+/// A model that reads the rate twice and answers with both.
+fn reading_twice() -> model.Model(String) {
+  model.new(fn(_, sources: Sources) {
+    let first = body(sources.read("rate", "brl"))
+    let second = body(sources.read("rate", "brl"))
+    Ok(answer(first <> " " <> second))
+  })
+}
+
+pub fn a_run_inside_a_run_over_other_sources_reads_its_own_snapshot_test() {
+  // Every run takes a snapshot of the sources it is handed. A model that
+  // runs another model over sources of its own gives that run a snapshot
+  // of them, in its own process as in another: the inner run receives one
+  // content for its read both times.
+  let here =
+    model.new(fn(context, _) {
+      model.run(reading_twice(), context, moving(new_counter()))
+    })
+  let elsewhere =
+    model.new(fn(context, _) {
+      in_another_process(fn() {
+        model.run(reading_twice(), context, moving(new_counter()))
+      })
+    })
+  let assert Ok(in_this_process) =
+    model.run(here, context(), moving(new_counter()))
+  let assert Ok(in_another) =
+    model.run(elsewhere, context(), moving(new_counter()))
+  assert in_this_process.output == "v1 v1"
+  assert in_another.output == "v1 v1"
+}
+
+pub fn a_run_inside_a_run_over_its_sources_answers_as_the_outer_one_test() {
+  // The outer model reads the rate, then runs a model over the sources it
+  // was handed: the inner run's snapshot reads through the outer one, so
+  // it answers with what the outer run received.
+  let outer =
+    model.new(fn(context, sources: Sources) {
+      let own = body(sources.read("rate", "brl"))
+      use inner <- result.map(model.run(reading_twice(), context, sources))
+      Recommendation(..inner, output: own <> " " <> inner.output)
+    })
+  let assert Ok(recommendation) =
+    model.run(outer, context(), moving(new_counter()))
+  assert recommendation.output == "v1 v1 v1"
+  assert recommendation.reads == [rate("1")]
+}
+
+pub fn processes_racing_on_a_first_read_all_receive_one_content_test() {
+  // Many tools read the rate at once, before anything answered it: each
+  // call can reach the source and get its own content, the first
+  // remembered answers all of them, and the record holds that one.
+  let racing =
+    model.new(fn(_, sources: Sources) {
+      let bodies =
+        all_at_once(32, fn() { body(sources.read("rate", "brl")) })
+        |> list.unique
+      Ok(answer(string.join(bodies, " ")))
+    })
+  let assert Ok(recommendation) =
+    model.run(racing, context(), moving(new_counter()))
+  let assert [read] = recommendation.reads
+  assert recommendation.output == "v" <> read.revision
+}
+
+pub fn a_tool_reading_after_the_run_ended_falls_through_unrecorded_test() {
+  // A tool keeps the sources past the end of the run: its read is answered
+  // by the source as it is now, and the run's record does not change.
+  let counter = new_counter()
+  let leaking =
+    model.new(fn(_, sources: Sources) {
+      stash(sources)
+      Ok(answer(body(sources.read("rate", "brl"))))
+    })
+  let assert Ok(recommendation) = model.run(leaking, context(), moving(counter))
+  let kept: Sources = unstash()
+  let later = in_another_process(fn() { body(kept.read("rate", "brl")) })
+  assert recommendation.output == "v1"
+  assert later == "v2"
   assert recommendation.reads == [rate("1")]
 }

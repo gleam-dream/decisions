@@ -29,7 +29,10 @@ stage of a cascade, a model the model runs, a tool reading through the
 `Sources` from a process of its own, or an `isolated.model` child. A read
 that failed is not remembered, so a retry receives what the source answers
 then. A read made after the run ended is answered by the source and neither
-remembered nor recorded, as before.
+remembered nor recorded, as before. Every run takes its own snapshot of the
+sources it is handed (ADR-0087): a run inside a run over the outer run's
+sources answers as the outer one does, and a run over sources of its own
+receives one content for each of its reads, in whichever process it runs.
 
 A model that reads one value twice in a run to see it change, such as a
 model that polls a job until it finishes, now receives the first content

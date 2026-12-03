@@ -21,7 +21,6 @@
     push/2,
     suspend/0,
     resume/2,
-    inside_run/0,
     open_now/0,
     inside/2,
     with_snapshot/1,
@@ -89,8 +88,6 @@ suspended(Cell, By) ->
     catch
         error:badarg -> 0
     end.
-
-inside_run() -> open_cells() =/= [].
 
 %% The cells open around the caller, carried to another process with
 %% `inside`: a model run there counts its reads in them, and a reporting

@@ -9,7 +9,8 @@
     copied_bytes/1,
     new_counter/0,
     next/1,
-    in_another_process/1
+    in_another_process/1,
+    all_at_once/2
 ]).
 
 %% A counter every process can bump.
@@ -26,6 +27,29 @@ in_another_process(Body) ->
         {Tag, Value} -> Value
     after 5000 -> erlang:error(no_answer_from_the_other_process)
     end.
+
+%% `Body()` run in `Count` processes released together, waited for; the
+%% answers in the order they arrived.
+all_at_once(Count, Body) ->
+    Caller = self(),
+    Tag = make_ref(),
+    Go = make_ref(),
+    Pids = [
+        spawn(fun() ->
+            receive
+                Go -> Caller ! {Tag, Body()}
+            end
+        end)
+     || _ <- lists:seq(1, Count)
+    ],
+    [Pid ! Go || Pid <- Pids],
+    [
+        receive
+            {Tag, Value} -> Value
+        after 5000 -> erlang:error(no_answer_from_the_other_processes)
+        end
+     || _ <- Pids
+    ].
 
 table_count() -> length(ets:all()).
 
