@@ -1,4 +1,4 @@
-# A verdict carries the surface it came through
+# An act given on a card carries the surface it came through
 
 <a id="adr-0081"></a>
 
@@ -6,17 +6,21 @@ Recorded on 2026-12-02, as ADR-0077 on its branch, and renumbered when the bundl
 
 ## Decision
 
-- A card can say what the verdict given on it comes through: `decisions.through(card, surface)` takes a text and returns the card with the surface set, and `decisions.surface(card)` reads it back (`Option(Surface)`). A card from `open` or `resume` has none, and `expand` and `note` keep the card's surface.
-- `decide` and the bundle verdict verbs record the card's surface on the `decided` entry, `review` and the bundle review verbs on the `reviewed` entry, and a refused verdict, at release or by a policy's deny, carries it in the rollback token to the `verdict_refused` entry. `entry.Decided`, `entry.Reviewed` and `entry.VerdictRefused` gain a last field, `surface: Option(Surface)`.
+- A card can say what the act given on it comes through: `decisions.through(card, surface)` takes a text and returns the card with the surface set, and `decisions.surface(card)` reads it back (`Option(Surface)`). A card from `open` or `resume` has none, and `expand` and `note` keep the card's surface.
+- **Every entry that records a person's judgment given on a card carries the card's surface.** There are four: `decided` (`decide`, `decide_bundle`, `reject_bundle`), `reviewed` (`review`, `review_bundle`, `reject_reviewed_bundle`), `handed_over` (an operator, or their agent, hands an item of a bundle over through a card) and `verdict_refused`, on every path that refuses a verdict: a refusal at release, a policy's deny of a changed list, and its deny of an approval of a list a return left denied. `entry.Decided`, `entry.Reviewed`, `entry.HandedOver` and `entry.VerdictRefused` gain a last field, `surface: Option(Surface)`.
+- **The card is the one source.** `Decided` and `HandedOver` are written in one expression of the one function every verdict verb goes through, `Reviewed` in the one function every review verb goes through, and both read the card. The rollback token is built in one private function, which takes the card and reads from it who gave the verdict, on which showing and through which surface, so no refusal path passes a surface by hand or can leave it out. `bundle.Judgment` holds the operator's acts and the showing it answers and no surface: the card it is given with has it.
+- **`returned` carries none.** A `returned` entry is written on the bundle when a delegate's verdict comes back. The person's act there is the delegate's own `decided` entry on the delegate occurrence, which carries the surface of the card it was given on; the bundle's `returned` entry names the point and who judged, and the delegate occurrence is found by its key. A surface on `returned` would repeat that fact in a second place, where it could only agree or be wrong. A return with no person behind it (the delegate point's own policy, an expiry, a recall) has no surface to carry at all.
+- **`opened`, `expanded` and `noted` carry none.** They record what a validator was shown, looked up and wrote down, not a judgment, and dash-crm's question is which judgments came from an agent. `through` is said on the card `open` returns, after its showing is recorded.
 - **A surface is never empty and never longer than 255 bytes.** `vocabulary.Surface` is opaque and built only by `vocabulary.surface(name)`, which returns `None` for an empty name and cuts a name longer than `vocabulary.max_surface_bytes` (255, the length the PostgreSQL store keeps for a name) on a character boundary. So "no surface" has one form, `None`, on the card, on every entry and in the stored text, and an entry cannot grow without limit. `through` is total: an empty text leaves the card with no surface, and a long one is cut. It returns no `Result`, because a surface decides nothing and a badly spelled one must not cost a person their verdict; the caller has one line and no error to handle. Said again on a card, it replaces what the card said.
 - The library never reads the surface. No check, policy, eligibility, tally, replay or invariant depends on it; what a surface means and how it is spelled (`"desk"`, `"mcp:claude-desktop"`) belong to the application.
 - The surface lives in the entry's stored text, as a `surface` member written only when there is one. The member is a text or it is absent: the decoder is the encoder's exact inverse, so an entry whose `surface` is `null`, empty or longer than a surface holds does not decode. A verdict without one is stored byte for byte as before; an entry stored before surfaces existed reads with `None`; a release that knows no surface reads a newer verdict, since its decoders leave unknown members out. The storage port and the PostgreSQL schema do not change, so `decisions_postgres` needs no migration.
 - The `decision-example.v2` export writes a verdict's `surface` member only when it has one.
-- A verdict sent again on the same card stands as before, whatever surface it is sent through, and keeps the surface it was first recorded with.
+- **The same act sent again through another surface is the same act.** A verdict or a hand-over sent again on the same card stands as before, whatever surface it is sent through, and its entry keeps the surface it was first given through: the comparison that recognises a retry leaves the surface out on purpose. A refusal is the same: `record_refusal` given the same refused verdict with the same reason through another surface appends nothing.
 
 ## Why
 
 - dash-crm takes verdicts from its desk screens and from an operator's AI agent over MCP, and its learning record and export must keep the agent's verdicts apart, naming the agent's client. Only the application knows which surface carried a verdict, and the verdict's entry is the record the system learns from, so the surface belongs on that entry and nowhere beside it.
+- An agent that can approve can also hand an item over, and a hand-over changes who judges; a record that marked the agent's verdicts and not its hand-overs would hide half of what the agent did. A refused verdict is kept so that a rule that is too strict shows, and it shows only if it says who tried and through what.
 
 ## Alternatives
 
@@ -37,5 +41,5 @@ Recorded on 2026-12-02, as ADR-0077 on its branch, and renumbered when the bundl
 ## What changes for consumers
 
 - `decisions` 0.4: new `decisions.through`, `decisions.surface`, `vocabulary.Surface`, `vocabulary.surface`, `vocabulary.surface_name` and `vocabulary.max_surface_bytes`.
-- Source changes: `entry.Decided`, `entry.Reviewed` and `entry.VerdictRefused` gain a `surface` field, so a pattern that names every field, or a constructor, must add it (as `entry.Expected` gained `valid_until` in [ADR-0054](0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054)). A pattern with `..` compiles unchanged.
+- Source changes: `entry.Decided`, `entry.Reviewed`, `entry.HandedOver` and `entry.VerdictRefused` gain a `surface` field, so a pattern that names every field, or a constructor, must add it (as `entry.Expected` gained `valid_until` in [ADR-0054](0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054)). A pattern with `..` compiles unchanged.
 - Stored records: none change, and none need a migration. `decisions_otp` and `decisions_postgres` keep their code.

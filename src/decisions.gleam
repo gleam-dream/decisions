@@ -2933,13 +2933,7 @@ fn decide_with(
     Judged(draft:, hold:) -> {
       use saved <- result.try(case draft.occurrence.status {
         occurrence.Accepted(..) ->
-          accept(
-            desk,
-            tx,
-            draft,
-            hold,
-            Some(#(card.validator, card.seen, verdict, card.surface)),
-          )
+          accept(desk, tx, draft, hold, Some(#(card, verdict)))
           |> result.try(save(desk, tx, _))
         // Rejected, more approvals are needed, or items are out.
         _ -> save(desk, tx, draft)
@@ -3023,6 +3017,10 @@ fn judge(
   // given, on the record as the card showed it: after a hand-over the
   // item is out now, and the same act would no longer pass them. A card
   // someone else's act made stale is never a retry.
+  //
+  // The surface is left out of the comparison on purpose: the same act
+  // sent again through another surface is still the same act, so it stands
+  // and the entry keeps the surface it was first given through.
   let given = case stale {
     True -> Error(OutputChanged)
     False ->
@@ -3122,6 +3120,7 @@ fn judge(
               judged:,
               to:,
               standing: acted_on(verdict, waiting, card.seen),
+              surface: card.surface,
             )
         })
       // On a bundle point, a correction asks the policy again on the new
@@ -3142,16 +3141,7 @@ fn judge(
         case desk.point.after_correction, asks_again {
           AsksAgain(_), True ->
             reask(desk, tx, draft, fn(reason, _, version) {
-              rollback(
-                desk,
-                waiting.id,
-                validator,
-                card.seen,
-                verdict,
-                reason,
-                version,
-                card.surface,
-              )
+              rollback(desk, card, verdict, denial_text(reason), Some(version))
               |> result.try(fn(rollback) {
                 Error(PolicyDenies(reason:, rollback:))
               })
@@ -3269,29 +3259,30 @@ fn denial_text(reason: Reason) -> String {
   }
 }
 
-/// The token `record_refusal` takes for a verdict the policy denied.
+/// The token `record_refusal` takes for a refused verdict: one the policy
+/// denied (`denied_by` is its version) or one whose release was refused.
+/// It is the only place a token is built, and it reads who gave the
+/// verdict, on which showing and through which surface from the card, so
+/// no refusal can leave one of them out.
 fn rollback(
   desk: Desk(o, k, tx),
-  occurrence: String,
-  validator: Validator,
-  seen: Int,
+  card: Card(o),
   verdict: Verdict(o),
-  reason: Reason,
-  version: Int,
-  surface: Option(Surface),
+  reason: String,
+  denied_by: Option(Int),
 ) -> Result(Rollback, Refusal) {
   use encoded <- result.try(
     wire.verdict(verdict, desk.point.output) |> result.map_error(Unencodable),
   )
   Ok(Rollback(
     point: desk.point.name,
-    occurrence:,
-    by: validator.subject,
-    seen:,
+    occurrence: card.occurrence.id,
+    by: card.validator.subject,
+    seen: card.seen,
     verdict: value.to_string(encoded),
-    reason: denial_text(reason),
-    denied_by: Some(version),
-    surface:,
+    reason:,
+    denied_by:,
+    surface: card.surface,
   ))
 }
 
@@ -3302,7 +3293,9 @@ fn rollback(
 /// be recorded this way. It is safe to repeat: the token names one refused
 /// verdict (its validator, the verdict and the showing it was given on),
 /// and a second call with the same token appends nothing and returns the
-/// occurrence.
+/// occurrence. The same verdict refused again for the same reason through
+/// another surface is that refusal too: nothing is appended, and the entry
+/// keeps the surface it was first given through, as a verdict does.
 pub fn record_refusal(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -3328,7 +3321,15 @@ pub fn record_refusal(
       denied_by: rollback.denied_by,
       surface: rollback.surface,
     )
-  case list.any(draft.occurrence.entries, fn(e) { e.event == refused }) {
+  let recorded =
+    list.any(draft.occurrence.entries, fn(e) {
+      case e.event {
+        entry.VerdictRefused(..) as was ->
+          entry.VerdictRefused(..was, surface: rollback.surface) == refused
+        _ -> False
+      }
+    })
+  case recorded {
     True -> Ok(draft.occurrence)
     False -> add(draft, refused) |> save(desk, tx, _)
   }
@@ -4757,7 +4758,7 @@ fn accept(
   tx: tx,
   draft: Draft(o),
   policy_hold: Option(Duration),
-  on_refusal: Option(#(Validator, Int, Verdict(o), Option(Surface))),
+  on_refusal: Option(#(Card(o), Verdict(o))),
 ) -> Result(Draft(o), Refusal) {
   let hold = case policy_hold {
     Some(hold) -> Some(hold)
@@ -4773,14 +4774,14 @@ fn accept(
 /// Check the guard against the current world, hand the executor the
 /// released output, and append the release, all in the caller's
 /// transaction and the guard and executor inside a savepoint.
-/// `on_refusal` is the verdict that accepted it, when a validator is
-/// present: a refusal then fails the call so its transaction rolls back.
+/// `on_refusal` is the verdict that accepted it and the card it was given
+/// on, when a validator is present: a refusal then fails the call so its transaction rolls back.
 /// With nobody waiting (`None`), a refusal ends the occurrence `Refused`.
 fn release(
   desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),
-  on_refusal: Option(#(Validator, Int, Verdict(o), Option(Surface))),
+  on_refusal: Option(#(Card(o), Verdict(o))),
 ) -> Result(Draft(o), Refusal) {
   let current = draft.occurrence
   let returns = is_delegate(current)
@@ -4835,24 +4836,9 @@ fn release(
         Error(Unsure(reason:)), _ -> Error(ToolUnsure(reason:))
         Error(vocabulary.Contended(detail:)), _ ->
           Error(StoreFailed(store.Contended(detail:)))
-        Error(Refuse(reason:)), Some(#(validator, seen, verdict, surface)) -> {
-          use encoded <- result.try(
-            wire.verdict(verdict, desk.point.output)
-            |> result.map_error(Unencodable),
-          )
-          Error(ToolRefused(
-            reason:,
-            rollback: Rollback(
-              point: desk.point.name,
-              occurrence: current.id,
-              by: validator.subject,
-              seen:,
-              verdict: value.to_string(encoded),
-              reason:,
-              denied_by: None,
-              surface:,
-            ),
-          ))
+        Error(Refuse(reason:)), Some(#(card, verdict)) -> {
+          use rollback <- result.try(rollback(desk, card, verdict, reason, None))
+          Error(ToolRefused(reason:, rollback:))
         }
         Error(Refuse(reason:)), None -> Ok(add(draft, entry.Refused(reason:)))
       }

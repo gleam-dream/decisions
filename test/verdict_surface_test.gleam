@@ -293,6 +293,36 @@ pub fn a_refused_verdict_keeps_its_surface_test() {
   assert name(surface) == Some(agent)
 }
 
+/// The same verdict on the same card, sent again through another surface
+/// after a lost reply, is the same verdict: it stands, nothing is written,
+/// and the entry keeps the surface it was first given through.
+pub fn a_verdict_sent_again_through_another_surface_keeps_the_first_test() {
+  let db = world.new().db
+  let d = desk(ok_tool, asking())
+  let w = propose(db, d, "a")
+  let assert Ok(card) = memory.transaction(db, world.open(d, _, w.id, bia))
+  let assert Ok(decided) =
+    memory.transaction(db, decisions.decide(
+      d,
+      _,
+      decisions.through(card, agent),
+      Approve,
+    ))
+  let assert Ok(again) =
+    memory.transaction(db, fn(tx) {
+      use card <- result.try(decisions.resume(
+        d,
+        tx,
+        decisions.ticket(card),
+        by: bia,
+      ))
+      decisions.decide(d, tx, decisions.through(card, "desk"), Approve)
+    })
+  assert again.entries == decided.entries
+  let assert entry.Decided(surface:, ..) = last_decided(again).event
+  assert name(surface) == Some(agent)
+}
+
 /// A review records its surface on the `reviewed` entry.
 pub fn a_review_records_its_surface_test() {
   let db = world.new().db

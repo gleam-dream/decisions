@@ -176,19 +176,22 @@ and releases the list it lets through, so deliver wake-ups.
   `ItemState` is as ADR-0078 describes; the card
   document gains `items`.
 
-### A verdict can carry the surface it came through
+### An act given on a card can carry the surface it came through
 
-`decisions.through(card, surface)` says what the verdict given on a card comes
-through, such as `"desk"` or `"mcp:claude-desktop"`, and `decide`, `review` and
-a refused verdict keep it on the verdict's entry (ADR-0081). The library never
-reads it. A card from `open` or `resume` has none, and a verdict given without
-one is stored with no `surface` member. `through` never fails: an empty text
-leaves the card with no surface, and a text longer than
+`decisions.through(card, surface)` says what the act given on a card comes
+through, such as `"desk"` or `"mcp:claude-desktop"` (ADR-0081). Every entry that
+records a person's judgment given on that card keeps it: `decided`, `reviewed`,
+`handed_over`, and `verdict_refused` however the verdict was refused. The
+library never reads it. A card from `open` or `resume` has none, and an act
+given without one is stored with no `surface` member. `through` never fails:
+an empty text leaves the card with no surface, and a text longer than
 `vocabulary.max_surface_bytes` (255) is cut.
 
-`entry.Decided`, `entry.Reviewed` and `entry.VerdictRefused` gain a last field,
-`surface: Option(vocabulary.Surface)`; `vocabulary.surface_name` gives its text. A pattern with `..` compiles unchanged; a pattern that
-names every field, or a constructor, adds it.
+`entry.Decided`, `entry.Reviewed`, `entry.HandedOver` and
+`entry.VerdictRefused` gain a last field,
+`surface: Option(vocabulary.Surface)`; `vocabulary.surface_name` gives its
+text. A pattern with `..` compiles unchanged; a pattern that names every
+field, or a constructor, adds it.
 
 ```gleam
 card

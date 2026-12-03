@@ -192,6 +192,7 @@ pub type Event(output) {
   /// items judged, as on `Decided`, where each handed-over item went
   /// (`to`, item name to point), and the list as it stands after their
   /// judgments, the handed-over items as they were. It is not a verdict.
+  /// `surface` is what the act came through, as on `Decided`.
   HandedOver(
     by: String,
     seen: Int,
@@ -200,10 +201,14 @@ pub type Event(output) {
     judged: List(JudgedItem),
     to: List(#(String, String)),
     standing: output,
+    surface: Option(Surface),
   )
   /// A delegate point's result for one handed-over item
   /// (`decisions.returned`): the point, the item, who judged it there when
-  /// a person did, the result, and the list as it then stands.
+  /// a person did, the result, and the list as it then stands. It carries
+  /// no surface: the person's act is the delegate's own `Decided` entry on
+  /// the delegate occurrence, which has it, and a second copy here could
+  /// only repeat it or disagree with it.
   Returned(
     from: String,
     item: Item,
@@ -599,7 +604,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
         list.append(item_reasons(reasons), surface_member(surface)),
       )
     }
-    HandedOver(by:, seen:, holds:, reasons:, judged:, to:, standing:) -> {
+    HandedOver(by:, seen:, holds:, reasons:, judged:, to:, standing:, surface:) -> {
       use standing <- result.map(wire.encode(output, standing))
       exact_object(
         [
@@ -622,6 +627,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
               }),
             ),
           ],
+          surface_member(surface),
         ]),
       )
     }
@@ -917,6 +923,7 @@ fn handed_over_decoder(standing: o) -> Decoder(Event(o)) {
       decode.success(#(item, point))
     }),
   )
+  use surface <- surface_decoder
   decode.success(HandedOver(
     by:,
     seen:,
@@ -925,6 +932,7 @@ fn handed_over_decoder(standing: o) -> Decoder(Event(o)) {
     judged:,
     to:,
     standing:,
+    surface:,
   ))
 }
 
@@ -945,8 +953,8 @@ fn item_reasons(reasons: List(#(Item, Reason))) -> List(#(String, Json)) {
   }
 }
 
-/// A verdict's surface, written only when the application gave one, so a
-/// verdict without one is stored as before surfaces existed.
+/// The surface of a person's act, written only when the application gave
+/// one, so an act without one is stored as before surfaces existed.
 fn surface_member(surface: Option(Surface)) -> List(#(String, Json)) {
   case surface {
     Some(surface) -> [
@@ -956,7 +964,7 @@ fn surface_member(surface: Option(Surface)) -> List(#(String, Json)) {
   }
 }
 
-/// A verdict's surface, as `surface_member` writes it: a surface's name,
+/// The surface of a person's act, as `surface_member` writes it: a surface's name,
 /// or no member. The name is read through `vocabulary.surface` and must be
 /// the name that gives back, so a `null`, an empty text and a text longer
 /// than a surface holds are no entry this library wrote, and do not decode.
