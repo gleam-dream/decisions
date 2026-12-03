@@ -26,6 +26,7 @@ Recorded on 2026-12-03. Refines [ADR-0009](0009-record-the-reads-a-model-receive
 - **A bare cause for sources and a `Failed(cause, evidence, reads)` for `run` only.** A source could then not claim evidence or reads. Rejected: a model's function must be able to name evidence, so it would return `Failed` while the sources it reads return the cause, and every read inside a model would need its error mapped before `result.try`.
 - **A stage as a function of its own type, `fn(Manifest, Sources) -> Result(Option(Recommendation), Failure)`.** It let a stage be written without a constructor. Rejected: a bare function cannot say how its reads are counted, so the cascade guessed from the list (a stage that named no reads was observed), and a reporting model that honestly reported none got the reads its tool had lost put on its record, the case ADR-0009 exists to prevent. It also gave abstention two encodings, `Ok(None)` and `Error(Declined(_))`.
 - **A `reads` argument on `record_failure_with`.** Rejected: the caller would have to obtain the reads apart from `run`, which returns only the failure.
+- **A limit on the number of reads an entry stores.** Rejected for now: the core has no limits on counts, only `model.max_reason_bytes` on a text, and a cut list would say a model received less than it did. The growth is stated in the design, and a model that reads in a loop is bounded by its own loop.
 - **Keep repeats out, and add a count per read.** Rejected: it loses order, and a count is a second representation of a list the record can simply keep.
 - **A new `abstained` field on `Recommendation`.** Rejected: every construction of a recommendation (over a hundred in this repository alone, and every application's) would have to name it, which makes the common one-stage case heavier.
 - **Abstaining stages' reads on the recommendation's reads.** Rejected: the card and `view.context` show what the answering recommender had (ADR-0009), and the list could not say which stage read what.
@@ -37,6 +38,7 @@ Recorded on 2026-12-03. Refines [ADR-0009](0009-record-the-reads-a-model-receive
 - `model.Stage` and `model.stage` are gone: a stage is a model. A stage function is wrapped in `model.new` or `model.reporting`, which says how its reads are counted, and one that returned `Ok(None)` declines with a reason.
 - A stage that fails with `Declined` used to stop the cascade; it now abstains and the next stage runs.
 - `Example.reads` and the `decision-example.v1` document hold repeats, and the reads of abstaining stages.
+- A `recommended` and an `attempt_failed` entry grow with the reads the model made, repeats included; nothing bounds their number. The reason an abstention keeps is cut to `model.max_reason_bytes`, as a raise's reason is.
 - A model run in an isolated process that is killed at its deadline loses the reads it made; only a run that returns or raises in its process keeps them.
 
 ## Open question for the owner

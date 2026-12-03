@@ -21,6 +21,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{None}
 import gleam/result
+import gleam/string
 import gleam/time/duration
 import support/policies
 import support/world
@@ -486,6 +487,28 @@ pub fn a_reporting_stage_that_reports_no_reads_has_none_test() {
     })
   assert model.run(model.cascade([failing]), context(), sources())
     == Error(model.failure(model.ProviderFailed("llm", "503")))
+}
+
+pub fn an_abstention_keeps_a_bounded_reason_test() {
+  // The reason is the model's text and is stored with every answer of the
+  // cascade, so it is cut as a raise's reason is.
+  let wordy =
+    model.new(fn(_, _) {
+      Error(model.failure(model.Declined(string.repeat("é", 2000))))
+    })
+  let assert Ok(recommended) =
+    model.run(model.cascade([wordy, answers()]), context(), sources())
+  let assert [Abstention(reason:, ..)] =
+    vocabulary.abstained(recommended.explanation)
+  assert string.byte_size(reason) <= model.max_reason_bytes
+  assert string.ends_with(reason, "…")
+  assert string.starts_with(reason, "ééé")
+
+  // A short reason is kept as given.
+  let assert Ok(short) =
+    model.run(model.cascade([declines(), answers()]), context(), sources())
+  let assert [Abstention(reason: "unsure", ..)] =
+    vocabulary.abstained(short.explanation)
 }
 
 pub fn a_decline_backed_by_evidence_stops_the_cascade_test() {

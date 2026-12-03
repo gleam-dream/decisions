@@ -208,8 +208,10 @@ pub fn reporting(
 /// recommendation. When stages abstained before it, the explanation is
 /// `vocabulary.Cascaded`: each abstaining stage in order, with the reads it
 /// received and the reason it declined, around the answering stage's own
-/// explanation. A cascade whose first stage answers has that stage's
-/// explanation unchanged.
+/// explanation. The reason is a model's text and is kept on every record
+/// the cascade answers, so it is cut to `max_reason_bytes`, as a raise's
+/// is. A cascade whose first stage answers has that stage's explanation
+/// unchanged.
 ///
 /// A cascade that fails has every read its stages received on its
 /// failure: when no stage answers the cause is `Declined`, and when a
@@ -252,7 +254,7 @@ fn first(
             rest,
             context,
             sources,
-            [Abstention(reads:, reason:), ..abstained],
+            [Abstention(reads:, reason: bounded(reason)), ..abstained],
             list.append(received, reads),
           )
         Error(failure) ->
@@ -386,6 +388,11 @@ fn after(reads: List(Ref), failure: Failure) -> Failure {
 /// the reads noted before it, with its reason cut to `max_reason_bytes`:
 /// the reason is kept on the record, and a model may raise with a whole
 /// response body or state.
+///
+/// The reads are not bounded: each one a source answers is noted, repeats
+/// included, and all of them go on the recommendation or the failure. The
+/// record is the data a system learns from, so the library does not drop
+/// a read; a model that reads in a loop is bounded by its own loop.
 fn observing(
   sources: Sources,
   body: fn(Sources) -> a,
@@ -405,7 +412,9 @@ fn observing(
   })
 }
 
-/// The most bytes of a raise's reason the record keeps.
+/// The most bytes the record keeps of a reason the library takes from a
+/// model on its own: the reason of a raise, and the reason a cascade
+/// stage declined with.
 pub const max_reason_bytes = 1024
 
 /// `reason` cut to at most `max_reason_bytes`, on a character boundary,
