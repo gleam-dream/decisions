@@ -738,6 +738,40 @@ pub fn a_read_two_stages_received_differently_replays_as_the_later_test() {
     == ["rate at revision 1", "rate at revision 2"]
   assert learning.sources(example).read("rate", "brl")
     == Ok(model.Captured(ref: rate("2"), body: "rate at revision 2"))
+
+  // The same limit from the other side. A model read the rate at revision
+  // 1 itself and then ran a cascade whose first stage read it at revision
+  // 2 and abstained. The record keeps the stage's read in its abstention
+  // and the model's on the recommendation, and no order between the two
+  // lists, so the export puts the model's own read last and a replay
+  // answers with it, though it was received first.
+  let _ =
+    recommend(
+      w,
+      "k7",
+      Recommendation(
+        ..answer("x", [rate("1")]),
+        explanation: Cascaded(
+          first: Abstention(reads: [rate("2")], reason: "no rule"),
+          rest: [],
+          answer: RuleFired("probe"),
+        ),
+      ),
+    )
+  let assert Ok(example) =
+    learning.example(
+      world.read(w, desk(), "k7"),
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { [] },
+        content: fn(ref: Ref) { Ok("rate at revision " <> ref.revision) },
+      ),
+    )
+  assert list.map(example.reads, fn(pair) { pair.1 })
+    == ["rate at revision 2", "rate at revision 1"]
+  assert learning.sources(example).read("rate", "brl")
+    == Ok(model.Captured(ref: rate("1"), body: "rate at revision 1"))
 }
 
 // -- Which reads a point makes -----------------------------------------------------

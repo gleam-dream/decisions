@@ -1413,7 +1413,13 @@ pub fn merge(replays: List(Replay)) -> Replay {
 /// recorded one every time (`model.recorded`), so a replay is exact
 /// unless the record holds one read twice with different content, made
 /// twice by one model or once each by two stages of a cascade: then every
-/// such read is answered with the later content.
+/// such read is answered with the last one in the export's order, which
+/// is the reads of the stages that abstained and then the
+/// recommendation's. That is the later content, with one exception: the
+/// record keeps the two lists apart and not the order between them, so
+/// when a model made a read itself and then ran a cascade whose abstaining
+/// stage made the same read, its own, earlier content comes last and
+/// answers.
 pub fn sources(example: Example(o)) -> model.Sources {
   model.recorded(
     context: example.context,
