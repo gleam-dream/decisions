@@ -22,7 +22,7 @@ Recorded on 2026-11-30. Builds on [ADR-0077](0077-a-bundle-is-one-occurrence-who
 
 ## The owner's decisions
 
-Settled with the owner on 2026-11-29, 2026-11-30 and 2026-12-01, as `issues/bundle-policies/PRD.md` states them; the alternatives each rejected are under Alternatives below.
+Settled with the owner on 2026-11-29, 2026-11-30, 2026-12-01 and 2026-12-03, as `issues/bundle-policies/PRD.md` states them; the alternatives each rejected are under Alternatives below.
 
 1. A handed-over item is judged at a delegate occurrence, after the consult pattern, not inside the bundle's record.
 2. The item policy is its own type sharing `Condition`, with `PreApprove`, `PreDeny`, `NeedsOperator`, `HandTo`.
@@ -40,6 +40,9 @@ Settled with the owner on 2026-11-29, 2026-11-30 and 2026-12-01, as `issues/bund
 14. While an item is out, the operator judges the rest in parallel; an item that is out is refused `ItemHandedOver`, and after the last return the policy is asked again.
 15. A deny after a return is recorded as the deny it is, with the default set it sends the bundle to (review round 1, 2026-12-01).
 16. A return only records. The policy is asked again, and a list it lets through released, at the bundle's next wake-up, which the last return makes due, outside the delegate's transaction (review round 2, 2026-12-01; the re-ask moved there too on 2026-12-03).
+17. The library creates the delegate occurrence (`take`) and releases it with no tool; a bundle point declares its delegate points (owner's review, 2026-12-03).
+18. A bundle that waits for its handed-over items has the status `WaitingForReturns`, kept on a head as `recommended` (owner's review, 2026-12-03).
+19. A judgment holds the operator's acts and the showing it answers; the record supplies the list shown, the items set aside and the items out (owner's review, 2026-12-03).
 
 ## Why
 

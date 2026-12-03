@@ -115,6 +115,9 @@ ADR 0078 records the model in full.
 | 14  | May the operator judge the rest while an item is out? | Settled 2026-12-01: yes, in parallel; an out item is refused `ItemHandedOver`; after the last return the policy is asked again                   |
 | 15  | What does a deny after a return record?               | Settled 2026-12-01 (review round 1): the deny itself, with the default set it sends the bundle to; not an `Ask`                                  |
 | 16  | Where is a list a return lets through released?       | Settled 2026-12-03: a return only records; the policy is asked again and the list released at the bundle's next wake-up, due at once             |
+| 17  | Who creates and releases the delegate occurrence?     | Settled 2026-12-03: the library (`take`), with no tool at its release; delegate points are declared on the bundle point (`hands_to`)             |
+| 18  | What is a bundle that waits for its items?            | Settled 2026-12-03: its own status, `WaitingForReturns`; a store's head keeps it as `recommended`                                                |
+| 19  | What does a judgment hold?                            | Settled 2026-12-03: the operator's acts and the showing; the list, the items set aside and the items out come from the record                    |
 
 ## What done looks like
 
