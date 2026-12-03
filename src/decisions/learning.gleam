@@ -717,8 +717,9 @@ pub type ExportError {
   /// The archive cannot resolve a reference the record names.
   MissingContent(ref: Ref, failure: Failure)
   /// The record, or the archive's reads, hold one read, by name and
-  /// argument, with two contents: `first` and then `second`, in the
-  /// export's order. A run reads a snapshot (ADR 0082), so only a record
+  /// argument, whose references resolve to two contents: `first` and then
+  /// `second`, in the export's order. Two references that resolve to one
+  /// content are one read. A run reads a snapshot (ADR 0082), so only a record
   /// written before 0.5 holds such a read, and a replay could not give
   /// each of its readers what it received.
   TwoContents(name: String, argument: String, first: Ref, second: Ref)
@@ -802,21 +803,21 @@ pub fn example(
   let explanation = known.recommendation.explanation
   // Stages of a cascade that abstained read first; the answering stage's
   // reads are on the recommendation; then the archive's. Each read is kept
-  // once: a stage and the answering stage that made one read received one
-  // content (a run reads a snapshot), and the archive naming a read the
-  // record holds names it again.
-  let all_reads =
+  // once, by its content: a stage and the answering stage that made one
+  // read received one content (a run reads a snapshot), and the archive
+  // naming a read the record holds names it again, perhaps by the
+  // reference the library gives it where a 0.4 source gave its own.
+  use resolved <- result.try(
     vocabulary.abstained(explanation)
     |> list.flat_map(fn(stage) { vocabulary.received(stage.reads) })
     |> list.append(vocabulary.received(known.recommendation.reads))
     |> list.append(archive.reads(vocabulary.answering(explanation)))
     |> list.unique
-  use Nil <- result.try(one_content_each(all_reads))
-  use reads <- result.try(
-    list.try_map(all_reads, fn(read) {
+    |> list.try_map(fn(read) {
       resolve(read) |> result.map(fn(content) { #(read, content) })
     }),
   )
+  use reads <- result.try(one_content_each(resolved))
   use expansions <- result.try(
     list.try_map(occurrence.expansions(known), fn(expansion) {
       resolve(expansion.1)
@@ -826,24 +827,32 @@ pub fn example(
   Ok(Example(as_of:, known:, prompt:, context:, reads:, expansions:))
 }
 
-/// `Ok(Nil)` when no two reads of one name and argument name different
-/// content, or the first two that do.
-fn one_content_each(reads: List(Ref)) -> Result(Nil, ExportError) {
-  list.try_fold(reads, [], fn(seen, read) {
-    let key = #(read.kind, read.id)
-    case list.key_find(seen, key) {
-      Ok(first) if first != read ->
+/// Each read once, the first reference that names it, when no two
+/// references to one name and argument resolve to different content;
+/// otherwise the first two that do. Two references with one content are
+/// one read.
+fn one_content_each(
+  resolved: List(#(Ref, String)),
+) -> Result(List(#(Ref, String)), ExportError) {
+  list.try_fold(resolved, [], fn(kept, pair) {
+    let #(read, content) = pair
+    case
+      list.find(kept, fn(one: #(Ref, String)) {
+        { one.0 }.kind == read.kind && { one.0 }.id == read.id
+      })
+    {
+      Ok(#(_, same)) if same == content -> Ok(kept)
+      Ok(#(first, _)) ->
         Error(TwoContents(
           name: read.kind,
           argument: read.id,
           first:,
           second: read,
         ))
-      Ok(_) -> Ok(seen)
-      Error(Nil) -> Ok([#(key, read), ..seen])
+      Error(Nil) -> Ok([pair, ..kept])
     }
   })
-  |> result.replace(Nil)
+  |> result.map(list.reverse)
 }
 
 /// Which reads a point's model makes, for one read name: what an

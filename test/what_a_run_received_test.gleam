@@ -1198,3 +1198,30 @@ pub fn two_contents_for_one_read_are_refused_at_write_test() {
   let assert Error(decisions.UnknownOccurrence) =
     world.in_tx(w, decisions.read(desk(), _, occurrence: "k-two"))
 }
+
+pub fn an_archive_read_named_by_the_library_for_a_04_record_is_one_read_test() {
+  // A 0.4 source named the rate by a revision of its own. An archive that
+  // follows 0.5 names the read the library's way: one content under two
+  // references is one read, not two contents.
+  let w = world.new()
+  let old = Ref("rate", "brl", "v7")
+  let named = model.reference(name: "rate", argument: "brl", content: "5.1")
+  let _ = recommend(w, "k-v7", answer("x", [old]))
+  let content = fn(ref: Ref) {
+    case ref == old || ref == named {
+      True -> Ok("5.1")
+      False -> Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
+    }
+  }
+  let assert Ok(example) =
+    learning.example(
+      world.read(w, desk(), "k-v7"),
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { [named] },
+        content:,
+      ),
+    )
+  assert learning.reads(example) == [#(old, "5.1")]
+}

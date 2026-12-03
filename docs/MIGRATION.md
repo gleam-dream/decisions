@@ -85,7 +85,11 @@ of its own keeps it under the digest instead.
 
 `learning.Read` is removed: the export's read is its reference, whose kind
 is the read's name and whose id its argument. `learning.reads(example)` is
-`List(#(Ref, String))` and `Archive.reads` returns `List(Ref)`. The
+`List(#(Ref, String))` and `Archive.reads` returns `List(Ref)`. For a
+record written by 0.4, an archive returns the reference the record holds,
+with the revision the 0.4 source gave; one named by `model.reference`
+works as well, since the export compares reads by their content and keeps
+the record's reference. The
 `decision-example.v2` document is unchanged.
 
 ### Reads are a type, and an example is opaque
