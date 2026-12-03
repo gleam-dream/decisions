@@ -263,7 +263,11 @@ fn bundle_score(
             // A person added an item the recommendation lacked. An item the
             // recommendation held, missing from `proposed`, was judged only
             // when a person judged it: a candidate that leaves out an item
-            // nobody judged is not marked down for it.
+            // nobody judged is not marked down for it. The test by name
+            // stays beside `verified`: an item a person added and a later
+            // act handed to a delegate point whose own policy judged it
+            // stands as that policy's, and only its absence from the
+            // recommendation still says a person put it there.
             bundle.Added(_) ->
               !list.contains(recommended, name) || verified(name)
             _ -> verified(name)
@@ -341,19 +345,17 @@ fn add_bundles(a: BundleTally, b: BundleTally) -> BundleTally {
 }
 
 /// Whether a person judged the list or any item of it: a verdict, a
-/// review, or an item a person judged on the bundle or at its delegate
-/// point. A list that is not checked has no verified item.
+/// review, an act that handed items over and judged others, or a person's
+/// judgment at a delegate point. It reads the acts and not where each item
+/// stands, so an item a person added and a delegate point's own policy
+/// judged since still makes its list checked.
 fn is_checked(known: Occurrence(o)) -> Bool {
-  occurrence.verdicts(known) != []
-  || occurrence.reviews(known) != []
-  || list.any(occurrence.item_states(known), fn(pair) {
-    case pair.1 {
-      occurrence.JudgedByPerson(..) | occurrence.ByDelegate(by: Some(_), ..) ->
-        True
-      occurrence.PreJudged(_)
-      | occurrence.Out(_)
-      | occurrence.ByDelegate(by: None, ..)
-      | occurrence.ReturnedUnjudged(..) -> False
+  list.any(known.entries, fn(e) {
+    case e.event {
+      entry.Decided(..) | entry.Reviewed(..) -> True
+      entry.HandedOver(judged:, ..) -> judged != []
+      entry.Returned(by: Some(_), ..) -> True
+      _ -> False
     }
   })
 }

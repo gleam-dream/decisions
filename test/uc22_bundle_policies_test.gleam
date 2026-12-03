@@ -3144,6 +3144,14 @@ const no_invoices = Reason(category: "no invoices today", note: None)
 /// A bundle point with no item policy that hands invoices to
 /// `invoice-review` and proceeds once an item was handed over.
 fn plain_order_desk(finance: Finance) -> Desk(Bundle(Command), Bundled, Tx) {
+  plain_order_desk_after(finance, 1.0)
+}
+
+/// The same point, proceeding once `hand_overs` items were handed over.
+fn plain_order_desk_after(
+  finance: Finance,
+  hand_overs: Float,
+) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     point()
       |> decisions.hands_to("invoice-review")
@@ -3157,7 +3165,10 @@ fn plain_order_desk(finance: Finance) -> Desk(Bundle(Command), Bundled, Tx) {
       Ok(policies.checked(
         version: 3,
         rules: [
-          When(policy.at_least(fact.handed_over(), 1.0), Proceed(Never, None)),
+          When(
+            policy.at_least(fact.handed_over(), hand_overs),
+            Proceed(Never, None),
+          ),
         ],
         otherwise: AnyoneHolding("ops"),
       ))
@@ -3166,18 +3177,25 @@ fn plain_order_desk(finance: Finance) -> Desk(Bundle(Command), Bundled, Tx) {
   )
   |> decisions.handing_over(
     hand: fn(tx, h) {
-      decisions.take(plain_review_desk(finance), tx, h)
+      decisions.take(plain_review_desk_after(finance, hand_overs), tx, h)
       |> result.map(fn(_) { Nil })
       |> result.map_error(decisions.DeskRefused)
     },
     recall: fn(tx, r) {
-      decisions.recall(plain_review_desk(finance), tx, r)
+      decisions.recall(plain_review_desk_after(finance, hand_overs), tx, r)
       |> result.map_error(decisions.DeskRefused)
     },
   )
 }
 
 fn plain_review_desk(finance: Finance) -> Desk(Command, Ordinary, Tx) {
+  plain_review_desk_after(finance, 1.0)
+}
+
+fn plain_review_desk_after(
+  finance: Finance,
+  hand_overs: Float,
+) -> Desk(Command, Ordinary, Tx) {
   decisions.desk(
     review_point(),
     drives: invoicer,
@@ -3195,7 +3213,7 @@ fn plain_review_desk(finance: Finance) -> Desk(Command, Ordinary, Tx) {
     over: memory.port(),
   )
   |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(plain_order_desk(finance), tx, sent)
+    decisions.returned(plain_order_desk_after(finance, hand_overs), tx, sent)
     |> result.map(fn(_) { Nil })
     |> result.map_error(decisions.DeskRefused)
   })
@@ -3344,4 +3362,51 @@ pub fn a_bundle_with_only_a_hand_over_exports_the_same_members_test() {
     )
   assert member_names(document(exported(w, world.read(w, d, "order-144"))))
     == list.sort(members, string.compare)
+}
+
+pub fn an_item_a_person_added_stays_added_when_a_policy_judged_it_since_test() {
+  let w = world.new()
+  // The operator adds a credit note and hands the invoice over; then hands
+  // the credit note over too. The delegate point's own policy approves
+  // both, so where the credit note stands no longer names a person.
+  let d = plain_order_desk_after(Approving, 2.0)
+  let _ = recommend(w, d, "order-146", order_77())
+  let c = card(w, d, "order-146", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.add(
+          named("credit"),
+          IssueInvoice(-50),
+          after: Some(named("invoice")),
+          reason: Reason("owed from May", None),
+        )
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  wake_bundle(w, d, "order-146")
+  let c = card(w, d, "order-146", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.hand_over(named("credit"), to: "invoice-review"),
+    ))
+  wake_bundle(w, d, "order-146")
+  let released = world.read(w, d, "order-146")
+  let assert occurrence.Released(..) = released.status
+  assert occurrence.verdicts(released) == []
+  let assert Ok(occurrence.ByDelegate(by: None, ..)) =
+    list.key_find(occurrence.item_states(released), "credit")
+  // The recommendation lacked the credit note and a person added it: it
+  // counts as added, and its list as one a person judged.
+  let assert [#(_, tally)] = learning.bundle_tally([released])
+  assert tally.added == 1
+  assert #(tally.as_proposed, tally.modified, tally.unchecked) == #(0, 1, 0)
+  // The one item a person judged is one the recommender did not propose.
+  assert learning.bundle_recall(tally) == Ok(0.0)
 }
