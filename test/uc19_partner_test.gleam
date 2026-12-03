@@ -37,7 +37,7 @@ fn send_card(w: World, id: String) -> String {
       use card <- result.try(world.open(desk(), tx, id, risk_service))
       let assert Ok(document) =
         view.of(card, content: fn(_) {
-          Error(model.Declined("this card has no inputs"))
+          Error(model.failure(model.Declined("this card has no inputs")))
         })
         |> view.to_json(payout.codec())
       Ok(json.to_string(document))

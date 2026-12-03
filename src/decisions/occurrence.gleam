@@ -96,8 +96,9 @@ pub type Attempt {
   Attempt(
     at: Timestamp,
     trigger: Trigger,
+    /// Why, with the evidence stored about the attempt and the reads the
+    /// model received before it failed, in the order received.
     failure: Failure,
-    evidence: List(Ref),
   )
 }
 
@@ -382,8 +383,8 @@ pub fn was_expected(occurrence: Occurrence(o)) -> Bool {
 
 fn attempt(entry: Entry(o)) -> Result(Attempt, Nil) {
   case entry.event {
-    entry.AttemptFailed(trigger:, failure:, evidence:, ..) ->
-      Ok(Attempt(at: entry.at, trigger:, failure:, evidence:))
+    entry.AttemptFailed(trigger:, failure:, ..) ->
+      Ok(Attempt(at: entry.at, trigger:, failure:))
     _ -> Error(Nil)
   }
 }

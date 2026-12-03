@@ -13,7 +13,7 @@ export function with_cell(body) {
       error && typeof error.message === "string"
         ? error.message
         : String(error);
-    return new Error(message);
+    return new Error([message, toList(cell.reads)]);
   } finally {
     cell.open = false;
   }

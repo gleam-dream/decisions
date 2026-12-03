@@ -26,7 +26,9 @@ pub fn whole_fee(version: String) -> Model(Refund) {
   model.new(fn(context: Manifest, sources: model.Sources) {
     use line <- result.try(
       list.first(context.refs)
-      |> result.replace_error(model.Declined("no statement line")),
+      |> result.replace_error(
+        model.failure(model.Declined("no statement line")),
+      ),
     )
     use text <- result.try(sources.resolve(line))
     let cents = int.parse(text) |> result.unwrap(0)
@@ -81,7 +83,7 @@ pub fn run() -> #(Replay, Replay) {
   }
   let lines = fn(ref: Ref) {
     memory.transaction(store, memory.get(_, "line:" <> ref.id))
-    |> result.replace_error(model.NotRecorded(ref.kind, ref.id))
+    |> result.replace_error(model.failure(model.NotRecorded(ref.kind, ref.id)))
   }
   line("fee-a", 4000)
   line("fee-b", 7000)
@@ -90,7 +92,7 @@ pub fn run() -> #(Replay, Replay) {
     let context = Manifest(refs: [Ref("line", fee, "1")], renderer: "refund-1")
     let sources =
       model.Sources(resolve: fn(ref) { lines(ref) }, read: fn(name, argument) {
-        Error(model.NotRecorded(name, argument))
+        Error(model.failure(model.NotRecorded(name, argument)))
       })
     let assert Ok(recommendation) = model.run(whole_fee("1"), context, sources)
     let assert Ok(decided) =

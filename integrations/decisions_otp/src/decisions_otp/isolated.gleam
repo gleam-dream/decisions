@@ -167,22 +167,26 @@ fn call(
     }
     Ready(_) -> {
       process.demonitor_process(monitor)
-      Error(model.Raised("the model's process started twice"))
+      Error(model.failure(model.Raised("the model's process started twice")))
     }
     // The answer may have arrived just before the exit was seen.
     Exited(reason) ->
       case process.receive(reply, 0), reason {
         Ok(Ran(outcome)), _ -> outcome
         _, process.Killed ->
-          Error(model.Raised(
-            "the model's process was killed: its heap passed "
-            <> int.to_string(heap.megabytes)
-            <> " MB, or another process killed it",
-          ))
+          Error(
+            model.failure(model.Raised(
+              "the model's process was killed: its heap passed "
+              <> int.to_string(heap.megabytes)
+              <> " MB, or another process killed it",
+            )),
+          )
         _, _ ->
-          Error(model.Raised(
-            "the model's process exited: " <> string.inspect(reason),
-          ))
+          Error(
+            model.failure(model.Raised(
+              "the model's process exited: " <> string.inspect(reason),
+            )),
+          )
       }
     TimedOut -> {
       process.kill(pid)
@@ -193,7 +197,7 @@ fn call(
         |> process.select_specific_monitor(monitor, fn(_) { Nil })
         |> process.selector_receive(5000)
       let _ = process.receive(reply, 0)
-      Error(model.Deadline(within))
+      Error(model.failure(model.Deadline(within)))
     }
   }
 }
@@ -243,7 +247,8 @@ pub type Attempted(output) {
   /// an earlier delivery of the same key.
   Recommended(occurrence: Occurrence(output))
   /// The model failed; the attempt is on the record with every earlier
-  /// one. Decide on another try with `decisions/model.retryable`.
+  /// one. Decide on another try with `decisions/model.retryable` of its
+  /// cause.
   Failed(failure: Failure, attempts: List(Attempt))
   /// `recommend_when`'s precondition said to skip, inside the
   /// recommending transaction: nothing was recommended or recorded. Skip
@@ -410,9 +415,7 @@ fn report(
   started: Int,
 ) -> Nil {
   let key = request.key
-  let kind: Option(telemetry.ModelFailure) = case
-    model.without_evidence(failure)
-  {
+  let kind: Option(telemetry.ModelFailure) = case failure.cause {
     model.Deadline(_) -> Some(telemetry.ModelDeadline)
     model.Raised(_) -> Some(telemetry.ModelRaised)
     _ -> None
@@ -431,7 +434,7 @@ fn report(
           occurrence: key,
           correlation: about.correlation,
           failure: kind,
-          reason: model.describe(failure),
+          reason: model.describe(failure.cause),
         ),
       )
     }

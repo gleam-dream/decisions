@@ -176,6 +176,63 @@ and releases the list it lets through, so deliver wake-ups.
   `ItemState` is as ADR-0078 describes; the card
   document gains `items`.
 
+### What a model run received
+
+A model run keeps what it received (ADR-0079).
+
+- A failure has one shape. `model.Failure` is now the record
+  `Failure(cause, evidence, reads)`, and its former variants are
+  `model.Cause`: `NotRecorded`, `ReadFailed`, `Deadline`, `Raised`,
+  `ProviderFailed`, `Undecodable` and `Declined`. `WithEvidence`,
+  `model.with_evidence`, `model.evidence_of` and `model.without_evidence` are
+  removed: build the record, and read `failure.cause` and `failure.evidence`.
+
+  ```gleam
+  // Before
+  Error(model.Declined("no statement line"))
+  Error(model.with_evidence(model.Undecodable("not json"), [exchange]))
+  result.map_error(read(), model.ReadFailed(name, argument, _))
+  case model.without_evidence(failure) { model.Deadline(_) -> retry() .. }
+
+  // After
+  Error(model.failure(model.Declined("no statement line")))
+  Error(model.Failure(model.Undecodable("not json"), [exchange], []))
+  read()
+  |> result.map_error(model.ReadFailed(name, argument, _))
+  |> result.map_error(model.failure)
+  case failure.cause { model.Deadline(_) -> retry() .. }
+  ```
+
+  A source (`Sources`, `Resolver`, `Reader`) fails with the same record, so
+  a model still passes a source's failure on with `result.try`.
+  `model.retryable` and `model.describe` take the cause.
+  `model.failure_to_json` and `model.failure_decoder` become
+  `model.cause_to_json` and `model.cause_decoder`.
+
+- A failure from `model.run` has the reads the model received before it
+  failed in `reads`.
+- `entry.AttemptFailed` and `occurrence.Attempt` hold the failure whole:
+  `attempt.evidence` becomes `attempt.failure.evidence`, the reads are
+  `attempt.failure.reads`, and the cause `attempt.failure.cause`. The stored
+  entry is unchanged but for its new `reads` member, and attempts written by
+  0.3 decode with none.
+- `vocabulary.Explanation` gains `Cascaded(first, rest, answer)`: add a
+  branch where you match every variant. `vocabulary.abstained` lists its
+  abstentions and `vocabulary.answering` gives the explanation of the stage
+  that answered.
+- A recommendation's reads keep repeats, in the order received.
+- `model.cascade` takes models: `cascade(stages: List(Model(output)))`.
+  `model.Stage` and `model.stage` are removed. Pass a model where you passed
+  `model.stage(model)`, and wrap a stage function in the constructor that
+  says how its reads are counted, `model.new(stage)` for a stage that uses
+  every answer it reads.
+- A stage abstains in one way: it fails with the cause `Declined` and no
+  evidence, and the next stage runs (a decline used to stop the cascade). A
+  stage that returned `Ok(None)` returns
+  `Error(model.failure(model.Declined(reason)))`, and the reason is kept on
+  the record. A decline that names evidence still stops the cascade.
+- `learning.read_tally` and `learning.times` are new.
+
 ### Measurement
 
 `learning.bundle_tally` counts an item no person judged as `unverified`, not

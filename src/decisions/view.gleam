@@ -184,7 +184,8 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
     waiting_for:,
     approvals:,
     pushed: list.map(shown.context.refs, item),
-    pulled: list.map(shown.recommendation.reads, item),
+    // The record keeps a read made twice twice; the card shows it once.
+    pulled: list.map(list.unique(shown.recommendation.reads), item),
     opened: list.map(occurrence.expansions(shown), fn(expansion) {
       #(expansion.0, item(expansion.1))
     }),
@@ -504,7 +505,7 @@ fn item_codec() -> blueprint.Codec(Item) {
     get: fn(i: Item) {
       case i.content {
         Ok(_) -> None
-        Error(failure) -> Some(model.describe(failure))
+        Error(failure) -> Some(model.describe(failure.cause))
       }
     },
   )
@@ -518,11 +519,13 @@ fn item_codec() -> blueprint.Codec(Item) {
     content: case content {
       Some(body) -> Ok(body)
       None ->
-        Error(model.ReadFailed(
-          read: ref.kind,
-          argument: ref.id,
-          reason: option.unwrap(unavailable, ""),
-        ))
+        Error(
+          model.failure(model.ReadFailed(
+            read: ref.kind,
+            argument: ref.id,
+            reason: option.unwrap(unavailable, ""),
+          )),
+        )
     },
     now:,
   ))

@@ -15,6 +15,7 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import gleam/list
 import gleam/option.{type Option}
 import gleam/time/timestamp.{type Timestamp}
 
@@ -105,6 +106,39 @@ pub type Explanation {
   RunAnswer(run: String)
   RunAction(run: String, action: String)
   OwnAct
+  /// A cascade's answer (`decisions/model.cascade`) after earlier stages
+  /// abstained: the first stage that abstained, the stages that abstained
+  /// after it in order, then the explanation of the stage that answered.
+  /// At least one stage abstained: a cascade whose first stage answers
+  /// keeps that stage's explanation as it is.
+  Cascaded(first: Abstention, rest: List(Abstention), answer: Explanation)
+}
+
+/// A cascade stage that abstained: the reads it received, in order, and
+/// the reason it gave when it declined.
+pub type Abstention {
+  Abstention(reads: List(Ref), reason: String)
+}
+
+/// The cascade stages that abstained before the recommender answered, in
+/// the order they ran, through a cascade inside a cascade; empty for an
+/// explanation that is not `Cascaded`.
+pub fn abstained(explanation: Explanation) -> List(Abstention) {
+  case explanation {
+    Cascaded(first:, rest:, answer:) ->
+      list.append([first, ..rest], abstained(answer))
+    RuleFired(_) | Receipt(_) | RunAnswer(_) | RunAction(..) | OwnAct -> []
+  }
+}
+
+/// The explanation of the recommender that answered: the explanation
+/// itself, or the one inside a `Cascaded` one.
+pub fn answering(explanation: Explanation) -> Explanation {
+  case explanation {
+    Cascaded(answer:, ..) -> answering(answer)
+    RuleFired(_) | Receipt(_) | RunAnswer(_) | RunAction(..) | OwnAct ->
+      explanation
+  }
 }
 
 /// A value a policy may read. A policy reads nothing but named facts and

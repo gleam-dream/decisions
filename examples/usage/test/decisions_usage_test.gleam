@@ -1,6 +1,6 @@
 import decisions
 import decisions/bundle as decisions_bundle
-import decisions/learning.{Replay, Tally}
+import decisions/learning.{ReadTally, Replay, Tally}
 import decisions/view.{Item}
 import decisions/vocabulary.{Ref}
 import decisions_usage/autonomy_ladder
@@ -17,6 +17,7 @@ import decisions_usage/same_context.{Dossier}
 import decisions_usage/ticket
 import decisions_usage/two_or_one_senior
 import decisions_usage/undo_window
+import decisions_usage/what_a_point_reads
 import gleam/list
 import gleam/option.{Some}
 import gleeunit
@@ -132,4 +133,25 @@ pub fn an_item_is_handed_to_finance_and_returns_test() {
   assert tally.corrected == 1
   assert finance.handed == 1
   assert finance.corrected == 1
+}
+
+pub fn the_reads_a_point_makes_are_counted_test() {
+  // fee-a read the balance on its failed try and on the one that answered;
+  // fee-b read it once and was corrected.
+  assert list.map(what_a_point_reads.run(), fn(pair) { learning.times(pair.1) })
+    == [3]
+  assert what_a_point_reads.run()
+    == [
+      #(
+        "balance",
+        ReadTally(
+          examples: 2,
+          agreed: 1,
+          corrected: 1,
+          rejected: 0,
+          unjudged: 0,
+          failed: 1,
+        ),
+      ),
+    ]
 }

@@ -2409,7 +2409,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
       key:,
       trigger: Trigger("stress", key),
       about: ana,
-      failure: model.Raised("the provider is down"),
+      failure: model.failure(model.Raised("the provider is down")),
     )
   }
   use Nil <- result.try(
@@ -2827,7 +2827,7 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
         | isolated.Superseded(_)
         | isolated.Lapsed(_) -> Ok(Nil)
         isolated.Failed(failure:, ..) ->
-          Error(decisions.ApplicationFailed(model.describe(failure)))
+          Error(decisions.ApplicationFailed(model.describe(failure.cause)))
       }
     })
   }
@@ -3196,7 +3196,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let hangs =
     model.new(fn(_, _) {
       process.sleep_forever()
-      Error(model.Declined("unreachable"))
+      Error(model.failure(model.Declined("unreachable")))
     })
   let sound =
     model.new(fn(_, _) {
@@ -3223,14 +3223,20 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
     )
   }
   use Nil <- result.try(case run(raises, 1000) {
-    Ok(isolated.Failed(failure: model.Raised(_), attempts: [_])) -> Ok(Nil)
+    Ok(isolated.Failed(
+      failure: model.Failure(cause: model.Raised(_), ..),
+      attempts: [_],
+    )) -> Ok(Nil)
     other -> Error("a model that raises gave " <> string.inspect(other))
   })
   let started = monotonic_ms()
   let hung = run(hangs, 50)
   let took = monotonic_ms() - started
   use Nil <- result.try(case hung {
-    Ok(isolated.Failed(failure: model.Deadline(_), attempts: [_, _])) -> Ok(Nil)
+    Ok(isolated.Failed(
+      failure: model.Failure(cause: model.Deadline(_), ..),
+      attempts: [_, _],
+    )) -> Ok(Nil)
     other -> Error("a model that hangs gave " <> string.inspect(other))
   })
   use Nil <- result.try(expect(

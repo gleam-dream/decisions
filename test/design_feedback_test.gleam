@@ -51,7 +51,7 @@ fn echoing() -> model.Model(String) {
     case context.refs {
       [ref] ->
         Ok(Recommendation(ref.id, Rules("echo", "1"), RuleFired("r"), [], []))
-      _ -> Error(model.Declined("no ref"))
+      _ -> Error(model.failure(model.Declined("no ref")))
     }
   })
 }
@@ -97,7 +97,7 @@ pub fn record_refusal_is_safe_to_repeat_test() {
       key: "design-k",
       trigger: Trigger("t", "k"),
       about: Subject("company", "x"),
-      failure: model.Raised("crashed"),
+      failure: model.failure(model.Raised("crashed")),
     ))
   }
   let assert Ok([_]) = attempt()

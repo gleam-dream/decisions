@@ -384,8 +384,8 @@ pub fn a_deadline_leaves_the_caller_s_mailbox_empty_test() {
   let assert Ok(#(outcome, waiting)) = process.receive(checked, 2000)
   assert waiting == 0
   case outcome {
-    Ok(_) | Error(model.Deadline(_)) -> Nil
-    Error(other) -> panic as model.describe(other)
+    Ok(_) | Error(model.Failure(cause: model.Deadline(_), ..)) -> Nil
+    Error(other) -> panic as model.describe(other.cause)
   }
 }
 

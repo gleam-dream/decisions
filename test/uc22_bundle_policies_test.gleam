@@ -2550,3 +2550,56 @@ pub fn an_item_handed_over_stays_counted_after_an_operator_judges_it_test() {
   assert counts.approved_by_person == 2
   assert counts.pending == 0
 }
+
+pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
+  // The reads and the explanation are what the model had when it proposed
+  // the item, so the delegate occurrence carries them whole (ADR 0079).
+  let w = world.new()
+  let d = order_desk(False)
+  let reads = [
+    vocabulary.Ref("contract", "ana", "3"),
+    vocabulary.Ref("contract", "ana", "3"),
+  ]
+  let explanation =
+    vocabulary.Cascaded(
+      first: vocabulary.Abstention(
+        reads: [vocabulary.Ref("price_list", "2026", "1")],
+        reason: "no rule for an invoice",
+      ),
+      rest: [],
+      answer: RuleFired("order"),
+    )
+  let assert Ok(_) =
+    world.in_tx(w, decisions.recommend_once(
+      d,
+      _,
+      key: "order-150",
+      proposal: decisions.proposal(
+        trigger: Trigger(kind: "message", id: "order-150"),
+        about: world.ana,
+        context: Manifest(refs: [], renderer: "order-1"),
+        recommending: Recommendation(
+          output: order_77(),
+          by: Rules("order-model", "1"),
+          explanation:,
+          signals: [],
+          reads:,
+        ),
+      ),
+    ))
+  let c = card(w, d, "order-150", ana)
+  let assert Ok(_) =
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.keep(named("followup"), reason: None)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  let handed = world.read(w, review_desk(False), "order-150/invoice/1")
+  assert handed.recommendation.output == IssueInvoice(1200)
+  assert handed.recommendation.reads == reads
+  assert handed.recommendation.explanation == explanation
+  assert handed.recommendation.signals == []
+}

@@ -104,8 +104,18 @@ pub fn main() -> Nil {
       vocabulary.Recommendation(Reply(text, False), vocabulary.Rules("echo", "1"), vocabulary.RuleFired("echo"), [fact.set(fact.number("score"), 1.0)], [])
     })
   let assert Ok(recommendation) = model.run(echo_model, context, sources)
-  let assert Error(model.Raised(_)) =
-    model.run(model.new(fn(_, _) { panic as "raised on purpose" }), context, sources)
+  // A model that raises after a read keeps the read on its failure.
+  let assert Error(raised) =
+    model.run(
+      model.new(fn(_, sources: model.Sources) {
+        let _ = sources.read("balance", "before")
+        panic as "raised on purpose"
+      }),
+      context,
+      sources,
+    )
+  let assert model.Raised(_) = raised.cause
+  let assert [vocabulary.Ref(kind: "balance", id: "before", ..)] = raised.reads
   // A model that hands its read function out; reading after it returned
   // answers and is not recorded.
   let assert Ok(leaked) =

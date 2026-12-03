@@ -27,6 +27,7 @@ import decisions.{type Point}
 import decisions/bundle.{type Bundle}
 import decisions/entry
 import decisions/internal/exact
+import decisions/internal/received
 import decisions/item_policy
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
@@ -616,8 +617,10 @@ pub type Archive {
     /// and return its content here through the same resolver.
     render: fn(Manifest) -> Result(String, String),
     /// Reads retained elsewhere, such as in the run an explanation points
-    /// into. Return `[]` when the recommendation's own reads are the whole
-    /// story.
+    /// into. It is given the explanation of the recommender that answered
+    /// (inside a `Cascaded` one). Return `[]` when the recommendation's own
+    /// reads are the whole story. A read it returns that the record already
+    /// holds is not added again.
     reads: fn(Explanation) -> List(Read),
     /// The content of a reference to immutable data or evidence: the same
     /// resolver a card uses.
@@ -672,13 +675,22 @@ pub fn example(
       resolve(ref) |> result.map(fn(content) { #(ref, content) })
     }),
   )
+  let explanation = known.recommendation.explanation
+  // Stages of a cascade that abstained read first; the answering stage's
+  // reads are on the recommendation. A read made twice is kept twice.
   let on_record =
-    list.map(known.recommendation.reads, fn(ref) {
-      Read(name: ref.kind, argument: ref.id, result: ref)
-    })
+    vocabulary.abstained(explanation)
+    |> list.flat_map(fn(stage) { stage.reads })
+    |> list.append(known.recommendation.reads)
+    |> list.map(read_of)
   let all_reads =
-    list.append(on_record, archive.reads(known.recommendation.explanation))
-    |> list.unique
+    list.append(
+      on_record,
+      received.without_each(
+        archive.reads(vocabulary.answering(explanation)),
+        on_record,
+      ),
+    )
   use reads <- result.try(
     list.try_map(all_reads, fn(read) {
       resolve(read.result) |> result.map(fn(content) { #(read, content) })
@@ -691,6 +703,110 @@ pub fn example(
     }),
   )
   Ok(Example(as_of:, known:, prompt:, context:, reads:, expansions:))
+}
+
+fn read_of(ref: Ref) -> Read {
+  Read(name: ref.kind, argument: ref.id, result: ref)
+}
+
+/// Which reads a point's model makes, for one read name: what an
+/// application reads to decide which reads to fetch before its model runs.
+/// A read is counted each time it was made, and each time is counted in
+/// one of five places by how its occurrence was judged, by the rule
+/// `tally` states. `times` adds the five.
+pub type ReadTally {
+  ReadTally(
+    /// Examples that made the read at least once.
+    examples: Int,
+    /// Times made for a recommendation people let through as recommended.
+    agreed: Int,
+    /// Times made for a recommendation people let through corrected.
+    corrected: Int,
+    /// Times made for a recommendation people rejected.
+    rejected: Int,
+    /// Times made for a recommendation nobody judged: the policy accepted
+    /// it, or it is still waiting, expired or was withdrawn.
+    unjudged: Int,
+    /// Times made by a failed attempt before the recommendation.
+    failed: Int,
+  )
+}
+
+/// Times the read was made in all: the sum of the tally's five counts.
+pub fn times(tally: ReadTally) -> Int {
+  tally.agreed
+  + tally.corrected
+  + tally.rejected
+  + tally.unjudged
+  + tally.failed
+}
+
+type Judged {
+  Agreed
+  Corrected
+  Rejected
+  Unjudged
+  Failed
+}
+
+/// The read tally per read name, in the order the names first appear. An
+/// example's recommendation makes the reads the export holds
+/// (`Example.reads`: those of cascade stages that abstained, those on the
+/// recommendation, and those the archive returned), and each failed attempt
+/// before it makes the reads it received. A `widened` example also counts
+/// what validators opened, so tally the examples as `example` exports them.
+pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
+  list.fold(examples, [], fn(tallies, example) {
+    let known = example.known
+    let judged = case passed(known) {
+      Some(output) if output == known.recommendation.output -> Agreed
+      Some(_) -> Corrected
+      None ->
+        case is_rejected(known) {
+          True -> Rejected
+          False -> Unjudged
+        }
+    }
+    let made =
+      list.append(
+        list.flat_map(known.attempts, fn(attempt) {
+          list.map(attempt.failure.reads, fn(ref) { #(ref.kind, Failed) })
+        }),
+        list.map(example.reads, fn(pair) {
+          let read: Read = pair.0
+          #(read.name, judged)
+        }),
+      )
+    let tallies =
+      list.fold(made, tallies, fn(tallies, one) {
+        let #(name, judged) = one
+        use t <- bump_read(tallies, name)
+        case judged {
+          Agreed -> ReadTally(..t, agreed: t.agreed + 1)
+          Corrected -> ReadTally(..t, corrected: t.corrected + 1)
+          Rejected -> ReadTally(..t, rejected: t.rejected + 1)
+          Unjudged -> ReadTally(..t, unjudged: t.unjudged + 1)
+          Failed -> ReadTally(..t, failed: t.failed + 1)
+        }
+      })
+    list.map(made, fn(one) { one.0 })
+    |> list.unique
+    |> list.fold(tallies, fn(tallies, name) {
+      use t <- bump_read(tallies, name)
+      ReadTally(..t, examples: t.examples + 1)
+    })
+  })
+}
+
+fn bump_read(
+  tallies: List(#(String, ReadTally)),
+  name: String,
+  change: fn(ReadTally) -> ReadTally,
+) -> List(#(String, ReadTally)) {
+  let so_far =
+    list.key_find(tallies, name)
+    |> result.unwrap(ReadTally(0, 0, 0, 0, 0, 0))
+  list.key_set(tallies, name, change(so_far))
 }
 
 /// The example as a versioned `"decision-example.v1"` document, as JSON
@@ -930,7 +1046,11 @@ pub fn merge(replays: List(Replay)) -> Replay {
 }
 
 /// A candidate's whole world for one example: the recorded context and
-/// the recorded reads.
+/// the recorded reads. A read answers by its name and argument, the last
+/// recorded one every time (`model.recorded`), so a replay is exact
+/// unless the record holds one read twice with different content, made
+/// twice by one model or once each by two stages of a cascade: then every
+/// such read is answered with the later content.
 pub fn sources(example: Example(o)) -> model.Sources {
   model.recorded(
     context: example.context,

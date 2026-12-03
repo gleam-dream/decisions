@@ -301,7 +301,7 @@ pub fn a_failed_attempt_in_between_changes_nothing_test() {
       key: "owner:req-3",
       trigger: Trigger("request", "req-3"),
       about: subject,
-      failure: model.Raised("crash"),
+      failure: model.failure(model.Raised("crash")),
     ))
   let assert Ok(decisions.Supersession(not_begun: ["owner:req-3"], ..)) =
     supersede(db, d)
@@ -311,7 +311,7 @@ pub fn a_failed_attempt_in_between_changes_nothing_test() {
       key: "owner:req-3",
       trigger: Trigger("request", "req-3"),
       about: subject,
-      failure: model.Raised("again"),
+      failure: model.failure(model.Raised("again")),
     ))
     |> result.replace(Nil)
     == Error(decisions.SupersededBefore("newer_request"))
@@ -415,9 +415,12 @@ pub fn a_model_failure_carries_its_evidence_onto_the_attempt_test() {
   let db = world.new().db
   let d = desk(point(), policies.checked(1, [], AnyoneHolding("finance")))
   let exchange = Ref("llm_exchange", "call-1", "abc")
-  let failure = model.with_evidence(model.Undecodable("not JSON"), [exchange])
-  assert model.retryable(failure)
-  assert model.evidence_of(failure) == [exchange]
+  let failure =
+    model.Failure(
+      cause: model.Undecodable("not JSON"),
+      evidence: [exchange],
+      reads: [],
+    )
   let assert Ok([attempt]) =
     memory.transaction(db, decisions.record_failure(
       d,
@@ -427,6 +430,5 @@ pub fn a_model_failure_carries_its_evidence_onto_the_attempt_test() {
       about: subject,
       failure:,
     ))
-  assert attempt.failure == model.Undecodable("not JSON")
-  assert attempt.evidence == [exchange]
+  assert attempt.failure == failure
 }

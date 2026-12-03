@@ -343,8 +343,8 @@ pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
 pub fn e_a_provider_failure_is_recorded_with_its_evidence_test() {
   let db = world.new().db
   let d = desk(base_point(), policies.checked(1, [], AnyoneHolding("finance")))
-  let failure = model.ProviderFailed(provider: "anthropic", reason: "HTTP 529")
-  assert model.retryable(failure)
+  let cause = model.ProviderFailed(provider: "anthropic", reason: "HTTP 529")
+  assert model.retryable(cause)
   let exchange = Ref("llm_exchange", "call-9", "a1b2")
   let assert Ok([attempt]) =
     memory.transaction(
@@ -355,16 +355,16 @@ pub fn e_a_provider_failure_is_recorded_with_its_evidence_test() {
         key: "app.payout:req-9",
         trigger: Trigger("request", "req-9"),
         about: Subject("company", "clinica-x"),
-        failure:,
+        failure: model.failure(cause),
         evidence: [exchange],
       ),
     )
-  assert attempt.failure == failure
-  assert attempt.evidence == [exchange]
+  assert attempt.failure
+    == model.Failure(cause:, evidence: [exchange], reads: [])
   // Read back from the store, the evidence is still there.
   let assert Error(decisions.NotRecommended([read_back])) =
     memory.transaction(db, decisions.read(d, _, occurrence: "app.payout:req-9"))
-  assert read_back.evidence == [exchange]
+  assert read_back.failure.evidence == [exchange]
 }
 
 // -- F. A typed card document ---------------------------------------------------------
@@ -711,18 +711,15 @@ pub fn m_an_expected_key_closes_the_window_test() {
 // -- N. Helpers applications wrote themselves -------------------------------------------------
 
 pub fn n_a_model_as_a_stage_and_a_revision_now_test() {
-  let declines = model.new(fn(_, _) { Error(model.Declined("not sure")) })
+  let declines =
+    model.new(fn(_, _) { Error(model.failure(model.Declined("not sure"))) })
   let answers =
     model.new(fn(_, _) {
       Ok(Recommendation("b", Agent("m", "1"), RuleFired("r"), [], []))
     })
   let sources = model.recorded([], [])
   let assert Ok(recommended) =
-    model.run(
-      model.cascade([model.stage(declines), model.stage(answers)]),
-      Manifest([], "r"),
-      sources,
-    )
+    model.run(model.cascade([declines, answers]), Manifest([], "r"), sources)
   assert recommended.output == "b"
   // The revision a capture gives is what `digest` gives the same content.
   let db = world.new().db

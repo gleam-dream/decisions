@@ -22,7 +22,7 @@
 
 import decisions/internal/exact
 import decisions/item_policy.{type Answer}
-import decisions/model.{type Failure}
+import decisions/model.{type Failure, Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store.{type Stored, Stored}
 import decisions/vocabulary.{
@@ -54,10 +54,11 @@ pub type Event(output) {
     point: String,
     trigger: Trigger,
     subject: Subject,
+    /// Why the recommender failed, with the evidence stored about the
+    /// attempt, such as the exchange that did not decode, and the reads
+    /// the model received before it failed, in the order received. The
+    /// reads are empty on a record written before decisions 0.4.
     failure: Failure,
-    /// Evidence the application stored about the attempt, such as the
-    /// exchange that did not decode.
-    evidence: List(Ref),
   )
   /// A recommendation is expected under this key, about this subject: the
   /// trigger was received and the model is at work. Appended by
@@ -402,15 +403,16 @@ fn int_text(value: Int) -> String {
 
 fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
   case event {
-    AttemptFailed(point:, trigger:, subject:, failure:, evidence:) ->
+    AttemptFailed(point:, trigger:, subject:, failure:) ->
       Ok(
         Plain(
           json.object([
             #("point", json.string(point)),
             #("trigger", wire.trigger(trigger)),
             #("subject", wire.subject(subject)),
-            #("failure", model.failure_to_json(failure)),
-            #("evidence", json.array(evidence, wire.ref)),
+            #("failure", model.cause_to_json(failure.cause)),
+            #("evidence", json.array(failure.evidence, wire.ref)),
+            #("reads", json.array(failure.reads, wire.ref)),
           ]),
         ),
       )
@@ -653,9 +655,15 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
       use point <- decode.field("point", decode.string)
       use trigger <- decode.field("trigger", wire.trigger_decoder())
       use subject <- decode.field("subject", wire.subject_decoder())
-      use failure <- decode.field("failure", model.failure_decoder())
+      use cause <- decode.field("failure", model.cause_decoder())
       use evidence <- decode.optional_field(
         "evidence",
+        [],
+        decode.list(wire.ref_decoder()),
+      )
+      // A record written before decisions 0.4 has no reads.
+      use reads <- decode.optional_field(
+        "reads",
         [],
         decode.list(wire.ref_decoder()),
       )
@@ -663,8 +671,7 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         point:,
         trigger:,
         subject:,
-        failure:,
-        evidence:,
+        failure: Failure(cause:, evidence:, reads:),
       ))
     }
     "expected" -> {
