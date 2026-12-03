@@ -1476,20 +1476,45 @@ fn passed(known: Occurrence(o)) -> Option(o) {
   }
 }
 
+/// What the people who judged an accepted occurrence let through, or
+/// `None` when nobody judged it or the last word was a rejection.
+///
+/// Two things are tracked apart: whether a person judged, and the output
+/// that stood when they did. The output that stands is not only what
+/// people made it: an item policy leaves out the items it pre-denied, and
+/// a delegate's return changes the list. So an approval lets through the
+/// output that stood, never the recommended one by default, and an
+/// approval of a list a policy changed is not agreement with the model.
 fn let_through(known: Occurrence(o)) -> Option(o) {
-  let recommended = known.recommendation.output
+  // The output the verdicts accepted, whoever changed it on the way.
+  let standing = occurrence.standing(known).0
   // A person's own act is itself a human judgment of the output.
   let own = case known.recommendation.by {
-    Person(_) -> Some(recommended)
+    Person(_) -> Some(known.recommendation.output)
     _ -> None
   }
-  list.fold(verdicts(known), own, fn(judged, given) {
-    case given.verdict {
-      Approve -> Some(option.unwrap(judged, recommended))
-      Correct(output:, ..) -> Some(output)
-      Reject(_) -> None
-    }
-  })
+  let accepted =
+    list.fold(occurrence.verdicts(known), own, fn(_, given) {
+      case given.verdict {
+        Approve | Correct(..) -> Some(standing)
+        Reject(_) -> None
+      }
+    })
+  // Each review judges the output the last one left (`occurrence.reviewed`).
+  let #(judged, _) =
+    list.fold(
+      occurrence.reviews(known),
+      #(accepted, standing),
+      fn(state, given) {
+        let #(_, current) = state
+        case given.verdict {
+          Approve -> #(Some(current), current)
+          Correct(output:, ..) -> #(Some(output), output)
+          Reject(_) -> #(None, current)
+        }
+      },
+    )
+  judged
 }
 
 fn score(

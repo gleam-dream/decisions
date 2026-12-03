@@ -3814,3 +3814,82 @@ pub fn the_export_always_names_the_surface_test() {
   assert element_members(text, "verdicts") == [["by", "surface", "verdict"]]
   assert surfaces_at(text, "verdicts") == [Some(agent)]
 }
+
+// -- What people let through, when a policy changed the list -----------------------
+
+/// An order whose model read the balance, on a desk that releases every
+/// list and samples it for review, with the item policy of `item_rules`.
+fn reviewed_after_release(
+  w: World,
+  key: String,
+  list: Bundle(Command),
+  review: Bool,
+) -> learning.Example(Bundle(Command)) {
+  let d =
+    itemised_desk(policies.checked(
+      version: 1,
+      rules: [When(Always, Proceed(policy.PerCent(100), None))],
+      otherwise: AnyoneHolding("ops"),
+    ))
+  let assert Ok(released) =
+    world.in_tx(w, decisions.recommend_once(
+      d,
+      _,
+      key:,
+      proposal: decisions.proposal(
+        trigger: Trigger(kind: "message", id: key),
+        about: world.ana,
+        context: Manifest(refs: [], renderer: "order-1"),
+        recommending: Recommendation(
+          output: list,
+          by: Rules("order-model", "1"),
+          explanation: RuleFired("order"),
+          signals: [],
+          reads: [vocabulary.Ref("balance", key, "1")],
+        ),
+      ),
+    ))
+  let assert occurrence.Released(final:, ..) = released.status
+  let known = case review {
+    False -> released
+    True -> {
+      // The reviewer gives back the list as released: an approval.
+      let assert Ok(reviewed) =
+        world.in_tx(
+          w,
+          decisions.review_bundle(
+            d,
+            _,
+            card(w, d, key, rhea),
+            final:,
+            reasons: [],
+          ),
+        )
+      reviewed
+    }
+  }
+  exported(w, known)
+}
+
+/// The item policy took the refund out of the recommended list, and a
+/// reviewer approved the list as released. What people let through is the
+/// list without the refund, which is not what the model recommended, so the
+/// model's read counts as made for a corrected recommendation. An approval of
+/// a list no policy changed still agrees, and a list no person judged is
+/// still unjudged.
+pub fn an_approval_of_a_list_a_policy_changed_is_not_agreement_test() {
+  let w = world.new()
+  let tally = fn(example) {
+    let assert [#("balance", tally)] = learning.read_tally([example])
+    #(tally.agreed, tally.corrected, tally.unjudged)
+  }
+  let with_refund =
+    order([#("reply", Reply("thanks")), #("refund", Refund(80))])
+  let plain = order([#("reply", Reply("thanks"))])
+  assert tally(reviewed_after_release(w, "order-170", with_refund, True))
+    == #(0, 1, 0)
+  assert tally(reviewed_after_release(w, "order-171", plain, True))
+    == #(1, 0, 0)
+  assert tally(reviewed_after_release(w, "order-172", with_refund, False))
+    == #(0, 0, 1)
+}
