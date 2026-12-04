@@ -100,8 +100,10 @@ content per read. Take `vocabulary.no_reads` for none, build them with
 `vocabulary.reads(list)`, which returns `Result(Reads, vocabulary.TwoContents)`:
 a reference given twice is kept once, and two contents for one read are
 refused. Read them with `vocabulary.received(reads)`. A run whose reads give
-one read two contents, which only a model that receives one read from two
-worlds can make, fails with the new cause `model.Contradicted(read, argument)`;
+one read two contents fails with the new cause
+`model.Contradicted(read, argument)`: a reporting model that reports a read
+the run answered must report the reference the library gave it
+(`model.reference`), not a revision of its own;
 add it where you match every `model.Cause`.
 
 `recommend`, `recommend_once` and `record_failure` refuse reads that give

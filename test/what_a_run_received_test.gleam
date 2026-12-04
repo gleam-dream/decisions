@@ -1279,3 +1279,39 @@ pub fn the_card_of_a_04_record_with_two_contents_decodes_test() {
   // The public decoder of reads stays strict.
   let assert Error(_) = json.parse(both, wire.reads_decoder())
 }
+
+pub fn a_report_that_disagrees_with_what_the_run_answered_contradicts_test() {
+  // One rule, alone or nested: a reporting agent that reads the balance
+  // and reports it at another revision than the library gives the content
+  // the run answered contradicts the run; reporting the library's own
+  // reference is believed.
+  let reporting = fn(revision: fn(String) -> Ref) {
+    model.reporting(fn(_, sources: model.Sources) {
+      use content <- result.map(sources.read("balance", "a"))
+      answer(content, [revision(content)])
+    })
+  }
+  let own = fn(_) { Ref("balance", "a", "agent-7") }
+  let library = fn(content) {
+    model.reference(name: "balance", argument: "a", content:)
+  }
+  let contradicted =
+    Error(model.failure(model.Contradicted(read: "balance", argument: "a")))
+  assert model.run(reporting(own), context(), sources()) == contradicted
+  let nested = fn(agent) {
+    model.new(fn(context, sources: model.Sources) {
+      let _ = sources.read("balance", "a")
+      model.run(agent, context, sources)
+    })
+  }
+  // Nested, the observed model around it passes the failure on, with the
+  // read it made itself.
+  let assert Error(failure) =
+    model.run(nested(reporting(own)), context(), sources())
+  assert failure.cause == model.Contradicted(read: "balance", argument: "a")
+  let assert Ok(believed) = model.run(reporting(library), context(), sources())
+  assert vocabulary.received(believed.reads) == [read("balance", "a")]
+  let assert Ok(believed) =
+    model.run(nested(reporting(library)), context(), sources())
+  assert vocabulary.received(believed.reads) == [read("balance", "a")]
+}

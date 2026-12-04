@@ -90,10 +90,12 @@ pub type Cause {
   /// The model declined to recommend, or no stage of a cascade answered. A
   /// retry with the same context cannot help.
   Declined(reason: String)
-  /// The reads of one run give the read `read(argument)` two contents: the
-  /// model received it from two worlds, such as through sources of its own
-  /// in a run inside the run, or named a read the run never answered at
-  /// two revisions. No replay could give each reader what it received, so
+  /// The reads of one run give the read `read(argument)` two contents: a
+  /// model reported, or named without observing it, a read the run answered
+  /// at a revision other than the library's reference for that answer;
+  /// received it from two worlds, such as through sources of its own in a
+  /// run inside the run; or named a read the run never answered at two
+  /// revisions. No replay could give each reader what it received, so
   /// the run fails and keeps no reads. A retry with the same model cannot
   /// help.
   Contradicted(read: String, argument: String)
@@ -330,9 +332,12 @@ pub fn over_reporting(
           Ok(#(Ok(recommendation), _)) -> {
             // A read `decide` names that the reader made keeps the
             // reader's place and name, as in `run`.
+            // What `decide` reports is checked against the run when the
+            // reporting model's `run` returns.
             use reads <- result.map(in_order(
               named: vocabulary.received(recommendation.reads),
               observed: read,
+              agreed: Ok,
               observed_first: True,
             ))
             Recommendation(..recommendation, reads:)
@@ -366,10 +371,14 @@ pub fn over_reporting(
 /// A read made after the run ended is answered by `sources` and is neither
 /// remembered nor recorded.
 ///
-/// The library names every read the run answered, also one the model
-/// names at a revision of its own (ADR 0089). A run whose reads, with
-/// those of the cascade stages that abstained, still give one read two
-/// contents fails with `Contradicted` (ADR 0090).
+/// One rule holds for a read the run answered (ADR 0089). An observed
+/// model's observation decides: a read it names that it also observed gives
+/// way to the observed one. Any other read a model names or reports, alone
+/// or nested, must be the reference the library gave the run's answer
+/// (`reference`); another revision contradicts what the run received, and
+/// the run fails with `Contradicted`. So does a run whose reads, with those
+/// of the cascade stages that abstained, give one read two contents
+/// (ADR 0090).
 pub fn run(
   model: Model(output),
   context: Manifest,
@@ -384,11 +393,23 @@ pub fn run(
   use snapshot <- with_snapshot
   // The library names every read this run answered (ADR 0089), also one
   // a model names itself at a revision of its own.
-  let named = fn(reads: Reads) {
-    list.map(vocabulary.received(reads), fn(read: Ref) {
+  // One rule for a read a model names or reports: when this run answered
+  // its name and argument, it must be the reference the library gave that
+  // answer; any other revision contradicts what the run received.
+  let agreed = fn(reads: List(Ref)) {
+    list.try_map(reads, fn(read: Ref) {
       case remembered(snapshot, read.kind, read.id) {
-        Ok(content) -> reference(name: read.kind, argument: read.id, content:)
-        Error(Nil) -> read
+        Error(Nil) -> Ok(read)
+        Ok(content) ->
+          case read == reference(name: read.kind, argument: read.id, content:) {
+            True -> Ok(read)
+            False ->
+              Error(Failure(
+                cause: Contradicted(read: read.kind, argument: read.id),
+                evidence: [],
+                reads: vocabulary.no_reads,
+              ))
+          }
       }
     })
   }
@@ -396,7 +417,7 @@ pub fn run(
     model,
     context,
     snapshot_of(sources, snapshot),
-    named,
+    agreed,
   ))
   // The stages that abstained and the answer are one run's reads: they
   // hold one content per read, as every record does.
@@ -441,7 +462,7 @@ fn counted(
   model: Model(output),
   context: Manifest,
   sources: Sources,
-  named: fn(Reads) -> List(Ref),
+  agreed: fn(List(Ref)) -> Result(List(Ref), Failure),
 ) -> Result(Recommendation(output), Failure) {
   let call = fn(observed) { model.call(context, observed) }
   case model.counting {
@@ -451,7 +472,8 @@ fn counted(
         Ok(#(Error(failure), observed)) ->
           case
             in_order(
-              named: named(failure.reads),
+              named: vocabulary.received(failure.reads),
+              agreed:,
               observed:,
               observed_first: False,
             )
@@ -461,7 +483,8 @@ fn counted(
           }
         Ok(#(Ok(recommendation), observed)) -> {
           use reads <- result.map(in_order(
-            named: named(recommendation.reads),
+            named: vocabulary.received(recommendation.reads),
+            agreed:,
             observed:,
             observed_first: False,
           ))
@@ -483,11 +506,14 @@ fn counted(
         // What it reports is believed, named as the library names a read
         // this run answered.
         Ok(#(Ok(recommendation), _)) -> {
-          use reads <- result.map(held(named(recommendation.reads)))
+          use reads <- result.try(
+            agreed(vocabulary.received(recommendation.reads)),
+          )
+          use reads <- result.map(held(reads))
           Recommendation(..recommendation, reads:)
         }
         Ok(#(Error(failure), _)) ->
-          case held(named(failure.reads)) {
+          case agreed(vocabulary.received(failure.reads)) |> result.try(held) {
             Ok(reads) -> Error(Failure(..failure, reads:))
             Error(contradicted) -> Error(contradicted)
           }
@@ -517,12 +543,15 @@ fn counted(
 fn in_order(
   named named: List(Ref),
   observed observed: List(Ref),
+  agreed agreed: fn(List(Ref)) -> Result(List(Ref), Failure),
   observed_first observed_first: Bool,
 ) -> Result(Reads, Failure) {
   let made = list.map(observed, fn(read) { #(read.kind, read.id) })
-  let rest =
+  use rest <- result.try(
     named
     |> list.filter(fn(read) { !list.contains(made, #(read.kind, read.id)) })
+    |> agreed,
+  )
   case observed_first {
     True -> list.append(observed, rest)
     False -> list.append(rest, observed)
