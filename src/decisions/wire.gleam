@@ -362,7 +362,7 @@ pub fn explanation(given: Explanation) -> Json {
           "abstained",
           json.array([first, ..rest], fn(stage: Abstention) {
             json.object([
-              #("reads", json.array(stage.reads, ref)),
+              #("reads", reads(stage.reads)),
               #("reason", json.string(stage.reason)),
             ])
           }),
@@ -370,6 +370,18 @@ pub fn explanation(given: Explanation) -> Json {
         #("answer", explanation(answer)),
       ])
   }
+}
+
+/// The reads a model received, each once, in the order first received: a
+/// list given a read twice is written with it once.
+pub fn reads(received: List(Ref)) -> Json {
+  json.array(list.unique(received), ref)
+}
+
+/// Decodes reads written by `reads`. A record written before 0.5 can hold
+/// a read twice, as received; the repeats collapse into the first.
+pub fn reads_decoder() -> Decoder(List(Ref)) {
+  decode.list(ref_decoder()) |> decode.map(list.unique)
 }
 
 /// Decodes an `Explanation` written by `explanation`.
@@ -398,7 +410,7 @@ pub fn explanation_decoder() -> Decoder(Explanation) {
       use abstained <- decode.field(
         "abstained",
         decode.list({
-          use reads <- decode.field("reads", decode.list(ref_decoder()))
+          use reads <- decode.field("reads", reads_decoder())
           use reason <- decode.field("reason", decode.string)
           decode.success(Abstention(reads:, reason:))
         }),
@@ -482,7 +494,7 @@ pub fn recommendation(
     #("by", exact.from_json(recommender(recommendation.by))),
     #("explanation", exact.from_json(explanation(recommendation.explanation))),
     #("signals", exact.from_json(facts(recommendation.signals))),
-    #("reads", exact.from_json(json.array(recommendation.reads, ref))),
+    #("reads", exact.from_json(reads(recommendation.reads))),
   ])
 }
 
@@ -502,11 +514,7 @@ pub fn decode_recommendation(
     explanation_decoder(),
   ))
   use signals <- result.try(exact.member(members, "signals", facts_decoder()))
-  use reads <- result.try(exact.member(
-    members,
-    "reads",
-    decode.list(ref_decoder()),
-  ))
+  use reads <- result.try(exact.member(members, "reads", reads_decoder()))
   Ok(Recommendation(output: item, by:, explanation:, signals:, reads:))
 }
 

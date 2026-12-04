@@ -53,6 +53,21 @@ export function resume(cells, reads) {
   return undefined;
 }
 
+// One process on JavaScript: the cells open now are the cells open later
+// only while the run lasts, so `inside` runs the body with them.
+export function open_now() {
+  return open.slice();
+}
+
+export function inside(cells, body) {
+  const before = open.splice(0, open.length, ...cells);
+  try {
+    return body();
+  } finally {
+    open.splice(0, open.length, ...before);
+  }
+}
+
 export function inside_run() {
   return open.length > 0;
 }

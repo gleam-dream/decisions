@@ -1,16 +1,16 @@
 # Migrating to decisions 0.5
 
 decisions 0.5.0, decisions_otp 0.5.0 and decisions_postgres 0.6.0 are
-breaking releases. A run reads a snapshot (ADR-0082), and every exported
-example replays exactly (ADR-0083). The integrations expose
+breaking releases. A run reads a snapshot (ADR-0082), every exported
+example replays exactly (ADR-0083), and each read is kept once (ADR-0084). The integrations expose
 the core's types, so each accepts only core 0.5; they are tagged once core
 0.5.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                                        |
-| -------------------- | ----- | ----- | ----------------------------------------------------------------------- |
-| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay |
-| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot                  |
-| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                        |
+| Package              | From  | To    | What changes for the application                                                                                 |
+| -------------------- | ----- | ----- | ---------------------------------------------------------------------------------------------------------------- |
+| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once; `model.carried` |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                           |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                                 |
 
 ```toml
 [dependencies]
@@ -72,6 +72,44 @@ appending it: an opened read answers a read of the same name and argument
 in that read's place, and one the model never made is added after the
 reads. `read_tally` over a widened example counts an opened read once, in
 the place of the read it answers.
+
+### Each read is kept once
+
+A recommendation, a cascade's abstentions and a failure hold each read
+once, in the order first received; 0.4 kept a read made twice twice. Code
+that counted a read's repeats on `recommendation.reads`, `failure.reads`
+or `Example.reads` sees one. A recommendation built with a read twice is
+stored with it once. An entry written by 0.4 that holds a read twice still
+decodes, with the repeat collapsed into the first; nothing is migrated.
+`learning.read_tally` counts each distinct read once for the recommendation
+that made it and once for each failed attempt that made it, so its counts
+drop for a model that read one value several times in a run.
+`wire.reads` and `wire.reads_decoder` write and read such a list.
+
+### A delegate occurrence counts no reads
+
+`learning.read_tally` skips a delegate occurrence (one whose parent is
+`ParentBundle`): the bundle's model made its reads, and they are counted
+once, on the bundle. A delegate point's read tally is now empty. The
+delegate still carries the bundle's reads on its recommendation.
+
+### A model run in another process can count as if it ran here
+
+`model.carried(body)` returns `body` as a function that, called in another
+process, runs inside the runs under way around the caller: what a model
+run there receives is counted by them, a reporting model there stops them
+counting what it does not report, and its reads go through their snapshot.
+Use it when you run a model in a process of your own, as `isolated.model`
+does.
+
+## decisions_otp
+
+- `isolated.model` runs its child inside the caller's run
+  (`model.carried`) and is observed there. A model killed at its deadline
+  or for its heap now has on its failure the reads an observed model
+  received before the kill, and `isolated.recommend` records them on the
+  failed attempt. A killed reporting model reported nothing and has none.
+  What a model that answers or fails in its process records is unchanged.
 
 # Migrating to decisions 0.4
 

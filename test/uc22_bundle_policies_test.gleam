@@ -2561,7 +2561,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   let d = order_desk(False)
   let reads = [
     vocabulary.Ref("contract", "ana", "3"),
-    vocabulary.Ref("contract", "ana", "3"),
+    vocabulary.Ref("ledger", "ana", "7"),
   ]
   let explanation =
     vocabulary.Cascaded(
@@ -2605,6 +2605,18 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   assert handed.recommendation.reads == reads
   assert handed.recommendation.explanation == explanation
   assert handed.recommendation.signals == []
+
+  // The bundle's model made those reads once: the bundle point's tally
+  // counts each once, and the delegate point's counts none, so the two
+  // added together count each read once.
+  let bundle_example = exported(w, world.read(w, d, "order-150"))
+  let assert Ok(delegate_example) =
+    learning.example(handed, as_of: memory.now(w.db), from: archive())
+  assert list.map(learning.read_tally([bundle_example]), fn(pair) {
+      #(pair.0, learning.times(pair.1), { pair.1 }.examples)
+    })
+    == [#("price_list", 1, 1), #("contract", 1, 1), #("ledger", 1, 1)]
+  assert learning.read_tally([delegate_example]) == []
 }
 
 // -- Learning from items (ADR 0080) -----------------------------------------------------

@@ -150,7 +150,7 @@ pub fn a_failed_read_is_not_remembered_and_its_retry_is_test() {
   let assert Ok(recommendation) = model.run(retrying, context(), flaky)
   assert recommendation.output == "read rate(brl) failed: timeout | v2 | v2"
   // The failed read was never received, so only the retry is recorded.
-  assert recommendation.reads == [rate("2"), rate("2")]
+  assert recommendation.reads == [rate("2")]
 }
 
 pub fn a_model_that_polls_varies_the_argument_test() {
@@ -175,4 +175,26 @@ pub fn each_run_takes_its_own_snapshot_test() {
   let assert Ok(first) = model.run(reader, context(), moving(counter))
   let assert Ok(second) = model.run(reader, context(), moving(counter))
   assert #(first.output, second.output) == #("v1", "v2")
+}
+
+pub fn a_run_carried_to_another_process_counts_as_if_it_ran_here_test() {
+  // An observed model runs an agent in a process of its own. The agent
+  // reports no reads, so the ledger read its tool made is on no record,
+  // and the rate it reads is the run's snapshot.
+  let agent =
+    model.reporting(fn(_, sources: Sources) {
+      let _ = sources.read("ledger", "ana")
+      Ok(answer(body(sources.read("rate", "brl"))))
+    })
+  let outer =
+    model.new(fn(context, sources: Sources) {
+      let own = body(sources.read("rate", "brl"))
+      let elsewhere = model.carried(fn() { model.run(agent, context, sources) })
+      use inner <- result.map(in_another_process(elsewhere))
+      Recommendation(..inner, output: own <> " " <> inner.output)
+    })
+  let assert Ok(recommendation) =
+    model.run(outer, context(), moving(new_counter()))
+  assert recommendation.output == "v1 v1"
+  assert recommendation.reads == [rate("1")]
 }

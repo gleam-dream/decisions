@@ -22,6 +22,8 @@
     suspend/0,
     resume/2,
     inside_run/0,
+    open_now/0,
+    inside/2,
     with_snapshot/1,
     remembered/3,
     remember/4
@@ -89,6 +91,23 @@ suspended(Cell, By) ->
     end.
 
 inside_run() -> open_cells() =/= [].
+
+%% The cells open around the caller, carried to another process with
+%% `inside`: a model run there counts its reads in them, and a reporting
+%% model it runs suspends them, as if it ran in the caller.
+open_now() -> open_cells().
+
+inside(Cells, Body) ->
+    Before = get(?OPEN),
+    put(?OPEN, Cells),
+    try
+        Body()
+    after
+        case Before of
+            undefined -> erase(?OPEN);
+            _ -> put(?OPEN, Before)
+        end
+    end.
 
 with_snapshot(Body) ->
     Snapshot = ets:new(decisions_model_snapshot, [set, public]),

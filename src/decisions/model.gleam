@@ -17,10 +17,9 @@
 //// - A `cascade` runs models in order, and each is counted as its own
 ////   constructor says.
 ////
-//// Reads are kept as received: in order, and a read made twice twice. A
-//// model that fails keeps the reads it received before it failed on its
-//// failure (`Failure.reads`), so a failed attempt's record says what it
-//// had.
+//// Each read is kept once, in the order first received. A model that
+//// fails keeps the reads it received before it failed on its failure
+//// (`Failure.reads`), so a failed attempt's record says what it had.
 ////
 //// A run reads a snapshot. Within one `run`, a read of a name and argument
 //// that already answered answers again with the content it gave first,
@@ -52,7 +51,6 @@
 //// Target-independent: builds for Erlang and JavaScript, with a small
 //// foreign function on each for `run`.
 
-import decisions/internal/received
 import decisions/vocabulary.{
   type Abstention, type Manifest, type Recommendation, type Ref, Abstention,
   Cascaded, Recommendation, Ref,
@@ -310,7 +308,7 @@ pub fn over_reporting(
             Ok(
               Recommendation(
                 ..recommendation,
-                reads: merged(read, recommendation.reads),
+                reads: list.append(read, recommendation.reads),
               ),
             )
           Ok(#(Error(failure), _)) -> Error(after(read, failure))
@@ -323,8 +321,8 @@ pub fn over_reporting(
 }
 
 /// Run a model on a context and put the reads it received on its
-/// recommendation, as received: in order, and a read made twice twice. A
-/// model that fails keeps them too: an observed model's failure has the
+/// recommendation, each once, in the order first received. A model that
+/// fails keeps them too: an observed model's failure has the
 /// reads it received before it failed in `reads`, and a reporting model's
 /// failure has the reads it named there. A model that raises gives a
 /// failure whose cause is `Raised(reason)`, with the reads an observed
@@ -353,6 +351,26 @@ pub fn run(
       use snapshot <- with_snapshot
       counted(model, context, snapshot_of(sources, snapshot))
     }
+  }
+  |> once
+}
+
+/// The run's reads, each kept once in the order first received: a read
+/// made twice answered the same both times (the snapshot), so the second
+/// says nothing the first did not.
+fn once(
+  ran: Result(Recommendation(output), Failure),
+) -> Result(Recommendation(output), Failure) {
+  case ran {
+    Ok(recommendation) ->
+      Ok(
+        Recommendation(
+          ..recommendation,
+          reads: list.unique(recommendation.reads),
+        ),
+      )
+    Error(failure) ->
+      Error(Failure(..failure, reads: list.unique(failure.reads)))
   }
 }
 
@@ -417,25 +435,35 @@ fn counted(
   }
 }
 
-/// The reads named and not observed first, then every observed read in
-/// the order observed: a read named and observed counts once, in its
-/// observed place. So a model that runs another model inside it and
-/// passes its recommendation on, which names that model's reads, does not
-/// count them twice.
-fn in_order(named named: List(Ref), observed observed: List(Ref)) -> List(Ref) {
-  list.append(received.without_each(named, observed), observed)
+/// `body` as a function that runs inside the runs under way around the
+/// caller now, from whichever process calls it: what it reads through the
+/// sources those runs handed out is counted by them as if it ran here, a
+/// reporting model it runs stops them counting what it does not report,
+/// and a `run` it makes reads through their snapshot. Build it in the
+/// process that runs the model, and call it in a process of its own, such
+/// as `decisions_otp`'s isolated child: the reads an observed model
+/// received there are then counted in the caller as they arrive, so they
+/// stay on the record when that process is killed before it answers.
+pub fn carried(body: fn() -> a) -> fn() -> a {
+  let around = open_now()
+  fn() { inside(around, body) }
 }
 
-/// `named`, then each of `observed` that `named` does not already account
-/// for, counting repeats: a read named once and observed twice is kept
-/// twice.
-fn merged(named: List(Ref), observed: List(Ref)) -> List(Ref) {
-  list.append(named, received.without_each(observed, named))
+/// The reads named and not observed first, then the observed reads in the
+/// order observed: a read named and observed is kept in its observed
+/// place. So a model that runs another model inside it and passes its
+/// recommendation on, which names that model's reads, keeps them where
+/// they were read. `run` keeps each read once.
+fn in_order(named named: List(Ref), observed observed: List(Ref)) -> List(Ref) {
+  list.append(
+    list.filter(named, fn(read) { !list.contains(observed, read) }),
+    observed,
+  )
 }
 
 /// `failure` with `reads` received before the reads it names.
 fn after(reads: List(Ref), failure: Failure) -> Failure {
-  Failure(..failure, reads: merged(reads, failure.reads))
+  Failure(..failure, reads: list.append(reads, failure.reads))
 }
 
 /// Run `body` with sources that note every read they answer, and return
@@ -444,10 +472,11 @@ fn after(reads: List(Ref), failure: Failure) -> Failure {
 /// the reason is kept on the record, and a model may raise with a whole
 /// response body or state.
 ///
-/// The reads are not bounded: each one a source answers is noted, repeats
-/// included, and all of them go on the recommendation or the failure. The
-/// record is the data a system learns from, so the library does not drop
-/// a read; a model that reads in a loop is bounded by its own loop.
+/// The reads are not bounded by a count: each one a source answers is
+/// noted, and `run` keeps each distinct one, so the record holds at most
+/// one per name and argument the model read. The record is the data a
+/// system learns from, so the library does not drop a read; a model that
+/// reads in a loop under new arguments is bounded by its own loop.
 fn observing(
   sources: Sources,
   body: fn(Sources) -> a,
@@ -574,6 +603,16 @@ fn push(cell: Cell, ref: Ref) -> Nil
 /// answered with, shared by every process that holds the run's `Sources`,
 /// until the run ends.
 type Snapshot
+
+/// The cells open around the caller now, to be carried to another process.
+@external(erlang, "decisions_model_ffi", "open_now")
+@external(javascript, "../decisions_model_ffi.mjs", "open_now")
+fn open_now() -> Around
+
+/// Run `body` with `around` as the cells open around it, in this process.
+@external(erlang, "decisions_model_ffi", "inside")
+@external(javascript, "../decisions_model_ffi.mjs", "inside")
+fn inside(around: Around, body: fn() -> a) -> a
 
 /// Whether a run is under way in this process: a model's cell is open.
 @external(erlang, "decisions_model_ffi", "inside_run")

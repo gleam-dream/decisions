@@ -429,7 +429,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
             #("subject", wire.subject(subject)),
             #("failure", model.cause_to_json(failure.cause)),
             #("evidence", json.array(failure.evidence, wire.ref)),
-            #("reads", json.array(failure.reads, wire.ref)),
+            #("reads", wire.reads(failure.reads)),
           ]),
         ),
       )
@@ -682,11 +682,7 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         decode.list(wire.ref_decoder()),
       )
       // A record written before decisions 0.4 has no reads.
-      use reads <- decode.optional_field(
-        "reads",
-        [],
-        decode.list(wire.ref_decoder()),
-      )
+      use reads <- decode.optional_field("reads", [], wire.reads_decoder())
       decode.success(AttemptFailed(
         point:,
         trigger:,

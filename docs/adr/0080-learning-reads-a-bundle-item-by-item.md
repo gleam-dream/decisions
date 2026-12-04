@@ -2,6 +2,8 @@
 
 <a id="adr-0080"></a>
 
+Its statement that `learning.read_tally` counts a bundle's reads once more for each delegate is superseded by [ADR-0086](0086-a-delegate-counts-no-reads.md#adr-0086).
+
 Recorded on 2026-12-03. Builds on [ADR-0077](0077-a-bundle-is-one-occurrence-whose-output-is-an-ordered-list-of-named-commands.md#adr-0077) and [ADR-0078](0078-a-bundle-is-pre-judged-per-item-and-may-hand-an-item-to-a-delegate-point.md#adr-0078), whose bundle tally and item judgments it reads, and keeps [ADR-0024](0024-the-tally-and-the-replay-judge-by-one-rule.md#adr-0024)'s rule that replay and the tally judge the same occurrences.
 
 ## Decision

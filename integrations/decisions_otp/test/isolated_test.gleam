@@ -103,7 +103,7 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
       reads:,
     )
   }
-  // A read made twice crosses back twice, in order.
+  // A read made twice crosses back once.
   let twice =
     model.new(fn(_, sources: model.Sources) {
       let _ = sources.read("customer", "ana")
@@ -111,7 +111,7 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
       Ok(answer([]))
     })
   let assert Ok(recommendation) = model.run(isolate(twice), context(), sources)
-  assert recommendation.reads == [ref, ref]
+  assert recommendation.reads == [ref]
 
   // A model that fails after a read keeps the read on its failure, and so
   // does one that raises in its process.
@@ -168,19 +168,65 @@ pub fn the_reads_a_model_received_cross_back_as_received_test() {
   assert vocabulary.abstained(cascaded.explanation)
     == [vocabulary.Abstention(reads: [ref], reason: "no rule")]
 
-  // A model killed at its deadline never answered, so its reads are lost.
-  let hangs =
-    model.new(fn(_, sources: model.Sources) {
+  // An observed model killed at its deadline never answered, but the
+  // caller counted what it received as it arrived, so the failure has it.
+  let hangs = fn(counting) {
+    counting(fn(_, sources: model.Sources) {
       let _ = sources.read("customer", "ana")
       process.sleep_forever()
       Ok(answer([]))
     })
-  assert model.run(
-      isolated.model(hangs, within: duration.milliseconds(30), heap: lab.heap()),
+  }
+  let killed = fn(inner) {
+    model.run(
+      isolated.model(inner, within: duration.milliseconds(30), heap: lab.heap()),
       context(),
       sources,
     )
+  }
+  assert killed(hangs(model.new))
+    == Error(
+      model.Failure(
+        cause: model.Deadline(duration.milliseconds(30)),
+        evidence: [],
+        reads: [ref],
+      ),
+    )
+  // A reporting model that was killed reported nothing.
+  assert killed(hangs(model.reporting))
     == Error(model.failure(model.Deadline(duration.milliseconds(30))))
+
+  // An observed model whose agent reports its own reads keeps that count
+  // across the boundary: a read the agent asked for and did not report is
+  // on no record, whether the model answers or is killed.
+  let ledger = Ref("ledger", "ana", "7")
+  let both =
+    model.recorded(context: [], reads: [#(ref, "Ana"), #(ledger, "800")])
+  let agent =
+    model.reporting(fn(_, sources: model.Sources) {
+      let _ = sources.read("ledger", "ana")
+      Ok(answer([]))
+    })
+  let around = fn(hang: Bool) {
+    model.new(fn(context, sources: model.Sources) {
+      let _ = sources.read("customer", "ana")
+      use recommendation <- result.try(model.run(agent, context, sources))
+      case hang {
+        True -> process.sleep_forever()
+        False -> Nil
+      }
+      Ok(recommendation)
+    })
+  }
+  let isolate_short = fn(inner) {
+    isolated.model(inner, within: duration.milliseconds(30), heap: lab.heap())
+  }
+  let assert Ok(answered) =
+    model.run(isolate_short(around(False)), context(), both)
+  assert answered.reads == [ref]
+  let assert Error(failure) =
+    model.run(isolate_short(around(True)), context(), both)
+  assert failure.reads == [ref]
 }
 
 pub fn an_isolated_child_reads_the_snapshot_of_the_run_around_it_test() {
