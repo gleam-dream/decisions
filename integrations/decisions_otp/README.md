@@ -3,11 +3,11 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_otp 0.4.0 requires decisions 0.4, whose
-> port has no `members` and whose head has no bundle; the store drops its bundle
-> index and the bundle stress scenario, and keeps the bundle's `handed_over`
-> and `returned` entries as any entry. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
+> **Breaking:** decisions_otp 0.5.0 requires decisions 0.5, where a source
+> returns the content of a read and reads are the opaque `vocabulary.Reads`.
+> `isolated.model` is observed in the caller, so a model killed at its
+> deadline keeps the reads it received. See the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-05).
 
 The BEAM around [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): everything that needs
 processes, and nothing that keeps the truth. The record stays in the store.
@@ -20,8 +20,8 @@ killed at any instant and its replacement carries on.
 
 ```toml
 [dependencies]
-decisions = ">= 0.4.0 and < 0.5.0"
-decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.4.0", path = "integrations/decisions_otp" }
+decisions = ">= 0.5.0 and < 0.6.0"
+decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.5.0", path = "integrations/decisions_otp" }
 ```
 
 | Module                    | What it gives                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
