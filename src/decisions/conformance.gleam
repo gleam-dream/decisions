@@ -65,8 +65,8 @@ import decisions/store.{
 }
 import decisions/testing
 import decisions/vocabulary.{
-  Approve, Manifest, OwnAct, Person, Recommendation, Ref, Subject, Trigger,
-  Validator,
+  Abstention, Approve, Cascaded, Manifest, OwnAct, Person, Recommendation, Ref,
+  Subject, Trigger, Validator,
 }
 import decisions/wire
 import gleam/int
@@ -754,14 +754,24 @@ fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
   let read = fn(name, argument, content) {
     model.reference(name:, argument:, content:)
   }
-  // Two reads, the first given twice: the store keeps each once, and what
-  // `recommend_once` returns is what it gives back.
+  // Two reads on the recommendation, and two on a cascade stage that
+  // abstained before it, one of them the same read: what `recommend_once`
+  // returns is what the store gives back, the stage's reads included.
   let balance = read("balance", "ana", "80.00")
-  let given = [balance, read("ledger", "ana", "2026-11"), balance]
-  use reads <- result.try(
-    vocabulary.reads(given)
-    |> result.replace_error("the reads give one read two contents"),
-  )
+  let given = [balance, read("ledger", "ana", "2026-11")]
+  let staged = [read("rate", "brl", "5.1"), balance]
+  let as_reads = fn(refs) {
+    vocabulary.reads(refs)
+    |> result.replace_error("the reads give one read two contents")
+  }
+  use reads <- result.try(as_reads(given))
+  use stage <- result.try(as_reads(staged))
+  let explanation =
+    Cascaded(
+      first: Abstention(reads: stage, reason: "no rule"),
+      rest: [],
+      answer: OwnAct,
+    )
   // What `recommend_once` returned, as text: a transaction passes out text.
   use returned <- result.try(
     adapter.transaction(fn(tx) {
@@ -769,7 +779,7 @@ fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
         desk,
         tx,
         key:,
-        proposal: proposal_reading(name, reads),
+        proposal: proposal_reading(name, reads, explanation),
       )
       |> result.map(fn(returned) { string.inspect(returned.recommendation) })
       |> result.map_error(decisions.describe)
@@ -780,9 +790,17 @@ fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
     returned == string.inspect(known.recommendation),
     "the recommendation read back differs from the one returned",
   ))
+  use Nil <- result.try(expect(
+    vocabulary.received(known.recommendation.reads) == given,
+    "the reads read back are not the reads written, in order",
+  ))
   expect(
-    vocabulary.received(known.recommendation.reads) == list.unique(given),
-    "the reads read back are not each read once, in order",
+    list.flat_map(
+      vocabulary.abstained(known.recommendation.explanation),
+      fn(stage) { vocabulary.received(stage.reads) },
+    )
+      == staged,
+    "the reads of the stage that abstained are not those written, in order",
   )
 }
 
@@ -1121,12 +1139,13 @@ fn well_formed(
 }
 
 fn proposal(name: String) -> decisions.Proposal(String) {
-  proposal_reading(name, vocabulary.no_reads)
+  proposal_reading(name, vocabulary.no_reads, OwnAct)
 }
 
 fn proposal_reading(
   name: String,
   reads: vocabulary.Reads,
+  explanation: vocabulary.Explanation,
 ) -> decisions.Proposal(String) {
   decisions.proposal(
     trigger: Trigger("conformance", name),
@@ -1135,7 +1154,7 @@ fn proposal_reading(
     recommending: Recommendation(
       output: "approve the refund",
       by: Person("caio"),
-      explanation: OwnAct,
+      explanation:,
       signals: [],
       reads:,
     ),

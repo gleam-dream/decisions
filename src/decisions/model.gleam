@@ -96,8 +96,10 @@ pub type Cause {
   /// received it from two worlds, such as through sources of its own in a
   /// run inside the run; or named a read the run never answered at two
   /// revisions. No replay could give each reader what it received, so
-  /// the run fails and keeps no reads. A retry with the same model cannot
-  /// help.
+  /// the run fails and keeps no reads. `retryable` says no: a retry of a
+  /// non-deterministic agent may well come back clean, but the cause is in
+  /// how the model reads or reports, which a retry leaves as it is, and
+  /// retrying would hide it.
   Contradicted(read: String, argument: String)
 }
 

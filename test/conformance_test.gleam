@@ -217,7 +217,7 @@ pub fn each_check_catches_its_broken_adapter_test() {
     ),
     #(
       "a recommendation comes back from the store as it was returned",
-      // Drops the reads of every recommendation it writes.
+      // Drops the reads of the cascade stages that abstained.
       port(fn(p) {
         store.Port(..p, append: fn(tx, id, head, entries) {
           p.append(
@@ -229,8 +229,8 @@ pub fn each_check_catches_its_broken_adapter_test() {
                 ..stored,
                 event: string.replace(
                   stored.event,
-                  "\"reads\":[{",
-                  "\"reads\":[],\"dropped\":[{",
+                  "\"abstained\":[{\"reads\":[{",
+                  "\"abstained\":[{\"reads\":[],\"dropped\":[{",
                 ),
               )
             }),

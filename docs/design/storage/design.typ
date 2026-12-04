@@ -77,7 +77,7 @@
   #md-table(2, (
     [*Check*], [*Clause*],
     [an absent id loads empty; an absent id takes its first entry once], [`load`],
-    [entries come back in order and unchanged; a repeated sequence number, a gap and a second release are refused; the head comes back as written; a recommendation comes back from the store as it was returned, its reads included (#adr(90))], [`append`],
+    [entries come back in order and unchanged; a repeated sequence number, a gap and a second release are refused; the head comes back as written; a recommendation comes back from the store as it was returned, its reads and those of a cascade stage that abstained included (#adr(90))], [`append`],
     [a rolled-back transaction leaves nothing], [transactions],
     [a savepoint rolls back alone; keeps what succeeded; rolls back alone when its body raises; leaves nothing inside a rolled-back transaction], [`atomically`],
     [waiting filters by point, subject and status, in id order], [`waiting`],

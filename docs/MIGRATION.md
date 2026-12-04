@@ -184,8 +184,9 @@ before 0.5 can hold one: a cascade whose stages read a value that moved, or
 a model that read one value twice and saw it change. Such a record still
 decodes, folds and shows on a card; only its export is refused. A read
 held twice with one content is kept. The same holds for a read the
-archive's `reads` returns: one the record holds at another revision is
-refused. Add a branch where you match every `ExportError`:
+archive's `reads` returns: one the record holds under another reference is
+refused when the two references do not resolve to one content, and kept
+once when they do. Add a branch where you match every `ExportError`:
 
 ```gleam
 case learning.example(occurrence, as_of:, from: archive) {
