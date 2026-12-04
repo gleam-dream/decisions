@@ -2,7 +2,7 @@
 //// labelled with what was known then, and replay needs no network.
 
 import decisions
-import decisions/learning.{type Archive, Archive, Read}
+import decisions/learning.{type Archive, Archive}
 import decisions/memory
 import decisions/model.{type Model, type Sources}
 import decisions/occurrence
@@ -16,6 +16,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
+import support/held
 import support/invoice.{type Invoice, Invoice}
 import support/world.{type World}
 
@@ -54,13 +55,13 @@ fn context() -> Manifest {
 fn accounting(number: String) -> Model(Invoice) {
   model.new(fn(_context: Manifest, sources: Sources) {
     use found <- result.try(sources.read("tax_standing", number))
-    let service_code = case string.starts_with(found.body, "REGULAR") {
+    let service_code = case string.starts_with(found, "REGULAR") {
       True -> "4.03"
       False -> "17.01"
     }
     Ok(
       Recommendation(
-        reads: [],
+        reads: vocabulary.no_reads,
         output: Invoice(taker: "clinica-x", cents: 80_000, service_code:),
         by: Agent(kind: "accounting", version: "3"),
         explanation: RunAction(run: "run-9", action: "a2"),
@@ -114,10 +115,9 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
 
   // The response is immutable evidence, named on the recommendation and
   // retained in its run. The portal was called once.
-  let assert [Read(name: "tax_standing", argument:, result: evidence)] =
-    world.reads(w)(recommended.recommendation.explanation)
-  assert argument == cnpj
-  assert recommended.recommendation.reads == [evidence]
+  let assert [evidence] = world.reads(w)(recommended.recommendation.explanation)
+  assert #(evidence.kind, evidence.id) == #("tax_standing", cnpj)
+  assert recommended.recommendation.reads == held.reads([evidence])
   assert world.commit(w.db, memory.evidence().get(_, evidence)) == Ok(standing)
   assert world.count(w.outside, "portal.calls") == 1
 
@@ -126,12 +126,12 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
   let assert Ok(card) =
     world.in_tx(w, fn(tx) {
       let assert Ok(card) = world.open(desk, tx, recommended.id, world.felipe)
-      let assert Ok(captured) =
+      let assert Ok(content) =
         model.capture(
           memory.evidence(),
           tx,
-          source: "representations",
-          request: "clinica-x",
+          name: "representations",
+          argument: "clinica-x",
           fetch: fn() { Ok("Ana representa a Clínica X (lastreada).") },
         )
       decisions.expand(
@@ -139,7 +139,11 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
         tx,
         card,
         read: "representations",
-        result: captured.ref,
+        result: model.reference(
+          name: "representations",
+          argument: "clinica-x",
+          content:,
+        ),
       )
     })
   assert list.map(occurrence.expansions(decisions.shown(card)), fn(e) { e.0 })
@@ -188,17 +192,17 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
     learning.example(assessed, as_of: day(10), from: archive(w))
   let assert Ok(late) =
     learning.example(assessed, as_of: day(31), from: archive(w))
-  assert early.context
+  assert learning.context(early)
     == [#(Ref("message", "m9", "1"), "Emite a nota de 800 para a Clínica X.")]
-  assert list.map(early.reads, fn(read) { read.1 }) == [standing]
-  assert early.expansions
+  assert list.map(learning.reads(early), fn(read) { read.1 }) == [standing]
+  assert learning.expansions(early)
     == [#("representations", "Ana representa a Clínica X (lastreada).")]
-  assert occurrence.notes(early.known)
+  assert occurrence.notes(learning.known(early))
     == [#("felipe", "A empresa mudou de regime tributário na semana passada.")]
   let assert Some(occurrence.Given(by: "felipe", verdict: Correct(..), ..)) =
-    occurrence.verdict(early.known)
-  assert occurrence.assessments(early.known) == []
-  assert list.length(occurrence.assessments(late.known)) == 1
+    occurrence.verdict(learning.known(early))
+  assert occurrence.assessments(learning.known(early)) == []
+  assert list.length(occurrence.assessments(learning.known(late))) == 1
   let assert Ok(document) = learning.example_to_json(late, invoice.codec())
   assert string.contains(document, "decision-example.v2")
   assert string.contains(document, standing)

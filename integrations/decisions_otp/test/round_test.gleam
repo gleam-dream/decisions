@@ -349,7 +349,13 @@ pub fn a_precondition_that_fails_recommends_nothing_test() {
   }
   let sound =
     model.new(fn(_, _) {
-      Ok(Recommendation("ok", Rules("r", "1"), RuleFired("r"), [], []))
+      Ok(Recommendation(
+        "ok",
+        Rules("r", "1"),
+        RuleFired("r"),
+        [],
+        vocabulary.no_reads,
+      ))
     })
   // The precondition reads the store in the same transaction.
   let latest = fn(key) {

@@ -68,10 +68,6 @@ export function inside(cells, body) {
   }
 }
 
-export function inside_run() {
-  return open.length > 0;
-}
-
 export function with_snapshot(body) {
   const snapshot = { open: true, held: new Map() };
   try {
@@ -95,9 +91,9 @@ export function remembered(snapshot, name, argument) {
   return new Error(undefined);
 }
 
-export function remember(snapshot, name, argument, captured) {
-  if (!snapshot.open) return captured;
+export function remember(snapshot, name, argument, content) {
+  if (!snapshot.open) return content;
   const k = key(name, argument);
-  if (!snapshot.held.has(k)) snapshot.held.set(k, captured);
+  if (!snapshot.held.has(k)) snapshot.held.set(k, content);
   return snapshot.held.get(k);
 }

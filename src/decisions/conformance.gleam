@@ -65,8 +65,8 @@ import decisions/store.{
 }
 import decisions/testing
 import decisions/vocabulary.{
-  Approve, Manifest, OwnAct, Person, Recommendation, Ref, Subject, Trigger,
-  Validator,
+  Abstention, Approve, Cascaded, Manifest, OwnAct, Person, Recommendation, Ref,
+  Subject, Trigger, Validator,
 }
 import decisions/wire
 import gleam/int
@@ -131,6 +131,10 @@ pub fn checks() -> List(Check(tx)) {
     Check("settlement notices are admitted in order", notices),
     Check("new ids are unique", unique_ids),
     Check("a desk keeps every invariant over the adapter", desk_invariants),
+    Check(
+      "a recommendation comes back from the store as it was returned",
+      recommendation_round_trip,
+    ),
     Check("a refused release leaves nothing behind", refused_release),
     Check("a wake-up that is early says when to come back", early_wake),
     Check(
@@ -744,6 +748,62 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
   invariants(adapter, desk)
 }
 
+fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
+  let #(desk, name) = conformance_desk(adapter, ask(), None, None)
+  let key = fresh_id(adapter, "reads")
+  let read = fn(name, argument, content) {
+    model.reference(name:, argument:, content:)
+  }
+  // Two reads on the recommendation, and two on a cascade stage that
+  // abstained before it, one of them the same read: what `recommend_once`
+  // returns is what the store gives back, the stage's reads included.
+  let balance = read("balance", "ana", "80.00")
+  let given = [balance, read("ledger", "ana", "2026-11")]
+  let staged = [read("rate", "brl", "5.1"), balance]
+  let as_reads = fn(refs) {
+    vocabulary.reads(refs)
+    |> result.replace_error("the reads give one read two contents")
+  }
+  use reads <- result.try(as_reads(given))
+  use stage <- result.try(as_reads(staged))
+  let explanation =
+    Cascaded(
+      first: Abstention(reads: stage, reason: "no rule"),
+      rest: [],
+      answer: OwnAct,
+    )
+  // What `recommend_once` returned, as text: a transaction passes out text.
+  use returned <- result.try(
+    adapter.transaction(fn(tx) {
+      decisions.recommend_once(
+        desk,
+        tx,
+        key:,
+        proposal: proposal_reading(name, reads, explanation),
+      )
+      |> result.map(fn(returned) { string.inspect(returned.recommendation) })
+      |> result.map_error(decisions.describe)
+    }),
+  )
+  use known <- read_occurrence(adapter, desk, key)
+  use Nil <- result.try(expect(
+    returned == string.inspect(known.recommendation),
+    "the recommendation read back differs from the one returned",
+  ))
+  use Nil <- result.try(expect(
+    vocabulary.received(known.recommendation.reads) == given,
+    "the reads read back are not the reads written, in order",
+  ))
+  expect(
+    list.flat_map(
+      vocabulary.abstained(known.recommendation.explanation),
+      fn(stage) { vocabulary.received(stage.reads) },
+    )
+      == staged,
+    "the reads of the stage that abstained are not those written, in order",
+  )
+}
+
 fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
   let side = fresh_id(adapter, "side")
   // A tool that writes, then refuses: what it wrote must not survive.
@@ -1079,6 +1139,14 @@ fn well_formed(
 }
 
 fn proposal(name: String) -> decisions.Proposal(String) {
+  proposal_reading(name, vocabulary.no_reads, OwnAct)
+}
+
+fn proposal_reading(
+  name: String,
+  reads: vocabulary.Reads,
+  explanation: vocabulary.Explanation,
+) -> decisions.Proposal(String) {
   decisions.proposal(
     trigger: Trigger("conformance", name),
     about: Subject("company", "clinica-x"),
@@ -1086,9 +1154,9 @@ fn proposal(name: String) -> decisions.Proposal(String) {
     recommending: Recommendation(
       output: "approve the refund",
       by: Person("caio"),
-      explanation: OwnAct,
+      explanation:,
       signals: [],
-      reads: [],
+      reads:,
     ),
   )
 }

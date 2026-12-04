@@ -361,7 +361,7 @@ pub fn from_stored(
   case stored.kind {
     "recommended" -> {
       use #(recommendation, others) <- result.try(
-        split("recommendation", wire.decode_recommendation(_, output)),
+        split("recommendation", wire.decode_stored_recommendation(_, output)),
       )
       rest(others, recommended_decoder(recommendation))
     }
@@ -682,7 +682,11 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         decode.list(wire.ref_decoder()),
       )
       // A record written before decisions 0.4 has no reads.
-      use reads <- decode.optional_field("reads", [], wire.reads_decoder())
+      use reads <- decode.optional_field(
+        "reads",
+        vocabulary.no_reads,
+        wire.stored_reads_decoder(),
+      )
       decode.success(AttemptFailed(
         point:,
         trigger:,

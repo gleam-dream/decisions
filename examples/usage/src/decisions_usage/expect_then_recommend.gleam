@@ -67,7 +67,7 @@ pub fn recommend(
         by: Classifier(name: "refund-classifier", version: "v5"),
         explanation: Receipt(Ref("classifier", fee, "1")),
         signals: [],
-        reads: [],
+        reads: vocabulary.no_reads,
       ),
     ),
   ))

@@ -54,26 +54,32 @@ fn provider_account(w: World) -> Result(String, String) {
 /// network call.
 fn check_account(w: World) -> Result(Ref, String) {
   world.in_tx(w, fn(tx) {
-    use captured <- result.try(
+    use content <- result.try(
       model.capture(
         memory.evidence(),
         tx,
-        source: "provider.account",
-        request: world.clinica.id,
+        name: "provider.account",
+        argument: world.clinica.id,
         fetch: fn() { provider_account(w) },
       ),
     )
+    let captured =
+      model.reference(
+        name: "provider.account",
+        argument: world.clinica.id,
+        content:,
+      )
     memory.put(
       tx,
       "account_check:" <> world.clinica.id,
       json.to_string(
         json.object([
-          #("evidence", wire.ref(captured.ref)),
+          #("evidence", wire.ref(captured)),
           #("at", wire.time(world.clock(tx))),
         ]),
       ),
     )
-    Ok(captured.ref)
+    Ok(captured)
   })
 }
 

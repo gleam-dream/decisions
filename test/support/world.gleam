@@ -6,7 +6,6 @@
 
 import decisions.{type Card, type Desk, type Ordinary, type Refusal}
 import decisions/conformance
-import decisions/learning.{type Read, Read}
 import decisions/memory.{type Memory, type Tx}
 import decisions/model.{type Sources, Sources}
 import decisions/occurrence.{type Occurrence}
@@ -189,16 +188,12 @@ pub fn capturing(
       |> result.map_error(model.failure)
     },
     read: fn(name, argument) {
-      use captured <- result.try(
+      use content <- result.try(
         commit(
           world.db,
-          model.capture(
-            memory.evidence(),
-            _,
-            source: name,
-            request: argument,
-            fetch: fn() { fetch(name, argument) },
-          ),
+          model.capture(memory.evidence(), _, name:, argument:, fetch: fn() {
+            fetch(name, argument)
+          }),
         )
         |> result.map_error(model.ReadFailed(name, argument, _))
         |> result.map_error(model.failure),
@@ -209,30 +204,23 @@ pub fn capturing(
         "run:" <> run,
         json.to_string(
           json.object([
-            #("name", json.string(name)),
-            #("argument", json.string(argument)),
-            #("result", wire.ref(captured.ref)),
+            #("result", wire.ref(model.reference(name:, argument:, content:))),
           ]),
         ),
       )
-      Ok(captured)
+      Ok(content)
     },
   )
 }
 
 /// The reads retained in the run an explanation points into.
-pub fn reads(world: World) -> fn(Explanation) -> List(Read) {
+pub fn reads(world: World) -> fn(Explanation) -> List(Ref) {
   fn(explanation) {
     case explanation {
       RunAnswer(run:) | RunAction(run:, ..) ->
         all(world.fabric, "run:" <> run)
         |> list.filter_map(fn(text) {
-          json.parse(text, {
-            use name <- decode.field("name", decode.string)
-            use argument <- decode.field("argument", decode.string)
-            use result <- decode.field("result", wire.ref_decoder())
-            decode.success(Read(name:, argument:, result:))
-          })
+          json.parse(text, decode.at(["result"], wire.ref_decoder()))
         })
       _ -> []
     }

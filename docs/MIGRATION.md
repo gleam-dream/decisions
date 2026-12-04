@@ -1,16 +1,17 @@
 # Migrating to decisions 0.5
 
 decisions 0.5.0, decisions_otp 0.5.0 and decisions_postgres 0.6.0 are
-breaking releases. A run reads a snapshot (ADR-0082), every exported
+breaking releases. A source returns the content of a read and the library
+names it (ADR-0089), a run reads a snapshot (ADR-0082), every exported
 example replays exactly (ADR-0083), and each read is kept once (ADR-0084). The integrations expose
 the core's types, so each accepts only core 0.5; they are tagged once core
 0.5.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                                                                                 |
-| -------------------- | ----- | ----- | ---------------------------------------------------------------------------------------------------------------- |
-| `decisions`          | 0.4.0 | 0.5.0 | a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once; `model.carried` |
-| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                           |
-| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                                 |
+| Package              | From  | To    | What changes for the application                                                                                                                                         |
+| -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `decisions`          | 0.4.0 | 0.5.0 | `Sources.read` returns content; `vocabulary.Reads`; `Example` is opaque; a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                                                                                   |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                                                                                         |
 
 ```toml
 [dependencies]
@@ -19,7 +20,131 @@ decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "d
 decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.6.0", path = "integrations/decisions_postgres" }
 ```
 
+### Running mixed versions
+
+Do not run 0.4 and 0.5 nodes against one store. Upgrade every node to 0.5
+before any 0.5 node can record a failure: a 0.5 node records the new cause
+`contradicted` on a failed attempt, and a 0.4 node cannot read that entry,
+so it cannot fold the record it sits on. There is no rolling upgrade across
+this release for the core's stored entries, as for the `decisions_postgres`
+migrations of 0.5.0. Records written by 0.4 need nothing: 0.5 reads them.
+
 ## decisions
+
+### A source returns content, and the library names the read
+
+`Sources.read(name, argument)` returns `Result(String, Failure)`: the
+content the read returned. The library names the read from the call,
+`Ref(kind: name, id: argument, revision: model.digest(content))`, which
+`model.reference(name:, argument:, content:)` gives. A source can no longer
+put a read under another read's name, so the snapshot, the record and a
+replay key every read alike. `model.Captured` is removed.
+
+`model.capture` takes `name:` and `argument:` (for `source:` and
+`request:`), stores the content under `model.reference` of them and returns
+the content. A source built on it changes only in its labels:
+
+```gleam
+// Before
+read: fn(name, argument) {
+  memory.transaction(store, model.capture(
+    memory.evidence(),
+    _,
+    source: name,
+    request: argument,
+    fetch: balance,
+  ))
+  // Result(model.Captured, String): `captured.ref` and `captured.body`
+  |> result.map_error(model.ReadFailed(name, argument, _))
+  |> result.map_error(model.failure)
+}
+
+// After
+read: fn(name, argument) {
+  memory.transaction(store, model.capture(
+    memory.evidence(),
+    _,
+    name:,
+    argument:,
+    fetch: balance,
+  ))
+  // Result(String, String): the content
+  |> result.map_error(model.ReadFailed(name, argument, _))
+  |> result.map_error(model.failure)
+}
+```
+
+A source written by hand returns the content and drops its `Ref`:
+
+```gleam
+// Before
+read: fn(name, argument) {
+  Ok(model.Captured(ref: Ref(name, argument, "1"), body: "8000"))
+}
+
+// After
+read: fn(_name, _argument) { Ok("8000") }
+```
+
+A model reads the content directly: `sources.read("balance", id)` is the
+content where it was `captured.body`. Where an application needs the
+reference of content it captured itself, such as for `decisions.expand`,
+it calls `model.reference`. A source that kept evidence under a revision
+of its own keeps it under the digest instead.
+
+`learning.Read` is removed: the export's read is its reference, whose kind
+is the read's name and whose id its argument. `learning.reads(example)` is
+`List(#(Ref, String))` and `Archive.reads` returns `List(Ref)`. For a
+record written by 0.4, an archive returns the reference the record holds,
+with the revision the 0.4 source gave; one named by `model.reference`
+works as well, since the export compares reads by their content and keeps
+the record's reference. The
+`decision-example.v2` document is unchanged.
+
+### Reads are a type, and an example is opaque
+
+A recommendation's, an abstention's and a failure's `reads` are
+`vocabulary.Reads`: each read once, in the order first received, with one
+content per read. Take `vocabulary.no_reads` for none, build them with
+`vocabulary.reads(list)`, which returns `Result(Reads, vocabulary.TwoContents)`:
+a reference given twice is kept once, and two contents for one read are
+refused. Read them with `vocabulary.received(reads)`. A run whose reads give
+one read two contents fails with the new cause
+`model.Contradicted(read, argument)`: a reporting model that reports a read
+the run answered must report the reference the library gave it
+(`model.reference`), not a revision of its own;
+add it where you match every `model.Cause`.
+
+`recommend`, `recommend_once` and `record_failure` refuse reads that give
+one read two contents, on the recommendation, across it and the stages
+that abstained, or on the failure, with the new refusal
+`ContradictoryReads(vocabulary.TwoContents)`, disposition `Poisoned`.
+`wire.reads_decoder`, `wire.explanation_decoder` and `wire.decode_recommendation`
+decode such reads no more. A record written by 0.4 that holds them is
+still read back by the store as stored, its card still decodes on a
+client, and every verb on it works; only an application's new proposal or
+failure holding such reads is refused.
+So a proposal built by hand is what the store gives back. `wire.reads` and
+`wire.reads_decoder` write and read `Reads`.
+
+```gleam
+// Before
+Recommendation(output:, by:, explanation:, signals: [], reads: [])
+assert recommendation.reads == [ref]
+
+// After
+Recommendation(output:, by:, explanation:, signals: [], reads: vocabulary.no_reads)
+assert vocabulary.received(recommendation.reads) == [ref]
+```
+
+A record written by 0.4 that holds one read with two contents still
+decodes, folds and shows on a card as stored; nothing is migrated, and its
+export is refused with `learning.TwoContents`.
+
+`learning.Example` is opaque. Read it with `learning.as_of`,
+`learning.known`, `learning.prompt`, `learning.context`, `learning.reads`
+and `learning.expansions` (for `example.known` and the other fields); only
+`learning.example` builds one and `learning.widened` changes one.
 
 ### A run reads a snapshot
 
@@ -29,7 +154,10 @@ stage of a cascade, a model the model runs, a tool reading through the
 `Sources` from a process of its own, or an `isolated.model` child. A read
 that failed is not remembered, so a retry receives what the source answers
 then. A read made after the run ended is answered by the source and neither
-remembered nor recorded, as before.
+remembered nor recorded, as before. Every run takes its own snapshot of the
+sources it is handed (ADR-0087): a run inside a run over the outer run's
+sources answers as the outer one does, and a run over sources of its own
+receives one content for each of its reads, in whichever process it runs.
 
 A model that reads one value twice in a run to see it change, such as a
 model that polls a job until it finishes, now receives the first content
@@ -43,7 +171,7 @@ let status = sources.read("job", id)
 let status = sources.read("job", id <> "#" <> int.to_string(attempt))
 ```
 
-No type changes. Because one run never receives two contents for one read,
+The snapshot changes no type. Because one run never receives two contents for one read,
 a replay of a record written by 0.5 gives every reader, every stage of a
 cascade included, the content it received.
 
@@ -56,8 +184,9 @@ before 0.5 can hold one: a cascade whose stages read a value that moved, or
 a model that read one value twice and saw it change. Such a record still
 decodes, folds and shows on a card; only its export is refused. A read
 held twice with one content is kept. The same holds for a read the
-archive's `reads` returns: one the record holds at another revision is
-refused. Add a branch where you match every `ExportError`:
+archive's `reads` returns: one the record holds under another reference is
+refused when the two references do not resolve to one content, and kept
+once when they do. Add a branch where you match every `ExportError`:
 
 ```gleam
 case learning.example(occurrence, as_of:, from: archive) {
@@ -78,38 +207,31 @@ the place of the read it answers.
 A recommendation, a cascade's abstentions and a failure hold each read
 once, in the order first received; 0.4 kept a read made twice twice. Code
 that counted a read's repeats on `recommendation.reads`, `failure.reads`
-or `Example.reads` sees one. A recommendation built with a read twice is
+or `learning.reads(example)` sees one. A recommendation built with a read twice is
 stored with it once. An entry written by 0.4 that holds a read twice still
 decodes, with the repeat collapsed into the first; nothing is migrated.
 `learning.read_tally` counts each distinct read once for the recommendation
 that made it and once for each failed attempt that made it, so its counts
 drop for a model that read one value several times in a run.
-`wire.reads` and `wire.reads_decoder` write and read such a list.
+`wire.reads` and `wire.reads_decoder` write and read them.
 
 ### A delegate occurrence counts no reads
 
 `learning.read_tally` skips a delegate occurrence (one whose parent is
 `ParentBundle`): the bundle's model made its reads, and they are counted
-once, on the bundle. A delegate point's read tally is now empty. The
+once, on the bundle. A delegate point's read tally is now empty, widened
+or not, so what its validators opened is not tallied either. The
 delegate still carries the bundle's reads on its recommendation.
-
-### A model run in another process can count as if it ran here
-
-`model.carried(body)` returns `body` as a function that, called in another
-process, runs inside the runs under way around the caller: what a model
-run there receives is counted by them, a reporting model there stops them
-counting what it does not report, and its reads go through their snapshot.
-Use it when you run a model in a process of your own, as `isolated.model`
-does.
 
 ## decisions_otp
 
-- `isolated.model` runs its child inside the caller's run
-  (`model.carried`) and is observed there. A model killed at its deadline
-  or for its heap now has on its failure the reads an observed model
-  received before the kill, and `isolated.recommend` records them on the
-  failed attempt. A killed reporting model reported nothing and has none.
-  What a model that answers or fails in its process records is unchanged.
+- `isolated.model` runs its child inside the caller's run and is observed
+  there. A model killed at its deadline or for its heap now has on its
+  failure the reads an observed model received before the kill, and
+  `isolated.recommend` records them on the failed attempt. A killed
+  reporting model reported nothing and has none. What a model that answers
+  or fails in its process records is unchanged. The model around a killed
+  child counts its own later reads (ADR-0088).
 
 # Migrating to decisions 0.4
 

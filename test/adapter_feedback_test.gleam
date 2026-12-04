@@ -41,7 +41,13 @@ fn proposal(by) {
     trigger: Trigger("t", "1"),
     about: Subject("company", "x"),
     context: Manifest([Ref("m", "1", "1")], "r"),
-    recommending: Recommendation("100", by, RuleFired("r"), [], []),
+    recommending: Recommendation(
+      "100",
+      by,
+      RuleFired("r"),
+      [],
+      vocabulary.no_reads,
+    ),
   )
 }
 

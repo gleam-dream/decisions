@@ -59,7 +59,13 @@ fn proposal(output: String, by) {
     trigger: Trigger("t", output),
     about: Subject("company", "clinica-x"),
     context: Manifest([Ref("request", output, "1")], "r"),
-    recommending: Recommendation(output, by, RuleFired("r"), [], []),
+    recommending: Recommendation(
+      output,
+      by,
+      RuleFired("r"),
+      [],
+      vocabulary.no_reads,
+    ),
   )
 }
 
@@ -260,7 +266,7 @@ fn small(output: String) {
       Agent("treasury", "2"),
       RuleFired("r"),
       [fact.set(fact_small(), True)],
-      [],
+      vocabulary.no_reads,
     ),
   )
 }
@@ -360,7 +366,7 @@ pub fn e_a_provider_failure_is_recorded_with_its_evidence_test() {
       ),
     )
   assert attempt.failure
-    == model.Failure(cause:, evidence: [exchange], reads: [])
+    == model.Failure(cause:, evidence: [exchange], reads: vocabulary.no_reads)
   // Read back from the store, the evidence is still there.
   let assert Error(decisions.NotRecommended([read_back])) =
     memory.transaction(db, decisions.read(d, _, occurrence: "app.payout:req-9"))
@@ -715,26 +721,35 @@ pub fn n_a_model_as_a_stage_and_a_revision_now_test() {
     model.new(fn(_, _) { Error(model.failure(model.Declined("not sure"))) })
   let answers =
     model.new(fn(_, _) {
-      Ok(Recommendation("b", Agent("m", "1"), RuleFired("r"), [], []))
+      Ok(Recommendation(
+        "b",
+        Agent("m", "1"),
+        RuleFired("r"),
+        [],
+        vocabulary.no_reads,
+      ))
     })
   let sources = model.recorded([], [])
   let assert Ok(recommended) =
     model.run(model.cascade([declines, answers]), Manifest([], "r"), sources)
   assert recommended.output == "b"
-  // The revision a capture gives is what `digest` gives the same content.
+  // A capture keeps the content under the reference the library gives the
+  // read, whose revision is what `digest` gives the same content.
   let db = world.new().db
-  let assert Ok(captured) =
+  let assert Ok("80.00") =
     world.commit(
       db,
       model.capture(
         memory.evidence(),
         _,
-        source: "balance",
-        request: "x",
+        name: "balance",
+        argument: "x",
         fetch: fn() { Ok("80.00") },
       ),
     )
-  assert captured.ref.revision == model.digest("80.00")
+  let ref = model.reference(name: "balance", argument: "x", content: "80.00")
+  assert ref.revision == model.digest("80.00")
+  assert world.commit(db, memory.evidence().get(_, ref)) == Ok("80.00")
 }
 
 pub fn n_what_a_candidate_policy_would_do_with_an_example_test() {

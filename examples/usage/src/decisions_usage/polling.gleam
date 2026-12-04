@@ -6,7 +6,7 @@
 
 import decisions/model.{type Model}
 import decisions/vocabulary.{
-  type Ref, Manifest, Recommendation, Ref, RuleFired, Rules,
+  type Ref, Manifest, Recommendation, RuleFired, Rules,
 }
 import gleam/int
 import gleam/list
@@ -29,20 +29,18 @@ fn poll(
     "job",
     job <> "#" <> int.to_string(attempt),
   ))
-  case status.body, attempt < 5 {
+  case status, attempt < 5 {
     "running", True -> poll(sources, job, attempt + 1)
     "running", False ->
       Error(model.failure(model.Declined("the job is still running")))
     cents, _ ->
-      Ok(
-        Recommendation(
-          output: int.parse(cents) |> result.unwrap(0),
-          by: Rules(name: "settled", version: "1"),
-          explanation: RuleFired("refund-what-settled"),
-          signals: [],
-          reads: [],
-        ),
-      )
+      Ok(Recommendation(
+        output: int.parse(cents) |> result.unwrap(0),
+        by: Rules(name: "settled", version: "1"),
+        explanation: RuleFired("refund-what-settled"),
+        signals: [],
+        reads: vocabulary.no_reads,
+      ))
   }
 }
 
@@ -52,12 +50,11 @@ fn ledger() -> model.Sources {
     resolve: fn(ref: Ref) {
       Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
     },
-    read: fn(name, argument) {
-      let body = case argument {
-        "job-7#1" | "job-7#2" -> "running"
-        _ -> "8000"
+    read: fn(_, argument) {
+      case argument {
+        "job-7#1" | "job-7#2" -> Ok("running")
+        _ -> Ok("8000")
       }
-      Ok(model.Captured(ref: Ref(name, argument, body), body:))
     },
   )
 }
@@ -67,5 +64,8 @@ fn ledger() -> model.Sources {
 pub fn run() -> #(Int, List(String)) {
   let assert Ok(recommendation) =
     model.run(settled("job-7"), Manifest([], "refund-1"), ledger())
-  #(recommendation.output, list.map(recommendation.reads, fn(read) { read.id }))
+  #(
+    recommendation.output,
+    list.map(vocabulary.received(recommendation.reads), fn(read) { read.id }),
+  )
 }

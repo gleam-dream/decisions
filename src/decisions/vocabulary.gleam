@@ -169,7 +169,82 @@ pub type Explanation {
 /// A cascade stage that abstained: the reads it received, in order, and
 /// the reason it gave when it declined.
 pub type Abstention {
-  Abstention(reads: List(Ref), reason: String)
+  Abstention(reads: Reads, reason: String)
+}
+
+/// The reads a model received beyond its context: each read once, in the
+/// order first received, with one content for each read, a read being a
+/// name (`Ref.kind`) and an argument (`Ref.id`). A recommendation, a
+/// cascade's abstention and a failure carry them, and so does everything
+/// built from those: the stored form, the card and the export. `run`
+/// builds them; build them by hand with `reads`, or take `no_reads`, and
+/// read them with `received`.
+///
+/// A record written before 0.5 can hold a read with two contents, as its
+/// run received it. The library reads such a record back as it was stored,
+/// so it folds and shows; `decisions.recommend`, `recommend_once` and
+/// `record_failure` refuse to write one, and the export refuses it
+/// (`learning.TwoContents`).
+pub opaque type Reads {
+  Reads(received: List(Ref))
+}
+
+/// One read, by its name and argument, given two contents: `first` and
+/// then `second`, in the order given.
+pub type TwoContents {
+  TwoContents(name: String, argument: String, first: Ref, second: Ref)
+}
+
+/// No reads.
+pub const no_reads = Reads(received: [])
+
+/// `received` as reads, each once, in the order first received: a
+/// reference given again is the same read and is kept once. Refused when
+/// two references name one read (a name and an argument) with two
+/// contents, which no run receives: within one run a read answers with the
+/// content it gave first.
+pub fn reads(received: List(Ref)) -> Result(Reads, TwoContents) {
+  one_each(received, [], [])
+}
+
+fn one_each(
+  received: List(Ref),
+  seen: List(#(#(String, String), Ref)),
+  kept: List(Ref),
+) -> Result(Reads, TwoContents) {
+  case received {
+    [] -> Ok(Reads(received: list.reverse(kept)))
+    [read, ..rest] ->
+      case list.key_find(seen, #(read.kind, read.id)) {
+        Ok(first) if first == read -> one_each(rest, seen, kept)
+        Ok(first) ->
+          Error(TwoContents(
+            name: read.kind,
+            argument: read.id,
+            first:,
+            second: read,
+          ))
+        Error(Nil) ->
+          one_each(rest, [#(#(read.kind, read.id), read), ..seen], [
+            read,
+            ..kept
+          ])
+      }
+  }
+}
+
+/// The reads, each once, in the order first received.
+pub fn received(reads: Reads) -> List(Ref) {
+  reads.received
+}
+
+/// The reads as a record stored them, for the library's own reading of its
+/// stored entries and of the cards it renders of them only: a reference repeated is kept once, and a read with
+/// two contents, which only a record written before 0.5 holds, is kept as
+/// it was received. Not for application use: build reads with `reads`.
+@internal
+pub fn stored_reads(stored: List(Ref)) -> Reads {
+  Reads(received: list.unique(stored))
 }
 
 /// The cascade stages that abstained before the recommender answered, in
@@ -215,9 +290,9 @@ pub type Recommendation(output) {
     /// Facts the recommender reports beside its output, such as a score.
     signals: Facts,
     /// What the model received beyond its context, each as a reference to
-    /// captured evidence. `decisions/model.run` fills it; see
+    /// captured evidence, each once. `decisions/model.run` fills it; see
     /// `decisions/model` for observed and reported reads.
-    reads: List(Ref),
+    reads: Reads,
   )
 }
 

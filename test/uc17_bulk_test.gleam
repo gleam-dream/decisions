@@ -54,7 +54,7 @@ fn waiting(w: World) -> List(String) {
               by: Rules("fee-rules", "v1"),
               explanation: RuleFired("n/a"),
               signals: [],
-              reads: [],
+              reads: vocabulary.no_reads,
             ),
           ),
         )

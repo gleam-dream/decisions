@@ -155,7 +155,7 @@ pub fn recommend(
         by:,
         explanation: RuleFired("lab"),
         signals: [fact.set(score(), value)],
-        reads: [],
+        reads: vocabulary.no_reads,
       ),
     ),
   )
@@ -232,4 +232,10 @@ pub fn stop_runtime(supervisor: Pid) -> Nil {
   let children =
     decisions_otp_runtime.children(supervisor) |> list.map(fn(pair) { pair.1 })
   list.each([supervisor, ..children], kill)
+}
+
+/// `refs` as reads; the test stops when they give one read two contents.
+pub fn reads(refs: List(vocabulary.Ref)) -> vocabulary.Reads {
+  let assert Ok(reads) = vocabulary.reads(refs)
+  reads
 }

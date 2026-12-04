@@ -29,6 +29,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
+import support/held
 import support/policies
 import support/world
 
@@ -77,7 +78,7 @@ fn proposal(output: String) {
       by: Rules("r", "1"),
       explanation: RuleFired("r"),
       signals: [],
-      reads: [],
+      reads: vocabulary.no_reads,
     ),
   )
 }
@@ -368,7 +369,7 @@ pub fn c7_four_eyes_cannot_be_bypassed_with_asked_by_test() {
         Person("caio"),
         vocabulary.OwnAct,
         [],
-        [],
+        vocabulary.no_reads,
       ),
     )
     |> decisions.asked_by("bia")
@@ -650,9 +651,7 @@ pub fn c14_interface_corrections_test() {
   let sources =
     model.Sources(
       resolve: fn(_) { Error(model.failure(model.Declined("none"))) },
-      read: fn(name, argument) {
-        Ok(model.Captured(Ref(name, argument, "1"), "body"))
-      },
+      read: fn(_, _) { Ok("body") },
     )
   let abstains =
     model.new(fn(_, sources: model.Sources) {
@@ -661,28 +660,40 @@ pub fn c14_interface_corrections_test() {
     })
   let answers =
     model.new(fn(_, sources: model.Sources) {
-      use read <- result.map(sources.read("balance", "answered"))
-      Recommendation("1", Rules("r", "1"), RuleFired("r"), [], [read.ref])
-    })
-  let assert Ok(recommended) =
-    model.run(model.cascade([abstains, answers]), Manifest([], "r"), sources)
-  assert list.map(recommended.reads, fn(ref) { ref.id }) == ["answered"]
-
-  // A typed reader whose reads are observed, with an agent loop that
-  // reports what it received.
-  let reader = fn(_, sources: model.Sources) {
-    sources.read("profile", "ana") |> result.map(fn(c) { c.body })
-  }
-  let agent =
-    model.over_reporting(reader, fn(_profile) {
-      Ok(
-        Recommendation("1", Rules("r", "1"), RuleFired("r"), [], [
-          Ref("balance", "kept", "1"),
+      use content <- result.map(sources.read("balance", "answered"))
+      Recommendation(
+        "1",
+        Rules("r", "1"),
+        RuleFired("r"),
+        [],
+        held.reads([
+          model.reference(name: "balance", argument: "answered", content:),
         ]),
       )
     })
+  let assert Ok(recommended) =
+    model.run(model.cascade([abstains, answers]), Manifest([], "r"), sources)
+  assert list.map(vocabulary.received(recommended.reads), fn(ref) { ref.id })
+    == ["answered"]
+
+  // A typed reader whose reads are observed, with an agent loop that
+  // reports what it received.
+  let reader = fn(_, sources: model.Sources) { sources.read("profile", "ana") }
+  let agent =
+    model.over_reporting(reader, fn(_profile) {
+      Ok(Recommendation(
+        "1",
+        Rules("r", "1"),
+        RuleFired("r"),
+        [],
+        held.reads([
+          Ref("balance", "kept", "1"),
+        ]),
+      ))
+    })
   let assert Ok(reported) = model.run(agent, Manifest([], "r"), sources)
-  assert list.map(reported.reads, fn(ref) { ref.id }) == ["ana", "kept"]
+  assert list.map(vocabulary.received(reported.reads), fn(ref) { ref.id })
+    == ["ana", "kept"]
 
   // Under `Several`, a validator who approved may not then reject the same
   // output.

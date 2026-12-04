@@ -37,15 +37,13 @@ pub fn whole_fee(version: String) -> Model(Refund) {
       "2" if cents > 10_000 -> cents / 2
       _ -> cents
     }
-    Ok(
-      Recommendation(
-        output: Refund(fee: line.id, cents:),
-        by: Rules(name: "whole-fee", version:),
-        explanation: RuleFired("refund-the-line"),
-        signals: [],
-        reads: [],
-      ),
-    )
+    Ok(Recommendation(
+      output: Refund(fee: line.id, cents:),
+      by: Rules(name: "whole-fee", version:),
+      explanation: RuleFired("refund-the-line"),
+      signals: [],
+      reads: vocabulary.no_reads,
+    ))
   })
 }
 

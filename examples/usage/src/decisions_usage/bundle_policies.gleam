@@ -189,7 +189,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
           by: Rules("order-model", "1"),
           explanation: RuleFired("order"),
           signals: [],
-          reads: [],
+          reads: vocabulary.no_reads,
         ),
       ),
     ))

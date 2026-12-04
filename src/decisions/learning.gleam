@@ -36,7 +36,7 @@ import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
 import decisions/vocabulary.{
   type Explanation, type Manifest, type Recommendation, type Recommender,
-  type Ref, Approve, Correct, ParentBundle, Person, Ref, Reject, Right, Wrong,
+  type Ref, Approve, Correct, ParentBundle, Person, Reject, Right, Wrong,
 }
 import decisions/wire.{type Codec}
 import gleam/int
@@ -685,11 +685,6 @@ fn ratio(part: Int, whole: Int) -> Result(Float, Nil) {
   }
 }
 
-/// A read a model made, with the evidence it returned.
-pub type Read {
-  Read(name: String, argument: String, result: Ref)
-}
-
 /// Where an example's parts are resolved from at export time.
 pub type Archive {
   Archive(
@@ -700,11 +695,13 @@ pub type Archive {
     /// and return its content here through the same resolver.
     render: fn(Manifest) -> Result(String, String),
     /// Reads retained elsewhere, such as in the run an explanation points
-    /// into. It is given the explanation of the recommender that answered
-    /// (inside a `Cascaded` one). Return `[]` when the recommendation's own
-    /// reads are the whole story. A read it returns that the record already
-    /// holds is not added again, however often it returns it.
-    reads: fn(Explanation) -> List(Read),
+    /// into, each named as the library names a read: its name as the
+    /// reference's kind and its argument as its id (`model.reference`). It
+    /// is given the explanation of the recommender that answered (inside a
+    /// `Cascaded` one). Return `[]` when the recommendation's own reads are
+    /// the whole story. A read it returns that the record already holds is
+    /// not added again, however often it returns it.
+    reads: fn(Explanation) -> List(Ref),
     /// The content of a reference to immutable data or evidence: the same
     /// resolver a card uses.
     content: Resolver,
@@ -720,26 +717,63 @@ pub type ExportError {
   /// The archive cannot resolve a reference the record names.
   MissingContent(ref: Ref, failure: Failure)
   /// The record, or the archive's reads, hold one read, by name and
-  /// argument, with two contents: `first` and then `second`, in the
-  /// export's order. A run reads a snapshot (ADR 0082), so only a record
+  /// argument, under two references that do not resolve to one content
+  /// (two contents, or one the archive cannot resolve): `first` and then
+  /// `second`, in the export's order. Two references that resolve to one
+  /// content are one read. References are compared before any read is
+  /// resolved, so this comes before `MissingContent`. A run reads a snapshot (ADR 0082), so only a record
   /// written before 0.5 holds such a read, and a replay could not give
   /// each of its readers what it received.
   TwoContents(name: String, argument: String, first: Ref, second: Ref)
 }
 
 /// One training example: an occurrence as it was known at a stated time,
-/// with every input resolved. It needs nothing else to be replayed.
-pub type Example(output) {
+/// with every input resolved. It needs nothing else to be replayed. Only
+/// `example` builds one and only `widened` changes one, so its reads hold
+/// one content for each read, and `sources` gives every reader what it
+/// received. Read it with `as_of`, `known`, `prompt`, `context`, `reads`
+/// and `expansions`.
+pub opaque type Example(output) {
   Example(
     as_of: Timestamp,
-    /// The occurrence folded from only the entries up to `as_of`.
     known: Occurrence(output),
     prompt: String,
     context: List(#(Ref, String)),
-    reads: List(#(Read, String)),
-    /// What validators opened beyond the card, as `#(read, content)`.
+    reads: List(#(Ref, String)),
     expansions: List(#(String, String)),
   )
+}
+
+/// The time the example was exported as of.
+pub fn as_of(example: Example(o)) -> Timestamp {
+  example.as_of
+}
+
+/// The occurrence folded from only the entries up to `as_of`.
+pub fn known(example: Example(o)) -> Occurrence(o) {
+  example.known
+}
+
+/// The prompt the archive's renderer built from the context.
+pub fn prompt(example: Example(o)) -> String {
+  example.prompt
+}
+
+/// Each context reference with its content.
+pub fn context(example: Example(o)) -> List(#(Ref, String)) {
+  example.context
+}
+
+/// Each read the model received, once, named by its name (`kind`) and
+/// argument (`id`), with its content: the abstaining stages' first, then
+/// the recommendation's, then the archive's. One content per read.
+pub fn reads(example: Example(o)) -> List(#(Ref, String)) {
+  example.reads
+}
+
+/// What validators opened beyond the card, as `#(read, content)`.
+pub fn expansions(example: Example(o)) -> List(#(String, String)) {
+  example.expansions
 }
 
 /// Export an occurrence as it was known at `as_of`, resolving every input
@@ -773,18 +807,19 @@ pub fn example(
   // reads are on the recommendation; then the archive's. Each read is kept
   // once: a stage and the answering stage that made one read received one
   // content (a run reads a snapshot), and the archive naming a read the
-  // record holds names it again.
-  let all_reads =
+  // record holds names it again, perhaps by the reference the library
+  // gives it where a 0.4 source gave its own.
+  use reads <- result.try(
     vocabulary.abstained(explanation)
-    |> list.flat_map(fn(stage) { stage.reads })
-    |> list.append(known.recommendation.reads)
-    |> list.map(read_of)
+    |> list.flat_map(fn(stage) { vocabulary.received(stage.reads) })
+    |> list.append(vocabulary.received(known.recommendation.reads))
     |> list.append(archive.reads(vocabulary.answering(explanation)))
     |> list.unique
-  use Nil <- result.try(one_content_each(all_reads))
+    |> one_content_each(resolve),
+  )
   use reads <- result.try(
-    list.try_map(all_reads, fn(read) {
-      resolve(read.result) |> result.map(fn(content) { #(read, content) })
+    list.try_map(reads, fn(read) {
+      resolve(read) |> result.map(fn(content) { #(read, content) })
     }),
   )
   use expansions <- result.try(
@@ -796,28 +831,36 @@ pub fn example(
   Ok(Example(as_of:, known:, prompt:, context:, reads:, expansions:))
 }
 
-/// `Ok(Nil)` when no two reads of one name and argument name different
-/// content, or the first two that do.
-fn one_content_each(reads: List(Read)) -> Result(Nil, ExportError) {
-  list.try_fold(reads, [], fn(seen, read) {
-    let key = #(read.name, read.argument)
-    case list.key_find(seen, key) {
-      Ok(first) if first != read.result ->
-        Error(TwoContents(
-          name: read.name,
-          argument: read.argument,
-          first:,
-          second: read.result,
-        ))
-      Ok(_) -> Ok(seen)
-      Error(Nil) -> Ok([#(key, read.result), ..seen])
+/// Each read once, under the first reference that names it. References
+/// are compared first, and only two references to one name and argument
+/// are resolved: they are one read when both resolve to one content, and
+/// otherwise the first two that disagree are refused, also when one of
+/// them does not resolve, which says more than the missing content.
+fn one_content_each(
+  reads: List(Ref),
+  resolve: fn(Ref) -> Result(String, ExportError),
+) -> Result(List(Ref), ExportError) {
+  list.try_fold(reads, [], fn(kept, read) {
+    case
+      list.find(kept, fn(one: Ref) {
+        one.kind == read.kind && one.id == read.id
+      })
+    {
+      Error(Nil) -> Ok([read, ..kept])
+      Ok(first) ->
+        case resolve(first), resolve(read) {
+          Ok(same), Ok(content) if same == content -> Ok(kept)
+          _, _ ->
+            Error(TwoContents(
+              name: read.kind,
+              argument: read.id,
+              first:,
+              second: read,
+            ))
+        }
     }
   })
-  |> result.replace(Nil)
-}
-
-fn read_of(ref: Ref) -> Read {
-  Read(name: ref.kind, argument: ref.id, result: ref)
+  |> result.map(list.reverse)
 }
 
 /// Which reads a point's model makes, for one read name: what an
@@ -874,7 +917,8 @@ type Judged {
 /// A delegate occurrence, which a bundle handed an item to, carries the
 /// bundle recommendation's reads but made none of its own: the bundle's
 /// model made them, once. It counts nowhere, so a bundle tallied with its
-/// delegates counts each read once.
+/// delegates counts each read once. A widened delegate example counts
+/// nothing either, so what a delegate's validators opened is not tallied.
 pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
   list.fold(examples, [], fn(tallies, example) {
     case example.known.parent {
@@ -901,12 +945,11 @@ fn count_reads(
   let made =
     list.append(
       list.flat_map(known.attempts, fn(attempt) {
-        list.map(attempt.failure.reads, fn(ref) { #(ref.kind, Failed) })
+        list.map(vocabulary.received(attempt.failure.reads), fn(ref) {
+          #(ref.kind, Failed)
+        })
       }),
-      list.map(example.reads, fn(pair) {
-        let read: Read = pair.0
-        #(read.name, judged)
-      }),
+      list.map(example.reads, fn(pair) { #({ pair.0 }.kind, judged) }),
     )
   let tallies =
     list.fold(made, tallies, fn(tallies, one) {
@@ -1041,11 +1084,11 @@ pub fn example_to_json(
     plain(
       "reads",
       json.array(example.reads, fn(pair) {
-        let read: Read = pair.0
+        let read: Ref = pair.0
         json.object([
-          #("name", json.string(read.name)),
-          #("argument", json.string(read.argument)),
-          #("result", wire.ref(read.result)),
+          #("name", json.string(read.kind)),
+          #("argument", json.string(read.id)),
+          #("result", wire.ref(read)),
           #("content", json.string(pair.1)),
         ])
       }),
@@ -1459,16 +1502,7 @@ pub fn merge(replays: List(Replay)) -> Replay {
 /// (`example` refuses a record that holds two), so the replay gives every
 /// reader, every stage of a cascade included, what it received.
 pub fn sources(example: Example(o)) -> model.Sources {
-  model.recorded(
-    context: example.context,
-    reads: list.map(example.reads, fn(pair) {
-      let read: Read = pair.0
-      #(
-        Ref(kind: read.name, id: read.argument, revision: read.result.revision),
-        pair.1,
-      )
-    }),
-  )
+  model.recorded(context: example.context, reads: example.reads)
 }
 
 /// The example with what validators opened beyond the card laid over what
@@ -1483,21 +1517,18 @@ pub fn widened(example: Example(o)) -> Example(o) {
     list.zip(occurrence.expansions(example.known), example.expansions)
     |> list.fold([], fn(opened, pair) {
       let #(#(_, ref), #(_, content)) = pair
-      list.key_set(opened, #(ref.kind, ref.id), #(
-        Read(name: ref.kind, argument: ref.id, result: ref),
-        content,
-      ))
+      list.key_set(opened, #(ref.kind, ref.id), #(ref, content))
     })
   let laid =
     list.map(example.reads, fn(pair) {
-      let read: Read = pair.0
-      list.key_find(opened, #(read.name, read.argument))
+      let read: Ref = pair.0
+      list.key_find(opened, #(read.kind, read.id))
       |> result.unwrap(pair)
     })
   let added =
     list.filter(opened, fn(one) {
       !list.any(example.reads, fn(pair) {
-        #({ pair.0 }.name, { pair.0 }.argument) == one.0
+        #({ pair.0 }.kind, { pair.0 }.id) == one.0
       })
     })
     |> list.map(fn(one) { one.1 })

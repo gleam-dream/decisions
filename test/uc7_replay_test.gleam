@@ -32,15 +32,13 @@ fn candidate() -> Model(String) {
       _, 4 -> "tax"
       _, _ -> "supplier"
     }
-    Ok(
-      Recommendation(
-        class,
-        Classifier("tx-classifier", "v4"),
-        RuleFired("n/a"),
-        [],
-        [],
-      ),
-    )
+    Ok(Recommendation(
+      class,
+      Classifier("tx-classifier", "v4"),
+      RuleFired("n/a"),
+      [],
+      vocabulary.no_reads,
+    ))
   })
 }
 

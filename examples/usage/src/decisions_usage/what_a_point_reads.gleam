@@ -35,18 +35,16 @@ pub fn from_balance(provider_up: Bool) -> Model(Refund) {
     case provider_up {
       False -> Error(model.failure(model.ProviderFailed("ledger", "503")))
       True ->
-        Ok(
-          Recommendation(
-            output: Refund(
-              fee: line.id,
-              cents: int.parse(balance.body) |> result.unwrap(0),
-            ),
-            by: Rules(name: "from-balance", version: "1"),
-            explanation: RuleFired("refund-the-balance"),
-            signals: [],
-            reads: [],
+        Ok(Recommendation(
+          output: Refund(
+            fee: line.id,
+            cents: int.parse(balance) |> result.unwrap(0),
           ),
-        )
+          by: Rules(name: "from-balance", version: "1"),
+          explanation: RuleFired("refund-the-balance"),
+          signals: [],
+          reads: vocabulary.no_reads,
+        ))
     }
   })
 }
@@ -107,9 +105,7 @@ fn balances() -> model.Sources {
     resolve: fn(ref: Ref) {
       Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
     },
-    read: fn(name, argument) {
-      Ok(model.Captured(ref: Ref(name, argument, "1"), body: "8000"))
-    },
+    read: fn(_, _) { Ok("8000") },
   )
 }
 

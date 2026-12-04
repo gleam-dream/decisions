@@ -31,7 +31,7 @@ pub fn read_dossier() -> Reader(Dossier) {
       [] -> Error(model.failure(model.Declined("the context names no message")))
     })
     use balance <- result.try(sources.read("balance", "ana"))
-    Ok(Dossier(message:, balance: balance.body))
+    Ok(Dossier(message:, balance:))
   }
 }
 
@@ -41,15 +41,13 @@ pub fn billing_model() -> model.Model(Refund) {
       "overdue 80.00" -> 8000
       _ -> 0
     }
-    Ok(
-      Recommendation(
-        output: Refund(fee: "late-fee-2026-10", cents:),
-        by: ModelCall(configuration: "billing-llm", version: "2026-11"),
-        explanation: Receipt(Ref("llm_call", "call-7", "1")),
-        signals: [],
-        reads: [],
-      ),
-    )
+    Ok(Recommendation(
+      output: Refund(fee: "late-fee-2026-10", cents:),
+      by: ModelCall(configuration: "billing-llm", version: "2026-11"),
+      explanation: Receipt(Ref("llm_call", "call-7", "1")),
+      signals: [],
+      reads: vocabulary.no_reads,
+    ))
   })
 }
 
@@ -67,8 +65,8 @@ pub fn live(store: Memory, balance: fn() -> Result(String, String)) -> Sources {
       memory.transaction(store, model.capture(
         memory.evidence(),
         _,
-        source: name,
-        request: argument,
+        name:,
+        argument:,
         fetch: balance,
       ))
       |> result.map_error(model.ReadFailed(name, argument, _))

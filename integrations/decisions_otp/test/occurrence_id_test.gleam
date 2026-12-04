@@ -58,7 +58,7 @@ fn recommend(desk, tx) {
         by: Rules("rules", "1"),
         explanation: vocabulary.RuleFired("lab"),
         signals: [],
-        reads: [],
+        reads: vocabulary.no_reads,
       ),
     ),
   )

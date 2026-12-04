@@ -2,6 +2,8 @@
 
 <a id="adr-0082"></a>
 
+Its rule that only the outermost run in a process takes a snapshot is superseded by [ADR-0087](0087-every-run-takes-a-snapshot.md#adr-0087): every run takes one.
+
 Recorded on 2026-12-03. Supersedes the replay limit and the open question of [ADR-0079](0079-a-run-keeps-what-it-received.md#adr-0079), and keeps [ADR-0009](0009-record-the-reads-a-model-received-observed-by-default.md#adr-0009)'s rule that the record holds the reads a model received.
 
 ## Decision

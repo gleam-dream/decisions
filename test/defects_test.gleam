@@ -19,6 +19,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
+import support/held
 import support/policies
 import support/refund.{Refund}
 import support/reply
@@ -228,7 +229,7 @@ pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
         Agent("billing", "3"),
         RunAnswer("r"),
         [],
-        [],
+        vocabulary.no_reads,
       ),
     )
   let assert Ok(_) =
@@ -317,27 +318,29 @@ pub fn defect_8_a_reported_read_is_believed_test() {
       // received it; the retried call is what it received.
       use _lost <- result.try(sources.read("balance", "first"))
       use kept <- result.try(sources.read("balance", "second"))
-      Ok(
-        Recommendation(
-          output: "ok",
-          by: Agent("support", "1"),
-          explanation: RunAnswer("run-8"),
-          signals: [],
-          reads: case report {
-            True -> [kept.ref]
-            False -> []
-          },
-        ),
-      )
+      let kept =
+        model.reference(name: "balance", argument: "second", content: kept)
+      Ok(Recommendation(
+        output: "ok",
+        by: Agent("support", "1"),
+        explanation: RunAnswer("run-8"),
+        signals: [],
+        reads: held.reads(case report {
+          True -> [kept]
+          False -> []
+        }),
+      ))
     }
   }
   let context = Manifest(refs: [], renderer: "r")
   let assert Ok(observed) =
     model.run(model.new(reads_twice(False)), context, sources)
-  assert list.map(observed.reads, fn(ref) { ref.id }) == ["first", "second"]
+  assert list.map(vocabulary.received(observed.reads), fn(ref) { ref.id })
+    == ["first", "second"]
   let assert Ok(reported) =
     model.run(model.reporting(reads_twice(True)), context, sources)
-  assert list.map(reported.reads, fn(ref) { ref.id }) == ["second"]
+  assert list.map(vocabulary.received(reported.reads), fn(ref) { ref.id })
+    == ["second"]
 }
 
 /// 9. Drift is flagged for a read that changed, not only for a context
@@ -362,7 +365,7 @@ pub fn defect_9_a_changed_read_is_flagged_test() {
           Agent("billing", "3"),
           RunAnswer("r"),
           [],
-          [read],
+          held.reads([read]),
         ),
       ),
     ))
@@ -393,7 +396,7 @@ fn table_count() -> Int
 fn stash(value: a) -> Nil
 
 @external(erlang, "decisions_test_ffi", "unstash")
-fn unstash() -> fn(String, String) -> Result(model.Captured, model.Failure)
+fn unstash() -> fn(String, String) -> Result(String, model.Failure)
 
 /// 10. A model that raises leaves nothing behind and is a typed failure,
 /// and a read made after the model returned does not crash.
@@ -414,22 +417,26 @@ pub fn defect_10_a_raising_model_is_contained_test() {
   let assert model.Raised(reason) = failure.cause
   assert string.contains(reason, "the provider client crashed")
   // The read it received before it raised stays with the failure.
-  let assert [Ref(kind: "balance", id: "first", ..)] = failure.reads
+  let assert [Ref(kind: "balance", id: "first", ..)] =
+    vocabulary.received(failure.reads)
   assert table_count() == before
 
   // A model that keeps its sources and reads after it returned.
   let leaky =
     model.new(fn(_, sources: model.Sources) {
       stash(sources.read)
-      Ok(
-        Recommendation("ok", Agent("support", "1"), RunAnswer("run-10"), [], []),
-      )
+      Ok(Recommendation(
+        "ok",
+        Agent("support", "1"),
+        RunAnswer("run-10"),
+        [],
+        vocabulary.no_reads,
+      ))
     })
   let assert Ok(recommendation) = model.run(leaky, context, sources)
-  assert recommendation.reads == []
+  assert recommendation.reads == vocabulary.no_reads
   let late = unstash()
-  let assert Ok(captured) = late("balance", "late")
-  assert captured.body == "balance late"
+  assert late("balance", "late") == Ok("balance late")
   assert table_count() == before
 }
 
@@ -483,7 +490,7 @@ pub fn a_failed_attempt_is_on_the_record_test() {
           Agent("billing", "3"),
           RunAnswer("r"),
           [],
-          [],
+          vocabulary.no_reads,
         ),
       ),
     ))

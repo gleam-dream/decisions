@@ -161,7 +161,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
           by: Rules("deploy-planner", "1"),
           explanation: RuleFired("plan"),
           signals: [],
-          reads: [],
+          reads: vocabulary.no_reads,
         ),
       ),
     ))
@@ -214,19 +214,17 @@ pub fn replay() -> #(learning.BundleTally, learning.BundleReplay) {
   // misses the smoke test.
   let candidate =
     model.new(fn(_, _) {
-      Ok(
-        Recommendation(
-          output: plan([
-            #("migrate", Migrate(2)),
-            #("build", Run("build --release")),
-            #("deploy", Run("deploy")),
-          ]),
-          by: Rules("deploy-planner", "2"),
-          explanation: RuleFired("plan"),
-          signals: [],
-          reads: [],
-        ),
-      )
+      Ok(Recommendation(
+        output: plan([
+          #("migrate", Migrate(2)),
+          #("build", Run("build --release")),
+          #("deploy", Run("deploy")),
+        ]),
+        by: Rules("deploy-planner", "2"),
+        explanation: RuleFired("plan"),
+        signals: [],
+        reads: vocabulary.no_reads,
+      ))
     })
   let assert [#(_, recorded)] = learning.bundle_tally([judged])
   #(recorded, learning.bundle_replay([example], candidate))

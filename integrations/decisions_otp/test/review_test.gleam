@@ -366,7 +366,13 @@ pub fn a_deadline_leaves_the_caller_s_mailbox_empty_test() {
     let late =
       model.new(fn(_, _) {
         process.sleep(30)
-        Ok(Recommendation("late", Rules("r", "1"), RuleFired("r"), [], []))
+        Ok(Recommendation(
+          "late",
+          Rules("r", "1"),
+          RuleFired("r"),
+          [],
+          vocabulary.no_reads,
+        ))
       })
     let outcome =
       model.run(

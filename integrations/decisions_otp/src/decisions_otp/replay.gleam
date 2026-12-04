@@ -55,7 +55,7 @@ pub fn replay(
         Replay(
           tally: learning.nothing,
           unanswered: list.map(share, fn(example) {
-            #(example.known.id, model.failure(model.Raised(reason)))
+            #(learning.known(example).id, model.failure(model.Raised(reason)))
           }),
         )
     }

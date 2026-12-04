@@ -69,7 +69,7 @@ fn propose(db: Memory, desk, output: String) -> Occurrence(String) {
           Rules("echo", "1"),
           RuleFired("r"),
           [],
-          [],
+          vocabulary.no_reads,
         ),
       ),
     ))

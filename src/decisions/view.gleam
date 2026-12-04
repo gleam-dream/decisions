@@ -184,7 +184,7 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
     waiting_for:,
     approvals:,
     pushed: list.map(shown.context.refs, item),
-    pulled: list.map(shown.recommendation.reads, item),
+    pulled: list.map(vocabulary.received(shown.recommendation.reads), item),
     opened: list.map(occurrence.expansions(shown), fn(expansion) {
       #(expansion.0, item(expansion.1))
     }),
@@ -212,7 +212,9 @@ pub fn context(
     })
   }
   use pushed <- result.try(resolved(shown.context.refs))
-  use pulled <- result.try(resolved(shown.recommendation.reads))
+  use pulled <- result.try(
+    resolved(vocabulary.received(shown.recommendation.reads)),
+  )
   reader(shown.context, model.recorded(context: pushed, reads: pulled))
 }
 
@@ -543,7 +545,14 @@ fn recommendation_codec(
   )
   use explanation <- blueprint.field(
     "explanation",
-    passthrough(wire.explanation, wire.explanation_decoder(), vocabulary.OwnAct),
+    // A card is the library's rendering of a stored record, so it reads
+    // the explanation and the reads as the store does: a card of a record
+    // written before 0.5 decodes (ADR 0090).
+    passthrough(
+      wire.explanation,
+      wire.stored_explanation_decoder(),
+      vocabulary.OwnAct,
+    ),
     get: fn(r: Recommendation(o)) { r.explanation },
   )
   use signals <- blueprint.field(
@@ -553,7 +562,12 @@ fn recommendation_codec(
   )
   use reads <- blueprint.field(
     "reads",
-    blueprint.list(ref_codec()),
+    blueprint.try_map(
+      blueprint.list(ref_codec()),
+      decode: fn(refs) { Ok(vocabulary.stored_reads(refs)) },
+      encode: fn(reads) { Ok(vocabulary.received(reads)) },
+      placeholder: vocabulary.no_reads,
+    ),
     get: fn(r: Recommendation(o)) { r.reads },
   )
   blueprint.success(Recommendation(

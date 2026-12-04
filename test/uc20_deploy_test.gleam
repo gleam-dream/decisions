@@ -112,7 +112,7 @@ fn build_passed(w: World, build: Int, to: String) -> Occurrence(Promotion) {
           by: Rules("promotion-rules", "1"),
           explanation: RuleFired("all-checks-green"),
           signals: [],
-          reads: [],
+          reads: vocabulary.no_reads,
         ),
       ),
     ))

@@ -21,6 +21,7 @@
 //// ```
 
 import decisions.{type Desk, type Refusal}
+import decisions/internal/carried
 import decisions/model.{type Failure, type Model, type Sources}
 import decisions/occurrence.{type Attempt, type Occurrence}
 import decisions/store.{type StoreError}
@@ -75,7 +76,7 @@ type Answer(output) {
 /// node within its deadline.
 ///
 /// The model's process counts its reads in the caller's run as they
-/// arrive (`model.carried`), so a killed model's failure has the reads an
+/// arrive, so a killed model's failure has the reads an
 /// observed model received before it was killed. A reporting model that
 /// was killed reported nothing, so its failure has none.
 ///
@@ -116,7 +117,7 @@ fn call(
 ) -> Result(Recommendation(output), Failure) {
   let reply = process.new_subject()
   let caller = process.self()
-  let run = model.carried(fn() { model.run(inner, context, sources) })
+  let run = carried.carried(fn() { model.run(inner, context, sources) })
   // The model's process waits for `go` before it runs, and gives up if its
   // caller dies first; the watcher is in place before `go`, so the model
   // can never outlive its caller.

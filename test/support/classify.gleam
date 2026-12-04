@@ -138,30 +138,26 @@ pub fn cascade() -> Model(String) {
     stage(fn(n) {
       case n % 5 {
         0 ->
-          Some(
-            Recommendation(
-              "bank_fee",
-              Rules("fee-rules", "v1"),
-              RuleFired("pix-tarifa"),
-              [fact.set(score(), 1.0)],
-              [],
-            ),
-          )
+          Some(Recommendation(
+            "bank_fee",
+            Rules("fee-rules", "v1"),
+            RuleFired("pix-tarifa"),
+            [fact.set(score(), 1.0)],
+            vocabulary.no_reads,
+          ))
         _ -> None
       }
     }),
     stage(fn(n) {
       case n % 5 {
         1 | 2 | 3 ->
-          Some(
-            Recommendation(
-              "supplier",
-              Classifier("tx-classifier", "v3"),
-              Receipt(Ref("receipt", "classifier-" <> int.to_string(n), "1")),
-              [fact.set(score(), 0.97)],
-              [],
-            ),
-          )
+          Some(Recommendation(
+            "supplier",
+            Classifier("tx-classifier", "v3"),
+            Receipt(Ref("receipt", "classifier-" <> int.to_string(n), "1")),
+            [fact.set(score(), 0.97)],
+            vocabulary.no_reads,
+          ))
         _ -> None
       }
     }),
@@ -170,15 +166,13 @@ pub fn cascade() -> Model(String) {
         19 -> 0.7
         _ -> 0.93
       }
-      Some(
-        Recommendation(
-          "tax",
-          ModelCall("classify-llm", "v2"),
-          Receipt(Ref("receipt", "llm-" <> int.to_string(n), "1")),
-          [fact.set(score(), score_value)],
-          [],
-        ),
-      )
+      Some(Recommendation(
+        "tax",
+        ModelCall("classify-llm", "v2"),
+        Receipt(Ref("receipt", "llm-" <> int.to_string(n), "1")),
+        [fact.set(score(), score_value)],
+        vocabulary.no_reads,
+      ))
     }),
   ])
 }

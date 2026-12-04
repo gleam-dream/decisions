@@ -1307,6 +1307,15 @@ pub type Refusal {
   /// a bundle (`vocabulary.ParentBundle`): the parent of a delegate
   /// occurrence, which only `take` recommends.
   ReservedParent(bundle: String)
+  /// `recommend`, `recommend_once` or `record_failure` was given reads
+  /// that give one read two contents: on the recommendation, across it and
+  /// the reads of the cascade stages that abstained before it, or on the
+  /// failure. No run makes such reads, and no replay could give each reader
+  /// what it received, so nothing was written. Only a record written before
+  /// 0.5 holds such reads; the library reads it back as it was stored, and
+  /// no verb on it refuses them: `take` hands a delegate the bundle's
+  /// stored recommendation unchecked.
+  ContradictoryReads(two: vocabulary.TwoContents)
   /// The policy could not be read.
   NoPolicy(reason: String)
   /// The policy read for this point fails `publishable`.
@@ -1411,7 +1420,7 @@ pub type Disposition {
 /// | `StoreFailed(Contended)`, `StoreFailed(Unavailable)` | `Transient` | Nothing written, or the outcome is unknown; another try is the remedy |
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
 /// | `NoPolicy`, `ConsultFailed`, `HandOverFailed`, `ReturnFailed`, `RecallFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the codec or the key; the occurrence or its trigger still waits |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec or the key; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {
@@ -1427,6 +1436,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     Unreadable(_)
     | Unpublishable(_)
     | InvalidFacts(_)
+    | ContradictoryReads(_)
     | Unencodable(_)
     | KeyTaken(_)
     | ReservedParent(_) -> Poisoned
@@ -1548,6 +1558,8 @@ pub fn describe(refusal: Refusal) -> String {
     RecallFailed(point:, reason:) ->
       "recalling the item at " <> point <> " failed: " <> reason
     KeyTaken(point:) -> "the key is taken by an occurrence of " <> point
+    ContradictoryReads(two:) ->
+      "the reads give " <> two.name <> "(" <> two.argument <> ") two contents"
     ReservedParent(bundle:) ->
       "only a hand-over hangs an occurrence from the bundle " <> bundle
     SupersededBefore(event:) ->
@@ -1578,10 +1590,25 @@ pub fn recommend(
   tx: tx,
   proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(own_parent(proposal))
+  use Nil <- result.try(own_proposal(proposal))
   let id = desk.port.new_id(tx)
   use now <- result.try(clock(desk, tx))
   begin(desk, tx, id, proposal, [], None, now)
+}
+
+/// A proposal an application recommends hangs from no bundle, and its
+/// reads give each read one content. The library's own proposals (`take`,
+/// which hands a delegate the bundle's stored recommendation) are not
+/// checked: what the store already holds, a record written before 0.5
+/// included, keeps working.
+fn own_proposal(proposal: Proposal(o)) -> Result(Nil, Refusal) {
+  use Nil <- result.try(own_parent(proposal))
+  let recommendation = proposal.recommendation
+  // The stages that abstained read first, as the export orders them.
+  vocabulary.abstained(recommendation.explanation)
+  |> list.map(fn(stage) { stage.reads })
+  |> list.append([recommendation.reads])
+  |> one_content_each
 }
 
 /// A proposal an application recommends hangs from no bundle: that parent
@@ -1629,7 +1656,7 @@ pub fn recommend_once(
   key key: String,
   proposal proposal: Proposal(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(own_parent(proposal))
+  use Nil <- result.try(own_proposal(proposal))
   recommend_keyed(desk, tx, key, proposal)
 }
 
@@ -1927,6 +1954,7 @@ pub fn record_failure_with(
   failure failure: Failure,
   evidence evidence: List(Ref),
 ) -> Result(List(Attempt), Refusal) {
+  use Nil <- result.try(one_content_each([failure.reads]))
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   let attempt =
     entry.AttemptFailed(
@@ -1950,6 +1978,17 @@ pub fn record_failure_with(
       write_pending(desk, tx, key, entries, None, attempt, now)
       |> result.map(fn(pending) { pending.attempts })
   }
+}
+
+/// `Ok(Nil)` when the reads, taken together, give each read one content;
+/// otherwise the first read they give two, as the refusal. A run's reads
+/// always pass; only reads a caller built through the library's stored
+/// form, or a record written before 0.5, can fail.
+fn one_content_each(all: List(vocabulary.Reads)) -> Result(Nil, Refusal) {
+  list.flat_map(all, vocabulary.received)
+  |> vocabulary.reads
+  |> result.replace(Nil)
+  |> result.map_error(ContradictoryReads)
 }
 
 /// Begin an occurrence under `id` with the proposal, after what the record
@@ -2298,7 +2337,8 @@ pub fn surface(card: Card(o)) -> Option(Surface) {
 }
 
 /// The validator opened more than the card showed. `result` is the
-/// captured evidence of what that read returned (see `model.capture`).
+/// reference to the evidence of what that read returned, named as the
+/// library names a read (`model.reference`; `model.capture` stores it).
 pub fn expand(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -2374,7 +2414,10 @@ fn is_showing(current: Occurrence(o)) -> Bool {
 }
 
 fn drifted(current: Occurrence(o), latest: fn(Ref) -> String) -> List(Ref) {
-  list.append(current.context.refs, current.recommendation.reads)
+  list.append(
+    current.context.refs,
+    vocabulary.received(current.recommendation.reads),
+  )
   // Each reference drifts once.
   |> list.unique
   |> list.filter_map(fn(ref) {

@@ -51,7 +51,7 @@ pub fn recommend(
         by: Agent(kind: "billing", version: "3"),
         explanation: RunAnswer(run: "run-41"),
         signals: [],
-        reads: [],
+        reads: vocabulary.no_reads,
       ),
     )
   memory.transaction(store, decisions.recommend_once(
