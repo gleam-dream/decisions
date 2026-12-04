@@ -20,6 +20,15 @@ decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "d
 decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.6.0", path = "integrations/decisions_postgres" }
 ```
 
+### Running mixed versions
+
+Do not run 0.4 and 0.5 nodes against one store. Upgrade every node to 0.5
+before any 0.5 node can record a failure: a 0.5 node records the new cause
+`contradicted` on a failed attempt, and a 0.4 node cannot read that entry,
+so it cannot fold the record it sits on. There is no rolling upgrade across
+this release for the core's stored entries, as for the `decisions_postgres`
+migrations of 0.5.0. Records written by 0.4 need nothing: 0.5 reads them.
+
 ## decisions
 
 ### A source returns content, and the library names the read
