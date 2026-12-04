@@ -1,5 +1,5 @@
 name = "decisions"
-version = "0.4.0"
+version = "0.5.0"
 target = "erlang"
 gleam = ">= 1.18.0"
 licenses = ["Apache-2.0"]
@@ -8,7 +8,7 @@ repository = { type = "github", user = "gleam-dream", repo = "decisions" }
 internal_modules = ["decisions/internal", "decisions/internal/*"]
 
 [[documentation.pages]]
-title = "Migrating to 0.2"
+title = "Migrating between releases"
 path = "migration.html"
 source = "./docs/MIGRATION.md"
 
