@@ -3,11 +3,12 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_postgres 0.5.0 requires decisions 0.4,
-> whose port has no `members`. Its migration 3 drops the head's bundle columns
-> and its migration 4 admits the bundle's `handed_over` and `returned` entry
-> kinds; apply both once every node runs 0.5.0. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-04).
+> **Breaking:** decisions_postgres 0.6.0 requires decisions 0.5, where a
+> source returns the content of a read and reads are the opaque
+> `vocabulary.Reads`. It has no migration: the schema stays at version 4.
+> Upgrade every node together, since a 0.4 core cannot read every entry a 0.5
+> core writes. See the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-05).
 
 The PostgreSQL store for [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): the storage port over
 the application's own transactions, the migrations that create its tables, the
@@ -24,8 +25,8 @@ The `pog` and `pgo` ranges must equal Grind's.
 
 ```toml
 [dependencies]
-decisions = ">= 0.4.0 and < 0.5.0"
-decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.5.0", path = "integrations/decisions_postgres" }
+decisions = ">= 0.5.0 and < 0.6.0"
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.6.0", path = "integrations/decisions_postgres" }
 grind = ">= 0.3.0 and < 0.4.0"
 pog = ">= 4.1.0 and < 4.2.0"
 pgo = ">= 0.20.0 and < 0.21.0"
@@ -217,6 +218,15 @@ An application's own worker settles its abandoned jobs the same way with
 Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
+
+## Upgrading to 0.6.0
+
+- Take decisions 0.5 (`decisions = ">= 0.5.0 and < 0.6.0"`) and follow its
+  part of the migration guide.
+- No migration: a database at schema version 4 needs nothing. One below it
+  applies migrations 3 and 4 as "Upgrading to 0.5.0" says.
+- Upgrade every node together. A node on decisions 0.4 cannot read a failed
+  attempt a 0.5 node recorded with the `contradicted` cause.
 
 ## Upgrading to 0.5.0
 
