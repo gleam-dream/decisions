@@ -495,8 +495,9 @@ fn take(graphemes: List(String), budget: Int, kept: String) -> String {
 /// Sources that answer from a record and from nothing else. A reference or
 /// a read the record does not hold is `NotRecorded`. A read answers with
 /// the content the record holds for its name and argument. A run reads a
-/// snapshot, so a record it wrote holds one content for each; when a record
-/// written before 0.5 holds several, the last one answers every time.
+/// snapshot, so a record it wrote holds one content for each, and
+/// `decisions/learning.example` refuses a record that holds two. Given
+/// several anyway, the last one answers every time.
 pub fn recorded(
   context context: List(#(Ref, String)),
   reads reads: List(#(Ref, String)),

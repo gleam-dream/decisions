@@ -719,6 +719,12 @@ pub type ExportError {
   RenderFailed(reason: String)
   /// The archive cannot resolve a reference the record names.
   MissingContent(ref: Ref, failure: Failure)
+  /// The record, or the archive's reads, hold one read, by name and
+  /// argument, with two contents: `first` and then `second`, in the
+  /// export's order. A run reads a snapshot (ADR 0082), so only a record
+  /// written before 0.5 holds such a read, and a replay could not give
+  /// each of its readers what it received.
+  TwoContents(name: String, argument: String, first: Ref, second: Ref)
 }
 
 /// One training example: an occurrence as it was known at a stated time,
@@ -737,7 +743,9 @@ pub type Example(output) {
 }
 
 /// Export an occurrence as it was known at `as_of`, resolving every input
-/// once.
+/// once. Every example replays exactly: an occurrence whose reads, with
+/// those the archive returns, hold one read with two contents is refused
+/// with `TwoContents`, and a read held twice with one content is kept.
 pub fn example(
   occurrence: Occurrence(o),
   as_of as_of: Timestamp,
@@ -776,6 +784,7 @@ pub fn example(
         !list.contains(on_record, read)
       }),
     )
+  use Nil <- result.try(one_content_each(all_reads))
   use reads <- result.try(
     list.try_map(all_reads, fn(read) {
       resolve(read.result) |> result.map(fn(content) { #(read, content) })
@@ -788,6 +797,26 @@ pub fn example(
     }),
   )
   Ok(Example(as_of:, known:, prompt:, context:, reads:, expansions:))
+}
+
+/// `Ok(Nil)` when no two reads of one name and argument name different
+/// content, or the first two that do.
+fn one_content_each(reads: List(Read)) -> Result(Nil, ExportError) {
+  list.try_fold(reads, [], fn(seen, read) {
+    let key = #(read.name, read.argument)
+    case list.key_find(seen, key) {
+      Ok(first) if first != read.result ->
+        Error(TwoContents(
+          name: read.name,
+          argument: read.argument,
+          first:,
+          second: read.result,
+        ))
+      Ok(_) -> Ok(seen)
+      Error(Nil) -> Ok([#(key, read.result), ..seen])
+    }
+  })
+  |> result.replace(Nil)
 }
 
 fn read_of(ref: Ref) -> Read {
@@ -838,8 +867,10 @@ type Judged {
 /// example's recommendation makes the reads the export holds
 /// (`Example.reads`: those of cascade stages that abstained, those on the
 /// recommendation, and those the archive returned), and each failed attempt
-/// before it makes the reads it received. A `widened` example also counts
-/// what validators opened, so tally the examples as `example` exports them.
+/// before it makes the reads it received. A `widened` example counts what
+/// validators opened in place of the reads it answers, and what they
+/// opened that the model never read besides, so tally the examples as
+/// `example` exports them.
 pub fn read_tally(examples: List(Example(o))) -> List(#(String, ReadTally)) {
   list.fold(examples, [], fn(tallies, example) {
     let known = example.known
@@ -1410,12 +1441,9 @@ pub fn merge(replays: List(Replay)) -> Replay {
 
 /// A candidate's whole world for one example: the recorded context and
 /// the recorded reads. A read answers by its name and argument
-/// (`model.recorded`). A run reads a snapshot, so a record it wrote holds
-/// one content for each read and the replay gives every reader, every
-/// stage of a cascade included, what it received. A record written before
-/// 0.5 can hold one read twice with different content; then every such
-/// read is answered with the last one in the export's order: the reads of
-/// the stages that abstained, then the recommendation's.
+/// (`model.recorded`), and an example holds one content for each
+/// (`example` refuses a record that holds two), so the replay gives every
+/// reader, every stage of a cascade included, what it received.
 pub fn sources(example: Example(o)) -> model.Sources {
   model.recorded(
     context: example.context,
@@ -1429,18 +1457,37 @@ pub fn sources(example: Example(o)) -> model.Sources {
   )
 }
 
-/// The example with what validators opened beyond the card added to what
+/// The example with what validators opened beyond the card laid over what
 /// a candidate may read: the context as the validator saw it. What a
-/// validator opened is later knowledge, so it answers a read of the same
-/// name and argument.
+/// validator opened is later knowledge, so it is consulted before the
+/// reads: a read of the same name and argument is answered with what was
+/// opened, in the read's place, and a read nobody made is added after the
+/// reads. Of one read opened twice with different content, the last
+/// opened answers. The widened example still holds one content per read.
 pub fn widened(example: Example(o)) -> Example(o) {
   let opened =
     list.zip(occurrence.expansions(example.known), example.expansions)
-    |> list.map(fn(pair) {
+    |> list.fold([], fn(opened, pair) {
       let #(#(_, ref), #(_, content)) = pair
-      #(Read(name: ref.kind, argument: ref.id, result: ref), content)
+      list.key_set(opened, #(ref.kind, ref.id), #(
+        Read(name: ref.kind, argument: ref.id, result: ref),
+        content,
+      ))
     })
-  Example(..example, reads: list.append(example.reads, opened))
+  let laid =
+    list.map(example.reads, fn(pair) {
+      let read: Read = pair.0
+      list.key_find(opened, #(read.name, read.argument))
+      |> result.unwrap(pair)
+    })
+  let added =
+    list.filter(opened, fn(one) {
+      !list.any(example.reads, fn(pair) {
+        #({ pair.0 }.name, { pair.0 }.argument) == one.0
+      })
+    })
+    |> list.map(fn(one) { one.1 })
+  Example(..example, reads: list.append(laid, added))
 }
 
 /// Agreement against the output validators let through; accuracy against
