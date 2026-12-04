@@ -29,7 +29,7 @@ Recorded on 2026-12-03. Builds on [ADR-0082](0082-a-run-reads-a-snapshot.md#adr-
 
 - A source that kept evidence under a revision of its own (a version number) keeps it under the digest instead; its resolver resolves by the library's reference.
 - A record written before 0.5 keeps the revisions its sources gave; a replay of it answers by name and argument and gives the candidate's reads the digest of the content.
-- The export compares reads by their content, not their reference: an archive that returns, for a 0.4 record, the reference the library gives the read (`model.reference`) where the record holds the 0.4 source's revision names one read, kept under the record's reference, when both resolve to one content.
+- The export compares references first and resolves only two references to one read, so a 0.4 record with a second revision the archive lacks is still refused with `TwoContents` before any `MissingContent`. Two references are one read when both resolve to one content: an archive that returns, for a 0.4 record, the reference the library gives the read (`model.reference`) where the record holds the 0.4 source's revision names one read, kept under the record's reference, when both resolve to one content.
 - Two processes racing on a first read can each store evidence; the one whose content lost is named by no record (ADR-0087).
 
 ## What changes for consumers

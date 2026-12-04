@@ -717,9 +717,11 @@ pub type ExportError {
   /// The archive cannot resolve a reference the record names.
   MissingContent(ref: Ref, failure: Failure)
   /// The record, or the archive's reads, hold one read, by name and
-  /// argument, whose references resolve to two contents: `first` and then
+  /// argument, under two references that do not resolve to one content
+  /// (two contents, or one the archive cannot resolve): `first` and then
   /// `second`, in the export's order. Two references that resolve to one
-  /// content are one read. A run reads a snapshot (ADR 0082), so only a record
+  /// content are one read. References are compared before any read is
+  /// resolved, so this comes before `MissingContent`. A run reads a snapshot (ADR 0082), so only a record
   /// written before 0.5 holds such a read, and a replay could not give
   /// each of its readers what it received.
   TwoContents(name: String, argument: String, first: Ref, second: Ref)
@@ -803,21 +805,23 @@ pub fn example(
   let explanation = known.recommendation.explanation
   // Stages of a cascade that abstained read first; the answering stage's
   // reads are on the recommendation; then the archive's. Each read is kept
-  // once, by its content: a stage and the answering stage that made one
-  // read received one content (a run reads a snapshot), and the archive
-  // naming a read the record holds names it again, perhaps by the
-  // reference the library gives it where a 0.4 source gave its own.
-  use resolved <- result.try(
+  // once: a stage and the answering stage that made one read received one
+  // content (a run reads a snapshot), and the archive naming a read the
+  // record holds names it again, perhaps by the reference the library
+  // gives it where a 0.4 source gave its own.
+  use reads <- result.try(
     vocabulary.abstained(explanation)
     |> list.flat_map(fn(stage) { vocabulary.received(stage.reads) })
     |> list.append(vocabulary.received(known.recommendation.reads))
     |> list.append(archive.reads(vocabulary.answering(explanation)))
     |> list.unique
-    |> list.try_map(fn(read) {
+    |> one_content_each(resolve),
+  )
+  use reads <- result.try(
+    list.try_map(reads, fn(read) {
       resolve(read) |> result.map(fn(content) { #(read, content) })
     }),
   )
-  use reads <- result.try(one_content_each(resolved))
   use expansions <- result.try(
     list.try_map(occurrence.expansions(known), fn(expansion) {
       resolve(expansion.1)
@@ -827,29 +831,33 @@ pub fn example(
   Ok(Example(as_of:, known:, prompt:, context:, reads:, expansions:))
 }
 
-/// Each read once, the first reference that names it, when no two
-/// references to one name and argument resolve to different content;
-/// otherwise the first two that do. Two references with one content are
-/// one read.
+/// Each read once, under the first reference that names it. References
+/// are compared first, and only two references to one name and argument
+/// are resolved: they are one read when both resolve to one content, and
+/// otherwise the first two that disagree are refused, also when one of
+/// them does not resolve, which says more than the missing content.
 fn one_content_each(
-  resolved: List(#(Ref, String)),
-) -> Result(List(#(Ref, String)), ExportError) {
-  list.try_fold(resolved, [], fn(kept, pair) {
-    let #(read, content) = pair
+  reads: List(Ref),
+  resolve: fn(Ref) -> Result(String, ExportError),
+) -> Result(List(Ref), ExportError) {
+  list.try_fold(reads, [], fn(kept, read) {
     case
-      list.find(kept, fn(one: #(Ref, String)) {
-        { one.0 }.kind == read.kind && { one.0 }.id == read.id
+      list.find(kept, fn(one: Ref) {
+        one.kind == read.kind && one.id == read.id
       })
     {
-      Ok(#(_, same)) if same == content -> Ok(kept)
-      Ok(#(first, _)) ->
-        Error(TwoContents(
-          name: read.kind,
-          argument: read.id,
-          first:,
-          second: read,
-        ))
-      Error(Nil) -> Ok([pair, ..kept])
+      Error(Nil) -> Ok([read, ..kept])
+      Ok(first) ->
+        case resolve(first), resolve(read) {
+          Ok(same), Ok(content) if same == content -> Ok(kept)
+          _, _ ->
+            Error(TwoContents(
+              name: read.kind,
+              argument: read.id,
+              first:,
+              second: read,
+            ))
+        }
     }
   })
   |> result.map(list.reverse)

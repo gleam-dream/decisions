@@ -1315,3 +1315,46 @@ pub fn a_report_that_disagrees_with_what_the_run_answered_contradicts_test() {
     model.run(nested(reporting(library)), context(), sources())
   assert vocabulary.received(believed.reads) == [read("balance", "a")]
 }
+
+pub fn a_04_read_with_an_unarchived_second_revision_is_two_contents_test() {
+  // A 0.4 record holds the rate at two revisions and the archive keeps only
+  // the first: the references disagree, which says more, and costs less,
+  // than the content the archive lacks.
+  let w = world.new()
+  let one = Ref("rate", "brl", "1")
+  let two = Ref("rate", "brl", "2")
+  let _ = recommend(w, "k-unarchived", answer("x", [one]))
+  let assert Ok(first) = list.first(memory.entries(w.db, "k-unarchived"))
+  let at = fn(revision) {
+    "{\"id\":\"brl\",\"kind\":\"rate\",\"revision\":\"" <> revision <> "\"}"
+  }
+  let text =
+    string.replace(
+      first.event,
+      "[" <> at("1") <> "]",
+      "[" <> at("1") <> "," <> at("2") <> "]",
+    )
+  assert text != first.event
+  memory.tamper(w.db, "k-unarchived", first.seq, text)
+  let content = fn(ref: Ref) {
+    case ref == one {
+      True -> Ok("5.1")
+      False -> Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
+    }
+  }
+  assert learning.example(
+      world.read(w, desk(), "k-unarchived"),
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { [] },
+        content:,
+      ),
+    )
+    == Error(learning.TwoContents(
+      name: "rate",
+      argument: "brl",
+      first: one,
+      second: two,
+    ))
+}
