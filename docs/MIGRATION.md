@@ -7,11 +7,11 @@ example replays exactly (ADR-0083), and each read is kept once (ADR-0084). The i
 the core's types, so each accepts only core 0.5; they are tagged once core
 0.5.0 is on Hex.
 
-| Package              | From  | To    | What changes for the application                                                                                                                                         |
-| -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `decisions`          | 0.4.0 | 0.5.0 | `Sources.read` returns content; `vocabulary.Reads`; `Example` is opaque; a run reads a snapshot; `learning.TwoContents`; `widened` is an overlay; each read is kept once |
-| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                                                                                   |
-| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5                                                                                                                                                         |
+| Package              | From  | To    | What changes for the application                                                                                                                                                                                                                                                                       |
+| -------------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `decisions`          | 0.4.0 | 0.5.0 | `Sources.read` returns content; `model.Captured` and `learning.Read` removed; `vocabulary.Reads`; `Example` is opaque; a run reads a snapshot; `model.Contradicted`, `ContradictoryReads` and `learning.TwoContents`; `widened` is an overlay; each read is kept once; twenty-three conformance checks |
+| `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                                                                                                                                                                                                                 |
+| `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5; no migration                                                                                                                                                                                                                                                                         |
 
 ```toml
 [dependencies]
@@ -104,9 +104,9 @@ the record's reference. The
 ### Reads are a type, and an example is opaque
 
 A recommendation's, an abstention's and a failure's `reads` are
-`vocabulary.Reads`: each read once, in the order first received, with one
-content per read. Take `vocabulary.no_reads` for none, build them with
-`vocabulary.reads(list)`, which returns `Result(Reads, vocabulary.TwoContents)`:
+`vocabulary.Reads`, an opaque type: each read once, in the order first
+received, with one content per read. Take `vocabulary.no_reads` for none,
+build them with `vocabulary.reads(list)`, which returns `Result(Reads, vocabulary.TwoContents)`:
 a reference given twice is kept once, and two contents for one read are
 refused. Read them with `vocabulary.received(reads)`. A run whose reads give
 one read two contents fails with the new cause
@@ -223,8 +223,18 @@ once, on the bundle. A delegate point's read tally is now empty, widened
 or not, so what its validators opened is not tallied either. The
 delegate still carries the bundle's reads on its recommendation.
 
-## decisions_otp
+## decisions_otp and decisions_postgres
 
+- An adapter of your own changes no function of its `Port`. The conformance
+  suite has twenty-three checks: the new one, "a recommendation comes back
+  from the store as it was returned", admits a recommendation with reads of
+  its own and reads on a cascade stage that abstained, and expects the
+  store to give both back as written, in order.
+- decisions_postgres 0.6.0 has no migration. Its schema stays at version 4,
+  the one decisions_postgres 0.5.0 ends at, and its SQL and its API are
+  those of 0.5.0: reads are kept inside the entry documents the core
+  encodes. A database at version 4 needs nothing; one below it applies
+  migrations 3 and 4 as the 0.4 guide below says.
 - `isolated.model` runs its child inside the caller's run and is observed
   there. A model killed at its deadline or for its heap now has on its
   failure the reads an observed model received before the kill, and
