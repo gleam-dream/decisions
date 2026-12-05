@@ -8,25 +8,20 @@
 //// ```gleam
 //// import decisions_fabric
 ////
-//// // In the transaction that admits the finished run:
 //// let reads = [decisions_fabric.read(order_definition())]
-//// case decisions_fabric.received(snapshot, reads:) {
-////   // Two contents for one read: record the failure, with no reads.
+//// // Refused while the run may still read.
+//// use received <- result.try(decisions_fabric.received(snapshot, reads:))
+//// // In the transaction that admits the run:
+//// use Nil <- result.try(decisions_fabric.capture(received, evidence, tx))
+//// case decisions_fabric.recommendation(received, output:, by:, signals:) {
+////   Ok(recommendation) -> decisions.recommend_once(desk, tx, key:, ..)
 ////   Error(failure) -> decisions.record_failure(desk, tx, key:, ..)
-////   Ok(received) -> {
-////     use Nil <- result.try(decisions_fabric.capture(received, evidence, tx))
-////     case
-////       decisions_fabric.recommendation(received, output:, by:, signals:)
-////     {
-////       Ok(recommendation) -> decisions.recommend_once(desk, tx, key:, ..)
-////       Error(failure) -> decisions.record_failure(desk, tx, key:, ..)
-////     }
-////   }
 //// }
 //// ```
 ////
-//// `output` is what the application decoded from the run's answer or its
-//// handed-over call, or the cause it chose for a run that has none.
+//// `output` decodes the point's output from how the run ended (its answer
+//// or its handed-over call), or gives the cause the application chose for
+//// a run that has none.
 ////
 //// A read is a call of a tool the application lists with `read` whose
 //// result reached the model: `Succeeded`, or `Reconciled` (Fabric places a
@@ -103,35 +98,49 @@ fn canonical(item: Value) -> Value {
   }
 }
 
-/// What one run's model received from its reads, each with the content it
-/// received, and the run that received them. Only `received` builds one,
-/// so it holds one content per read.
-pub opaque type Received {
+/// What one finished run's model received from its reads, each with the
+/// content it received, and how the run ended. Only `received` builds one,
+/// from a run that finished.
+pub opaque type Received(answer) {
   Received(
-    reads: Reads,
-    contents: List(#(Ref, String)),
+    ended: run.Outcome(answer),
+    /// The reads with their contents, or the failure of a run whose record
+    /// gives one read two contents.
+    reads: Result(#(Reads, List(#(Ref, String))), Failure),
     explanation: Explanation,
   )
 }
 
-/// The reads the run's model received: each call of a listed tool whose
-/// result reached the model, `Succeeded` or `Reconciled`, named
+/// Why `received` takes nothing from a run.
+pub type Refusal {
+  /// The run is working, unattended or suspended: it may still read, so
+  /// what its model received is not known yet.
+  NotFinished
+}
+
+/// What the finished run's model received: each call of a listed tool
+/// whose result reached the model, `Succeeded` or `Reconciled`, named
 /// `model.reference(name: tool, argument:, content: result)`, once, in the
 /// order first received. A call whose arguments the definition no longer
 /// decodes is named by its arguments as the model sent them.
 ///
-/// Fails with `Contradicted(read, argument)` when the record gives one read
-/// two contents: a tool not bound with `tool.read`, a run a Fabric 0.7 node
-/// touched, or a reconciliation followed by a fresh result. The failure
-/// keeps no reads, as a run that fails so does in `decisions/model`.
+/// A run that has not finished is refused with `NotFinished`. When the
+/// record gives one read two contents (a tool not bound with `tool.read`, a
+/// run a Fabric 0.7 node touched, or a reconciliation followed by a fresh
+/// result) the run's failure is `Contradicted(read, argument)`, with no
+/// reads, as a run that fails so does in `decisions/model`, and
+/// `recommendation` returns it.
 ///
-/// The run is read as the snapshot holds it: call it on a finished run.
 /// Its explanation is `RunAction` naming the handed-over action when the
 /// run ended `HandedOver`, and `RunAnswer` naming the run otherwise.
 pub fn received(
   snapshot: Snapshot(answer),
   reads tools: List(Read),
-) -> Result(Received, Failure) {
+) -> Result(Received(answer), Refusal) {
+  use ended <- result.map(case snapshot.status {
+    run.Finished(ended) -> Ok(ended)
+    run.Working | run.Unattended | run.Suspended(..) -> Error(NotFinished)
+  })
   let contents =
     list.filter_map(snapshot.actions, fn(action) {
       use tool <- result.try(
@@ -144,13 +153,13 @@ pub fn received(
       #(model.reference(name: tool.name, argument:, content:), content)
     })
     |> list.unique
-  use reads <- result.map(
+  let reads =
     vocabulary.reads(list.map(contents, fn(pair) { pair.0 }))
+    |> result.map(fn(reads) { #(reads, contents) })
     |> result.map_error(fn(two) {
       model.failure(model.Contradicted(read: two.name, argument: two.argument))
-    }),
-  )
-  Received(reads:, contents:, explanation: explanation(snapshot))
+    })
+  Received(ended:, reads:, explanation: explanation(snapshot))
 }
 
 /// The result of `action` that reached the run's model. Fabric puts a
@@ -183,9 +192,10 @@ fn explanation(snapshot: Snapshot(answer)) -> Explanation {
   }
 }
 
-/// The reads, each once, in the order first received.
-pub fn reads(received: Received) -> Reads {
-  received.reads
+/// The reads, each once, in the order first received, or the failure of a
+/// run whose record gives one read two contents.
+pub fn reads(received: Received(answer)) -> Result(Reads, Failure) {
+  result.map(received.reads, fn(reads) { reads.0 })
 }
 
 /// Keep the content of every read as evidence, under the reference the
@@ -198,11 +208,15 @@ pub fn reads(received: Received) -> Reads {
 /// is already kept is not written again. Evidence under a reference that
 /// holds another content is refused, since a reference names one content.
 pub fn capture(
-  received: Received,
+  received: Received(answer),
   into evidence: Evidence(tx),
   in tx: tx,
 ) -> Result(Nil, String) {
-  list.try_each(received.contents, fn(pair) {
+  let contents = case received.reads {
+    Ok(#(_, contents)) -> contents
+    Error(_) -> []
+  }
+  list.try_each(contents, fn(pair) {
     let #(ref, content) = pair
     case evidence.get(tx, ref) {
       Ok(kept) if kept == content -> Ok(Nil)
@@ -229,27 +243,29 @@ pub fn capture(
   })
 }
 
-/// The recommendation of the run: `output`, decoded by the application
-/// from the run's answer or its handed-over call, with the reads its model
-/// received and the run as its explanation. When the application has no
-/// output, because the run did not answer or its answer does not decode,
-/// `output` is the cause it chose, and the result is the failure to record
-/// (`decisions.record_failure`), with the reads received before it.
+/// The recommendation of the run: the output `output` decodes from how the
+/// run ended (its answer, or its handed-over call), with the reads its
+/// model received and the run as its explanation. When `output` gives the
+/// cause the application chose instead, because the run did not answer or
+/// its answer does not decode, the result is the failure to record
+/// (`decisions.record_failure`), with the reads received before it; a run
+/// whose record gives one read two contents is that `Contradicted` failure.
 pub fn recommendation(
-  received: Received,
-  output output: Result(output, Cause),
+  received: Received(answer),
+  output output: fn(run.Outcome(answer)) -> Result(output, Cause),
   by by: Recommender,
   signals signals: Facts,
 ) -> Result(Recommendation(output), Failure) {
-  case output {
+  use #(reads, _) <- result.try(received.reads)
+  case output(received.ended) {
     Ok(output) ->
       Ok(Recommendation(
         output:,
         by:,
         explanation: received.explanation,
         signals:,
-        reads: received.reads,
+        reads:,
       ))
-    Error(cause) -> Error(Failure(cause:, evidence: [], reads: received.reads))
+    Error(cause) -> Error(Failure(cause:, evidence: [], reads:))
   }
 }

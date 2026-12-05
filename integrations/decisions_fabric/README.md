@@ -25,13 +25,13 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
 
 ## The module
 
-| Function                                           | What it does                                                                                                                                                                                                                   |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `read(definition)`                                 | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).              |
-| `received(snapshot, reads:)`                       | The reads the run's model received, each once in the order first received, named `model.reference(tool, argument, result)`. `Contradicted(read, argument)` when the record gives one read two contents.                        |
-| `reads(received)`                                  | The reads, as the `vocabulary.Reads` a recommendation or a failure carries.                                                                                                                                                    |
-| `capture(received, into: evidence, in: tx)`        | Keeps each read's content as evidence through `model.capture`, in the transaction that recommends. Safe to repeat.                                                                                                             |
-| `recommendation(received, output:, by:, signals:)` | The recommendation: the output the application decoded, the reads, and `RunAnswer(run)` or, for a run that handed a call over, `RunAction(run, action)`. Given the cause the application chose instead, the failure to record. |
+| Function                                           | What it does                                                                                                                                                                                                                                                              |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read(definition)`                                 | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).                                                         |
+| `received(snapshot, reads:)`                       | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`).                                                      |
+| `reads(received)`                                  | The reads, as the `vocabulary.Reads` a recommendation or a failure carries, or the `Contradicted` failure when the record gives one read two contents.                                                                                                                    |
+| `capture(received, into: evidence, in: tx)`        | Keeps each read's content as evidence through `model.capture`, in the transaction that recommends. Safe to repeat.                                                                                                                                                        |
+| `recommendation(received, output:, by:, signals:)` | The recommendation: the output `output` decodes from how the run ended, the reads, and `RunAnswer(run)` or, for a run that handed a call over, `RunAction(run, action)`. Given the cause the application chose instead, or for a contradicted run, the failure to record. |
 
 What counts as a read:
 
@@ -50,8 +50,8 @@ Fabric 0.8 answers a `tool.read` tool's repeated question from its first
 result, so a run that only 0.8 nodes touched holds one content per read. A
 tool bound with `tool.bind`, a run a Fabric 0.7 node touched, or a
 reconciliation followed by a fresh result can still give one read two
-contents; `received` then fails with `model.Contradicted`, which the
-application records as a failed attempt.
+contents; the run's failure is then `model.Contradicted`, which
+`recommendation` returns and the application records as a failed attempt.
 
 ## Admitting a run
 

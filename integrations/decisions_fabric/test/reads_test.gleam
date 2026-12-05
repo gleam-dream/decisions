@@ -31,10 +31,8 @@ fn reads(
   snapshot: run.Snapshot(String),
   tools: List(decisions_fabric.Read),
 ) -> Result(List(vocabulary.Ref), model.Failure) {
-  decisions_fabric.received(snapshot, reads: tools)
-  |> result.map(fn(received) {
-    vocabulary.received(decisions_fabric.reads(received))
-  })
+  let assert Ok(received) = decisions_fabric.received(snapshot, reads: tools)
+  decisions_fabric.reads(received) |> result.map(vocabulary.received)
 }
 
 pub fn reads_are_kept_in_the_order_first_received_test() {
@@ -274,7 +272,7 @@ pub fn a_run_that_answered_is_its_explanation_test() {
   let assert Ok(recommendation) =
     decisions_fabric.recommendation(
       received,
-      output: Ok("done"),
+      output: fn(_) { Ok("done") },
       by: vocabulary.Agent(kind: "teller", version: "1"),
       signals: [],
     )
@@ -313,7 +311,7 @@ pub fn a_handed_over_call_is_its_explanation_test() {
   let assert Ok(recommendation) =
     decisions_fabric.recommendation(
       received,
-      output: Ok("acme"),
+      output: fn(_) { Ok("acme") },
       by: vocabulary.Agent(kind: "teller", version: "1"),
       signals: [],
     )
@@ -324,4 +322,36 @@ pub fn a_handed_over_call_is_its_explanation_test() {
     )
   assert vocabulary.received(recommendation.reads)
     == [reference("balance", acme, text("acme@0"))]
+}
+
+pub fn a_run_that_has_not_finished_is_refused_test() {
+  let source = support.source()
+  let runs = support.runs()
+  let #(handle, status) =
+    support.start(
+      runs,
+      support.agent_with(
+        "teller",
+        [Call([#("balance", acme)]), Call([#("propose", acme)]), Finish],
+        fn() {
+          [
+            support.read_of(support.balance(), source),
+            support.unused(support.propose()),
+          ]
+        },
+        fn(_, action: policy.Action) {
+          case action.name {
+            "propose" -> Ok(policy.RequireApproval(run.Requirement("boss", 1)))
+            _ -> Ok(policy.Allow)
+          }
+        },
+      ),
+    )
+  let assert run.Suspended(..) = status
+  let snapshot = support.snapshot(handle)
+  let assert Ok(Nil) = store.stop(runs)
+  assert decisions_fabric.received(snapshot, reads: [
+      decisions_fabric.read(support.balance()),
+    ])
+    == Error(decisions_fabric.NotFinished)
 }

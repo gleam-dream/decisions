@@ -2331,42 +2331,37 @@ pub fn admit(
   evidence: Evidence(Tx),
   snapshot: run.Snapshot(String),
 ) -> Result(Admitted, String) {
-  use ended <- result.try(case snapshot.status {
-    run.Finished(ended) -> Ok(ended)
-    _ -> Error("the run has not finished")
-  })
+  let reads = [decisions_fabric.read(balance())]
+  use received <- result.try(
+    decisions_fabric.received(snapshot, reads:)
+    |> result.replace_error("the run has not finished"),
+  )
   let key = key(snapshot)
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
-  let reads = [decisions_fabric.read(balance())]
   memory.transaction(store, fn(tx) {
-    case decisions_fabric.received(snapshot, reads:) {
-      // Two contents for one read: a failed attempt, with no reads.
+    use Nil <- result.try(decisions_fabric.capture(received, evidence, tx))
+    case
+      decisions_fabric.recommendation(
+        received,
+        output: answer,
+        by: teller,
+        signals: [],
+      )
+    {
+      Ok(recommendation) ->
+        decisions.proposal(
+          trigger:,
+          about:,
+          context:,
+          recommending: recommendation,
+        )
+        |> decisions.recommend_once(desk(), tx, key:, proposal: _)
+        |> result.map(Recommended)
+        |> result.map_error(decisions.describe)
+      // The run did not answer, or read one question twice with two
+      // contents: a failed attempt.
       Error(failure) -> fail_once(tx, key, trigger, about, failure)
-      Ok(received) -> {
-        use Nil <- result.try(decisions_fabric.capture(received, evidence, tx))
-        let output = answer(ended)
-        case
-          decisions_fabric.recommendation(
-            received,
-            output:,
-            by: teller,
-            signals: [],
-          )
-        {
-          Ok(recommendation) ->
-            decisions.proposal(
-              trigger:,
-              about:,
-              context:,
-              recommending: recommendation,
-            )
-            |> decisions.recommend_once(desk(), tx, key:, proposal: _)
-            |> result.map(Recommended)
-            |> result.map_error(decisions.describe)
-          Error(failure) -> fail_once(tx, key, trigger, about, failure)
-        }
-      }
     }
   })
 }

@@ -24,7 +24,8 @@ fn received_reads(snapshot: run.Snapshot(String)) -> List(vocabulary.Ref) {
     decisions_fabric.received(snapshot, reads: [
       decisions_fabric.read(support.balance()),
     ])
-  vocabulary.received(decisions_fabric.reads(received))
+  let assert Ok(reads) = decisions_fabric.reads(received)
+  vocabulary.received(reads)
 }
 
 fn balance_succeeded(snapshot: run.Snapshot(String)) -> Bool {
