@@ -14,5 +14,6 @@
   (slug: "term-listener", title: [Listener], body: [The one PostgreSQL process with a connection of its own that receives `NOTIFY` on the channel `decisions_changed` and forwards each notification to its subscribers.]),
   (slug: "term-stress-suite", title: [Stress suite], body: [The race and crash scenarios of `decisions_otp/stress`, written once against a target store and ended by the invariant check. They prove the port's clauses that need several processes.]),
   (slug: "term-kill-point", title: [Kill point], body: [A named place in a scenario where the stress suite kills a process with `process.kill`, such as inside a verdict after the gated tool wrote.]),
-  (slug: "term-recipe", title: [Recipe], body: [Application code, compiled and tested, that joins `decisions` to another library such as Fabric, llm_wire, or Relay. A recipe is never a dependency of the three packages.]),
+  (slug: "term-recipe", title: [Recipe], body: [Application code, compiled and tested, that joins `decisions` to another library such as llm_wire or Relay. A recipe is never a dependency of the packages. The Fabric join is the package `decisions_fabric`.]),
+  (slug: "term-derived-reads", title: [Derived reads], body: [The reads of a Fabric agent run, taken from its record once it finished, rather than observed or reported while a model ran: each call of a listed read tool whose result reached the model, named as the library names a read, with its arguments as Fabric compares them, once, in the order first received.]),
 )

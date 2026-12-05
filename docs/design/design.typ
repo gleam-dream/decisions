@@ -13,7 +13,7 @@
   #principle(title: "Keep the core pure and put processes around it")[An occurrence is a record, not a process. The core performs no I/O and starts no process; everything that needs a process lives in a separate package and keeps no state a kill could lose.]
 ])
 
-#section(title: "System at a glance", lead: "Three packages in one repository; the application wires them to its own store and libraries.", visual: diagram(
+#section(title: "System at a glance", lead: "Four packages in one repository; the application wires them to its own store and libraries.", visual: diagram(
   altitude: "L1", viewpoint: "runtime", title: "The packages and who depends on whom",
   nodes: (
     (id: "app", label: "Application", sub: "points, gated tools, policies, wiring", kind: "external-system", tint: "slate"),
@@ -22,7 +22,9 @@
     (id: "pg", label: "decisions_postgres", sub: "port over PostgreSQL, Grind workers, NOTIFY", kind: "component", tint: "teal"),
     (id: "db", label: "PostgreSQL", sub: "the application's database", kind: "database", tint: "slate"),
     (id: "grind", label: "Grind", sub: "durable jobs", kind: "external-system", tint: "slate"),
-    (id: "recipes", label: "Recipes", sub: "Fabric, llm_wire, Relay", kind: "external-system", tint: "slate"),
+    (id: "fab", label: "decisions_fabric", sub: "a Fabric run's reads, as evidence", kind: "component", tint: "rose"),
+    (id: "fabric", label: "Fabric", sub: "agent runs", kind: "external-system", tint: "slate"),
+    (id: "recipes", label: "Recipes", sub: "llm_wire, Relay", kind: "external-system", tint: "slate"),
   ),
   edges: (
     (from: "app", to: "core", relation: "call", label: "verbs in its transaction"),
@@ -32,14 +34,18 @@
     (from: "pg", to: "db", relation: "call", label: "port statements"),
     (from: "app", to: "otp", relation: "call", label: "runtime, isolated calls"),
     (from: "app", to: "pg", relation: "call", label: "port, workers, queues"),
+    (from: "fab", to: "core", relation: "dependency", label: "Hex range"),
+    (from: "fab", to: "fabric", relation: "dependency", label: "Hex range"),
+    (from: "app", to: "fab", relation: "call", label: "reads at admission"),
     (from: "recipes", to: "core", relation: "call", label: "application code"),
-  ), caption: [The core depends on `gleam_stdlib`, `gleam_json`, `gleam_time` and `json_blueprint` only. No package depends on Fabric, llm_wire or Relay; those joins are recipes in the application.],
+  ), caption: [The core depends on `gleam_stdlib`, `gleam_json`, `gleam_time` and `json_blueprint` only. Only `decisions_fabric` depends on Fabric, and Fabric on none of them; no package depends on llm_wire or Relay, whose joins are recipes in the application.],
 ), body: [
   #points(
     [`decisions` is the repository root. It holds the declaration, the policy, the entries, the fold, the desk, the card document and learning. It builds for Erlang and JavaScript, so a page can fold a card's entries with the library's own code.],
     [`decisions_otp` (`integrations/decisions_otp`) holds what only processes can do: a process-safe in-memory store, the supervised runtime, isolated model calls, parallel replay, live hints and the stress suite. It depends on `decisions`, `gleam_otp`, `gleam_erlang` and `sinal`.],
     [`decisions_postgres` (`integrations/decisions_postgres`) holds the storage port over PostgreSQL, its migrations, the Grind workers that deliver wake-ups and settlement notices, the `NOTIFY` listener and the queue queries. It depends on `decisions`, `pog`, `pgo`, `grind` and `sinal`, with the `pog` and `pgo` ranges equal to Grind's.],
-    [Each integration depends on the core, so a consumer's graph holds one core. The core never depends on an integration. #adr(3) records the split and #adr(4) the recipes.],
+    [`decisions_fabric` (`integrations/decisions_fabric`) turns what a finished Fabric agent run's model received into the reads of its recommendation, keeps their content as evidence, and names the run in the explanation (#term("term-derived-reads")). It depends on `decisions`, `fabric` and `json_blueprint`.],
+    [Each integration depends on the core, so a consumer's graph holds one core. The core never depends on an integration. #adr(3) records the split, #adr(4) the recipes and #adr(91) the Fabric package.],
   )
   #answers(title: "Decisions", responsibility: [Keep each occurrence's record, decide by policy or verdict, and release the final output to its gated tool at most once.], interface: [A `Point` declaration, a `Desk` with its verbs, a `Policy` as data, the storage `Port`, the card document, and learning folds.], interactions: [The application calls verbs in its own transaction; the desk calls the port, the policy reader, the guard and the executor in that transaction.], invariants: [I1 to I8, held by types, the fold, desk checks, the port contract and database constraints.], failure: [A verb returns a typed refusal and the caller rolls back. A refused release and a failed model attempt are kept on the record by a verb run in a transaction of its own.])
 ])
@@ -49,7 +55,7 @@
     [*Context*], [*Owns*], [*Depends on*],
     [#ctx("record")], [The declaration, the occurrence and its entries, the lifecycle, verdicts and cards, gated tools and release, time, superseding and consulting, policy, models and reads, the card document, and learning.], [The storage port's contract, which it states the needs of.],
     [#ctx("storage")], [The storage port and its contract clause by clause, the head, wake-ups and notices as stored, the conformance suite, the invariant check, and the three adapters: memory, OTP and PostgreSQL.], [The entry kinds, statuses and head derivation of the record.],
-    [#ctx("runtime")], [The processes around the record: the supervised runtime, the backlog, Grind delivery in PostgreSQL, isolated model calls, parallel replay, live hints, telemetry and the stress suite.], [The verbs and the record of the record context; the port and the stores of the storage context.],
+    [#ctx("runtime")], [The processes around the record: the supervised runtime, the backlog, Grind delivery in PostgreSQL, isolated model calls, a Fabric run as recommender, parallel replay, live hints, telemetry and the stress suite.], [The verbs and the record of the record context; the port and the stores of the storage context.],
   ))
   #points(
     [The contexts follow vocabulary, not packages. The core package holds the whole record context and the port's definition, memory adapter and conformance suite; each integration package holds part of storage and part of runtime. `docs/COVERAGE.md` maps every part to its owning section.],
@@ -85,11 +91,11 @@
     [Closing the superseding window], [It keeps the latest trigger per subject in its own row and checks it inside the recommending transaction (#adr(34)).],
     [The follower of each point and the follow-on run], [What comes after an occurrence is application behavior; it must build its context from the world as it is.],
     [The evidence store, the renderer and the archive used for export], [Where content lives and how a context becomes a prompt is the application's.],
-    [The Fabric, llm_wire and Relay recipes], [None of the three packages depends on them (#adr(4)).],
+    [The Fabric agent, its tools and its runs, and the llm_wire and Relay recipes], [`decisions_fabric` reads a finished run's record and nothing else (#adr(91)); no package depends on llm_wire or Relay (#adr(4)).],
   ))
   #subsection(title: "Recipes")[
     #points(
-      [A Fabric agent recommends in its typed final answer, explained by `RunAnswer`. An agent whose loop reaches a gated act is handed over: the agent's policy answers the call with Fabric's `HandOver`, the tool never runs, the model takes no further turn, and the run ends. The application records the handed-over call as an occurrence, explained by `RunAction`. When the occurrence settles, the follower starts a fresh run from the world as it is, with the recorded outcome in its input, and its policy denies the gated call; the handed-over run is never continued, so no read it made reaches the follow-on run unless the follow-on reads it again (#adr(53)). A reply reaches the customer only when it matches the record. The `payout_desk` application is built this way (#adr(52)). The reads come from the run's succeeded actions and are reported (#term("term-reported-reads")).],
+      [A Fabric agent recommends in its typed final answer, explained by `RunAnswer`. An agent whose loop reaches a gated act is handed over: the agent's policy answers the call with Fabric's `HandOver`, the tool never runs, the model takes no further turn, and the run ends. The application records the handed-over call as an occurrence, explained by `RunAction`. When the occurrence settles, the follower starts a fresh run from the world as it is, with the recorded outcome in its input, and its policy denies the gated call; the handed-over run is never continued, so no read it made reaches the follow-on run unless the follow-on reads it again (#adr(53)). A reply reaches the customer only when it matches the record. The `payout_desk` application is built this way (#adr(52)). The reads are derived from the finished run's record by `decisions_fabric` and kept as evidence when the occurrence is admitted (#term("term-derived-reads"), #adr(91)).],
       [One llm_wire call captures the exact request and the answer as one evidence document, so the card can show the byte-identical prompt and a replay needs no transport while the request bytes are unchanged.],
       [Relay serves points over MCP as tools; the caller is the connection's context. A generic client needs the output type erased behind closures, which is pending in the #ctx("record") context.],
       [The recipe uses no Fabric approval, so no approval can expire and answer the model: a run parked on an approval and not ended could wake when its approval expired and tell a customer something the record contradicts. #adr(17) records the request that asked Fabric for a tool outcome that ends a run; its text is retained in `docs/requests/fabric-tool-outcome-that-ends-a-run.md`. A failed agent attempt still starts a fresh run, because a failed run cannot continue.],
@@ -105,6 +111,7 @@
     [`fixtures/negative` with positive controls], [The shapes the compiler refuses, from a bare output handed to an executor to a number rule on a text fact.], [Actual compiler failures with expected diagnostic fragments; each control compiles.],
     [`scripts/check_javascript.sh`], [Every public core module builds for JavaScript and one scenario runs there.], [Node.js; one scenario.],
     [`integrations/decisions_otp` tests (86)], [The OTP store passes the conformance suite with a stopped and a moving clock and the twenty-three stress scenarios; the runtime's kills; isolated calls; live hints; moderation at volume.], [Real processes against a real transaction boundary; one VM.],
+    [`integrations/decisions_fabric` tests (15)], [Real Fabric runs with a scripted model and an in-memory run store: reads in order with digest revisions, spellings and recalls collapsing, failed calls and delegations left out, contradictions, reconciliations; the admitting job recording, exporting and replaying on the memory store after the run store stopped.], [One VM; no network and no database.],
     [`integrations/decisions_postgres` tests (107)], [The adapter passes the conformance suite and the twenty-three shared stress scenarios, each one test; its own races, kills and restarts; Grind delivery and abandoned deliveries; constraints; migrations; queue plans.], [A throwaway PostgreSQL 16 cluster made by `scripts/test-postgres.sh`, with fsync off; the shared scenarios at the light load in `gleam test`, at the default load with the `stress` argument.],
     [Oversight applications], [`clinic_registration`, `payout_desk` and `moderation_desk` use the packages end to end; their friction drove the application round (#adr(36)).], [In `gleam-dream/oversight` under `apps/`, recorded in Oversight's design layer with its ADRs 0033 to 0039. Each pins this repository to one commit as Git+path dependencies.],
     [Independent reviews], [Three reviews by agents that did not build the packages: the core twice, both adapters once; each finding is fixed with a test that fails without the fix, or recorded as open (#adr(47)).], [Their probes and notes were session scratch files; the ADRs carry each finding.],
