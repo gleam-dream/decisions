@@ -35,11 +35,14 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
 What counts as a read:
 
 - A call of a listed tool whose result reached the model: `Succeeded`, or
-  `Reconciled`, since Fabric places a reconciliation's content in the
-  transcript, in a turn after which the run asked its model again
+  `Reconciled` with an output the tool could have returned (it decodes with
+  the output codec; Fabric places a reconciliation's content in the
+  transcript), in a turn after which the run asked its model again
   (`action.id.turn < snapshot.turns_used`). A result in a last batch the run
   ended before sending (cancelled, failed, handed over on an approval) never
   reached a model.
+- Not a reconciled failure or an unconfirmed note, which say there was no
+  answer, as a failed call does.
 - Not a call that failed (`ToolFailed`): a failed read is not remembered,
   in Fabric or in `decisions`, so a retry that then succeeds is the read.
 - Not a delegation. A sub-agent's run is its own: its reads are not in this

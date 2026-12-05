@@ -181,6 +181,15 @@ pub fn a_failed_call_is_not_a_read_test() {
 fn reconciled(
   rest: List(support.Step),
 ) -> #(run.Snapshot(String), String, store.Store) {
+  let assert Ok(content) =
+    tool.reconciliation(support.balance(), Ok("acme@reconciled"))
+  reconciled_as(content, rest)
+}
+
+fn reconciled_as(
+  content: String,
+  rest: List(support.Step),
+) -> #(run.Snapshot(String), String, store.Store) {
   let source = support.source()
   let runs = support.runs()
   let #(handle, status) =
@@ -191,8 +200,6 @@ fn reconciled(
       }),
     )
   let assert run.Suspended(approvals: [], uncertain: [uncertain]) = status
-  let assert Ok(content) =
-    tool.reconciliation(support.balance(), Ok("acme@reconciled"))
   let assert Ok(_) = fabric.reconcile(handle, uncertain.reference, content)
   let _ = support.rest(handle)
   #(support.snapshot(handle), content, runs)
@@ -206,6 +213,39 @@ pub fn a_reconciled_read_was_received_test() {
   let assert Ok(received) =
     reads(snapshot, [decisions_fabric.read(support.balance())])
   assert received == [reference("balance", acme, content)]
+}
+
+pub fn a_reconciled_failure_is_not_a_read_test() {
+  let assert Ok(content) =
+    tool.reconciliation(support.balance(), Error("the ledger is down"))
+  let #(snapshot, _, runs) = reconciled_as(content, [Finish])
+  let assert Ok(Nil) = store.stop(runs)
+  let assert [action] = snapshot.actions
+  assert action.state == run.Reconciled(content)
+  assert reads(snapshot, [decisions_fabric.read(support.balance())]) == Ok([])
+}
+
+pub fn an_unconfirmed_reconciliation_is_not_a_read_test() {
+  let content = tool.unconfirmed_reconciliation("finance is checking")
+  let #(snapshot, _, runs) = reconciled_as(content, [Finish])
+  let assert Ok(Nil) = store.stop(runs)
+  assert reads(snapshot, [decisions_fabric.read(support.balance())]) == Ok([])
+}
+
+pub fn a_reconciled_success_replays_to_the_same_content_test() {
+  let #(snapshot, content, runs) = reconciled([Finish])
+  let assert Ok(Nil) = store.stop(runs)
+  let assert Ok([read]) =
+    reads(snapshot, [decisions_fabric.read(support.balance())])
+  let sources = model.recorded(context: [], reads: [#(read, content)])
+  let replayed =
+    support.finished(
+      support.agent("candidate", [Call([#("balance", acme)]), Finish], fn() {
+        [decisions_fabric.answered(support.balance(), by: sources)]
+      }),
+    )
+  let assert [action] = replayed.actions
+  assert action.state == run.Succeeded(content)
 }
 
 pub fn a_reconciliation_then_a_fresh_result_contradicts_test() {

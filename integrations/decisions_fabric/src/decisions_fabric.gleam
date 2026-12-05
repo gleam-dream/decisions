@@ -25,8 +25,10 @@
 //// a run that has none.
 ////
 //// A read is a call of a tool the application lists with `read` whose
-//// result reached the model: `Succeeded`, or `Reconciled` (Fabric places a
-//// reconciliation's content in the transcript), in a turn after which the
+//// result reached the model: `Succeeded`, or `Reconciled` with an output
+//// the tool could have returned (Fabric places a reconciliation's content
+//// in the transcript; a reconciled failure or an unconfirmed note is not a
+//// read, as a failed call is not), in a turn after which the
 //// run asked its model again. A result of the run's last batch that the
 //// run ended before sending (cancelled, failed, handed over on an
 //// approval) never reached a model, and is not a read. A call that failed,
@@ -53,6 +55,7 @@ import decisions/vocabulary.{
 }
 import fabric/run.{type Snapshot}
 import fabric/tool
+import gleam/bool
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -60,10 +63,15 @@ import gleam/string
 import json/blueprint/codec
 import json/blueprint/value.{type Value}
 
-/// A tool whose calls are reads: its name, and how the run compares its
-/// arguments. Build it with `read`.
+/// A tool whose calls are reads: its name, how the run compares its
+/// arguments, and whether a content is an output it could have returned.
+/// Build it with `read`.
 pub opaque type Read {
-  Read(name: String, question: fn(String) -> Result(String, Nil))
+  Read(
+    name: String,
+    question: fn(String) -> Result(String, Nil),
+    returns: fn(String) -> Bool,
+  )
 }
 
 /// The tool `definition` defines, as a read. Its calls are compared as
@@ -77,11 +85,16 @@ pub opaque type Read {
 /// one question twice while the source changed fails with `Contradicted`.
 pub fn read(definition: tool.Definition(input, output)) -> Read {
   let input = tool.input_codec(definition)
-  Read(name: tool.name(definition), question: fn(arguments) {
-    codec.decode_json(input, arguments)
-    |> result.replace_error(Nil)
-    |> result.try(argument(input, _))
-  })
+  let output = tool.output_codec(definition)
+  Read(
+    name: tool.name(definition),
+    question: fn(arguments) {
+      codec.decode_json(input, arguments)
+      |> result.replace_error(Nil)
+      |> result.try(argument(input, _))
+    },
+    returns: fn(content) { result.is_ok(codec.decode_json(output, content)) },
+  )
 }
 
 /// The tool `definition` defines, bound with `tool.read` to answer from
@@ -195,11 +208,12 @@ pub fn received(
       use tool <- result.try(
         list.find(tools, fn(tool) { tool.name == action.call.name }),
       )
-      use content <- result.map(reached(snapshot, action))
+      use content <- result.try(reached(snapshot, action))
+      use <- bool.guard(!tool.returns(content), Error(Nil))
       let argument =
         tool.question(action.call.arguments_json)
         |> result.unwrap(action.call.arguments_json)
-      #(model.reference(name: tool.name, argument:, content:), content)
+      Ok(#(model.reference(name: tool.name, argument:, content:), content))
     })
     |> list.unique
   let reads =
@@ -211,13 +225,19 @@ pub fn received(
   Received(ended:, reads:, explanation: explanation(snapshot))
 }
 
-/// The result of `action` that reached the run's model. Fabric puts a
-/// turn's results in the transcript all together, once every call of the
-/// turn has one, and then starts the next model attempt with them; a turn
-/// whose results never got there ends the run without another attempt. So
-/// a result reached a model exactly when the run started a model attempt
-/// after the action's turn. A delegation's result is the sub-agent's
-/// answer, never a read.
+/// The result of `action` that reached the run's model, which `received`
+/// keeps only when it is an output the tool could have returned: a
+/// `Succeeded` result always is, since Fabric encodes it with the tool's
+/// output codec, and a reconciliation is when a person gave the tool's
+/// output (`tool.reconciliation(definition, Ok(..))`); a reconciled
+/// failure or an unconfirmed note is not, as a failed call is not.
+///
+/// Fabric puts a turn's results in the transcript all together, once
+/// every call of the turn has one, and then starts the next model attempt
+/// with them; a turn whose results never got there ends the run without
+/// another attempt. So a result reached a model exactly when the run
+/// started a model attempt after the action's turn. A delegation's result
+/// is the sub-agent's answer, never a read.
 fn reached(
   snapshot: Snapshot(answer),
   action: run.ActionRecord,
