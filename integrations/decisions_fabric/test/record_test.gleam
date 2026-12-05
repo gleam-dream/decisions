@@ -3,6 +3,7 @@
 
 import admit_example.{FailedAttempt, Recommended, desk}
 import decisions
+import decisions/fact
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
 import decisions/model.{type Evidence, Contradicted, Evidence, ProviderFailed}
@@ -14,6 +15,7 @@ import gleam/int
 import gleam/list
 import gleam/result
 import gleam/time/timestamp
+import json/blueprint/codec
 import support.{Call, Fail, Finish}
 
 const acme = "{\"account\":\"acme\"}"
@@ -86,6 +88,25 @@ pub fn evidence_is_kept_once_and_outlives_the_run_test() {
   let assert Ok(beta_content) = resolve(beta_read)
   assert first.recommendation.output == acme_content <> "|" <> beta_content
   assert acme_read.revision == model.digest(acme_content)
+}
+
+pub fn signals_come_from_the_reads_the_recommendation_carries_test() {
+  let store = memory.new()
+  let #(snapshot, runs) = answered()
+  let assert Ok(Recommended(known)) =
+    admit_example.admit(store, memory.evidence(), snapshot)
+  let assert Ok(Nil) = store.stop(runs)
+  // The signal is the balance the agent read for acme: the content the
+  // record names for that read, as the evidence resolves it.
+  let assert Ok(argument) = decisions_fabric.argument(support.balance(), "acme")
+  assert argument == acme
+  let assert Ok(read) =
+    vocabulary.received(known.recommendation.reads)
+    |> list.find(fn(read) { read.kind == "balance" && read.id == argument })
+  let assert Ok(content) = resolver(store)(read)
+  let assert Ok(balance) = codec.decode_json(codec.string(), content)
+  assert known.recommendation.signals
+    == [fact.set(admit_example.acme_balance(), balance)]
 }
 
 pub fn the_recommendation_is_recorded_exported_and_replayed_test() {

@@ -2,11 +2,14 @@
 //// compiled code. The root README quotes the region `fabric-admit`.
 
 import decisions.{Gated}
+import decisions/fact
 import decisions/memory.{type Memory, type Tx}
 import decisions/model.{type Evidence}
 import decisions/occurrence.{type Attempt, type Occurrence}
 import decisions/policy.{AnyoneHolding}
-import decisions/vocabulary.{Agent, Manifest, Subject, Trigger}
+import decisions/vocabulary.{
+  type Facts, type Ref, Agent, Manifest, Subject, Trigger,
+}
 import decisions/wire
 import fabric/run
 import fabric/tool
@@ -28,11 +31,18 @@ pub fn balance() -> tool.Definition(String, String) {
   )
 }
 
+/// The balance the agent read for the account the request is about: a
+/// signal a policy may read.
+pub fn acme_balance() -> fact.Key(String) {
+  fact.text("acme_balance")
+}
+
 pub fn desk() -> decisions.Desk(String, decisions.Ordinary, Tx) {
   let assert Ok(policy) =
     policy.new(version: 1, rules: [], otherwise: AnyoneHolding("tellers"))
   decisions.desk(
-    decisions.point("teller.answer", wire.codec(codec.string())),
+    decisions.point("teller.answer", wire.codec(codec.string()))
+      |> decisions.signal(acme_balance()),
     drives: fn(_) {
       Gated(name: "tell", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
         Ok(Nil)
@@ -82,7 +92,7 @@ pub fn admit(
       received,
       output: answer,
       by: teller,
-      signals: [],
+      signals:,
       keeping: evidence,
       in: tx,
     ))
@@ -103,6 +113,25 @@ pub fn admit(
         fail_once(tx, key, trigger, about, failure)
     }
   })
+}
+
+/// The signals, from the reads the recommendation carries: the balance
+/// the agent read for acme, named by the argument the record gives that
+/// read, and decoded with the tool's output codec. An agent that did not
+/// read it reports no signal.
+fn signals(received: List(#(Ref, String))) -> Facts {
+  {
+    use acme <- result.try(decisions_fabric.argument(balance(), "acme"))
+    use #(_, content) <- result.try(
+      list.find(received, fn(read) {
+        { read.0 }.kind == "balance" && { read.0 }.id == acme
+      }),
+    )
+    codec.decode_json(tool.output_codec(balance()), content)
+    |> result.replace_error(Nil)
+  }
+  |> result.map(fn(balance) { [fact.set(acme_balance(), balance)] })
+  |> result.unwrap([])
 }
 
 /// The run's answer as the point's output, or the cause it has none.

@@ -2307,7 +2307,8 @@ content per read; a record that still gives one read two contents (a
 by a fresh result) is `model.Contradicted`.
 
 The job that admits a finished run asks `decisions_fabric.recommendation`
-what to record. In the same step, and in the transaction that recommends or
+what to record, and computes its signals from the same reads, each with its
+content, finding one by its tool and `decisions_fabric.argument`. In the same step, and in the transaction that recommends or
 records the failure, it keeps every read's content as evidence, so the card
 and the export resolve the record after Fabric drops the run; the
 recommendation names the run in its explanation (`RunAnswer`, or `RunAction`
@@ -2347,7 +2348,7 @@ pub fn admit(
       received,
       output: answer,
       by: teller,
-      signals: [],
+      signals:,
       keeping: evidence,
       in: tx,
     ))
@@ -2368,6 +2369,25 @@ pub fn admit(
         fail_once(tx, key, trigger, about, failure)
     }
   })
+}
+
+/// The signals, from the reads the recommendation carries: the balance
+/// the agent read for acme, named by the argument the record gives that
+/// read, and decoded with the tool's output codec. An agent that did not
+/// read it reports no signal.
+fn signals(received: List(#(Ref, String))) -> Facts {
+  {
+    use acme <- result.try(decisions_fabric.argument(balance(), "acme"))
+    use #(_, content) <- result.try(
+      list.find(received, fn(read) {
+        { read.0 }.kind == "balance" && { read.0 }.id == acme
+      }),
+    )
+    codec.decode_json(tool.output_codec(balance()), content)
+    |> result.replace_error(Nil)
+  }
+  |> result.map(fn(balance) { [fact.set(acme_balance(), balance)] })
+  |> result.unwrap([])
 }
 
 /// The run's answer as the point's output, or the cause it has none.
