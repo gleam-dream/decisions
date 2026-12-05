@@ -5,12 +5,14 @@ import decisions/vocabulary.{RunAction, RunAnswer}
 import decisions_fabric
 import fabric
 import fabric/agent as fabric_agent
+import fabric/model as fabric_model
 import fabric/policy
 import fabric/run
 import fabric/store
 import fabric/tool
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
 import support.{Call, Finish}
 
 const acme = "{\"account\":\"acme\"}"
@@ -440,4 +442,78 @@ pub fn a_tool_listed_twice_is_refused_test() {
       decisions_fabric.read(support.balance()),
     ])
     == Error(decisions_fabric.ListedTwice(name: "balance"))
+}
+
+/// An auditor that proposes a payout when its prompt asks to pay, and
+/// otherwise answers at once.
+fn auditor() {
+  let assert Ok(auditor) =
+    fabric_agent.build(fn() {
+      fabric_agent.new(
+        "auditor",
+        fabric_model.new(fn(request: fabric_model.Request) {
+          let paying =
+            list.any(request.messages, fn(message) {
+              case message {
+                fabric_model.UserMessage(text) -> string.contains(text, "pay")
+                _ -> False
+              }
+            })
+          case paying {
+            True ->
+              Ok(fabric_model.ToolRequest(
+                fabric_model.AssistantTurn(
+                  "",
+                  [
+                    fabric_model.tool_call(
+                      id: "p",
+                      name: "propose",
+                      arguments_json: acme,
+                    ),
+                  ],
+                  None,
+                ),
+                None,
+              ))
+            False -> Ok(fabric_model.FinalAnswer("nothing to pay", None))
+          }
+        }),
+        [support.unused(support.propose())],
+        fn(_, action: policy.Action) {
+          case action.name {
+            "propose" -> Ok(policy.HandOver("payouts are decided by people"))
+            _ -> Ok(policy.Allow)
+          }
+        },
+      )
+    })
+  auditor
+}
+
+pub fn of_two_delegations_the_one_whose_sub_agent_handed_over_is_named_test() {
+  let source = support.source()
+  let assert Ok(teller) =
+    agent_with_auditor(
+      [
+        Call([
+          #("ask", "{\"question\":\"check acme\"}"),
+          #("ask", "{\"question\":\"pay acme\"}"),
+        ]),
+        Finish,
+      ],
+      auditor(),
+      source,
+    )
+  let snapshot = support.finished(teller)
+  let assert run.Finished(run.HandedOver(action: handed, ..)) = snapshot.status
+  let assert [_, paying] = snapshot.actions
+  assert paying.child == Some(handed.run)
+  let assert Ok(received) = decisions_fabric.received(snapshot, reads: [])
+  let assert decisions_fabric.Recommend(recommendation) =
+    support.admitted(received, fn(_) { Ok("acme") })
+  assert recommendation.explanation
+    == RunAction(
+      run: run.id_to_string(snapshot.run),
+      action: run.action_id_to_string(paying.id),
+    )
 }

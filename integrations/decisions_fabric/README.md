@@ -53,6 +53,9 @@ What counts as a read:
   run's record, and the delegation's answer is not a read. When a sub-agent
   hands its call over, the explanation names this run and its delegation,
   whose reads these are; the sub-agent's call is in the run's outcome.
+- Not a tool result seeded into the run's starting transcript
+  (`fabric.start_with_input`): it is a message, not an action. What a run
+  starts from belongs in the recommendation's context.
 - After a change to a tool's input codec, a call the codec no longer
   decodes keeps its arguments as sent: two spellings of one question are
   then two reads, as they are two questions to Fabric.

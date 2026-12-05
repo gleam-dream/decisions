@@ -34,7 +34,10 @@
 //// approval) never reached a model, and is not a read. A call that failed,
 //// was denied, rejected, withdrawn or handed over is not a read, and a
 //// delegation to a sub-agent never is: a sub-agent's run is a run of its
-//// own, and its reads are not this run's.
+//// own, and its reads are not this run's. Tool results seeded into the
+//// run's starting transcript (`fabric.start_with_input`) are not actions,
+//// so they are never reads: what a run starts from belongs in the
+//// recommendation's context (`vocabulary.Manifest`).
 ////
 //// Each read is named as `decisions` names a read
 //// (`decisions/model.reference`): the tool's name, the call's arguments
@@ -298,7 +301,9 @@ fn once_each(tools: List(Read), seen: List(String)) -> Result(Nil, Refusal) {
 }
 
 /// The run whose reads these are, and the action of it that was handed
-/// over: its own, or the delegation whose sub-agent handed its call over.
+/// over: its own; the delegation that started the sub-agent run whose call
+/// was handed over; or, for a call handed over deeper down (a sub-agent's
+/// own sub-agent), the delegation Fabric put in `Handover` on the way.
 fn explanation(snapshot: Snapshot(answer)) -> Explanation {
   let this = run.id_to_string(snapshot.run)
   case snapshot.status {
@@ -306,11 +311,14 @@ fn explanation(snapshot: Snapshot(answer)) -> Explanation {
       case action.run == snapshot.run {
         True -> Ok(action.id)
         False ->
-          list.find(snapshot.actions, fn(own) {
-            case own.child, own.state {
-              Some(_), run.Handover(_) -> True
-              _, _ -> False
-            }
+          list.find(snapshot.actions, fn(own) { own.child == Some(action.run) })
+          |> result.lazy_or(fn() {
+            list.find(snapshot.actions, fn(own) {
+              case own.child, own.state {
+                Some(_), run.Handover(_) -> True
+                _, _ -> False
+              }
+            })
           })
           |> result.map(fn(own) { own.id })
       }
