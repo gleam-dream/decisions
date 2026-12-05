@@ -29,8 +29,8 @@
 //// reconciliation's content in the transcript), in a turn after which the
 //// run asked its model again. A result of the run's last batch that the
 //// run ended before sending (cancelled, failed, handed over on an
-//// approval) never reached a model, and is not a read. A call that failed, was
-//// denied, rejected, withdrawn or handed over is not a read, and a
+//// approval) never reached a model, and is not a read. A call that failed,
+//// was denied, rejected, withdrawn or handed over is not a read, and a
 //// delegation to a sub-agent never is: a sub-agent's run is a run of its
 //// own, and its reads are not this run's.
 ////
@@ -41,7 +41,7 @@
 //// from an earlier one (`run.ActionRecord.recalled_from`) is that read
 //// again. Fabric guarantees one content per read for a tool bound with
 //// `tool.read` in a run that only Fabric 0.8 or later touched; where the
-//// record still holds two contents for one read, the run fails with
+//// record still holds two contents for one read, the run's failure is
 //// `decisions/model.Contradicted`, and nothing is dropped or renamed.
 
 import decisions/model.{
