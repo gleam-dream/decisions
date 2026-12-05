@@ -229,7 +229,21 @@ pub fn a_failed_evidence_write_records_nothing_test() {
       key: admit_example.key(snapshot),
     ))
   assert writes(store) == 0
-  // Delivered again with a working store, the run is recommended.
+  // The same run admitted in another store names its two reads. Neither
+  // read's evidence is in the store whose write failed, the first one's
+  // included: it was written before the failure and rolled back with it.
+  let other = memory.new()
+  let assert Ok(Recommended(elsewhere)) =
+    admit_example.admit(other, memory.evidence(), snapshot)
+  let assert [acme_read, beta_read] =
+    vocabulary.received(elsewhere.recommendation.reads)
+  let assert Ok(_) = resolver(other)(acme_read)
+  let assert Error(_) = resolver(store)(acme_read)
+  let assert Error(_) = resolver(store)(beta_read)
+  // Delivered again with a working store, the run is recommended, and its
+  // evidence is kept.
   let assert Ok(Recommended(_)) =
     admit_example.admit(store, memory.evidence(), snapshot)
+  let assert Ok(_) = resolver(store)(acme_read)
+  let assert Ok(_) = resolver(store)(beta_read)
 }
