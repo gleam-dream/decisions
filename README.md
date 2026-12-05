@@ -84,9 +84,10 @@ application code.
 
 ## Install
 
-`decisions` is published on Hex. The two integrations are not: take them from
+`decisions` is published on Hex. The integrations are not: take them from
 this repository by Git tag, one tag per package and version
-(`decisions_otp-v0.5.0`, `decisions_postgres-v0.6.0`). They may be published on
+(`decisions_otp-v0.5.0`, `decisions_postgres-v0.6.0`,
+`decisions_fabric-v0.1.0`). They may be published on
 Hex later.
 
 ```toml
@@ -102,6 +103,10 @@ decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref
 grind = ">= 0.3.0 and < 0.4.0"
 pog = ">= 4.1.0 and < 4.2.0"
 pgo = ">= 0.20.0 and < 0.21.0"
+
+# Fabric: a Fabric agent run as the recommender.
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.1.0", path = "integrations/decisions_fabric" }
+fabric = ">= 0.8.0 and < 0.9.0"
 ```
 
 Commit `manifest.toml` to keep the resolved commit of each tag. Below 1.0 a
@@ -113,6 +118,7 @@ the next one; a new integration tag says which core range it takes.
 | `decisions`          | Always. The pure core: declaration, policy, record, desk, card, learning, the storage port and an in-memory store for tests. Builds for Erlang and JavaScript. | `gleam_stdlib`, `gleam_json`, `gleam_time`, `json_blueprint` |
 | `decisions_otp`      | You want the supervised runtime, model calls with a deadline, parallel replay, live hints, or a process-safe store for tests that start processes.             | `decisions`, `gleam_otp`, `gleam_erlang`, `sinal`            |
 | `decisions_postgres` | The record must live in PostgreSQL. You own the pool and the Grind runtime.                                                                                    | `decisions`, `pog`, `pgo`, `grind`, `sinal`                  |
+| `decisions_fabric`   | Your recommender is a Fabric agent: its run's reads become the recommendation's reads, kept as evidence.                                                       | `decisions`, `fabric`, `json_blueprint`                      |
 
 ## How a decision point works
 
@@ -2283,6 +2289,190 @@ and returns the listener's process to monitor, and the listener reconnects when
 its connection drops. A client that must not miss a change also polls
 `queue.positions`. See the [package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_postgres/README.md)
 for the schema.
+
+## A Fabric agent as the recommender
+
+When the recommender is a [Fabric](https://hexdocs.pm/fabric/) agent, its
+tools run in Fabric's processes, not under `model.run`. The finished run's
+record holds every call with its arguments and the result its model
+received, and `decisions_fabric` reads it as `decisions` reads a model: each
+call of a tool you list whose result reached the model (`Succeeded`, or
+`Reconciled`, once a model attempt was started with it) is a read named `model.reference(tool, arguments, result)`,
+once, in the order first received, with the arguments compared as Fabric
+compares a `tool.read` call. A failed call is not a read, nor is a
+delegation: a sub-agent's run reads for itself. Fabric 0.8 answers a
+`tool.read` tool's repeated question from its first result, so a run holds one
+content per read; a record that still gives one read two contents (a
+`tool.bind` tool, a run a Fabric 0.7 node touched, a reconciliation followed
+by a fresh result) is `model.Contradicted`.
+
+The job that admits a finished run asks `decisions_fabric.recommendation`
+what to record. In the same step, and in the transaction that recommends or
+records the failure, it keeps every read's content as evidence, so the card
+and the export resolve the record after Fabric drops the run; the
+recommendation names the run in its explanation (`RunAnswer`, or `RunAction`
+for a handed-over call):
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: integrations/decisions_fabric/test/admit_example.gleam#fabric-admit -->
+```gleam
+import decisions_fabric
+
+/// What became of a finished run.
+pub type Admitted {
+  Recommended(Occurrence(String))
+  FailedAttempt(List(Attempt))
+}
+
+/// Admit a run that finished: what its model received, kept as evidence,
+/// and its answer recommended; or, for a run that did not answer, the
+/// failed attempt with the reads it received, kept the same way. Safe to
+/// deliver again.
+pub fn admit(
+  store: Memory,
+  evidence: Evidence(Tx),
+  snapshot: run.Snapshot(String),
+) -> Result(Admitted, String) {
+  let reads = [decisions_fabric.read(balance())]
+  use received <- result.try(
+    decisions_fabric.received(snapshot, reads:)
+    |> result.replace_error("the run has not finished"),
+  )
+  let key = key(snapshot)
+  let trigger = Trigger("run", run.id_to_string(snapshot.run))
+  let about = Subject("account", "acme")
+  memory.transaction(store, fn(tx) {
+    use admission <- result.try(decisions_fabric.recommendation(
+      received,
+      output: answer,
+      by: teller,
+      signals: [],
+      keeping: evidence,
+      in: tx,
+    ))
+    case admission {
+      decisions_fabric.Recommend(recommendation) ->
+        decisions.proposal(
+          trigger:,
+          about:,
+          context:,
+          recommending: recommendation,
+        )
+        |> decisions.recommend_once(desk(), tx, key:, proposal: _)
+        |> result.map(Recommended)
+        |> result.map_error(decisions.describe)
+      // The run did not answer, or read one question twice with two
+      // contents.
+      decisions_fabric.RecordFailure(failure) ->
+        fail_once(tx, key, trigger, about, failure)
+    }
+  })
+}
+
+/// The run's answer as the point's output, or the cause it has none.
+fn answer(ended: run.Outcome(String)) -> Result(String, model.Cause) {
+  case ended {
+    run.Completed(answer:) -> Ok(answer)
+    _ -> Error(model.ProviderFailed("teller", run.describe_outcome(ended)))
+  }
+}
+
+/// `record_failure` records an attempt on every call, so a job delivered
+/// again records it only when the run's attempt is not on the record yet.
+fn fail_once(tx, key, trigger, about, failure) -> Result(Admitted, String) {
+  let attempts = case decisions.read_record(desk(), tx, key:) {
+    Ok(decisions.NotBegun(pending)) -> pending.attempts
+    Ok(decisions.Begun(known)) -> known.attempts
+    Error(_) -> []
+  }
+  case list.any(attempts, fn(attempt) { attempt.trigger == trigger }) {
+    True -> Ok(attempts)
+    False ->
+      decisions.record_failure(desk(), tx, key:, trigger:, about:, failure:)
+  }
+  |> result.map(FailedAttempt)
+  |> result.map_error(decisions.describe)
+}
+
+```
+
+<!-- prettier-ignore-end -->
+
+A candidate agent replays an exported example through the same rule: bind its
+read tools with `decisions_fabric.answered` over the example's sources, and
+turn its finished run into the model's answer with `decisions_fabric.replayed`,
+which asks the record again for every read the agent asked and fails with
+`NotRecorded` where it holds none. `learning.replay` then lists that example
+as unanswered instead of scoring an answer the model gave without its reads:
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: integrations/decisions_fabric/test/admit_example.gleam#fabric-replay -->
+```gleam
+import decisions/learning
+import fabric
+import fabric/agent.{type Agent}
+import fabric/store.{type Store}
+import gleam/option.{None}
+import gleam/time/duration
+
+/// A candidate Fabric agent as a `decisions` model, for `learning.replay`:
+/// its read tools answer from the example it is given (`answered`), and a
+/// read the record does not hold fails it with `NotRecorded`, so the
+/// replay lists the example as unanswered instead of scoring a guess.
+pub fn candidate(
+  runs: Store,
+  agent: fn(model.Sources) -> Agent(Nil, String),
+) -> model.Model(String) {
+  model.new(fn(_context, sources) {
+    let within = duration.seconds(10)
+    let assert Ok(handle) =
+      fabric.start(
+        runs,
+        agent(sources),
+        id: run.new_id(),
+        context: Nil,
+        prompt: "What is the balance?",
+        correlation: None,
+      )
+    let _ = fabric.await(handle, within:)
+    let assert Ok(snapshot) = fabric.snapshot(handle)
+    use received <- result.try(
+      decisions_fabric.received(snapshot, reads: [
+        decisions_fabric.read(balance()),
+      ])
+      |> result.replace_error(model.failure(model.Deadline(within))),
+    )
+    use output <- result.map(decisions_fabric.replayed(
+      received,
+      by: sources,
+      output: answer,
+    ))
+    vocabulary.Recommendation(
+      output:,
+      by: Agent(kind: "teller", version: "2"),
+      explanation: vocabulary.RunAnswer(run.id_to_string(snapshot.run)),
+      signals: [],
+      reads: vocabulary.no_reads,
+    )
+  })
+}
+
+/// How a candidate scores against the recorded examples.
+pub fn score(
+  examples: List(learning.Example(String)),
+  candidate: model.Model(String),
+) -> learning.Replay {
+  learning.replay(examples, candidate, same: fn(a, b) { a == b })
+}
+```
+
+<!-- prettier-ignore-end -->
+
+See the
+[package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_fabric/README.md)
+and [ADR-0091](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0091-a-fabric-runs-reads-are-derived-from-its-record.md#adr-0091).
 
 ## What is guaranteed, and by what
 

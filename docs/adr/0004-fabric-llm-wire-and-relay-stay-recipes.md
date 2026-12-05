@@ -2,6 +2,8 @@
 
 <a id="adr-0004"></a>
 
+Its rule that no package depends on Fabric is superseded by [ADR-0091](0091-a-fabric-runs-reads-are-derived-from-its-record.md#adr-0091): `decisions_fabric` derives a Fabric run's reads from its record. llm_wire and Relay stay recipes.
+
 ## Decision
 
 - None of the three packages depends on Fabric, llm_wire or Relay. Each join is compiled application code, kept in the Oversight example applications.

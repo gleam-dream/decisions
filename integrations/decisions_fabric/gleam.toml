@@ -1,0 +1,21 @@
+# What a Fabric agent run read, as decisions reads: the reads one run's
+# model received, kept as evidence, and the recommendation that names the
+# run. A separate package, so that neither core depends on the other.
+name = "decisions_fabric"
+version = "0.1.0"
+target = "erlang"
+gleam = ">= 1.18.0"
+licenses = ["Apache-2.0"]
+description = "What a Fabric agent run read, as decisions reads: one content per read, kept as evidence, and the recommendation that names the run."
+repository = { type = "github", user = "gleam-dream", repo = "decisions" }
+
+[dependencies]
+decisions = ">= 0.5.0 and < 0.6.0"
+fabric = ">= 0.8.0 and < 0.9.0"
+gleam_stdlib = ">= 0.70.0 and < 2.0.0"
+json_blueprint = ">= 3.0.0 and < 4.0.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
+gleam_erlang = ">= 1.0.0 and < 2.0.0"
+gleam_time = ">= 1.11.0 and < 2.0.0"

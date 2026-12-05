@@ -4,6 +4,7 @@
 #   .                              the core package: build, gleam test
 #   examples/usage                 build, gleam test
 #   integrations/decisions_otp     build, gleam test
+#   integrations/decisions_fabric  build, gleam test
 #   integrations/decisions_postgres  build, scripts/test-postgres.sh
 #   scripts/check_negative.sh      compiler-negative fixtures still fail
 #   scripts/check_javascript.sh    the core on the JavaScript target
@@ -39,7 +40,7 @@ skip() {
 native_output="$(mktemp -d)"
 trap 'rm -rf "$native_output"' EXIT
 
-for package in . examples/usage integrations/decisions_otp integrations/decisions_postgres; do
+for package in . examples/usage integrations/decisions_otp integrations/decisions_fabric integrations/decisions_postgres; do
   if [[ ! -f "$package/gleam.toml" ]]; then
     skip "$package does not exist yet (no $package/gleam.toml)"
     continue
