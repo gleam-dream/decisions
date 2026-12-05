@@ -309,7 +309,7 @@ pub fn admitted(
         received,
         output:,
         by: vocabulary.Agent(kind: "teller", version: "1"),
-        signals: [],
+        signals: fn(_) { [] },
         keeping: memory.evidence(),
         in: tx,
       )

@@ -94,7 +94,7 @@ pub fn read(definition: tool.Definition(input, output)) -> Read {
     question: fn(arguments) {
       codec.decode_json(input, arguments)
       |> result.replace_error(Nil)
-      |> result.try(argument(input, _))
+      |> result.try(canonical_text(input, _))
     },
     returns: fn(content) { result.is_ok(codec.decode_json(output, content)) },
   )
@@ -118,7 +118,7 @@ pub fn answered(
   let output = tool.output_codec(definition)
   tool.read(definition, fn(_context, _call, value) {
     use argument <- result.try(
-      argument(input, value)
+      canonical_text(input, value)
       |> result.replace_error("the arguments do not encode"),
     )
     use content <- result.try(
@@ -130,9 +130,23 @@ pub fn answered(
   })
 }
 
-/// A read's argument: `value` encoded with the input codec, every object's
-/// keys sorted, as text.
-fn argument(input: codec.Codec(input), value: input) -> Result(String, Nil) {
+/// The argument a read of the tool `definition` defines, asked `input`,
+/// is named by: `input` encoded with the input codec, every object's keys
+/// sorted, as text. This is the `Ref.id` the record gives that read, so an
+/// application that needs one read, such as the order it is deciding on,
+/// finds it by this text and never builds it itself. `Error(Nil)` when the
+/// input codec does not encode `input`.
+pub fn argument(
+  definition: tool.Definition(input, output),
+  input: input,
+) -> Result(String, Nil) {
+  canonical_text(tool.input_codec(definition), input)
+}
+
+fn canonical_text(
+  input: codec.Codec(input),
+  value: input,
+) -> Result(String, Nil) {
   codec.encode(input, value)
   |> result.replace_error(Nil)
   |> result.map(fn(encoded) { value.to_string(canonical(encoded)) })
@@ -349,7 +363,13 @@ pub type Admission(output) {
 ///
 /// `output` decodes the point's output from how the run ended (its answer,
 /// or its handed-over call): the recommendation has it, the reads its model
-/// received and the run as its explanation. When `output` gives the cause
+/// received and the run as its explanation. `signals` computes the facts
+/// the recommendation reports from the same reads, each with the content
+/// its model received, once, in the order first received: the pairs
+/// `learning.reads` gives an export. A read is named by its tool
+/// (`Ref.kind`) and its argument (`Ref.id`, built by `argument`), and its
+/// content is the tool's output as its output codec encodes it. A failure
+/// records no signals. When `output` gives the cause
 /// the application chose instead, because the run did not answer or its
 /// answer does not decode, the failure to record has that cause and the
 /// reads received before it. A run whose record gives one read two
@@ -363,7 +383,7 @@ pub fn recommendation(
   received: Received(answer),
   output output: fn(run.Outcome(answer)) -> Result(output, Cause),
   by by: Recommender,
-  signals signals: Facts,
+  signals signals: fn(List(#(Ref, String))) -> Facts,
   keeping evidence: Evidence(tx),
   in tx: tx,
 ) -> Result(Admission(output), String) {
@@ -377,7 +397,7 @@ pub fn recommendation(
             output:,
             by:,
             explanation: received.explanation,
-            signals:,
+            signals: signals(contents),
             reads:,
           ))
         Error(cause) -> RecordFailure(Failure(cause:, evidence: [], reads:))

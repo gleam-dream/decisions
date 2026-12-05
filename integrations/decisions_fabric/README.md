@@ -25,13 +25,14 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
 
 ## The module
 
-| Function                                                                      | What it does                                                                                                                                                                                                                                                                                                                          |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read(definition)`                                                            | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).                                                                                                                     |
-| `answered(definition, by: sources)`                                           | The same tool bound with `tool.read` to answer from `decisions` `Sources`: it asks `sources.read` with the argument `read` names, and decodes the content with the output codec. A candidate agent built with it replays an exported example from `model.recorded`.                                                                   |
-| `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`), and so is a list naming one tool twice (`ListedTwice`).                                                          |
-| `recommendation(received, output:, by:, signals:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to record: `Recommend` the output `output` decodes from how the run ended, with the reads and `RunAnswer(run)` or `RunAction(run, action)`; or `RecordFailure` with the cause the application chose, or for a contradicted run. Safe to deliver again. |
-| `replayed(received, by: sources, output:)`                                    | A candidate run replayed over `sources` as a `decisions` model returns it: every question a listed tool's body was asked is asked of `sources` again, and a read the record does not hold fails with `NotRecorded`, so `learning.replay` lists the example as unanswered; otherwise the output `output` decodes.                      |
+| Function                                                                      | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read(definition)`                                                            | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).                                                                                                                                                                                                                                    |
+| `argument(definition, input)`                                                 | The argument the record names a read of `definition` asked `input` by: the input encoded with the input codec, every object's keys sorted. The `Ref.id` to find one read by, without building the key yourself.                                                                                                                                                                                                                                      |
+| `answered(definition, by: sources)`                                           | The same tool bound with `tool.read` to answer from `decisions` `Sources`: it asks `sources.read` with the argument `read` names, and decodes the content with the output codec. A candidate agent built with it replays an exported example from `model.recorded`.                                                                                                                                                                                  |
+| `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`), and so is a list naming one tool twice (`ListedTwice`).                                                                                                                                                                         |
+| `recommendation(received, output:, by:, signals:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to record: `Recommend` the output `output` decodes from how the run ended, with the signals `signals` computes from the reads received (each `#(Ref, content)`, in the order first received), the reads, and `RunAnswer(run)` or `RunAction(run, action)`; or `RecordFailure` with the cause the application chose, or for a contradicted run. Safe to deliver again. |
+| `replayed(received, by: sources, output:)`                                    | A candidate run replayed over `sources` as a `decisions` model returns it: every question a listed tool's body was asked is asked of `sources` again, and a read the record does not hold fails with `NotRecorded`, so `learning.replay` lists the example as unanswered; otherwise the output `output` decodes.                                                                                                                                     |
 
 What counts as a read:
 
@@ -84,6 +85,26 @@ The same file holds a candidate agent as a `decisions` model (region
 example's sources, and `replayed` fails it with `NotRecorded` when it asked
 a read the record does not hold, so `learning.replay` lists the example as
 unanswered rather than scoring a guess.
+
+The example's signal is the balance the agent read for one account: it finds
+that read by its tool and by `argument(balance(), "acme")`, and decodes the
+content with the tool's output codec.
+
+## Adopting it
+
+**Causes to retry on.** A `RecordFailure` carries `Contradicted(read,
+argument)`, which the package gives, or the cause your `output` returns;
+`replayed` also passes on what its `Sources` fail with (`NotRecorded` from
+`model.recorded`). Nothing else. `Contradicted` is not retryable, and a run
+that ended gives the same failure every time it is read, so treat every
+`RecordFailure` as final for that run.
+
+**Records from before.** If your records named a read by your own argument,
+such as a bare id, they differ from the canonical JSON this package names it
+by. To replay them, wrap the example's `Sources` so a read asked by the
+canonical argument falls back to the old argument you derive from it, and
+give that `Sources` to `answered` and `replayed`. The package stays out of
+it: only you know the old argument.
 
 The rules, and why, are in
 [ADR 0091](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0091-a-fabric-runs-reads-are-derived-from-its-record.md).
