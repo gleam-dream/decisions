@@ -38,8 +38,11 @@ What counts as a read:
 - A call of a listed tool whose result reached the model: `Succeeded`, or
   `Reconciled` with an output the tool could have returned (it decodes with
   the output codec; Fabric places a reconciliation's content in the
-  transcript), in a turn after which the run asked its model again
-  (`action.id.turn < snapshot.turns_used`). A result in a last batch the run
+  transcript), once a model attempt was started with it
+  (`action.id.turn < snapshot.turns_used`). Fabric commits the attempt
+  before it sends the request, so a runner lost in between, on a run then
+  cancelled, counts results no request carried; only a failure's reads can
+  hold them. A result in a last batch the run
   ended before sending (cancelled, failed, handed over on an approval) never
   reached a model.
 - Not a reconciled failure or an unconfirmed note, which say there was no

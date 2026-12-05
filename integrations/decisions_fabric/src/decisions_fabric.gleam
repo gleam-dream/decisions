@@ -28,8 +28,8 @@
 //// result reached the model: `Succeeded`, or `Reconciled` with an output
 //// the tool could have returned (Fabric places a reconciliation's content
 //// in the transcript; a reconciled failure or an unconfirmed note is not a
-//// read, as a failed call is not), in a turn after which the
-//// run asked its model again. A result of the run's last batch that the
+//// read, as a failed call is not), once a model attempt was started
+//// with it. A result of the run's last batch that the
 //// run ended before sending (cancelled, failed, handed over on an
 //// approval) never reached a model, and is not a read. A call that failed,
 //// was denied, rejected, withdrawn or handed over is not a read, and a
@@ -268,8 +268,11 @@ fn body_asked(action: run.ActionRecord) -> Bool {
 /// Fabric puts a turn's results in the transcript all together, once
 /// every call of the turn has one, and then starts the next model attempt
 /// with them; a turn whose results never got there ends the run without
-/// another attempt. So a result reached a model exactly when the run
-/// started a model attempt after the action's turn. A delegation's result
+/// another attempt. So a result counts when a model attempt was started
+/// with it: the run started one after the action's turn. Fabric commits
+/// the started attempt before it sends the request, so a runner lost in
+/// between, on a run then cancelled, counts results no request carried;
+/// only a failure's reads can hold them. A delegation's result
 /// is the sub-agent's answer, never a read.
 fn reached(
   snapshot: Snapshot(answer),

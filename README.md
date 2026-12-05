@@ -2297,7 +2297,7 @@ tools run in Fabric's processes, not under `model.run`. The finished run's
 record holds every call with its arguments and the result its model
 received, and `decisions_fabric` reads it as `decisions` reads a model: each
 call of a tool you list whose result reached the model (`Succeeded`, or
-`Reconciled`, in a turn after which the run asked its model again) is a read named `model.reference(tool, arguments, result)`,
+`Reconciled`, once a model attempt was started with it) is a read named `model.reference(tool, arguments, result)`,
 once, in the order first received, with the arguments compared as Fabric
 compares a `tool.read` call. A failed call is not a read, nor is a
 delegation: a sub-agent's run reads for itself. Fabric 0.8 answers a
