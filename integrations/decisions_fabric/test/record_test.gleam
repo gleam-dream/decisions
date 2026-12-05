@@ -1,18 +1,18 @@
 //// A run's recommendation on a decisions record: its reads kept as
 //// evidence, recorded, exported and replayed without the run.
 
-import admit_example.{FailedAttempt, Recommended, context, desk, teller}
+import admit_example.{FailedAttempt, Recommended, desk}
 import decisions
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
 import decisions/model.{type Evidence, Contradicted, Evidence, ProviderFailed}
-import decisions/vocabulary.{Recommendation}
+import decisions/vocabulary
+import decisions_fabric
 import fabric/run
 import fabric/store
 import gleam/int
 import gleam/list
 import gleam/result
-import gleam/string
 import gleam/time/timestamp
 import support.{Call, Fail, Finish}
 
@@ -115,32 +115,42 @@ pub fn the_recommendation_is_recorded_exported_and_replayed_test() {
       from: archive,
     )
   assert list.map(learning.reads(example), fn(pair) { pair.0 }) == reads
-  // A candidate that reads what the agent read, by name and argument,
-  // replays from the record alone and receives what the agent received.
-  let candidate =
-    model.new(fn(_context, sources: model.Sources) {
-      use contents <- result.map(
-        list.try_map(reads, fn(read) { sources.read(read.kind, read.id) }),
-      )
-      Recommendation(
-        output: string.join(contents, "|"),
-        by: teller,
-        explanation: vocabulary.RuleFired("replay"),
-        signals: [],
-        reads: vocabulary.no_reads,
-      )
-    })
-  let assert Ok(replayed) =
-    model.run(
-      candidate,
-      context,
-      model.recorded(
-        context: learning.context(example),
-        reads: learning.reads(example),
+  // A candidate Fabric agent whose read tool answers from the example
+  // asks with its own spelling of the arguments, and receives what the
+  // agent received, from the record alone.
+  let sources =
+    model.recorded(
+      context: learning.context(example),
+      reads: learning.reads(example),
+    )
+  let replayed =
+    support.finished(
+      support.agent(
+        "candidate",
+        [
+          Call([#("balance", "{ \"account\" : \"acme\" }")]),
+          Call([#("balance", beta)]),
+          Finish,
+        ],
+        fn() { [decisions_fabric.answered(support.balance(), by: sources)] },
       ),
     )
-  assert replayed.output == known.recommendation.output
-  assert replayed.reads == known.recommendation.reads
+  let assert run.Finished(run.Completed(answer)) = replayed.status
+  assert answer == known.recommendation.output
+  assert support.reads(replayed, [decisions_fabric.read(support.balance())])
+    == Ok(reads)
+}
+
+pub fn a_read_the_record_does_not_hold_is_a_failure_the_model_sees_test() {
+  let sources = model.recorded(context: [], reads: [])
+  let replayed =
+    support.finished(
+      support.agent("candidate", [Call([#("balance", acme)]), Finish], fn() {
+        [decisions_fabric.answered(support.balance(), by: sources)]
+      }),
+    )
+  let assert [action] = replayed.actions
+  let assert run.ToolFailed(_) = action.state
 }
 
 pub fn a_failed_run_is_a_failed_attempt_with_its_reads_test() {

@@ -44,7 +44,9 @@
 //// record still holds two contents for one read, the run fails with
 //// `decisions/model.Contradicted`, and nothing is dropped or renamed.
 
-import decisions/model.{type Cause, type Evidence, type Failure, Failure}
+import decisions/model.{
+  type Cause, type Evidence, type Failure, type Sources, Failure,
+}
 import decisions/vocabulary.{
   type Explanation, type Facts, type Reads, type Recommendation,
   type Recommender, type Ref, Recommendation, RunAction, RunAnswer,
@@ -76,13 +78,48 @@ pub opaque type Read {
 pub fn read(definition: tool.Definition(input, output)) -> Read {
   let input = tool.input_codec(definition)
   Read(name: tool.name(definition), question: fn(arguments) {
-    use decoded <- result.try(
-      codec.decode_json(input, arguments) |> result.replace_error(Nil),
-    )
-    codec.encode(input, decoded)
+    codec.decode_json(input, arguments)
     |> result.replace_error(Nil)
-    |> result.map(fn(encoded) { value.to_string(canonical(encoded)) })
+    |> result.try(argument(input, _))
   })
+}
+
+/// The tool `definition` defines, bound with `tool.read` to answer from
+/// `sources` (`decisions/model.Sources`) instead of the world: a call asks
+/// `sources.read` with the tool's name and the call's arguments as `read`
+/// names them, and returns the content decoded with the output codec. Give
+/// a candidate agent its read tools this way, over
+/// `model.recorded(context: learning.context(example), reads:
+/// learning.reads(example))`, and it receives what the recorded agent
+/// received, from the record alone. A read the sources do not answer is a
+/// failure the model sees, with the cause described.
+pub fn answered(
+  definition: tool.Definition(input, output),
+  by sources: Sources,
+) -> tool.Tool(context) {
+  let name = tool.name(definition)
+  let input = tool.input_codec(definition)
+  let output = tool.output_codec(definition)
+  tool.read(definition, fn(_context, _call, value) {
+    use argument <- result.try(
+      argument(input, value)
+      |> result.replace_error("the arguments do not encode"),
+    )
+    use content <- result.try(
+      sources.read(name, argument)
+      |> result.map_error(fn(failure: Failure) { model.describe(failure.cause) }),
+    )
+    codec.decode_json(output, content)
+    |> result.map_error(codec.describe_decode_error)
+  })
+}
+
+/// A read's argument: `value` encoded with the input codec, every object's
+/// keys sorted, as text.
+fn argument(input: codec.Codec(input), value: input) -> Result(String, Nil) {
+  codec.encode(input, value)
+  |> result.replace_error(Nil)
+  |> result.map(fn(encoded) { value.to_string(canonical(encoded)) })
 }
 
 /// `item` with the members of every object sorted by key, as Fabric makes
