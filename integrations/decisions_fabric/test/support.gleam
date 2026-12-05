@@ -53,7 +53,7 @@ fn serve(source: Source, served: Int) -> Nil {
 }
 
 /// How many reads the source served before this one.
-fn next(source: Source) -> Int {
+pub fn next(source: Source) -> Int {
   process.call(source, 5000, Next)
 }
 
@@ -227,8 +227,21 @@ pub fn agent_with(
   tools: fn() -> List(tool.Tool(Nil)),
   policy: Policy(Nil),
 ) -> Agent(Nil, String) {
+  configured(name, steps, tools, policy, fn(spec) { spec })
+}
+
+/// An agent whose spec `configure` changes: its limits, its approvers.
+pub fn configured(
+  name: String,
+  steps: List(Step),
+  tools: fn() -> List(tool.Tool(Nil)),
+  policy: Policy(Nil),
+  configure: fn(agent.Spec(Nil, String)) -> agent.Spec(Nil, String),
+) -> Agent(Nil, String) {
   let assert Ok(built) =
-    agent.build(fn() { agent.new(name, script(steps), tools(), policy) })
+    agent.build(fn() {
+      agent.new(name, script(steps), tools(), policy) |> configure
+    })
   built
 }
 

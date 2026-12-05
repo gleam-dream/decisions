@@ -30,7 +30,10 @@
 ////
 //// A read is a call of a tool the application lists with `read` whose
 //// result reached the model: `Succeeded`, or `Reconciled` (Fabric places a
-//// reconciliation's content in the transcript). A call that failed, was
+//// reconciliation's content in the transcript), in a turn after which the
+//// run asked its model again. A result of the run's last batch that the
+//// run ended before sending (cancelled, failed, handed over on an
+//// approval) never reached a model, and is not a read. A call that failed, was
 //// denied, rejected, withdrawn or handed over is not a read, and a
 //// delegation to a sub-agent never is: a sub-agent's run is a run of its
 //// own, and its reads are not this run's.
@@ -53,7 +56,7 @@ import decisions/vocabulary.{
 import fabric/run.{type Snapshot}
 import fabric/tool
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleam/result
 import gleam/string
 import json/blueprint/codec
@@ -134,13 +137,7 @@ pub fn received(
       use tool <- result.try(
         list.find(tools, fn(tool) { tool.name == action.call.name }),
       )
-      use content <- result.map(case action.child, action.state {
-        // A delegation: the sub-agent's answer, never a read.
-        Some(_), _ -> Error(Nil)
-        None, run.Succeeded(content:) | None, run.Reconciled(content:) ->
-          Ok(content)
-        None, _ -> Error(Nil)
-      })
+      use content <- result.map(reached(snapshot, action))
       let argument =
         tool.question(action.call.arguments_json)
         |> result.unwrap(action.call.arguments_json)
@@ -154,6 +151,25 @@ pub fn received(
     }),
   )
   Received(reads:, contents:, explanation: explanation(snapshot))
+}
+
+/// The result of `action` that reached the run's model. Fabric puts a
+/// turn's results in the transcript all together, once every call of the
+/// turn has one, and then starts the next model attempt with them; a turn
+/// whose results never got there ends the run without another attempt. So
+/// a result reached a model exactly when the run started a model attempt
+/// after the action's turn. A delegation's result is the sub-agent's
+/// answer, never a read.
+fn reached(
+  snapshot: Snapshot(answer),
+  action: run.ActionRecord,
+) -> Result(String, Nil) {
+  case action.id.turn < snapshot.turns_used, action.child, action.state {
+    True, None, run.Succeeded(content:)
+    | True, None, run.Reconciled(content:)
+    -> Ok(content)
+    _, _, _ -> Error(Nil)
+  }
 }
 
 fn explanation(snapshot: Snapshot(answer)) -> Explanation {
