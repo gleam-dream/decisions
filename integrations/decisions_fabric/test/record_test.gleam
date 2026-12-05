@@ -1,0 +1,190 @@
+//// A run's recommendation on a decisions record: its reads kept as
+//// evidence, recorded, exported and replayed without the run.
+
+import admit_example.{FailedAttempt, Recommended, context, desk, teller}
+import decisions
+import decisions/learning
+import decisions/memory.{type Memory, type Tx}
+import decisions/model.{type Evidence, Contradicted, Evidence, ProviderFailed}
+import decisions/vocabulary.{Recommendation}
+import fabric/run
+import fabric/store
+import gleam/int
+import gleam/list
+import gleam/result
+import gleam/string
+import gleam/time/timestamp
+import support.{Call, Fail, Finish}
+
+const acme = "{\"account\":\"acme\"}"
+
+const beta = "{\"account\":\"beta\"}"
+
+/// The store's evidence, counting what it writes.
+fn counting() -> Evidence(Tx) {
+  let kept = memory.evidence()
+  Evidence(get: kept.get, put: fn(tx, ref, content) {
+    let writes = memory.get(tx, "writes") |> result.try(int.parse)
+    memory.put(tx, "writes", int.to_string(result.unwrap(writes, 0) + 1))
+    kept.put(tx, ref, content)
+  })
+}
+
+fn writes(store: Memory) -> Int {
+  let assert Ok(writes) =
+    memory.transaction(store, fn(tx) {
+      Ok(memory.get(tx, "writes") |> result.try(int.parse) |> result.unwrap(0))
+    })
+  writes
+}
+
+fn resolver(store: Memory) -> model.Resolver {
+  fn(ref: vocabulary.Ref) {
+    memory.transaction(store, fn(tx) { memory.evidence().get(tx, ref) })
+    |> result.replace_error(
+      model.failure(model.NotRecorded(read: ref.kind, argument: ref.id)),
+    )
+  }
+}
+
+/// A run that read acme and beta and answered with what it read, still in
+/// its run store.
+fn answered() -> #(run.Snapshot(String), store.Store) {
+  let source = support.source()
+  let runs = support.runs()
+  let #(handle, _) =
+    support.start(
+      runs,
+      support.agent(
+        "teller",
+        [Call([#("balance", acme)]), Call([#("balance", beta)]), Finish],
+        fn() { [support.read_of(support.balance(), source)] },
+      ),
+    )
+  #(support.snapshot(handle), runs)
+}
+
+pub fn evidence_is_kept_once_and_outlives_the_run_test() {
+  let store = memory.new()
+  let #(snapshot, runs) = answered()
+  let assert Ok(Recommended(first)) =
+    admit_example.admit(store, counting(), snapshot)
+  // The job is delivered again: one occurrence, and no evidence written
+  // twice.
+  let assert Ok(Recommended(again)) =
+    admit_example.admit(store, counting(), snapshot)
+  assert again == first
+  assert writes(store) == 2
+  // Fabric no longer holds the run.
+  let assert Ok(Nil) = store.stop(runs)
+  let resolve = resolver(store)
+  let assert [acme_read, beta_read] =
+    vocabulary.received(first.recommendation.reads)
+  let assert Ok(acme_content) = resolve(acme_read)
+  let assert Ok(beta_content) = resolve(beta_read)
+  assert first.recommendation.output == acme_content <> "|" <> beta_content
+  assert acme_read.revision == model.digest(acme_content)
+}
+
+pub fn the_recommendation_is_recorded_exported_and_replayed_test() {
+  let store = memory.new()
+  let #(snapshot, runs) = answered()
+  let assert Ok(Recommended(known)) =
+    admit_example.admit(store, memory.evidence(), snapshot)
+  let assert Ok(Nil) = store.stop(runs)
+  // What the record gives back is what was recommended.
+  let assert Ok(read_back) =
+    memory.transaction(store, decisions.read(desk(), _, occurrence: known.id))
+  assert read_back == known
+  let reads = vocabulary.received(known.recommendation.reads)
+  let assert [_, _] = reads
+  assert known.recommendation.explanation
+    == vocabulary.RunAnswer(run: run.id_to_string(snapshot.run))
+  // The export needs nothing from the run: the evidence holds every read,
+  // so the archive adds none.
+  let archive =
+    learning.Archive(
+      render: fn(_) { Ok("What is the balance?") },
+      reads: fn(_) { [] },
+      content: resolver(store),
+    )
+  let assert Ok(example) =
+    learning.example(
+      known,
+      as_of: timestamp.from_unix_seconds(4_000_000_000),
+      from: archive,
+    )
+  assert list.map(learning.reads(example), fn(pair) { pair.0 }) == reads
+  // A candidate that reads what the agent read, by name and argument,
+  // replays from the record alone and receives what the agent received.
+  let candidate =
+    model.new(fn(_context, sources: model.Sources) {
+      use contents <- result.map(
+        list.try_map(reads, fn(read) { sources.read(read.kind, read.id) }),
+      )
+      Recommendation(
+        output: string.join(contents, "|"),
+        by: teller,
+        explanation: vocabulary.RuleFired("replay"),
+        signals: [],
+        reads: vocabulary.no_reads,
+      )
+    })
+  let assert Ok(replayed) =
+    model.run(
+      candidate,
+      context,
+      model.recorded(
+        context: learning.context(example),
+        reads: learning.reads(example),
+      ),
+    )
+  assert replayed.output == known.recommendation.output
+  assert replayed.reads == known.recommendation.reads
+}
+
+pub fn a_failed_run_is_a_failed_attempt_with_its_reads_test() {
+  let store = memory.new()
+  let source = support.source()
+  let snapshot =
+    support.finished(
+      support.agent("teller", [Call([#("balance", acme)]), Fail], fn() {
+        [support.read_of(support.balance(), source)]
+      }),
+    )
+  let assert run.Finished(run.Failed(_)) = snapshot.status
+  let assert Ok(FailedAttempt([attempt])) =
+    admit_example.admit(store, memory.evidence(), snapshot)
+  let assert ProviderFailed(..) = attempt.failure.cause
+  let assert [read] = vocabulary.received(attempt.failure.reads)
+  assert read.kind == "balance" && read.id == acme
+  let assert Ok(_) = resolver(store)(read)
+  // Delivered again, the attempt is on the record once.
+  let assert Ok(FailedAttempt([again])) =
+    admit_example.admit(store, memory.evidence(), snapshot)
+  assert again == attempt
+}
+
+pub fn a_contradicted_run_is_a_failed_attempt_without_reads_test() {
+  let store = memory.new()
+  let source = support.source()
+  let snapshot =
+    support.finished(
+      support.agent(
+        "teller",
+        [Call([#("balance", acme)]), Call([#("balance", acme)]), Finish],
+        fn() { [support.bound_to(support.balance(), source)] },
+      ),
+    )
+  let assert Ok(FailedAttempt([attempt])) =
+    admit_example.admit(store, memory.evidence(), snapshot)
+  assert attempt.failure.cause == Contradicted(read: "balance", argument: acme)
+  assert attempt.failure.reads == vocabulary.no_reads
+  // The run's answer was never recommended.
+  let assert Ok(decisions.NotBegun(_)) =
+    memory.transaction(store, decisions.read_record(
+      desk(),
+      _,
+      key: admit_example.key(snapshot),
+    ))
+}
