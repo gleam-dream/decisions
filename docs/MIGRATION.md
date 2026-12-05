@@ -12,6 +12,7 @@ the core's types, so each accepts only core 0.5; they are tagged once core
 | `decisions`          | 0.4.0 | 0.5.0 | `Sources.read` returns content; `model.Captured` and `learning.Read` removed; `vocabulary.Reads`; `Example` is opaque; a run reads a snapshot; `model.Contradicted`, `ContradictoryReads` and `learning.TwoContents`; `widened` is an overlay; each read is kept once; twenty-three conformance checks |
 | `decisions_otp`      | 0.4.0 | 0.5.0 | accepts core 0.5; an isolated child reads the snapshot; a killed model keeps its reads                                                                                                                                                                                                                 |
 | `decisions_postgres` | 0.5.0 | 0.6.0 | accepts core 0.5; no migration                                                                                                                                                                                                                                                                         |
+| `decisions_fabric`   | none  | 0.1.0 | new: the reads a Fabric 0.8 agent run received, as decisions reads (ADR-0091)                                                                                                                                                                                                                          |
 
 ```toml
 [dependencies]

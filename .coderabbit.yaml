@@ -12,9 +12,11 @@
 # gleam-otp, gleam-sql, grind, sinal, json-blueprint, modeling, testing,
 # design, tracker, gate, git.
 #
-# Packages: decisions (root, Hex), decisions_otp and decisions_postgres
-# (integrations/, Git tags). json_blueprint reaches the integrations through
-# the Hex core; they import no json/blueprint module.
+# Packages: decisions (root, Hex), decisions_otp, decisions_fabric and
+# decisions_postgres (integrations/, Git tags). json_blueprint reaches
+# decisions_otp and decisions_postgres through the Hex core; they import no
+# json/blueprint module. decisions_fabric depends on it directly, to compare a
+# Fabric tool's arguments with the tool's input codec.
 language: en-US
 tone_instructions: >-
   Literal and concise. Report only defects you can evidence from the diff, its
@@ -124,8 +126,8 @@ reviews:
     - path: "{src,integrations/*/src}/**/*.gleam"
       instructions: |
         Published library surface (gleam-lib). Exported constructors, fields,
-        variants, module paths and behavior of `decisions`, `decisions_otp`
-        and `decisions_postgres` outside their `internal` modules are the
+        variants, module paths and behavior of `decisions`, `decisions_otp`,
+        `decisions_fabric` and `decisions_postgres` outside their `internal` modules are the
         compatibility surface; `internal_modules` marks instability, not
         access control.
         - Flag a removed or changed export, variant, field or behavior in a
@@ -442,8 +444,8 @@ reviews:
         instructions: |
           Source: policy, gleam-lib. Warn if the diff removes or changes an
           exported function, type, constructor, field or module path outside
-          an `internal` module of decisions, decisions_otp or
-          decisions_postgres, and the pull request description does not call
+          an `internal` module of decisions, decisions_otp, decisions_fabric
+          or decisions_postgres, and the pull request description does not call
           the change breaking and give its migration. Pass otherwise.
       - name: Problem-first description
         mode: warning
