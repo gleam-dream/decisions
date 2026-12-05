@@ -90,5 +90,21 @@ The example's signal is the balance the agent read for one account: it finds
 that read by its tool and by `argument(balance(), "acme")`, and decodes the
 content with the tool's output codec.
 
+## Adopting it
+
+**Causes to retry on.** A `RecordFailure` carries `Contradicted(read,
+argument)`, which the package gives, or the cause your `output` returns;
+`replayed` also passes on what its `Sources` fail with (`NotRecorded` from
+`model.recorded`). Nothing else. `Contradicted` is not retryable, and a run
+that ended gives the same failure every time it is read, so treat every
+`RecordFailure` as final for that run.
+
+**Records from before.** If your records named a read by your own argument,
+such as a bare id, they differ from the canonical JSON this package names it
+by. To replay them, wrap the example's `Sources` so a read asked by the
+canonical argument falls back to the old argument you derive from it, and
+give that `Sources` to `answered` and `replayed`. The package stays out of
+it: only you know the old argument.
+
 The rules, and why, are in
 [ADR 0091](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0091-a-fabric-runs-reads-are-derived-from-its-record.md).
