@@ -20,6 +20,8 @@ const acme = "{\"account\":\"acme\"}"
 
 const beta = "{\"account\":\"beta\"}"
 
+const gamma = "{\"account\":\"gamma\"}"
+
 /// The store's evidence, counting what it writes.
 fn counting() -> Evidence(Tx) {
   let kept = memory.evidence()
@@ -118,13 +120,9 @@ pub fn the_recommendation_is_recorded_exported_and_replayed_test() {
   // A candidate Fabric agent whose read tool answers from the example
   // asks with its own spelling of the arguments, and receives what the
   // agent received, from the record alone.
-  let sources =
-    model.recorded(
-      context: learning.context(example),
-      reads: learning.reads(example),
-    )
-  let replayed =
-    support.finished(
+  let runs = support.runs()
+  let candidate =
+    admit_example.candidate(runs, fn(sources) {
       support.agent(
         "candidate",
         [
@@ -133,24 +131,27 @@ pub fn the_recommendation_is_recorded_exported_and_replayed_test() {
           Finish,
         ],
         fn() { [decisions_fabric.answered(support.balance(), by: sources)] },
-      ),
-    )
-  let assert run.Finished(run.Completed(answer)) = replayed.status
-  assert answer == known.recommendation.output
-  assert support.reads(replayed, [decisions_fabric.read(support.balance())])
-    == Ok(reads)
-}
-
-pub fn a_read_the_record_does_not_hold_is_a_failure_the_model_sees_test() {
-  let sources = model.recorded(context: [], reads: [])
-  let replayed =
-    support.finished(
-      support.agent("candidate", [Call([#("balance", acme)]), Finish], fn() {
-        [decisions_fabric.answered(support.balance(), by: sources)]
-      }),
-    )
-  let assert [action] = replayed.actions
-  let assert run.ToolFailed(_) = action.state
+      )
+    })
+  let assert Ok(replayed) = learning.answer(example, candidate)
+  assert replayed.output == known.recommendation.output
+  assert replayed.reads == known.recommendation.reads
+  assert admit_example.score([example], candidate).unanswered == []
+  // A candidate that asks a read the record does not hold is unanswered,
+  // with the cause the record gives, though its model answered.
+  let curious =
+    admit_example.candidate(runs, fn(sources) {
+      support.agent(
+        "curious",
+        [Call([#("balance", acme)]), Call([#("balance", gamma)]), Finish],
+        fn() { [decisions_fabric.answered(support.balance(), by: sources)] },
+      )
+    })
+  let assert [#(id, failure)] =
+    admit_example.score([example], curious).unanswered
+  assert id == known.id
+  assert failure.cause == model.NotRecorded(read: "balance", argument: gamma)
+  let assert Ok(Nil) = store.stop(runs)
 }
 
 pub fn a_failed_run_is_a_failed_attempt_with_its_reads_test() {

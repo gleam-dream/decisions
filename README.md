@@ -2394,6 +2394,78 @@ fn fail_once(tx, key, trigger, about, failure) -> Result(Admitted, String) {
   |> result.map(FailedAttempt)
   |> result.map_error(decisions.describe)
 }
+
+```
+
+<!-- prettier-ignore-end -->
+
+A candidate agent replays an exported example through the same rule: bind its
+read tools with `decisions_fabric.answered` over the example's sources, and
+turn its finished run into the model's answer with `decisions_fabric.replayed`,
+which asks the record again for every read the agent asked and fails with
+`NotRecorded` where it holds none. `learning.replay` then lists that example
+as unanswered instead of scoring an answer the model gave without its reads:
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: integrations/decisions_fabric/test/admit_example.gleam#fabric-replay -->
+```gleam
+import decisions/learning
+import fabric
+import fabric/agent.{type Agent}
+import fabric/store.{type Store}
+import gleam/option.{None}
+import gleam/time/duration
+
+/// A candidate Fabric agent as a `decisions` model, for `learning.replay`:
+/// its read tools answer from the example it is given (`answered`), and a
+/// read the record does not hold fails it with `NotRecorded`, so the
+/// replay lists the example as unanswered instead of scoring a guess.
+pub fn candidate(
+  runs: Store,
+  agent: fn(model.Sources) -> Agent(Nil, String),
+) -> model.Model(String) {
+  model.new(fn(_context, sources) {
+    let within = duration.seconds(10)
+    let assert Ok(handle) =
+      fabric.start(
+        runs,
+        agent(sources),
+        id: run.new_id(),
+        context: Nil,
+        prompt: "What is the balance?",
+        correlation: None,
+      )
+    let _ = fabric.await(handle, within:)
+    let assert Ok(snapshot) = fabric.snapshot(handle)
+    use received <- result.try(
+      decisions_fabric.received(snapshot, reads: [
+        decisions_fabric.read(balance()),
+      ])
+      |> result.replace_error(model.failure(model.Deadline(within))),
+    )
+    use output <- result.map(decisions_fabric.replayed(
+      received,
+      by: sources,
+      output: answer,
+    ))
+    vocabulary.Recommendation(
+      output:,
+      by: Agent(kind: "teller", version: "2"),
+      explanation: vocabulary.RunAnswer(run.id_to_string(snapshot.run)),
+      signals: [],
+      reads: vocabulary.no_reads,
+    )
+  })
+}
+
+/// How a candidate scores against the recorded examples.
+pub fn score(
+  examples: List(learning.Example(String)),
+  candidate: model.Model(String),
+) -> learning.Replay {
+  learning.replay(examples, candidate, same: fn(a, b) { a == b })
+}
 ```
 
 <!-- prettier-ignore-end -->

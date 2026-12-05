@@ -31,6 +31,7 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
 | `answered(definition, by: sources)`                                           | The same tool bound with `tool.read` to answer from `decisions` `Sources`: it asks `sources.read` with the argument `read` names, and decodes the content with the output codec. A candidate agent built with it replays an exported example from `model.recorded`.                                                                   |
 | `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`), and so is a list naming one tool twice (`ListedTwice`).                                                          |
 | `recommendation(received, output:, by:, signals:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to record: `Recommend` the output `output` decodes from how the run ended, with the reads and `RunAnswer(run)` or `RunAction(run, action)`; or `RecordFailure` with the cause the application chose, or for a contradicted run. Safe to deliver again. |
+| `replayed(received, by: sources, output:)`                                    | A candidate run replayed over `sources` as a `decisions` model returns it: every question a listed tool's body was asked is asked of `sources` again, and a read the record does not hold fails with `NotRecorded`, so `learning.replay` lists the example as unanswered; otherwise the output `output` decodes.                      |
 
 What counts as a read:
 
@@ -60,7 +61,7 @@ reconciliation followed by a fresh result can still give one read two
 contents; the run's failure is then `model.Contradicted`, which
 `recommendation` returns and the application records as a failed attempt.
 
-## Admitting a run
+## Admitting a run, and replaying a candidate
 
 `test/admit_example.gleam` is the job that admits a finished run, compiled and
 tested; the root README quotes it (region `fabric-admit`). In one
@@ -68,6 +69,12 @@ transaction `recommendation` keeps the evidence and says what to record,
 and the job recommends with `recommend_once` or records the failed attempt
 once. With the evidence kept, the export needs no
 `Archive.reads`: the record's reads resolve through the evidence.
+
+The same file holds a candidate agent as a `decisions` model (region
+`fabric-replay`): its read tools are bound with `answered` over the
+example's sources, and `replayed` fails it with `NotRecorded` when it asked
+a read the record does not hold, so `learning.replay` lists the example as
+unanswered rather than scoring a guess.
 
 The rules, and why, are in
 [ADR 0091](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0091-a-fabric-runs-reads-are-derived-from-its-record.md).

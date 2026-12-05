@@ -158,6 +158,9 @@ pub opaque type Received(answer) {
     /// The reads with their contents, or the failure of a run whose record
     /// gives one read two contents.
     reads: Result(#(Reads, List(#(Ref, String))), Failure),
+    /// Every question a listed tool's body was asked, as a name and an
+    /// argument, received or not: what a replay must find on the record.
+    asked: List(#(String, String)),
     explanation: Explanation,
   )
 }
@@ -203,6 +206,15 @@ pub fn received(
     run.Finished(ended) -> Ok(ended)
     run.Working | run.Unattended | run.Suspended(..) -> Error(NotFinished)
   })
+  let asked =
+    list.filter_map(snapshot.actions, fn(action) {
+      use tool <- result.try(
+        list.find(tools, fn(tool) { tool.name == action.call.name }),
+      )
+      use <- bool.guard(!body_asked(action), Error(Nil))
+      Ok(#(tool.name, argument_of(tool, action)))
+    })
+    |> list.unique
   let contents =
     list.filter_map(snapshot.actions, fn(action) {
       use tool <- result.try(
@@ -210,9 +222,7 @@ pub fn received(
       )
       use content <- result.try(reached(snapshot, action))
       use <- bool.guard(!tool.returns(content), Error(Nil))
-      let argument =
-        tool.question(action.call.arguments_json)
-        |> result.unwrap(action.call.arguments_json)
+      let argument = argument_of(tool, action)
       Ok(#(model.reference(name: tool.name, argument:, content:), content))
     })
     |> list.unique
@@ -222,7 +232,30 @@ pub fn received(
     |> result.map_error(fn(two) {
       model.failure(model.Contradicted(read: two.name, argument: two.argument))
     })
-  Received(ended:, reads:, explanation: explanation(snapshot))
+  Received(ended:, reads:, asked:, explanation: explanation(snapshot))
+}
+
+/// The call's arguments as `read` names them, or as sent when the
+/// definition no longer decodes them.
+fn argument_of(tool: Read, action: run.ActionRecord) -> String {
+  tool.question(action.call.arguments_json)
+  |> result.unwrap(action.call.arguments_json)
+}
+
+/// Whether the tool's body was asked the call's question: it ran, or the
+/// call took the result of a body that ran. A delegation is no read.
+fn body_asked(action: run.ActionRecord) -> Bool {
+  case action.child, action.state {
+    Some(_), _ -> False
+    None, run.Running
+    | None, run.Succeeded(_)
+    | None, run.ToolFailed(_)
+    | None, run.Uncertain(_)
+    | None, run.Reconciled(_)
+    | None, run.Faulted(_)
+    -> True
+    None, _ -> False
+  }
 }
 
 /// The result of `action` that reached the run's model, which `received`
@@ -355,4 +388,32 @@ fn keep(
       })
       |> result.replace(Nil)
   }
+}
+
+/// The answer of a candidate run replayed over `sources`, as a `decisions`
+/// model returns it: the output `output` decodes from how the run ended,
+/// or the failure that makes the replay list the example as unanswered.
+///
+/// Every question a listed tool's body was asked is asked of `sources`
+/// again: a read the record does not hold fails with the cause `sources`
+/// gives (`model.recorded` gives `NotRecorded(read, argument)`), though
+/// the candidate's model answered after its tool reported the failure, so
+/// a replay never scores an answer given without what the record holds.
+/// Call it on the run of a candidate agent whose read tools are bound with
+/// `answered` over the same `sources`. A run whose record gives one read
+/// two contents is that `Contradicted` failure; a cause `output` gives
+/// fails with the reads the run received.
+pub fn replayed(
+  received: Received(answer),
+  by sources: Sources,
+  output output: fn(run.Outcome(answer)) -> Result(output, Cause),
+) -> Result(output, Failure) {
+  use #(reads, _) <- result.try(received.reads)
+  use Nil <- result.try(
+    list.try_each(received.asked, fn(question) {
+      sources.read(question.0, question.1) |> result.replace(Nil)
+    }),
+  )
+  output(received.ended)
+  |> result.map_error(fn(cause) { Failure(cause:, evidence: [], reads:) })
 }
