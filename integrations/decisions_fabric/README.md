@@ -1,0 +1,62 @@
+# decisions_fabric
+
+[![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
+[![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
+
+A [Fabric](https://hexdocs.pm/fabric/) agent as the recommender of a
+[`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md)
+point. A finished run's record already holds every tool call with its
+arguments and the full result its model received; this package reads that
+record as `decisions` reads a model: one read per question, each with one
+content, kept as evidence, and a recommendation whose explanation names the
+run. The recommendation then replays exactly, from the decisions record
+alone, after Fabric no longer retains the run.
+
+## Install
+
+`decisions_fabric` is released by Git tag of this repository, not on Hex.
+
+```toml
+[dependencies]
+decisions = ">= 0.5.0 and < 0.6.0"
+fabric = ">= 0.8.0 and < 0.9.0"
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.1.0", path = "integrations/decisions_fabric" }
+```
+
+## The module
+
+| Function                                           | What it does                                                                                                                                                                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `read(definition)`                                 | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).              |
+| `received(snapshot, reads:)`                       | The reads the run's model received, each once in the order first received, named `model.reference(tool, argument, result)`. `Contradicted(read, argument)` when the record gives one read two contents.                        |
+| `reads(received)`                                  | The reads, as the `vocabulary.Reads` a recommendation or a failure carries.                                                                                                                                                    |
+| `capture(received, into: evidence, in: tx)`        | Keeps each read's content as evidence through `model.capture`, in the transaction that recommends. Safe to repeat.                                                                                                             |
+| `recommendation(received, output:, by:, signals:)` | The recommendation: the output the application decoded, the reads, and `RunAnswer(run)` or, for a run that handed a call over, `RunAction(run, action)`. Given the cause the application chose instead, the failure to record. |
+
+What counts as a read:
+
+- A call of a listed tool whose result reached the model: `Succeeded`, or
+  `Reconciled`, since Fabric places a reconciliation's content in the
+  transcript.
+- Not a call that failed (`ToolFailed`): a failed read is not remembered,
+  in Fabric or in `decisions`, so a retry that then succeeds is the read.
+- Not a delegation. A sub-agent's run is its own: its reads are not in this
+  run's record, and the delegation's answer is not a read.
+
+Fabric 0.8 answers a `tool.read` tool's repeated question from its first
+result, so a run that only 0.8 nodes touched holds one content per read. A
+tool bound with `tool.bind`, a run a Fabric 0.7 node touched, or a
+reconciliation followed by a fresh result can still give one read two
+contents; `received` then fails with `model.Contradicted`, which the
+application records as a failed attempt.
+
+## Admitting a run
+
+`test/admit_example.gleam` is the job that admits a finished run, compiled and
+tested; the root README quotes it (region `fabric-admit`). In one
+transaction it keeps the evidence and recommends with `recommend_once`, or
+records the failed attempt once. With the evidence kept, the export needs no
+`Archive.reads`: the record's reads resolve through the evidence.
+
+The rules, and why, are in
+[ADR 0091](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0091-a-fabric-runs-reads-are-derived-from-its-record.md).
