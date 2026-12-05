@@ -71,7 +71,10 @@ tested; the root README quotes it (region `fabric-admit`). In one
 transaction `recommendation` keeps the evidence and says what to record,
 and the job recommends with `recommend_once` or records the failed attempt
 once. With the evidence kept, the export needs no
-`Archive.reads`: the record's reads resolve through the evidence.
+`Archive.reads`: the record's reads resolve through the evidence. When the evidence
+store fails, `recommendation` returns its `Error`; rolling back what was kept
+before it is the job's transaction's to do, and evidence left behind is
+harmless, since it never changes and is named by its digest.
 
 The same file holds a candidate agent as a `decisions` model (region
 `fabric-replay`): its read tools are bound with `answered` over the

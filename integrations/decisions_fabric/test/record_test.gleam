@@ -199,3 +199,37 @@ pub fn a_contradicted_run_is_a_failed_attempt_without_reads_test() {
       key: admit_example.key(snapshot),
     ))
 }
+
+/// The store's evidence, whose second write fails.
+fn failing_second() -> Evidence(Tx) {
+  let kept = memory.evidence()
+  Evidence(get: kept.get, put: fn(tx, ref, content) {
+    let writes = memory.get(tx, "writes") |> result.try(int.parse)
+    let writes = result.unwrap(writes, 0) + 1
+    memory.put(tx, "writes", int.to_string(writes))
+    case writes {
+      2 -> Error("the evidence store is full")
+      _ -> kept.put(tx, ref, content)
+    }
+  })
+}
+
+pub fn a_failed_evidence_write_records_nothing_test() {
+  let store = memory.new()
+  let #(snapshot, runs) = answered()
+  let assert Error("the evidence store is full") =
+    admit_example.admit(store, failing_second(), snapshot)
+  let assert Ok(Nil) = store.stop(runs)
+  // The job's transaction rolled back: no occurrence, and the read kept
+  // before the failure went with it.
+  let assert Error(decisions.UnknownOccurrence) =
+    memory.transaction(store, decisions.read_record(
+      desk(),
+      _,
+      key: admit_example.key(snapshot),
+    ))
+  assert writes(store) == 0
+  // Delivered again with a working store, the run is recommended.
+  let assert Ok(Recommended(_)) =
+    admit_example.admit(store, memory.evidence(), snapshot)
+}

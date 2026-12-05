@@ -334,8 +334,10 @@ pub type Admission(output) {
 /// kept as evidence first, under the reference the record names it by
 /// (`decisions/model.capture`), in `tx`, so a card and the export resolve
 /// the record after Fabric no longer retains the run. Call it in the
-/// transaction that recommends or records the failure; an `Error` is the
-/// evidence store's, and the transaction rolls back.
+/// transaction that recommends or records the failure. An `Error` is the
+/// evidence store's: what was kept before it stays kept unless the caller
+/// rolls its transaction back, which is the caller's to do. Evidence left
+/// behind is harmless: it never changes and is named by its digest.
 ///
 /// `output` decodes the point's output from how the run ended (its answer,
 /// or its handed-over call): the recommendation has it, the reads its model
