@@ -2306,10 +2306,12 @@ content per read; a record that still gives one read two contents (a
 `tool.bind` tool, a run a Fabric 0.7 node touched, a reconciliation followed
 by a fresh result) is `model.Contradicted`.
 
-The job that admits a finished run keeps every read's content as evidence in
-the transaction that recommends, so the card and the export resolve the
-record after Fabric drops the run, and names the run in the explanation
-(`RunAnswer`, or `RunAction` for a handed-over call):
+The job that admits a finished run asks `decisions_fabric.recommendation`
+what to record. In the same step, and in the transaction that recommends or
+records the failure, it keeps every read's content as evidence, so the card
+and the export resolve the record after Fabric drops the run; the
+recommendation names the run in its explanation (`RunAnswer`, or `RunAction`
+for a handed-over call):
 
 <!-- prettier-ignore-start -->
 
@@ -2325,7 +2327,8 @@ pub type Admitted {
 
 /// Admit a run that finished: what its model received, kept as evidence,
 /// and its answer recommended; or, for a run that did not answer, the
-/// failed attempt with the reads it received. Safe to deliver again.
+/// failed attempt with the reads it received, kept the same way. Safe to
+/// deliver again.
 pub fn admit(
   store: Memory,
   evidence: Evidence(Tx),
@@ -2340,16 +2343,16 @@ pub fn admit(
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
   memory.transaction(store, fn(tx) {
-    use Nil <- result.try(decisions_fabric.capture(received, evidence, tx))
-    case
-      decisions_fabric.recommendation(
-        received,
-        output: answer,
-        by: teller,
-        signals: [],
-      )
-    {
-      Ok(recommendation) ->
+    use admission <- result.try(decisions_fabric.recommendation(
+      received,
+      output: answer,
+      by: teller,
+      signals: [],
+      keeping: evidence,
+      in: tx,
+    ))
+    case admission {
+      decisions_fabric.Recommend(recommendation) ->
         decisions.proposal(
           trigger:,
           about:,
@@ -2360,8 +2363,9 @@ pub fn admit(
         |> result.map(Recommended)
         |> result.map_error(decisions.describe)
       // The run did not answer, or read one question twice with two
-      // contents: a failed attempt.
-      Error(failure) -> fail_once(tx, key, trigger, about, failure)
+      // contents.
+      decisions_fabric.RecordFailure(failure) ->
+        fail_once(tx, key, trigger, about, failure)
     }
   })
 }

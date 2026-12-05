@@ -25,13 +25,11 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
 
 ## The module
 
-| Function                                           | What it does                                                                                                                                                                                                                                                              |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read(definition)`                                 | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).                                                         |
-| `received(snapshot, reads:)`                       | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`).                                                      |
-| `reads(received)`                                  | The reads, as the `vocabulary.Reads` a recommendation or a failure carries, or the `Contradicted` failure when the record gives one read two contents.                                                                                                                    |
-| `capture(received, into: evidence, in: tx)`        | Keeps each read's content as evidence through `model.capture`, in the transaction that recommends. Safe to repeat.                                                                                                                                                        |
-| `recommendation(received, output:, by:, signals:)` | The recommendation: the output `output` decodes from how the run ended, the reads, and `RunAnswer(run)` or, for a run that handed a call over, `RunAction(run, action)`. Given the cause the application chose instead, or for a contradicted run, the failure to record. |
+| Function                                                                      | What it does                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read(definition)`                                                            | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).                                                                                                                     |
+| `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`).                                                                                                                  |
+| `recommendation(received, output:, by:, signals:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to record: `Recommend` the output `output` decodes from how the run ended, with the reads and `RunAnswer(run)` or `RunAction(run, action)`; or `RecordFailure` with the cause the application chose, or for a contradicted run. Safe to deliver again. |
 
 What counts as a read:
 
@@ -57,8 +55,9 @@ contents; the run's failure is then `model.Contradicted`, which
 
 `test/admit_example.gleam` is the job that admits a finished run, compiled and
 tested; the root README quotes it (region `fabric-admit`). In one
-transaction it keeps the evidence and recommends with `recommend_once`, or
-records the failed attempt once. With the evidence kept, the export needs no
+transaction `recommendation` keeps the evidence and says what to record,
+and the job recommends with `recommend_once` or records the failed attempt
+once. With the evidence kept, the export needs no
 `Archive.reads`: the record's reads resolve through the evidence.
 
 The rules, and why, are in

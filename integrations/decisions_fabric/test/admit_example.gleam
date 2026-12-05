@@ -62,7 +62,8 @@ pub type Admitted {
 
 /// Admit a run that finished: what its model received, kept as evidence,
 /// and its answer recommended; or, for a run that did not answer, the
-/// failed attempt with the reads it received. Safe to deliver again.
+/// failed attempt with the reads it received, kept the same way. Safe to
+/// deliver again.
 pub fn admit(
   store: Memory,
   evidence: Evidence(Tx),
@@ -77,16 +78,16 @@ pub fn admit(
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
   memory.transaction(store, fn(tx) {
-    use Nil <- result.try(decisions_fabric.capture(received, evidence, tx))
-    case
-      decisions_fabric.recommendation(
-        received,
-        output: answer,
-        by: teller,
-        signals: [],
-      )
-    {
-      Ok(recommendation) ->
+    use admission <- result.try(decisions_fabric.recommendation(
+      received,
+      output: answer,
+      by: teller,
+      signals: [],
+      keeping: evidence,
+      in: tx,
+    ))
+    case admission {
+      decisions_fabric.Recommend(recommendation) ->
         decisions.proposal(
           trigger:,
           about:,
@@ -97,8 +98,9 @@ pub fn admit(
         |> result.map(Recommended)
         |> result.map_error(decisions.describe)
       // The run did not answer, or read one question twice with two
-      // contents: a failed attempt.
-      Error(failure) -> fail_once(tx, key, trigger, about, failure)
+      // contents.
+      decisions_fabric.RecordFailure(failure) ->
+        fail_once(tx, key, trigger, about, failure)
     }
   })
 }

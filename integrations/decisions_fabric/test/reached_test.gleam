@@ -20,12 +20,9 @@ import support.{Call, Finish}
 const acme = "{\"account\":\"acme\"}"
 
 fn received_reads(snapshot: run.Snapshot(String)) -> List(vocabulary.Ref) {
-  let assert Ok(received) =
-    decisions_fabric.received(snapshot, reads: [
-      decisions_fabric.read(support.balance()),
-    ])
-  let assert Ok(reads) = decisions_fabric.reads(received)
-  vocabulary.received(reads)
+  let assert Ok(reads) =
+    support.reads(snapshot, [decisions_fabric.read(support.balance())])
+  reads
 }
 
 fn balance_succeeded(snapshot: run.Snapshot(String)) -> Bool {

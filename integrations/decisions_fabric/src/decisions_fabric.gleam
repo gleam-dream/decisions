@@ -1,9 +1,9 @@
 //// What a Fabric agent run's model received, as `decisions` reads it.
 ////
 //// An application whose recommender is a Fabric agent derives the reads of
-//// its recommendation from the finished run's record, keeps them as
-//// evidence when it admits the recommendation, and names the run in the
-//// explanation:
+//// its recommendation from the finished run's record, keeps their content
+//// as evidence in the same step that builds the recommendation, and names
+//// the run in the explanation:
 ////
 //// ```gleam
 //// import decisions_fabric
@@ -11,11 +11,12 @@
 //// let reads = [decisions_fabric.read(order_definition())]
 //// // Refused while the run may still read.
 //// use received <- result.try(decisions_fabric.received(snapshot, reads:))
-//// // In the transaction that admits the run:
-//// use Nil <- result.try(decisions_fabric.capture(received, evidence, tx))
-//// case decisions_fabric.recommendation(received, output:, by:, signals:) {
-////   Ok(recommendation) -> decisions.recommend_once(desk, tx, key:, ..)
-////   Error(failure) -> decisions.record_failure(desk, tx, key:, ..)
+//// // In the transaction that admits the run, which keeps the evidence:
+//// case decisions_fabric.recommendation(received, output:, by:, signals:,
+////   keeping: evidence, in: tx) {
+////   Ok(Recommend(recommendation)) -> decisions.recommend_once(desk, tx, ..)
+////   Ok(RecordFailure(failure)) -> decisions.record_failure(desk, tx, ..)
+////   Error(store) -> Error(store)
 //// }
 //// ```
 ////
@@ -192,80 +193,73 @@ fn explanation(snapshot: Snapshot(answer)) -> Explanation {
   }
 }
 
-/// The reads, each once, in the order first received, or the failure of a
-/// run whose record gives one read two contents.
-pub fn reads(received: Received(answer)) -> Result(Reads, Failure) {
-  result.map(received.reads, fn(reads) { reads.0 })
+/// What the application records for a finished run.
+pub type Admission(output) {
+  /// Recommend it (`decisions.recommend_once`).
+  Recommend(Recommendation(output))
+  /// Record the failed attempt (`decisions.record_failure`).
+  RecordFailure(Failure)
 }
 
-/// Keep the content of every read as evidence, under the reference the
-/// record names it by, through `decisions/model.capture`. Call it in the
-/// transaction that recommends or records the failure, so the record can
-/// be resolved, by a card and by the export, after Fabric no longer
-/// retains the run.
+/// What the application records for the run, with every read's content
+/// kept as evidence first, under the reference the record names it by
+/// (`decisions/model.capture`), in `tx`, so a card and the export resolve
+/// the record after Fabric no longer retains the run. Call it in the
+/// transaction that recommends or records the failure; an `Error` is the
+/// evidence store's, and the transaction rolls back.
 ///
-/// Safe to repeat, as a job delivered again does: a read whose evidence
-/// is already kept is not written again. Evidence under a reference that
-/// holds another content is refused, since a reference names one content.
-pub fn capture(
-  received: Received(answer),
-  into evidence: Evidence(tx),
-  in tx: tx,
-) -> Result(Nil, String) {
-  let contents = case received.reads {
-    Ok(#(_, contents)) -> contents
-    Error(_) -> []
-  }
-  list.try_each(contents, fn(pair) {
-    let #(ref, content) = pair
-    case evidence.get(tx, ref) {
-      Ok(kept) if kept == content -> Ok(Nil)
-      Ok(_) ->
-        Error(
-          "the evidence for "
-          <> ref.kind
-          <> "("
-          <> ref.id
-          <> ") at "
-          <> ref.revision
-          <> " holds another content",
-        )
-      Error(_) ->
-        model.capture(
-          evidence,
-          tx,
-          name: ref.kind,
-          argument: ref.id,
-          fetch: fn() { Ok(content) },
-        )
-        |> result.replace(Nil)
-    }
-  })
-}
-
-/// The recommendation of the run: the output `output` decodes from how the
-/// run ended (its answer, or its handed-over call), with the reads its
-/// model received and the run as its explanation. When `output` gives the
-/// cause the application chose instead, because the run did not answer or
-/// its answer does not decode, the result is the failure to record
-/// (`decisions.record_failure`), with the reads received before it; a run
-/// whose record gives one read two contents is that `Contradicted` failure.
+/// `output` decodes the point's output from how the run ended (its answer,
+/// or its handed-over call): the recommendation has it, the reads its model
+/// received and the run as its explanation. When `output` gives the cause
+/// the application chose instead, because the run did not answer or its
+/// answer does not decode, the failure to record has that cause and the
+/// reads received before it. A run whose record gives one read two
+/// contents is that `Contradicted` failure, with no reads to keep.
+///
+/// Safe to deliver again: a read whose evidence is already kept is not
+/// written again. Two deliveries at once may both write one reference,
+/// with one content, so the evidence store's `put` must accept a reference
+/// it already holds.
 pub fn recommendation(
   received: Received(answer),
   output output: fn(run.Outcome(answer)) -> Result(output, Cause),
   by by: Recommender,
   signals signals: Facts,
-) -> Result(Recommendation(output), Failure) {
-  use #(reads, _) <- result.try(received.reads)
-  case output(received.ended) {
-    Ok(output) ->
-      Ok(Recommendation(
-        output:,
-        by:,
-        explanation: received.explanation,
-        signals:,
-        reads:,
-      ))
-    Error(cause) -> Error(Failure(cause:, evidence: [], reads:))
+  keeping evidence: Evidence(tx),
+  in tx: tx,
+) -> Result(Admission(output), String) {
+  case received.reads {
+    Error(contradicted) -> Ok(RecordFailure(contradicted))
+    Ok(#(reads, contents)) -> {
+      use Nil <- result.map(list.try_each(contents, keep(evidence, tx, _)))
+      case output(received.ended) {
+        Ok(output) ->
+          Recommend(Recommendation(
+            output:,
+            by:,
+            explanation: received.explanation,
+            signals:,
+            reads:,
+          ))
+        Error(cause) -> RecordFailure(Failure(cause:, evidence: [], reads:))
+      }
+    }
+  }
+}
+
+/// Keep one read's content, unless the store already holds it.
+fn keep(
+  evidence: Evidence(tx),
+  tx: tx,
+  read: #(Ref, String),
+) -> Result(Nil, String) {
+  let #(ref, content) = read
+  case evidence.get(tx, ref) {
+    Ok(_) -> Ok(Nil)
+    Error(_) ->
+      model.capture(evidence, tx, name: ref.kind, argument: ref.id, fetch: fn() {
+        Ok(content)
+      })
+      |> result.replace(Nil)
   }
 }

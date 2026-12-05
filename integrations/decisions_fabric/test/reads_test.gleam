@@ -11,7 +11,6 @@ import fabric/store
 import fabric/tool
 import gleam/list
 import gleam/option.{None, Some}
-import gleam/result
 import support.{Call, Finish}
 
 const acme = "{\"account\":\"acme\"}"
@@ -31,8 +30,7 @@ fn reads(
   snapshot: run.Snapshot(String),
   tools: List(decisions_fabric.Read),
 ) -> Result(List(vocabulary.Ref), model.Failure) {
-  let assert Ok(received) = decisions_fabric.received(snapshot, reads: tools)
-  decisions_fabric.reads(received) |> result.map(vocabulary.received)
+  support.reads(snapshot, tools)
 }
 
 pub fn reads_are_kept_in_the_order_first_received_test() {
@@ -269,13 +267,8 @@ pub fn a_run_that_answered_is_its_explanation_test() {
   let snapshot =
     support.finished(support.agent("teller", [Finish], fn() { [] }))
   let assert Ok(received) = decisions_fabric.received(snapshot, reads: [])
-  let assert Ok(recommendation) =
-    decisions_fabric.recommendation(
-      received,
-      output: fn(_) { Ok("done") },
-      by: vocabulary.Agent(kind: "teller", version: "1"),
-      signals: [],
-    )
+  let assert decisions_fabric.Recommend(recommendation) =
+    support.admitted(received, fn(_) { Ok("done") })
   assert recommendation.explanation
     == RunAnswer(run: run.id_to_string(snapshot.run))
   assert recommendation.reads == vocabulary.no_reads
@@ -308,13 +301,8 @@ pub fn a_handed_over_call_is_its_explanation_test() {
       decisions_fabric.read(support.balance()),
       decisions_fabric.read(support.propose()),
     ])
-  let assert Ok(recommendation) =
-    decisions_fabric.recommendation(
-      received,
-      output: fn(_) { Ok("acme") },
-      by: vocabulary.Agent(kind: "teller", version: "1"),
-      signals: [],
-    )
+  let assert decisions_fabric.Recommend(recommendation) =
+    support.admitted(received, fn(_) { Ok("acme") })
   assert recommendation.explanation
     == RunAction(
       run: run.id_to_string(action.run),

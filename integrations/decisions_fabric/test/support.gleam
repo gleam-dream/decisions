@@ -3,6 +3,10 @@
 //// does when a deposit lands.
 
 import admit_example
+import decisions/memory
+import decisions/model as decisions_model
+import decisions/vocabulary
+import decisions_fabric
 import fabric
 import fabric/agent.{type Agent}
 import fabric/model.{
@@ -289,4 +293,39 @@ pub fn finished(agent: Agent(Nil, String)) -> Snapshot(String) {
   let snapshot = snapshot(handle)
   let assert Ok(Nil) = store.stop(runs)
   snapshot
+}
+
+// -- Reading a run ------------------------------------------------------------
+
+/// What `decisions_fabric.recommendation` says to record for `received`,
+/// keeping its evidence in a store of its own.
+pub fn admitted(
+  received: decisions_fabric.Received(answer),
+  output: fn(run.Outcome(answer)) -> Result(o, decisions_model.Cause),
+) -> decisions_fabric.Admission(o) {
+  let assert Ok(admission) =
+    memory.transaction(memory.new(), fn(tx) {
+      decisions_fabric.recommendation(
+        received,
+        output:,
+        by: vocabulary.Agent(kind: "teller", version: "1"),
+        signals: [],
+        keeping: memory.evidence(),
+        in: tx,
+      )
+    })
+  admission
+}
+
+/// The reads the finished run's model received, or the run's failure.
+pub fn reads(
+  snapshot: Snapshot(answer),
+  tools: List(decisions_fabric.Read),
+) -> Result(List(vocabulary.Ref), decisions_model.Failure) {
+  let assert Ok(received) = decisions_fabric.received(snapshot, reads: tools)
+  case admitted(received, fn(_) { Ok(Nil) }) {
+    decisions_fabric.Recommend(recommendation) ->
+      Ok(vocabulary.received(recommendation.reads))
+    decisions_fabric.RecordFailure(failure) -> Error(failure)
+  }
 }
