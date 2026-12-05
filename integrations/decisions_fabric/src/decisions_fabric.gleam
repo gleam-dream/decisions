@@ -54,7 +54,7 @@ import decisions/vocabulary.{
 import fabric/run.{type Snapshot}
 import fabric/tool
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import json/blueprint/codec
@@ -154,13 +154,15 @@ pub type Refusal {
   /// The run is working, unattended or suspended: it may still read, so
   /// what its model received is not known yet.
   NotFinished
+  /// Two of the listed reads are tools named `name`: no call of that tool
+  /// could say which of them it was.
+  ListedTwice(name: String)
 }
 
 /// What the finished run's model received: each call of a listed tool
 /// whose result reached the model, `Succeeded` or `Reconciled`, named
 /// `model.reference(name: tool, argument:, content: result)`, once, in the
-/// order first received. A call whose arguments the definition no longer
-/// decodes is named by its arguments as the model sent them.
+/// order first received.
 ///
 /// A run that has not finished is refused with `NotFinished`. When the
 /// record gives one read two contents (a tool not bound with `tool.read`, a
@@ -169,12 +171,21 @@ pub type Refusal {
 /// reads, as a run that fails so does in `decisions/model`, and
 /// `recommendation` returns it.
 ///
-/// Its explanation is `RunAction` naming the handed-over action when the
-/// run ended `HandedOver`, and `RunAnswer` naming the run otherwise.
+/// Its explanation names this run, whose reads these are: `RunAction`
+/// naming the handed-over action when the run ended `HandedOver`, or, when
+/// a sub-agent handed its call over, this run's delegation to it (the
+/// sub-agent's call is in the outcome); `RunAnswer` otherwise.
+///
+/// List each tool once: two reads with one tool name are refused with
+/// `ListedTwice`. A call whose arguments the definition no longer decodes,
+/// after a change to its input codec, keeps its arguments as sent, so two
+/// spellings of one question are then two reads, and a contradiction
+/// between them is not seen; Fabric does not recall across them either.
 pub fn received(
   snapshot: Snapshot(answer),
   reads tools: List(Read),
 ) -> Result(Received(answer), Refusal) {
+  use Nil <- result.try(once_each(tools, []))
   use ended <- result.map(case snapshot.status {
     run.Finished(ended) -> Ok(ended)
     run.Working | run.Unattended | run.Suspended(..) -> Error(NotFinished)
@@ -219,14 +230,39 @@ fn reached(
   }
 }
 
+fn once_each(tools: List(Read), seen: List(String)) -> Result(Nil, Refusal) {
+  case tools {
+    [] -> Ok(Nil)
+    [tool, ..rest] ->
+      case list.contains(seen, tool.name) {
+        True -> Error(ListedTwice(name: tool.name))
+        False -> once_each(rest, [tool.name, ..seen])
+      }
+  }
+}
+
+/// The run whose reads these are, and the action of it that was handed
+/// over: its own, or the delegation whose sub-agent handed its call over.
 fn explanation(snapshot: Snapshot(answer)) -> Explanation {
+  let this = run.id_to_string(snapshot.run)
   case snapshot.status {
     run.Finished(run.HandedOver(action:, ..)) ->
-      RunAction(
-        run: run.id_to_string(action.run),
-        action: run.action_id_to_string(action.id),
-      )
-    _ -> RunAnswer(run: run.id_to_string(snapshot.run))
+      case action.run == snapshot.run {
+        True -> Ok(action.id)
+        False ->
+          list.find(snapshot.actions, fn(own) {
+            case own.child, own.state {
+              Some(_), run.Handover(_) -> True
+              _, _ -> False
+            }
+          })
+          |> result.map(fn(own) { own.id })
+      }
+      |> result.map(fn(id) {
+        RunAction(run: this, action: run.action_id_to_string(id))
+      })
+      |> result.unwrap(RunAnswer(run: this))
+    _ -> RunAnswer(run: this)
   }
 }
 

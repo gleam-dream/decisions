@@ -343,3 +343,61 @@ pub fn a_run_that_has_not_finished_is_refused_test() {
     ])
     == Error(decisions_fabric.NotFinished)
 }
+
+pub fn a_sub_agents_handover_names_the_run_whose_reads_these_are_test() {
+  let source = support.source()
+  let auditor =
+    support.agent_with(
+      "auditor",
+      [Call([#("propose", acme)]), Finish],
+      fn() { [support.unused(support.propose())] },
+      fn(_, action: policy.Action) {
+        case action.name {
+          "propose" -> Ok(policy.HandOver("payouts are decided by people"))
+          _ -> Ok(policy.Allow)
+        }
+      },
+    )
+  let assert Ok(teller) =
+    agent_with_auditor(
+      [
+        Call([#("balance", beta)]),
+        Call([#("ask", "{\"question\":\"pay acme?\"}")]),
+        Finish,
+      ],
+      auditor,
+      source,
+    )
+  let snapshot = support.finished(teller)
+  let assert run.Finished(run.HandedOver(action: handed, ..)) = snapshot.status
+  // The call that was handed over is the sub-agent's.
+  assert handed.run != snapshot.run
+  let assert [own, delegation] = snapshot.actions
+  let assert Some(_) = delegation.child
+  let assert Ok(received) =
+    decisions_fabric.received(snapshot, reads: [
+      decisions_fabric.read(support.balance()),
+    ])
+  let assert decisions_fabric.Recommend(recommendation) =
+    support.admitted(received, fn(_) { Ok("acme") })
+  // The explanation names this run and its delegation, whose reads these
+  // are; the sub-agent's call stays in the outcome.
+  assert recommendation.explanation
+    == RunAction(
+      run: run.id_to_string(snapshot.run),
+      action: run.action_id_to_string(delegation.id),
+    )
+  let assert run.Succeeded(own_content) = own.state
+  assert vocabulary.received(recommendation.reads)
+    == [reference("balance", beta, own_content)]
+}
+
+pub fn a_tool_listed_twice_is_refused_test() {
+  let snapshot =
+    support.finished(support.agent("teller", [Finish], fn() { [] }))
+  assert decisions_fabric.received(snapshot, reads: [
+      decisions_fabric.read(support.balance()),
+      decisions_fabric.read(support.balance()),
+    ])
+    == Error(decisions_fabric.ListedTwice(name: "balance"))
+}

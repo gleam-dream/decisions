@@ -29,7 +29,7 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read(definition)`                                                            | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).                                                                                                                     |
 | `answered(definition, by: sources)`                                           | The same tool bound with `tool.read` to answer from `decisions` `Sources`: it asks `sources.read` with the argument `read` names, and decodes the content with the output codec. A candidate agent built with it replays an exported example from `model.recorded`.                                                                   |
-| `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`).                                                                                                                  |
+| `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`), and so is a list naming one tool twice (`ListedTwice`).                                                          |
 | `recommendation(received, output:, by:, signals:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to record: `Recommend` the output `output` decodes from how the run ended, with the reads and `RunAnswer(run)` or `RunAction(run, action)`; or `RecordFailure` with the cause the application chose, or for a contradicted run. Safe to deliver again. |
 
 What counts as a read:
@@ -43,7 +43,12 @@ What counts as a read:
 - Not a call that failed (`ToolFailed`): a failed read is not remembered,
   in Fabric or in `decisions`, so a retry that then succeeds is the read.
 - Not a delegation. A sub-agent's run is its own: its reads are not in this
-  run's record, and the delegation's answer is not a read.
+  run's record, and the delegation's answer is not a read. When a sub-agent
+  hands its call over, the explanation names this run and its delegation,
+  whose reads these are; the sub-agent's call is in the run's outcome.
+- After a change to a tool's input codec, a call the codec no longer
+  decodes keeps its arguments as sent: two spellings of one question are
+  then two reads, as they are two questions to Fabric.
 
 Fabric 0.8 answers a `tool.read` tool's repeated question from its first
 result, so a run that only 0.8 nodes touched holds one content per read. A
