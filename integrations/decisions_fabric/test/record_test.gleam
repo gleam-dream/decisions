@@ -356,3 +356,26 @@ fn resolver_of(
     }
   })
 }
+
+pub fn a_failed_evidence_write_names_the_read_it_failed_on_test() {
+  let #(snapshot, runs) = answered()
+  let assert Ok(Nil) = store.stop(runs)
+  let assert Ok(received) =
+    decisions_fabric.received(snapshot, reads: [
+      decisions_fabric.read(support.balance()),
+    ])
+  let assert Error(decisions_fabric.EvidenceFailed(read:, reason:)) =
+    memory.transaction(memory.new(), fn(tx) {
+      decisions_fabric.recommendation(
+        received,
+        output: fn(_) { Ok("done") },
+        by: admit_example.teller,
+        signals: fn(_) { [] },
+        keeping: failing_second(),
+        in: tx,
+      )
+    })
+  // The second read is the one whose write failed.
+  assert read.kind == "balance" && read.id == beta
+  assert reason == "the evidence store is full"
+}

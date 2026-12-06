@@ -2344,14 +2344,19 @@ pub fn admit(
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
   memory.transaction(store, fn(tx) {
-    use admission <- result.try(decisions_fabric.recommendation(
-      received,
-      output: answer,
-      by: teller,
-      signals:,
-      keeping: evidence,
-      in: tx,
-    ))
+    use admission <- result.try(
+      decisions_fabric.recommendation(
+        received,
+        output: answer,
+        by: teller,
+        signals:,
+        keeping: evidence,
+        in: tx,
+      )
+      |> result.map_error(fn(failed: decisions_fabric.EvidenceFailed) {
+        failed.reason
+      }),
+    )
     case admission {
       decisions_fabric.Recommend(recommendation) ->
         decisions.proposal(

@@ -366,6 +366,13 @@ fn explanation(snapshot: Snapshot(answer)) -> Explanation {
   }
 }
 
+/// The evidence store failed to keep a read's content: the read, and the
+/// reason the store's `put` gave. Reads kept before it stay kept unless
+/// the caller rolls its transaction back.
+pub type EvidenceFailed {
+  EvidenceFailed(read: Ref, reason: String)
+}
+
 /// What the application records for a finished run.
 pub type Admission(output) {
   /// Recommend it (`decisions.recommend_once`).
@@ -378,8 +385,9 @@ pub type Admission(output) {
 /// kept as evidence first, under the reference the record names it by
 /// (`decisions/model.capture`), in `tx`, so a card and the export resolve
 /// the record after Fabric no longer retains the run. Call it in the
-/// transaction that recommends or records the failure. An `Error` is the
-/// evidence store's: what was kept before it stays kept unless the caller
+/// transaction that recommends or records the failure. An `Error` is
+/// `EvidenceFailed`: the read the evidence store failed to keep, and the
+/// reason its `put` gave. What was kept before it stays kept unless the caller
 /// rolls its transaction back, which is the caller's to do. Evidence left
 /// behind is harmless: it never changes and is named by its digest.
 ///
@@ -408,7 +416,7 @@ pub fn recommendation(
   signals signals: fn(List(#(Ref, String))) -> Facts,
   keeping evidence: Evidence(tx),
   in tx: tx,
-) -> Result(Admission(output), String) {
+) -> Result(Admission(output), EvidenceFailed) {
   case received.reads {
     Error(contradicted) -> Ok(RecordFailure(contradicted))
     Ok(#(reads, contents)) -> {
@@ -433,7 +441,7 @@ fn keep(
   evidence: Evidence(tx),
   tx: tx,
   read: #(Ref, String),
-) -> Result(Nil, String) {
+) -> Result(Nil, EvidenceFailed) {
   let #(ref, content) = read
   case evidence.get(tx, ref) {
     Ok(_) -> Ok(Nil)
@@ -442,6 +450,7 @@ fn keep(
         Ok(content)
       })
       |> result.replace(Nil)
+      |> result.map_error(fn(reason) { EvidenceFailed(read: ref, reason:) })
   }
 }
 
