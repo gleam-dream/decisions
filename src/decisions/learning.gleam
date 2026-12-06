@@ -1448,7 +1448,9 @@ pub fn candidate_under(
 /// with nothing recommended (work in flight, or a worker that died for
 /// good). A record counts by the ending before its recommendation also
 /// when a late recommendation came after it, so a withdrawal or a give-up
-/// is never hidden by a model that answered too late.
+/// is never hidden by a model that answered too late. The columns partition
+/// `expected`: a record never expected, one that only ever held failed
+/// attempts, counts in none of them, whatever ended it.
 pub type Coverage {
   Coverage(
     expected: Int,
@@ -1470,26 +1472,31 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
   }
   // A record counts by how its expectation ended before anything was
   // recommended, whether or not a late recommendation came after.
-  let ended = fn(sum: Coverage, cause: Option(ending.ExpiryCause)) {
-    case cause {
-      Some(ending.Superseded(_)) ->
+  // Only an expected record counts by its ending, so the columns partition
+  // `expected`.
+  let ended = fn(sum: Coverage, was: Bool, cause: Option(ending.ExpiryCause)) {
+    case was, cause {
+      False, _ -> sum
+      True, Some(ending.Superseded(_)) ->
         Coverage(..sum, superseded_before: sum.superseded_before + 1)
-      Some(ending.DeadlinePassed) | Some(ending.Recalled) ->
+      True, Some(ending.DeadlinePassed) | True, Some(ending.Recalled) ->
         Coverage(..sum, lapsed_before: sum.lapsed_before + 1)
-      Some(ending.Withdrawn(_)) ->
+      True, Some(ending.Withdrawn(_)) ->
         Coverage(..sum, withdrawn_before: sum.withdrawn_before + 1)
-      Some(ending.GaveUp(_)) ->
+      True, Some(ending.GaveUp(_)) ->
         Coverage(..sum, gave_up_before: sum.gave_up_before + 1)
-      None -> sum
+      True, None -> sum
     }
   }
   list.fold(records, Coverage(0, 0, 0, 0, 0, 0), fn(sum, record) {
     case record {
       decisions.Begun(known) ->
         expected(sum, occurrence.was_expected(known))
-        |> ended(occurrence.ended_before(known))
+        |> ended(occurrence.was_expected(known), occurrence.ended_before(known))
       decisions.NotBegun(pending) -> {
-        let sum = expected(sum, pending.expected) |> ended(pending.ended)
+        let sum =
+          expected(sum, pending.expected)
+          |> ended(pending.expected, pending.ended)
         case pending.ended, pending.expected {
           None, True -> Coverage(..sum, still_expected: sum.still_expected + 1)
           _, _ -> sum

@@ -245,3 +245,44 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
       gave_up_before: 2,
     )
 }
+
+/// Coverage's columns partition the expected records: an ending is counted
+/// only for a record that was expected, so a record that only ever held
+/// failed attempts counts nowhere, whatever ended it.
+pub fn coverage_counts_endings_only_of_expected_records_test() {
+  let memory = fresh()
+  written.write(memory, "attempts-only", [
+    written.failed("attempts-only", model.failure(model.Raised("down"))),
+    entry.Expired(ending.Withdrawn("customer left")),
+  ])
+  written.write(memory, "attempts-only-late", [
+    written.failed("attempts-only-late", model.failure(model.Raised("down"))),
+    entry.Expired(ending.Withdrawn("customer left")),
+    written.recommended("attempts-only-late", Some(in15())),
+  ])
+  written.write(memory, "expected", [
+    written.expected("expected", Some(in15())),
+    entry.Expired(ending.GaveUp(give_up())),
+  ])
+  let records =
+    list.map(["attempts-only", "attempts-only-late", "expected"], read_record(
+      memory,
+      _,
+    ))
+  let c = learning.coverage(records)
+  assert c
+    == learning.Coverage(
+      expected: 1,
+      superseded_before: 0,
+      lapsed_before: 0,
+      still_expected: 0,
+      withdrawn_before: 0,
+      gave_up_before: 1,
+    )
+  assert c.superseded_before
+    + c.lapsed_before
+    + c.withdrawn_before
+    + c.gave_up_before
+    + c.still_expected
+    <= c.expected
+}
