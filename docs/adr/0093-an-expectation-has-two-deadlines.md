@@ -17,6 +17,16 @@ Recorded on 2026-12-06. Supersedes the expectation's deadline of [ADR-0054](0054
 - 0.5.0's one deadline meant both "give up recommending" and "the decision is worth nothing after this". Consumers needed them apart: a reply drafted within fifteen minutes may be decided for hours; one deadline either expired good drafts before anyone saw them or left work pending for hours.
 - Writing the coinciding case exactly as 0.5.0 did keeps every stored 0.5.0 entry readable and re-writable unchanged, and keeps one way to store each meaning. Separate members, instead of `valid_until` plus a `decide_by` that may be null, avoid a three-way member (absent, null, instant) whose absent case means something else again.
 
+## Verification
+
+The tests named without a file are in `test/stored_expectation_test.gleam`; those marked deadline are in `test/deadline_per_occurrence_test.gleam`. `scripts/test.sh` runs them.
+
+- **Preservation.** `coinciding_deadlines_are_stored_as_0_5_0_stored_one_test`, and `every_entry_0_5_0_wrote_is_read_and_written_unchanged_test` over every row Hex decisions 0.5.0 wrote; `every_record_0_5_0_wrote_folds_to_its_head_test` for the records they make.
+- **Exclusivity and strict decoding.** `differing_deadlines_are_stored_apart_test`, `every_stored_shape_decodes_test`, `valid_until_beside_another_deadline_does_not_decode_test` (with an instant or null beside it) and `the_new_deadline_members_decode_strictly_test` (a decision deadline alone or earlier, a null member, an instant past the year 9999, and that such a pair is not written).
+- **Both meanings of a 0.5.0 deadline.** `a_deadline_0_5_0_wrote_ends_the_expectation_and_bounds_the_decision_test`.
+- **The lapse.** `recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test`: the record not begun is due at `recommend_by`, and an occurrence recommended before it is bounded by `decide_by`, not expired at `recommend_by`. Deadline `the_clock_decides_without_the_wake_up_test` for the store clock without the wake-up.
+- **The earliest deadline of each kind.** Deadline `repeating_the_expectation_keeps_the_first_deadline_test` for a coinciding pair. None for the two kinds apart.
+
 ## Alternatives
 
 - **One deadline, as in 0.5.0.** Rejected: it couples two decisions applications make separately.
