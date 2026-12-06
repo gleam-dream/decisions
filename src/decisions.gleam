@@ -1058,14 +1058,24 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
               ))
           }
         occurrence.Rejected(reason:, ..) -> sent(ReturnRejected(reason:))
+        // The bundle recalled it: nobody waits for its return.
         occurrence.Expired(ending.Recalled) -> None
         occurrence.Expired(ending.DeadlinePassed) ->
           sent(ReturnUnjudged("expired"))
         occurrence.Expired(ending.Superseded(event:)) ->
           sent(ReturnUnjudged("superseded by " <> event))
+        // Began expired after its expectation ended: unjudged, with how.
+        occurrence.Expired(ending.Withdrawn(_) as cause)
+        | occurrence.Expired(ending.GaveUp(_) as cause) ->
+          sent(ReturnUnjudged(ending.describe(cause)))
         occurrence.Withdrawn(..) -> sent(ReturnUnjudged("withdrawn"))
         occurrence.Refused(..) -> sent(ReturnUnjudged("refused"))
-        _ -> None
+        // Not settled: nothing to return yet.
+        occurrence.Recommended(..)
+        | occurrence.Awaiting(..)
+        | occurrence.WaitingForReturns
+        | occurrence.Accepted(..)
+        | occurrence.Held(..) -> None
       }
     }
     Some(vocabulary.ParentRun(_))

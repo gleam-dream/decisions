@@ -278,12 +278,16 @@ pub fn fold(
 /// endings, or a lapse by a deadline the record never had. The desk never
 /// writes those.
 fn late_start(prefix: List(Entry(o))) -> Result(Option(ExpiryCause), Nil) {
-  case list.filter_map(prefix, expiry), prefix_recommend_by(prefix) {
-    [], _ -> Ok(None)
-    [ending.DeadlinePassed], Some(_) -> Ok(Some(ending.DeadlinePassed))
-    [ending.Withdrawn(_) as cause], _ | [ending.GaveUp(_) as cause], _ ->
-      Ok(Some(cause))
-    _, _ -> Error(Nil)
+  case list.filter_map(prefix, expiry) {
+    [] -> Ok(None)
+    [cause] ->
+      case cause, prefix_recommend_by(prefix) {
+        ending.DeadlinePassed, Some(_) -> Ok(Some(cause))
+        ending.DeadlinePassed, None -> Error(Nil)
+        ending.Withdrawn(_), _ | ending.GaveUp(_), _ -> Ok(Some(cause))
+        ending.Superseded(_), _ | ending.Recalled, _ -> Error(Nil)
+      }
+    [_, _, ..] -> Error(Nil)
   }
 }
 
@@ -342,9 +346,15 @@ fn pending(
     )
   // A record ends by its deadline only when it has one; one that says
   // otherwise was not written by the desk.
+  // A record not begun is never recalled: only an occurrence is.
   case found.ended, found.recommend_by {
-    Some(ending.DeadlinePassed), None -> Error(Nil)
-    _, _ -> Ok(found)
+    Some(ending.DeadlinePassed), None | Some(ending.Recalled), _ -> Error(Nil)
+    Some(ending.DeadlinePassed), Some(_)
+    | Some(ending.Superseded(_)), _
+    | Some(ending.Withdrawn(_)), _
+    | Some(ending.GaveUp(_)), _
+    | None, _
+    -> Ok(found)
   }
 }
 

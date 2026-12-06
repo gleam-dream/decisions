@@ -646,9 +646,8 @@ pub fn give_up_on_a_legacy_undated_record_test() {
 }
 
 /// GaveUp on a legacy attempts-only record (0.5.0 `record_failure` on a
-/// never-expected key) ends it. `coverage` then counts a give-up that was
-/// never expected: `gave_up_before` is not a part of `expected`. Pinned
-/// (the same holds for `superseded_before` on such a record in 0.5.0).
+/// never-expected key) ends it. `coverage` counts it nowhere: only an
+/// expected record counts by its ending.
 pub fn give_up_on_a_legacy_attempts_only_record_test() {
   let w = world.new()
   legacy(w, [#("attempt_failed", failed_json())])
@@ -660,7 +659,7 @@ pub fn give_up_on_a_legacy_attempts_only_record_test() {
   let assert Ok(record) = read(w)
   let c = learning.coverage([record])
   assert c.expected == 0
-  assert c.gave_up_before == 1
+  assert c.gave_up_before == 0
   invariants(w)
 }
 

@@ -252,6 +252,49 @@ pub fn a_head_written_before_version_5_reads_its_new_columns_as_none_test() {
   assert decisions_postgres.head(env.pool, id) == Ok(Some(ended))
 }
 
+/// A node of the previous release, writing through the append of fifteen
+/// arguments after version 5, leaves the head's ending, attempts and last
+/// failure unknown (none), as on a head written before version 5: never a
+/// stale ending beside a status that says otherwise.
+pub fn the_old_append_leaves_the_new_head_columns_unknown_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let id = kit.tag("old_append")
+  let at = wire.from_milliseconds(1_800_000_000_000)
+  let ended =
+    Head(
+      point: kit.tag("old_append_point"),
+      subject: kit.ana,
+      status: store.Expired,
+      awaiting: [],
+      due: None,
+      arrived: at,
+      approved: [],
+      may_not_decide: [],
+      review_pending: False,
+      ended: Some(ending.BeforeRecommendation(ending.Withdrawn("dropped"))),
+      attempts: 2,
+      last_failure: Some(model.Raised("down")),
+    )
+  let port = decisions_postgres.port(env.store)
+  let assert Ok(Nil) =
+    kit.within(
+      env,
+      port.append(_, id, ended, [Stored(1, at, "expected", "{}")]),
+    )
+  let pending =
+    Head(
+      ..ended,
+      status: store.Pending,
+      ended: None,
+      attempts: 3,
+      last_failure: None,
+    )
+  append_v1(env.db, id, pending, [Stored(2, at, "attempt_failed", "{}")])
+  assert decisions_postgres.head(env.pool, id)
+    == Ok(Some(Head(..pending, attempts: 0)))
+}
+
 /// Whether the entry-kind check of the schema the connection resolves
 /// first is marked valid.
 fn kind_check_is_validated(db: pog.Connection) -> Bool {

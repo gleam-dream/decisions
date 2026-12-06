@@ -36,6 +36,7 @@ import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/time/timestamp.{type Timestamp}
 import json/blueprint/value.{type Value}
@@ -427,27 +428,41 @@ fn int_text(value: Int) -> String {
   json.to_string(json.int(value))
 }
 
+/// A deadline of an `expected` entry written by 0.6.0: whole milliseconds
+/// before the end of the year 9999, the latest instant a store holds.
+fn deadline_decoder() -> Decoder(Timestamp) {
+  use ms <- decode.then(decode.int)
+  case ms < 253_402_300_800_000 {
+    True -> decode.success(wire.from_milliseconds(ms))
+    False ->
+      decode.failure(wire.from_milliseconds(0), "an instant before 10000-01-01")
+  }
+}
+
 /// The deadlines of an `expected` entry as stored: `valid_until` alone
 /// when the two coincide, exactly as 0.5.0 stored its one deadline;
 /// otherwise `recommend_by` and `decide_by`, each only when there is one.
+/// A pair no version reads back, a decision deadline without
+/// `recommend_by` or earlier than it, is refused.
 fn expected_deadlines(
   recommend_by: Option(Timestamp),
   decide_by: Option(Timestamp),
-) -> List(#(String, Json)) {
-  case recommend_by == decide_by, recommend_by {
-    True, Some(at) -> [#("valid_until", wire.time(at))]
-    True, None -> []
-    False, _ ->
-      list.append(
-        case recommend_by {
-          Some(at) -> [#("recommend_by", wire.time(at))]
-          None -> []
-        },
-        case decide_by {
-          Some(at) -> [#("decide_by", wire.time(at))]
-          None -> []
-        },
-      )
+) -> Result(List(#(String, Json)), String) {
+  case recommend_by, decide_by {
+    Some(by), Some(decide) if by == decide ->
+      Ok([#("valid_until", wire.time(by))])
+    None, None -> Ok([])
+    Some(by), None -> Ok([#("recommend_by", wire.time(by))])
+    Some(by), Some(decide) ->
+      case timestamp.compare(decide, by) {
+        order.Lt -> Error("an expected entry decided before its recommend_by")
+        _ ->
+          Ok([
+            #("recommend_by", wire.time(by)),
+            #("decide_by", wire.time(decide)),
+          ])
+      }
+    None, Some(_) -> Error("an expected entry decided by with no recommend_by")
   }
 }
 
@@ -466,19 +481,19 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           ]),
         ),
       )
-    Expected(point:, trigger:, subject:, recommend_by:, decide_by:) ->
-      Ok(
-        Plain(
-          json.object(list.append(
-            [
-              #("point", json.string(point)),
-              #("trigger", wire.trigger(trigger)),
-              #("subject", wire.subject(subject)),
-            ],
-            expected_deadlines(recommend_by, decide_by),
-          )),
-        ),
+    Expected(point:, trigger:, subject:, recommend_by:, decide_by:) -> {
+      use deadlines <- result.map(expected_deadlines(recommend_by, decide_by))
+      Plain(
+        json.object(list.append(
+          [
+            #("point", json.string(point)),
+            #("trigger", wire.trigger(trigger)),
+            #("subject", wire.subject(subject)),
+          ],
+          deadlines,
+        )),
       )
+    }
     Recommended(
       point:,
       trigger:,
@@ -731,43 +746,42 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         None,
         decode.optional(wire.time_decoder()),
       )
+      // The two members 0.6.0 writes are strict: present with an instant
+      // a store can hold, or absent; never null.
       use recommend_by <- decode.optional_field(
         "recommend_by",
         None,
-        decode.optional(wire.time_decoder()),
+        decode.map(deadline_decoder(), Some),
       )
       use decide_by <- decode.optional_field(
         "decide_by",
         None,
-        decode.optional(wire.time_decoder()),
+        decode.map(deadline_decoder(), Some),
       )
+      let expected = fn(recommend_by, decide_by) {
+        Expected(point:, trigger:, subject:, recommend_by:, decide_by:)
+      }
       case valid_until, recommend_by, decide_by {
         // As 0.5.0 stored it: one deadline that means both, or none.
-        _, None, None ->
-          decode.success(Expected(
-            point:,
-            trigger:,
-            subject:,
-            recommend_by: valid_until,
-            decide_by: valid_until,
-          ))
-        None, _, _ ->
-          decode.success(Expected(
-            point:,
-            trigger:,
-            subject:,
-            recommend_by:,
-            decide_by:,
-          ))
+        _, None, None -> decode.success(expected(valid_until, valid_until))
+        None, Some(_), None -> decode.success(expected(recommend_by, None))
+        None, Some(by), Some(decide) ->
+          case timestamp.compare(decide, by) {
+            order.Lt ->
+              decode.failure(
+                expected(None, None),
+                "a decide_by no earlier than recommend_by",
+              )
+            _ -> decode.success(expected(recommend_by, decide_by))
+          }
+        None, None, Some(_) ->
+          decode.failure(
+            expected(None, None),
+            "a recommend_by beside decide_by",
+          )
         Some(_), _, _ ->
           decode.failure(
-            Expected(
-              point:,
-              trigger:,
-              subject:,
-              recommend_by: None,
-              decide_by: None,
-            ),
+            expected(None, None),
             "valid_until, or recommend_by and decide_by, not both",
           )
       }

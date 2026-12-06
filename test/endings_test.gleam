@@ -245,3 +245,111 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
       gave_up_before: 2,
     )
 }
+
+/// Coverage's columns partition the expected records: an ending is counted
+/// only for a record that was expected, so a record that only ever held
+/// failed attempts counts nowhere, whatever ended it.
+pub fn coverage_counts_endings_only_of_expected_records_test() {
+  let memory = fresh()
+  written.write(memory, "attempts-only", [
+    written.failed("attempts-only", model.failure(model.Raised("down"))),
+    entry.Expired(ending.Withdrawn("customer left")),
+  ])
+  written.write(memory, "attempts-only-late", [
+    written.failed("attempts-only-late", model.failure(model.Raised("down"))),
+    entry.Expired(ending.Withdrawn("customer left")),
+    written.recommended("attempts-only-late", Some(in15())),
+  ])
+  written.write(memory, "expected", [
+    written.expected("expected", Some(in15())),
+    entry.Expired(ending.GaveUp(give_up())),
+  ])
+  let records =
+    list.map(["attempts-only", "attempts-only-late", "expected"], read_record(
+      memory,
+      _,
+    ))
+  let c = learning.coverage(records)
+  assert c
+    == learning.Coverage(
+      expected: 1,
+      superseded_before: 0,
+      lapsed_before: 0,
+      still_expected: 0,
+      withdrawn_before: 0,
+      gave_up_before: 1,
+    )
+  assert c.superseded_before
+    + c.lapsed_before
+    + c.withdrawn_before
+    + c.gave_up_before
+    + c.still_expected
+    <= c.expected
+}
+
+/// A delegate occurrence that began expired after its expectation was
+/// withdrawn or given up still returns to its bundle, unjudged, with the
+/// ending: its bundle never waits for ever.
+pub fn a_delegate_ended_before_it_began_returns_to_its_bundle_test() {
+  let endings = [
+    #(ending.Withdrawn("customer left"), "withdrawn: customer left"),
+    #(ending.GaveUp(give_up()), "gave up: the provider llm failed: timed out"),
+  ]
+  list.each(endings, fn(pair) {
+    let #(cause, said) = pair
+    let assert entry.Recommended(..) as recommended =
+      written.recommended("d", Some(in15()))
+    let entries = [
+      entry.Entry(seq: 1, at: legacy.t0(), event: written.expected("d", None)),
+      entry.Entry(seq: 2, at: legacy.t0(), event: entry.Expired(cause)),
+      entry.Entry(
+        seq: 3,
+        at: legacy.t0(),
+        event: entry.Recommended(
+          ..recommended,
+          parent: Some(vocabulary.ParentBundle("bundle-1")),
+        ),
+      ),
+    ]
+    let assert Ok(handed) = occurrence.fold("d", entries)
+    let assert Some(returned) = decisions.return_of(handed)
+    assert decisions.return_bundle(returned) == "bundle-1"
+    assert decisions.return_outcome(returned) == decisions.ReturnUnjudged(said)
+  })
+}
+
+/// Only a cause its stage admits is an ending: before a recommendation an
+/// expectation lapses, is superseded, withdrawn or given up; after it an
+/// occurrence's validity passes, it is superseded, or its bundle recalls
+/// it. Any other pair does not decode, and a record not begun that says it
+/// was recalled does not fold.
+pub fn an_ending_holds_only_a_cause_its_stage_admits_test() {
+  let decoded = fn(ending) {
+    json.parse(json.to_string(ending.to_json(ending)), ending.decoder())
+  }
+  let valid = [
+    ending.BeforeRecommendation(ending.DeadlinePassed),
+    ending.BeforeRecommendation(ending.Superseded("newer")),
+    ending.BeforeRecommendation(ending.Withdrawn("left")),
+    ending.BeforeRecommendation(ending.GaveUp(give_up())),
+    ending.AfterRecommendation(ending.DeadlinePassed),
+    ending.AfterRecommendation(ending.Superseded("newer")),
+    ending.AfterRecommendation(ending.Recalled),
+  ]
+  list.each(valid, fn(ending) {
+    assert decoded(ending) == Ok(ending)
+  })
+  let invalid = [
+    ending.BeforeRecommendation(ending.Recalled),
+    ending.AfterRecommendation(ending.Withdrawn("left")),
+    ending.AfterRecommendation(ending.GaveUp(give_up())),
+  ]
+  list.each(invalid, fn(ending) {
+    let assert Error(_) = decoded(ending)
+  })
+  let entries = [
+    entry.Entry(seq: 1, at: legacy.t0(), event: written.expected("r", None)),
+    entry.Entry(seq: 2, at: legacy.t0(), event: entry.Expired(ending.Recalled)),
+  ]
+  assert occurrence.fold("r", entries) == Error(occurrence.NoRecommendation)
+}

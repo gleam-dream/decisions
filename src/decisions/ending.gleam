@@ -43,6 +43,14 @@ pub type ExpiryCause {
 }
 
 /// How a record ended by expiry, as its head keeps it.
+///
+/// Each stage admits only some causes, and `admits` says which:
+/// `Withdrawn` and `GaveUp` end only an expectation, `Recalled` ends only
+/// an occurrence, and `DeadlinePassed` and `Superseded` end either. The
+/// fold writes no other pair, `decoder` refuses one, and an adapter's head
+/// holds an ending exactly when its status is `Expired` (a PostgreSQL head
+/// written before its migration 5 holds none until it is backfilled). One
+/// cause type serves both stages (ADR 0092 says why).
 pub type Ending {
   /// The expectation ended before anything was recommended: it lapsed, was
   /// withdrawn, given up or superseded. A recommendation that came after is
@@ -52,6 +60,22 @@ pub type Ending {
   /// before a verdict, a newer event superseded it while it waited, or its
   /// bundle recalled it.
   AfterRecommendation(cause: ExpiryCause)
+}
+
+/// Whether the ending's stage admits its cause.
+pub fn admits(ending: Ending) -> Bool {
+  case ending {
+    BeforeRecommendation(cause: DeadlinePassed)
+    | BeforeRecommendation(cause: Superseded(_))
+    | BeforeRecommendation(cause: Withdrawn(_))
+    | BeforeRecommendation(cause: GaveUp(_))
+    | AfterRecommendation(cause: DeadlinePassed)
+    | AfterRecommendation(cause: Superseded(_))
+    | AfterRecommendation(cause: Recalled) -> True
+    BeforeRecommendation(cause: Recalled)
+    | AfterRecommendation(cause: Withdrawn(_))
+    | AfterRecommendation(cause: GaveUp(_)) -> False
+  }
 }
 
 /// Tagged `deadline`, `superseded`, `recalled`, `withdrawn` or `gave_up`.
@@ -116,10 +140,19 @@ pub fn to_json(ending: Ending) -> Json {
 pub fn decoder() -> Decoder(Ending) {
   use stage <- decode.field("stage", decode.string)
   use cause <- decode.field("cause", cause_decoder())
-  case stage {
-    "expectation" -> decode.success(BeforeRecommendation(cause:))
-    "occurrence" -> decode.success(AfterRecommendation(cause:))
-    _ -> decode.failure(BeforeRecommendation(cause:), "an ending stage")
+  let ending = case stage {
+    "expectation" -> Ok(BeforeRecommendation(cause:))
+    "occurrence" -> Ok(AfterRecommendation(cause:))
+    _ -> Error(Nil)
+  }
+  case ending {
+    Ok(ending) ->
+      case admits(ending) {
+        True -> decode.success(ending)
+        False -> decode.failure(ending, "a cause the ending's stage admits")
+      }
+    Error(Nil) ->
+      decode.failure(BeforeRecommendation(cause:), "an ending stage")
   }
 }
 

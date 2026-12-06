@@ -90,7 +90,9 @@ deadline, or `None`), and so are `occurrence.Pending`'s, beside the
 `trigger` of the record's first entry. `pending.valid_until` is
 `pending.recommend_by`. An entry whose two deadlines coincide is stored as
 `valid_until`, as 0.5.0 stored it; one whose deadlines differ stores
-`recommend_by` and, when there is one, `decide_by`.
+`recommend_by` and, when there is one, `decide_by`. The new members are read
+strictly: no null, no instant past the year 9999, no `decide_by` without a
+`recommend_by` or earlier than it.
 
 ### The head says how a record ended
 
@@ -98,7 +100,9 @@ deadline, or `None`), and so are `occurrence.Pending`'s, beside the
 `last_failure: Option(model.Cause)`. `ended` is
 `BeforeRecommendation(cause)` when the expectation ended and
 `AfterRecommendation(cause)` when the occurrence expired after it began,
-and is set exactly when the status is `Expired`. A constructor of a head
+and is set exactly when the status is `Expired`. A stage admits only some causes
+(`ending.admits`): `Withdrawn` and `GaveUp` end only an expectation,
+`Recalled` only an occurrence; `ending.decoder` refuses any other pair. A constructor of a head
 adds the three fields. An adapter of your own stores and returns them: the
 conformance check "the head comes back as written" now writes an ended head
 with a give-up's failure and expects it back whole.
@@ -108,7 +112,10 @@ with a give-up's failure and expects it back whole.
 `learning.Coverage` gains `withdrawn_before` and `gave_up_before`, and a
 record whose expectation lapsed, was withdrawn or given up counts as such
 also when a late recommendation came after it; before, it counted only as
-expected. A constructor or a pattern that names every field adds the two.
+expected. Only an expected record counts by its ending, so the columns
+partition `expected`; a record that only ever held failed attempts, which
+0.5 counted as superseded when it was, counts in none. A constructor or a
+pattern that names every field adds the two.
 
 ### `expect` takes an expectation with its deadline
 
@@ -258,7 +265,10 @@ Ok(isolated.Ended(_cause)) -> done()
   eighteen arguments that writes them, which the store calls: run
   `decisions_postgres.migrate` before a 0.6.0 node starts. A head written
   before it reads the three as none until its record is written again; its
-  status column is right whatever they say.
+  status column is right whatever they say. A node still on 0.5.0 that
+  writes after the migration leaves them none too: migration 5 replaces the
+  old append so that it resets them. The step waits at most five seconds
+  for a lock; if it gives up, run `migrate` again.
 - `scripts/test-postgres.sh s21` runs the S21 scenarios and the S22
   expectation races against PostgreSQL ten times each.
 

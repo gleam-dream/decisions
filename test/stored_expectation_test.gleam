@@ -88,7 +88,6 @@ pub fn every_stored_shape_decodes_test() {
     expected(Some(at(1_800_000_900_000)), Some(at(1_800_000_900_000))),
     expected(Some(at(1_800_000_900_000)), Some(at(1_800_014_400_000))),
     expected(Some(at(1_800_000_900_000)), None),
-    expected(None, Some(at(1_800_014_400_000))),
   ]
   list.each(shapes, fn(shape) {
     assert decoded(stored_text(shape)) == Ok(shape)
@@ -235,4 +234,36 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
     ))
   assert known.valid_until == Some(decide_by)
   assert known.status != occurrence.Expired(ending.DeadlinePassed)
+}
+
+/// The two new members decode strictly: a decision deadline without
+/// `recommend_by`, one earlier than it, a null member and an instant past
+/// the year 9999 are not entries any version writes, and do not decode.
+pub fn the_new_deadline_members_decode_strictly_test() {
+  let refused = [
+    ",\"decide_by\":1800000900000}",
+    ",\"recommend_by\":1800014400000,\"decide_by\":1800000900000}",
+    ",\"recommend_by\":null}",
+    ",\"recommend_by\":1800000900000,\"decide_by\":null}",
+    ",\"recommend_by\":253402300800000}",
+    ",\"recommend_by\":1800000900000,\"decide_by\":253402300800000}",
+  ]
+  list.each(refused, fn(tail) {
+    assert #(tail, decoded(head_of_text <> tail)) == #(tail, Error(Nil))
+  })
+  // Nor does this version write such a pair.
+  let assert Error(_) =
+    entry.to_stored(expected(None, Some(at(1_800_000_900_000))), wire.text())
+  let assert Error(_) =
+    entry.to_stored(
+      expected(Some(at(1_800_014_400_000)), Some(at(1_800_000_900_000))),
+      wire.text(),
+    )
+  // A decision deadline equal to recommend_by is written as valid_until,
+  // and read back as written in either form.
+  let assert Ok(_) =
+    decoded(
+      head_of_text
+      <> ",\"recommend_by\":1800000900000,\"decide_by\":1800000900000}",
+    )
 }
