@@ -1439,8 +1439,7 @@ pub fn candidate_under(
 }
 
 /// How triggers fared before a recommendation, for coverage: of the
-/// records read, how many began with an expectation (`decisions.expect` or
-/// `decisions.expect_until`); how many of those ended before anything was
+/// records read, how many began with an expectation (`decisions.expect`); how many of those ended before anything was
 /// recommended, by how they ended: a newer event superseded it, it lapsed
 /// at its own deadline (the expiry written: a record lapsed by the clock
 /// whose wake-up has not run yet still counts as expected), the

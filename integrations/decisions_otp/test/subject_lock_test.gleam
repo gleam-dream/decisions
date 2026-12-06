@@ -111,7 +111,7 @@ pub fn expect_then_happened_is_a_detected_deadlock_test() {
   let about = Subject("person", "ana")
   // A waiting record about the subject, which `happened` will lock.
   let assert Ok(Nil) =
-    store.transaction(s, decisions.expect(
+    store.transaction(s, lab.expect(
       desk,
       _,
       key: "a",
@@ -127,7 +127,7 @@ pub fn expect_then_happened_is_a_detected_deadlock_test() {
     process.send(holds_record, gate)
     let outcome =
       store.transaction(s, fn(tx) {
-        use _ <- result.try(decisions.expect(
+        use _ <- result.try(lab.expect(
           desk,
           tx,
           key: "a",

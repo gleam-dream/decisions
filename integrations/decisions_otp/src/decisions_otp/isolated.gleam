@@ -7,9 +7,9 @@
 ////
 //// `recommend` is the whole step a worker takes for a trigger: run the
 //// model isolated, outside any transaction, then either recommend under
-//// the trigger's key, or record the failed attempt with
-//// `decisions.record_failure` in a transaction of its own, so the record
-//// shows that the trigger was tried and why it failed.
+//// the trigger's key, or settle the key's next try as failed
+//// (`decisions.attempt` and `decisions.settle`) in a transaction of its
+//// own, so the record shows that the trigger was tried and why it failed.
 ////
 //// ```gleam
 //// import decisions_otp/isolated
@@ -255,7 +255,7 @@ pub type Attempted(output) {
   /// an earlier delivery of the same key.
   Recommended(occurrence: Occurrence(output))
   /// The model failed; the attempt is on the record with every earlier
-  /// one. Decide on another try with `decisions/model.retryable` of its
+  /// one. Decide on another try with `decisions/model.repeat_may_differ` of its
   /// cause.
   Failed(failure: Failure, attempts: List(Attempt))
   /// `recommend_when`'s precondition said to skip, inside the
@@ -289,14 +289,17 @@ pub type Unmet {
 
 /// Run `model` outside any transaction, then in a transaction of
 /// `transaction`: recommend under `request.key` with
-/// `decisions.recommend_once`, or record the failure with
-/// `decisions.record_failure`. A `Deadline` or a `Raised` failure is
-/// reported as `[decisions, model, failed]`. The caller isolates the model
-/// with `model` first; `recommend` runs whatever it is given.
+/// `decisions.recommend_once`, or settle the key's next try as failed
+/// (`decisions.attempt`, then `decisions.settle` with `Failed`). A failure
+/// needs an expectation: on a key nothing expects it is refused
+/// `NotExpected`. A `Deadline` or a `Raised` failure is reported as
+/// `[decisions, model, failed]`. The caller isolates the model with
+/// `model` first; `recommend` runs whatever it is given.
 ///
-/// After the key's own deadline (`decisions.expect_until`), a failed
-/// model is `Ended(DeadlinePassed)` and nothing is written, and a model that
-/// answered is `Recommended` with an occurrence that is already expired.
+/// After the key's expectation ended (its `recommend_by` passed, it was
+/// withdrawn or given up), a failed model is `Ended(cause)` and nothing is
+/// written, and a model that answered is `Recommended` with an occurrence
+/// that is already expired.
 ///
 /// `transaction` runs its body in one transaction and commits on `Ok`,
 /// such as `store.transaction(s, _)`. Safe to repeat: a key already
@@ -374,16 +377,28 @@ pub fn recommend_when(
     Error(failure) -> {
       report(desk, request, failure, started)
       transaction(fn(tx) {
-        decisions.record_failure(
-          desk,
-          tx,
-          key: request.key,
-          trigger: request.trigger,
-          about: request.about,
-          failure:,
-        )
-        |> result.map(Failed(failure, _))
-        |> superseded
+        use standing <- result.try(decisions.attempt(desk, tx, key: request.key))
+        use standing <- result.try(case standing {
+          decisions.Open(try) ->
+            decisions.settle(
+              desk,
+              tx,
+              attempt: try,
+              with: decisions.Failed(failure),
+            )
+          other -> Ok(other)
+        })
+        case standing {
+          decisions.Open(_) ->
+            case decisions.read_record(desk, tx, key: request.key) {
+              Ok(decisions.NotBegun(pending)) ->
+                Ok(Failed(failure, pending.attempts))
+              Ok(decisions.Begun(occurrence)) -> Ok(Recommended(occurrence))
+              Error(refusal) -> Error(refusal)
+            }
+          decisions.Recommended(occurrence) -> Ok(Recommended(occurrence))
+          decisions.Ended(cause) -> Ok(Ended(cause))
+        }
       })
     }
   }

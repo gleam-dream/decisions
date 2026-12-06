@@ -25,7 +25,7 @@
 //// | B5 | a random child of the runtime killed every 50 ms while occurrences move; the triggers arrive in waves paced by the kills, so at least five children die while work is in flight at any load: all settle |
 //// | B6 | a record that no longer decodes is set aside at once; a settlement handler and a trigger that always fail are set aside after three attempts; the jobs behind them are delivered |
 //// | B7 | a model that raises and one that hangs: a typed failure within the deadline, on the record |
-//// | own deadline | four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure and a late verdict are refused |
+//// | own deadline | four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure writes nothing, a late verdict is refused |
 //// | every notice | a record superseded before it began, one lapsed at its own deadline, two lapsed and recommended late (before and after their wake-up), and one rejected: the runtime hands each settlement notice to the point's follower exactly once, none dropped or set aside |
 ////
 //// A database adapter's test runs them like this:
@@ -49,9 +49,9 @@ import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
 import decisions/store.{type Stored}
 import decisions/testing
 import decisions/vocabulary.{
-  type Recommender, type Subject, Approve, ApproveRejectOrCorrect, Correct,
-  Manifest, Person, Reason, Recommendation, Ref, Reject, Right, RuleFired, Rules,
-  Subject, Trigger, Validator,
+  type Recommender, type Subject, type Trigger, Approve, ApproveRejectOrCorrect,
+  Correct, Manifest, Person, Reason, Recommendation, Ref, Reject, Right,
+  RuleFired, Rules, Subject, Trigger, Validator,
 }
 import decisions/wire
 import decisions_otp/backlog.{type Backlog, type Submitted}
@@ -373,6 +373,66 @@ pub fn transaction(
   )
   process.receive(box, 0)
   |> result.replace_error("the transaction committed without an answer")
+}
+
+/// `decisions.expect` with the trigger the scenarios use, due within a
+/// day; nothing is decided by it.
+fn expect_for_a_day(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  trigger trigger: Trigger,
+  about subject: Subject,
+) -> Result(Nil, Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger:,
+      about: subject,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+  )
+  |> result.replace(Nil)
+}
+
+/// `decisions.expect` with one deadline that ends the expectation and
+/// bounds the decision, as a deadline of the occurrence's own.
+fn expect_by(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  about subject: Subject,
+  by deadline: timestamp.Timestamp,
+) -> Result(Nil, Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger: Trigger("stress", key),
+      about: subject,
+      recommend_by: decisions.At(deadline),
+    )
+      |> decisions.decided_by(at: deadline),
+  )
+  |> result.replace(Nil)
+}
+
+/// The key's next try, failed: `attempt`, then `settle` with the failure.
+/// A key that is not open answers its standing, and nothing is written.
+fn fail_next(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  failure failure: model.Failure,
+) -> Result(decisions.Standing(o), Refusal) {
+  case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(try)) ->
+      decisions.settle(desk, tx, attempt: try, with: decisions.Failed(failure))
+    other -> other
+  }
 }
 
 fn said(said: Said) -> String {
@@ -1046,7 +1106,7 @@ fn expect_closes_window(target: Target(tx), load: Load) -> Result(Nil, String) {
       let key = unique(target, "expected-" <> int.to_string(trial))
       let about = Subject("person", key)
       use Nil <- result.try(
-        within(target, decisions.expect(
+        within(target, expect_for_a_day(
           desk,
           _,
           key:,
@@ -1264,7 +1324,7 @@ fn admit(
         None -> Nil
       }
       use done <- result.try(decisions.happened(desk, tx, "superseded", about:))
-      use Nil <- result.try(decisions.expect(
+      use Nil <- result.try(expect_for_a_day(
         desk,
         tx,
         key:,
@@ -2379,14 +2439,15 @@ fn b4(target: Target(tx), load: Load) -> Result(Nil, String) {
   invariants(target, [replies, refunds])
 }
 
-/// Four keys expected with one deadline of their own (`expect_until`): one
+/// Four keys expected with one deadline of their own (`expect`): one
 /// whose model keeps failing, one recommended and waiting for a verdict,
 /// one whose model answers after the deadline but before any wake-up is
 /// delivered, and one whose model answers only after its wake-up expired
 /// it. The store restarts before the deadline, time passes it, and the
 /// runtime started over the restarted store expires what is still pending.
 /// Both late recommendations are recorded expired, each record has one
-/// settlement notice, a late failure is refused, and a verdict is refused.
+/// settlement notice, a late failure writes nothing and answers how the
+/// key ended, and a verdict is refused.
 fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let replies =
     desk(target, point(unique(target, "own-deadline"), None), asking("finance"))
@@ -2398,32 +2459,23 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     timestamp.add(target.backlog.now(), duration.minutes(1))
     |> wire.milliseconds
     |> wire.from_milliseconds
-  let expect_until = fn(desk, tx, key) {
-    decisions.expect_until(
-      desk,
-      tx,
-      key:,
-      trigger: Trigger("stress", key),
-      about: ana,
-      valid_until: deadline,
-    )
+  let expect_own = fn(desk, tx, key) {
+    expect_by(desk, tx, key:, about: ana, by: deadline)
   }
   let fail = fn(desk, tx, key) {
-    decisions.record_failure(
+    fail_next(
       desk,
       tx,
       key:,
-      trigger: Trigger("stress", key),
-      about: ana,
       failure: model.failure(model.Raised("the provider is down")),
     )
   }
   use Nil <- result.try(
     within(target, fn(tx) {
-      use Nil <- result.try(expect_until(replies, tx, failing))
-      use Nil <- result.try(expect_until(replies, tx, waiting))
-      use Nil <- result.try(expect_until(replies, tx, late))
-      use Nil <- result.try(expect_until(replies, tx, late_first))
+      use Nil <- result.try(expect_own(replies, tx, failing))
+      use Nil <- result.try(expect_own(replies, tx, waiting))
+      use Nil <- result.try(expect_own(replies, tx, late))
+      use Nil <- result.try(expect_own(replies, tx, late_first))
       use _ <- result.try(fail(replies, tx, failing))
       recommend(
         replies,
@@ -2510,7 +2562,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     },
   )
   use Nil <- result.try(case within(again, fail(replies, _, failing)) {
-    Error(Refused(decisions.EndedBefore(ending.DeadlinePassed))) -> Ok(Nil)
+    Ok(decisions.Ended(ending.DeadlinePassed)) -> Ok(Nil)
     other -> Error("a failure after the deadline: " <> string.inspect(other))
   })
   use recorded <- result.try(
@@ -2581,18 +2633,11 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
     |> wire.milliseconds
     |> wire.from_milliseconds
   let expect_by = fn(tx, id) {
-    decisions.expect_until(
-      desk,
-      tx,
-      key: id,
-      trigger: Trigger("stress", id),
-      about: about(id),
-      valid_until: deadline,
-    )
+    expect_by(desk, tx, key: id, about: about(id), by: deadline)
   }
   use Nil <- result.try(
     within(target, fn(tx) {
-      use Nil <- result.try(decisions.expect(
+      use Nil <- result.try(expect_for_a_day(
         desk,
         tx,
         key: superseded,
@@ -3211,6 +3256,17 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
         vocabulary.no_reads,
       ))
     })
+  // A failure is settled as a try of the key's expectation.
+  use Nil <- result.try(
+    within(target, expect_for_a_day(
+      desk,
+      _,
+      key:,
+      trigger: Trigger("stress", key),
+      about: ana,
+    ))
+    |> result.map_error(said),
+  )
   let run = fn(chosen, ms) {
     isolated.recommend(
       desk,

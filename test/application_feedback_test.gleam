@@ -25,6 +25,7 @@ import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
 import json/blueprint/codec as blueprint
+import support/expecting
 import support/policies
 import support/world
 
@@ -351,23 +352,26 @@ pub fn e_a_provider_failure_is_recorded_with_its_evidence_test() {
   let db = world.new().db
   let d = desk(base_point(), policies.checked(1, [], AnyoneHolding("finance")))
   let cause = model.ProviderFailed(provider: "anthropic", reason: "HTTP 529")
-  assert model.retryable(cause)
+  assert model.repeat_may_differ(cause)
   let exchange = Ref("llm_exchange", "call-9", "a1b2")
-  let assert Ok([attempt]) =
-    memory.transaction(
-      db,
-      decisions.record_failure_with(
+  // The evidence the application stored goes on the failure it settles.
+  let assert Ok(_) =
+    memory.transaction(db, fn(tx) {
+      let assert Ok(_) =
+        expecting.expect_for_a_day(
+          d,
+          tx,
+          key: "app.payout:req-9",
+          trigger: Trigger("request", "req-9"),
+          about: Subject("company", "clinica-x"),
+        )
+      expecting.fail(
         d,
-        _,
+        tx,
         key: "app.payout:req-9",
-        trigger: Trigger("request", "req-9"),
-        about: Subject("company", "clinica-x"),
-        failure: model.failure(cause),
-        evidence: [exchange],
-      ),
-    )
-  assert attempt.failure
-    == model.Failure(cause:, evidence: [exchange], reads: vocabulary.no_reads)
+        failure: model.Failure(..model.failure(cause), evidence: [exchange]),
+      )
+    })
   // Read back from the store, the evidence is still there.
   let assert Error(decisions.NotRecommended([read_back])) =
     memory.transaction(db, decisions.read(d, _, occurrence: "app.payout:req-9"))
@@ -688,13 +692,14 @@ pub fn m_an_expected_key_closes_the_window_test() {
         "newer_message",
         about: subject,
       ))
-      decisions.expect(
+      expecting.expect_for_a_day(
         d,
         tx,
         key: "reply:" <> trigger,
         trigger: Trigger("message", trigger),
         about: subject,
       )
+      |> result.replace(Nil)
     })
   }
   let worker_commits = fn(trigger: String) {

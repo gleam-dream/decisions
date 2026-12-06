@@ -279,7 +279,7 @@ pub fn occurrences_of(
 }
 
 /// The records of `point` that have stayed pending: a trigger was
-/// expected (`decisions.expect` or `decisions.expect_until`) or only failed
+/// expected (`decisions.expect`) or only failed
 /// attempts are recorded, and no recommendation has arrived. The oldest
 /// first, so "which triggers are still expected, and since when" is this
 /// one query: each `Summary`'s `arrived` is when the record began, and its

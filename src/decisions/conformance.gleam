@@ -570,7 +570,7 @@ fn gave_up_reads() -> vocabulary.Reads {
   reads
 }
 
-/// A record not begun with its own deadline (`decisions.expect_until`):
+/// A record not begun with its own deadline (`decisions.expect`):
 /// its head is `pending` and due at the deadline, and its wake-up is held
 /// like any other, so it expires on time and a queue of pending records
 /// can order by it.
@@ -1063,12 +1063,15 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
           "newer_message",
           about: ana,
         ))
-        use Nil <- result.map(decisions.expect(
+        use _ <- result.map(decisions.expect(
           desk,
           tx,
           key:,
-          trigger: Trigger("message", key),
-          about: ana,
+          expectation: decisions.expectation(
+            trigger: Trigger("message", key),
+            about: ana,
+            recommend_by: decisions.Within(duration.hours(24)),
+          ),
         ))
         done.not_begun
       }

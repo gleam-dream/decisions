@@ -15,6 +15,7 @@ import fabric/run
 import fabric/tool
 import gleam/list
 import gleam/result
+import gleam/time/duration
 import json/blueprint/codec
 
 /// The balance of an account: the agent's read tool, bound in its builder
@@ -72,8 +73,10 @@ pub type Admitted {
 
 /// Admit a run that finished: what its model received, kept as evidence,
 /// and its answer recommended; or, for a run that did not answer, the
-/// failed attempt with the reads it received, kept the same way. Safe to
-/// deliver again.
+/// failed attempt with the reads it received, kept the same way. The run
+/// is the key's one try, so a failed run gives up: its expectation ends,
+/// and a delivery again finds it ended and writes nothing. Safe to deliver
+/// again.
 pub fn admit(
   store: Memory,
   evidence: Evidence(Tx),
@@ -88,34 +91,55 @@ pub fn admit(
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
   memory.transaction(store, fn(tx) {
-    use admission <- result.try(
-      decisions_fabric.recommendation(
-        received,
-        output: answer,
-        by: teller,
-        signals:,
-        keeping: evidence,
-        in: tx,
+    let expectation =
+      decisions.expectation(
+        trigger:,
+        about:,
+        recommend_by: decisions.Within(duration.hours(1)),
       )
-      |> result.map_error(fn(failed: decisions_fabric.EvidenceFailed) {
-        failed.reason
-      }),
+    use standing <- result.try(
+      decisions.expect(desk(), tx, key:, expectation:)
+      |> result.map_error(decisions.describe),
     )
-    case admission {
-      decisions_fabric.Recommend(recommendation) ->
-        decisions.proposal(
-          trigger:,
-          about:,
-          context:,
-          recommending: recommendation,
+    use standing <- result.try(case standing {
+      decisions.Open(attempt) -> {
+        use admission <- result.try(
+          decisions_fabric.recommendation(
+            received,
+            output: answer,
+            by: teller,
+            signals:,
+            keeping: evidence,
+            in: tx,
+          )
+          |> result.map_error(fn(failed: decisions_fabric.EvidenceFailed) {
+            failed.reason
+          }),
         )
-        |> decisions.recommend_once(desk(), tx, key:, proposal: _)
-        |> result.map(Recommended)
+        let outcome = case admission {
+          decisions_fabric.Recommend(recommendation) ->
+            decisions.Recommend(decisions.proposal(
+              trigger:,
+              about:,
+              context:,
+              recommending: recommendation,
+            ))
+          // The run did not answer, or read one question twice with two
+          // contents.
+          decisions_fabric.RecordFailure(failure) -> decisions.GaveUp(failure)
+        }
+        decisions.settle(desk(), tx, attempt:, with: outcome)
         |> result.map_error(decisions.describe)
-      // The run did not answer, or read one question twice with two
-      // contents.
-      decisions_fabric.RecordFailure(failure) ->
-        fail_once(tx, key, trigger, about, failure)
+      }
+      decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
+    })
+    case standing {
+      decisions.Recommended(known) -> Ok(Recommended(known))
+      decisions.Open(_) | decisions.Ended(_) ->
+        case decisions.read_record(desk(), tx, key:) {
+          Ok(decisions.NotBegun(pending)) -> Ok(FailedAttempt(pending.attempts))
+          _ -> Error("the run's key holds no failed attempt")
+        }
     }
   })
 }
@@ -147,23 +171,6 @@ fn answer(ended: run.Outcome(String)) -> Result(String, model.Cause) {
   }
 }
 
-/// `record_failure` records an attempt on every call, so a job delivered
-/// again records it only when the run's attempt is not on the record yet.
-fn fail_once(tx, key, trigger, about, failure) -> Result(Admitted, String) {
-  let attempts = case decisions.read_record(desk(), tx, key:) {
-    Ok(decisions.NotBegun(pending)) -> pending.attempts
-    Ok(decisions.Begun(known)) -> known.attempts
-    Error(_) -> []
-  }
-  case list.any(attempts, fn(attempt) { attempt.trigger == trigger }) {
-    True -> Ok(attempts)
-    False ->
-      decisions.record_failure(desk(), tx, key:, trigger:, about:, failure:)
-  }
-  |> result.map(FailedAttempt)
-  |> result.map_error(decisions.describe)
-}
-
 // snips-end: fabric-admit
 
 // snips-start: fabric-replay
@@ -172,7 +179,6 @@ import fabric
 import fabric/agent.{type Agent}
 import fabric/store.{type Store}
 import gleam/option.{None}
-import gleam/time/duration
 
 /// A candidate Fabric agent as a `decisions` model, for `learning.replay`:
 /// its read tools answer from the example it is given (`answered`), and a

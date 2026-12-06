@@ -88,7 +88,7 @@ fn decide(db: Memory, desk, id: String, verdict) {
 }
 
 /// 1. A recorded refusal, sent again with the same token, appends nothing;
-/// a failed attempt, sent again, is recorded again.
+/// a failed try, settled again with the same attempt, is recorded once.
 pub fn record_refusal_is_safe_to_repeat_test() {
   let db = world.new().db
   let refusing = desk(fn(_, _) { Error(vocabulary.Refuse("closed")) })
@@ -102,18 +102,32 @@ pub fn record_refusal_is_safe_to_repeat_test() {
   assert list.length(occurrence.refusals(twice)) == 1
   assert twice.entries == once.entries
 
-  let attempt = fn() {
-    memory.transaction(db, decisions.record_failure(
+  let assert Ok(decisions.Open(try)) =
+    memory.transaction(db, decisions.expect(
       refusing,
       _,
       key: "design-k",
-      trigger: Trigger("t", "k"),
-      about: Subject("company", "x"),
-      failure: model.failure(model.Raised("crashed")),
+      expectation: decisions.expectation(
+        trigger: Trigger("t", "k"),
+        about: Subject("company", "x"),
+        recommend_by: decisions.Within(duration.hours(1)),
+      ),
+    ))
+  let settle = fn() {
+    memory.transaction(db, decisions.settle(
+      refusing,
+      _,
+      attempt: try,
+      with: decisions.Failed(model.failure(model.Raised("crashed"))),
     ))
   }
-  let assert Ok([_]) = attempt()
-  let assert Ok([_, _]) = attempt()
+  let assert Ok(decisions.Open(next)) = settle()
+  assert decisions.attempt_number(next) == 2
+  let assert Ok(decisions.Open(again)) = settle()
+  assert decisions.attempt_number(again) == 2
+  let assert Ok(decisions.NotBegun(pending)) =
+    memory.transaction(db, decisions.read_record(refusing, _, key: "design-k"))
+  let assert [_] = pending.attempts
 }
 
 /// 2. Only a settled occurrence is assessed; rejected and expired ones are.

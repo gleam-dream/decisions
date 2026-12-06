@@ -1458,9 +1458,11 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
 
 A model can take a while, and a newer event about the same subject can arrive
 meanwhile. In the transaction that receives a trigger, call
-`decisions.expect` with the trigger's key. From then on a later `happened`
-supersedes the expected record before it begins, and the late recommendation
-is refused. When the trigger is itself an event the point declares with
+`decisions.expect` with the trigger's key and an expectation: the trigger, the
+subject, and the instant a recommendation must exist by
+(`decisions.expectation(trigger:, about:, recommend_by: Within(duration))`, or
+`At(instant)`). From then on a later `happened` supersedes the expected record
+before it begins. When the trigger is itself an event the point declares with
 `superseded_by`, the same transaction also calls `decisions.happened` for it,
 and calls it before `expect`. `happened` first takes a lock per point and
 subject (the subject lock), so two such triggers about one subject admitted at
@@ -1469,11 +1471,27 @@ first's expectation. In the other order two admissions can deadlock; the store
 refuses one with `Contended`, and it is delivered again. A transaction that
 calls `expect` without `happened` takes no subject lock.
 
-| The trigger was                            | Then                                 | Result                                                                                                                                                                                                             |
-| ------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Expected, and nothing newer happened       | `recommend_once`                     | The occurrence begins as usual                                                                                                                                                                                     |
-| Expected, and a newer event happened first | `recommend_once` or `record_failure` | Refused with `EndedBefore(Superseded(event))`; nothing is written. If the key's own deadline (`expect_until`) had already passed when the event happened, it expired at its deadline instead: see the next section |
-| Never expected                             | `recommend_once` after `happened`    | The occurrence begins; nothing supersedes it                                                                                                                                                                       |
+`expect` answers where the key stands: `Open(attempt)`, `Recommended(first)`
+or `Ended(cause)`. A worker tries with `decisions.attempt(key:)`, which gives
+the next numbered try, runs the model outside any transaction, and settles the
+try with `decisions.settle(attempt:, with:)`: `Recommend(proposal)`,
+`Failed(failure)` to try again later, or `GaveUp(failure)` to stop. The record
+keeps one outcome per try number, so a job delivered twice writes once, and
+the first recommendation stands whatever its number. An expectation ends
+exactly one way, and never implicitly:
+
+| How it ended | By                                                 | Then                                                                                                        |
+| ------------ | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Recommended  | `settle` with `Recommend`, or `recommend_once`     | The occurrence begins as usual                                                                              |
+| Lapsed       | its `recommend_by` passing by the store clock      | `Ended(DeadlinePassed)`; a recommendation after it is kept, starts expired and runs nothing                 |
+| Superseded   | `happened` with a declared event about the subject | `Ended(Superseded(event))`; `recommend_once` is refused with `EndedBefore(Superseded(event))`               |
+| Withdrawn    | `decisions.withdraw_expectation(key:, reason:)`    | `Ended(Withdrawn(reason))`; a recommendation after it is kept, starts expired and runs nothing              |
+| Given up     | `settle` with `GaveUp(failure)`                    | `Ended(GaveUp(failure))`, with the failure; a recommendation after it is kept, starts expired, runs nothing |
+
+A failed try ends nothing: `Failed` answers `Open` with the next try, and how
+often and when to try again is the delivery layer's choice.
+`model.repeat_may_differ(cause)` says whether repeating the same call could
+answer differently; it says nothing about the expectation.
 
 In the example below a statement line is expected when it arrives, and a
 corrected statement for the same company later supersedes it. A statement line
@@ -1492,6 +1510,7 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
+import gleam/time/duration
 
 pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
@@ -1505,15 +1524,20 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
 }
 
 /// The transaction that receives a statement line: it expects the
-/// recommendation before the classifier's job is queued.
+/// recommendation, due within a day, before the classifier's job is
+/// queued.
 pub fn receive(store: Memory, fee: String) -> Result(Nil, decisions.Refusal) {
   memory.transaction(store, decisions.expect(
     desk(),
     _,
     key: "refund:" <> fee,
-    trigger: Trigger(kind: "statement_line", id: fee),
-    about: clinic.clinica_x,
+    expectation: decisions.expectation(
+      trigger: Trigger(kind: "statement_line", id: fee),
+      about: clinic.clinica_x,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
   ))
+  |> result.replace(Nil)
 }
 
 /// The transaction that receives a corrected statement.
@@ -1558,25 +1582,28 @@ pub fn recommend(
 
 ## A deadline of the occurrence's own
 
-A point's `valid_for` counts from the recommendation. When an occurrence must
-end at an instant the application knows when it admits the trigger, such as
-the close of a customer's 24-hour service window, give that instant to the
-occurrence itself: `decisions.expect_until(.., valid_until:)` on the
-expectation, or `decisions.valid_until(proposal, at:)` on the proposal. The
-recommendation carries the earliest of the point's validity, the
-expectation's deadline and the proposal's; a deadline never moves later. One
-wake-up expires the occurrence at it, with cause `DeadlinePassed`, decided by
+An expectation has two deadlines. Its `recommend_by` ends the expectation: by
+then a recommendation must exist. Its decision deadline, set with
+`decisions.decided_by(expectation, at:)`, bounds the decision of the
+occurrence that follows; without it the expectation does not bound the
+decision. A point's `valid_for` counts from the recommendation, and
+`decisions.valid_until(proposal, at:)` gives a proposal a deadline of its own.
+When an occurrence must end at an instant the application knows when it
+admits the trigger, such as the close of a customer's 24-hour service window,
+give it as both: `recommend_by: At(closes)` and `decided_by(at: closes)`. The
+recommendation carries the earliest of the point's validity, the decision
+deadline and the proposal's; a deadline never moves later. One wake-up
+expires the record at its deadline, with cause `DeadlinePassed`, decided by
 the store clock whether or not the wake-up was delivered on time.
 
-| At or after the deadline                                                                                                                 | Result                                                                                                                                                                                                                          |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Once recommended: a verdict, a showing, a note                                                                                           | Refused with `NotAwaiting`, as for a point's validity                                                                                                                                                                           |
-| The wake-up, nothing recommended yet                                                                                                     | The record expires with `DeadlinePassed`; one settlement notice; `wake` answers `LapsedBefore(pending)`                                                                                                                         |
-| `happened` with a declared event, nothing recommended yet                                                                                | The record expires with `DeadlinePassed` rather than superseded, and is reported in `not_begun`; a later recommendation is recorded expired                                                                                     |
-| `record_failure(_with)`, `expect`, `expect_until`, `read`, `open` and the other verbs that need an occurrence, before any recommendation | Refused with `EndedBefore(DeadlinePassed)`; nothing written                                                                                                                                                                     |
-| `expect` or `expect_until` delivered again after the deadline                                                                            | `EndedBefore(DeadlinePassed)`; an `expect_until` whose deadline had already passed answers `Ok(Nil)` the first time, the record written expired. Treat the refusal as done, not a failure, so the admitting transaction commits |
-| `recommend_once`                                                                                                                         | Recorded and expired at once; no policy runs, nothing is shown.                                                                                                                                                                 |
-| A key expected with `expect` alone                                                                                                       | No deadline until it is recommended                                                                                                                                                                                             |
+| At or after the deadline                                                              | Result                                                                                                                                      |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Once recommended: a verdict, a showing, a note                                        | Refused with `NotAwaiting`, as for a point's validity                                                                                       |
+| The wake-up, nothing recommended yet                                                  | The record expires with `DeadlinePassed`; one settlement notice; `wake` answers `LapsedBefore(pending)`                                     |
+| `happened` with a declared event, nothing recommended yet                             | The record expires with `DeadlinePassed` rather than superseded, and is reported in `not_begun`; a later recommendation is recorded expired |
+| `read`, `open` and the other verbs that need an occurrence, before any recommendation | Refused with `EndedBefore(DeadlinePassed)`; nothing written                                                                                 |
+| `expect`, `attempt`, `settle` or `withdraw_expectation` before any recommendation     | `Ok(Ended(DeadlinePassed))`; the expiry is written with its notice if no wake-up wrote it yet. The admitting transaction commits            |
+| `recommend_once`, or `settle` with `Recommend`                                        | Recorded and expired at once; no policy runs, nothing is shown                                                                              |
 
 A deadline ends the wait for a decision, not a hold: an output accepted
 before the deadline and held is still released when its hold ends, as with a
@@ -1586,22 +1613,15 @@ gated tool's guard or the release check.
 A record admits one settlement notice, from whichever write ended it, and
 both runtimes hand it to the point's follower. What the follower reads
 depends on when the notice is delivered: before a late recommendation
-commits, `decisions.read_record` answers `NotBegun` with the deadline as
-its cause (`decisions.read` refuses with `EndedBefore(DeadlinePassed)`); after, it
+commits, `decisions.read_record` answers `NotBegun` with the ending as
+its cause (`decisions.read` refuses with `EndedBefore(cause)`); after, it
 answers `Begun` with the expired occurrence. A later recommendation admits
 no second notice. Read late outputs from the records, not from the notices.
 
-The record not begun is due at its deadline: `decisions_postgres/queue.pending`
-reports it in `due`.
-
-**Upgrading.** `entry.Expected` and `occurrence.Pending` gain `valid_until`,
-`Pending.superseded` is now `ended`, and `learning.Coverage` gains
-`lapsed_before`: patterns that name every field, and constructors, add them.
-`decisions.Woken` gains `LapsedBefore` and `isolated.Attempted` gains
-`Lapsed`: exhaustive matches add a branch. `wake` on a record not begun now
-answers `NothingDue` or `NotDue` where it was refused with `NotRecommended`
-or `SupersededBefore`; `waker` already treats these as done or "deliver
-again". See [ADR 0054](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054).
+The record not begun is due at its `recommend_by`:
+`decisions_postgres/queue.pending` reports it in `due`. See
+[ADR 0093](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0093-an-expectation-has-two-deadlines.md#adr-0093)
+and [the migration guide](docs/MIGRATION.md) for what changed in 0.6.
 
 <!-- prettier-ignore-start -->
 
@@ -1644,14 +1664,19 @@ pub fn receive(
   message: String,
   written_at: Timestamp,
 ) -> Result(Nil, decisions.Refusal) {
-  memory.transaction(store, decisions.expect_until(
+  let closes = timestamp.add(written_at, duration.hours(24))
+  memory.transaction(store, decisions.expect(
     desk(),
     _,
     key: "reply:" <> message,
-    trigger: Trigger(kind: "message", id: message),
-    about: Subject("party", "ana"),
-    valid_until: timestamp.add(written_at, duration.hours(24)),
+    expectation: decisions.expectation(
+      trigger: Trigger(kind: "message", id: message),
+      about: Subject("party", "ana"),
+      recommend_by: decisions.At(closes),
+    )
+      |> decisions.decided_by(at: closes),
   ))
+  |> result.replace(Nil)
 }
 
 /// The model's draft keeps the deadline the expectation carries.
@@ -2328,8 +2353,10 @@ pub type Admitted {
 
 /// Admit a run that finished: what its model received, kept as evidence,
 /// and its answer recommended; or, for a run that did not answer, the
-/// failed attempt with the reads it received, kept the same way. Safe to
-/// deliver again.
+/// failed attempt with the reads it received, kept the same way. The run
+/// is the key's one try, so a failed run gives up: its expectation ends,
+/// and a delivery again finds it ended and writes nothing. Safe to deliver
+/// again.
 pub fn admit(
   store: Memory,
   evidence: Evidence(Tx),
@@ -2344,34 +2371,55 @@ pub fn admit(
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
   memory.transaction(store, fn(tx) {
-    use admission <- result.try(
-      decisions_fabric.recommendation(
-        received,
-        output: answer,
-        by: teller,
-        signals:,
-        keeping: evidence,
-        in: tx,
+    let expectation =
+      decisions.expectation(
+        trigger:,
+        about:,
+        recommend_by: decisions.Within(duration.hours(1)),
       )
-      |> result.map_error(fn(failed: decisions_fabric.EvidenceFailed) {
-        failed.reason
-      }),
+    use standing <- result.try(
+      decisions.expect(desk(), tx, key:, expectation:)
+      |> result.map_error(decisions.describe),
     )
-    case admission {
-      decisions_fabric.Recommend(recommendation) ->
-        decisions.proposal(
-          trigger:,
-          about:,
-          context:,
-          recommending: recommendation,
+    use standing <- result.try(case standing {
+      decisions.Open(attempt) -> {
+        use admission <- result.try(
+          decisions_fabric.recommendation(
+            received,
+            output: answer,
+            by: teller,
+            signals:,
+            keeping: evidence,
+            in: tx,
+          )
+          |> result.map_error(fn(failed: decisions_fabric.EvidenceFailed) {
+            failed.reason
+          }),
         )
-        |> decisions.recommend_once(desk(), tx, key:, proposal: _)
-        |> result.map(Recommended)
+        let outcome = case admission {
+          decisions_fabric.Recommend(recommendation) ->
+            decisions.Recommend(decisions.proposal(
+              trigger:,
+              about:,
+              context:,
+              recommending: recommendation,
+            ))
+          // The run did not answer, or read one question twice with two
+          // contents.
+          decisions_fabric.RecordFailure(failure) -> decisions.GaveUp(failure)
+        }
+        decisions.settle(desk(), tx, attempt:, with: outcome)
         |> result.map_error(decisions.describe)
-      // The run did not answer, or read one question twice with two
-      // contents.
-      decisions_fabric.RecordFailure(failure) ->
-        fail_once(tx, key, trigger, about, failure)
+      }
+      decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
+    })
+    case standing {
+      decisions.Recommended(known) -> Ok(Recommended(known))
+      decisions.Open(_) | decisions.Ended(_) ->
+        case decisions.read_record(desk(), tx, key:) {
+          Ok(decisions.NotBegun(pending)) -> Ok(FailedAttempt(pending.attempts))
+          _ -> Error("the run's key holds no failed attempt")
+        }
     }
   })
 }
@@ -2403,23 +2451,6 @@ fn answer(ended: run.Outcome(String)) -> Result(String, model.Cause) {
   }
 }
 
-/// `record_failure` records an attempt on every call, so a job delivered
-/// again records it only when the run's attempt is not on the record yet.
-fn fail_once(tx, key, trigger, about, failure) -> Result(Admitted, String) {
-  let attempts = case decisions.read_record(desk(), tx, key:) {
-    Ok(decisions.NotBegun(pending)) -> pending.attempts
-    Ok(decisions.Begun(known)) -> known.attempts
-    Error(_) -> []
-  }
-  case list.any(attempts, fn(attempt) { attempt.trigger == trigger }) {
-    True -> Ok(attempts)
-    False ->
-      decisions.record_failure(desk(), tx, key:, trigger:, about:, failure:)
-  }
-  |> result.map(FailedAttempt)
-  |> result.map_error(decisions.describe)
-}
-
 ```
 
 <!-- prettier-ignore-end -->
@@ -2440,7 +2471,6 @@ import fabric
 import fabric/agent.{type Agent}
 import fabric/store.{type Store}
 import gleam/option.{None}
-import gleam/time/duration
 
 /// A candidate Fabric agent as a `decisions` model, for `learning.replay`:
 /// its read tools answer from the example it is given (`answered`), and a

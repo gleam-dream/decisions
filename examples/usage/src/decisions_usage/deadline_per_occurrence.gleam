@@ -47,14 +47,19 @@ pub fn receive(
   message: String,
   written_at: Timestamp,
 ) -> Result(Nil, decisions.Refusal) {
-  memory.transaction(store, decisions.expect_until(
+  let closes = timestamp.add(written_at, duration.hours(24))
+  memory.transaction(store, decisions.expect(
     desk(),
     _,
     key: "reply:" <> message,
-    trigger: Trigger(kind: "message", id: message),
-    about: Subject("party", "ana"),
-    valid_until: timestamp.add(written_at, duration.hours(24)),
+    expectation: decisions.expectation(
+      trigger: Trigger(kind: "message", id: message),
+      about: Subject("party", "ana"),
+      recommend_by: decisions.At(closes),
+    )
+      |> decisions.decided_by(at: closes),
   ))
+  |> result.replace(Nil)
 }
 
 /// The model's draft keeps the deadline the expectation carries.

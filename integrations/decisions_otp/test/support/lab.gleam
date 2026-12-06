@@ -19,6 +19,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/time/duration.{type Duration}
+import gleam/time/timestamp.{type Timestamp}
 import support/policies
 
 pub const ana = Subject(kind: "person", id: "ana")
@@ -238,4 +239,49 @@ pub fn stop_runtime(supervisor: Pid) -> Nil {
 pub fn reads(refs: List(vocabulary.Ref)) -> vocabulary.Reads {
   let assert Ok(reads) = vocabulary.reads(refs)
   reads
+}
+
+/// `decisions.expect`, due within a day; nothing is decided by it.
+pub fn expect(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  trigger trigger: vocabulary.Trigger,
+  about subject: vocabulary.Subject,
+) -> Result(Nil, decisions.Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger:,
+      about: subject,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+  )
+  |> result.replace(Nil)
+}
+
+/// `decisions.expect` with one deadline that ends the expectation and
+/// bounds the decision.
+pub fn expect_by(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  trigger trigger: vocabulary.Trigger,
+  about subject: vocabulary.Subject,
+  by deadline: Timestamp,
+) -> Result(Nil, decisions.Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger:,
+      about: subject,
+      recommend_by: decisions.At(deadline),
+    )
+      |> decisions.decided_by(at: deadline),
+  )
+  |> result.replace(Nil)
 }

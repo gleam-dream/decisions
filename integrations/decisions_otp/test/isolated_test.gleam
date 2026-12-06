@@ -296,6 +296,14 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
       let _ = sources.read("customer", "ana")
       Error(model.failure(model.Undecodable("not json")))
     })
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key: "m-reads",
+      trigger: Trigger("lab", "m-reads"),
+      about: lab.ana,
+    ))
   let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =
     isolated.recommend(
       desk,
@@ -344,6 +352,14 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
       process.sleep_forever()
       Error(model.failure(model.Declined("unreachable")))
     })
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key: "m-1",
+      trigger: Trigger("lab", "m-1"),
+      about: lab.ana,
+    ))
   let assert Ok(isolated.Failed(
     failure: model.Failure(cause: model.Deadline(_), ..),
     attempts: [_],

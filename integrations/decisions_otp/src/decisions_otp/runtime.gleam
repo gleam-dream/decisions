@@ -128,16 +128,16 @@ pub opaque type Wired(tx) {
 ///   own deadline and was then recommended late is handed over this way,
 ///   expired with `DeadlinePassed`.
 /// - `NotBegun(pending)`: the record ended before it began, superseded by
-///   a newer event or lapsed at its own deadline (`decisions.expect_until`);
+///   a newer event, lapsed at its own deadline (its `recommend_by`),
+///   withdrawn or given up;
 ///   the cause is in `pending.ended`. Its outcome is final: a superseded
 ///   record never begins, and a lapsed one may still receive a late
 ///   recommendation, recorded expired, which admits no second notice. Do
 ///   not wait for it; the follower's own work may still fail and is
 ///   handled like any other failure.
 ///
-/// A trigger whose `recommend_once` or `record_failure` meets
-/// `EndedBefore(Superseded)`, or whose `record_failure` meets
-/// `EndedBefore(DeadlinePassed)`, is another matter: return
+/// A trigger whose `recommend_once` meets `EndedBefore(Superseded)`, or
+/// whose verb meets another `EndedBefore`, is another matter: return
 /// `DeskRefused(refusal)` from `work` and the trigger is dropped with the
 /// refusal as its reason.
 pub fn point(

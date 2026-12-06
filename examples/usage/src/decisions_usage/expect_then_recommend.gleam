@@ -14,6 +14,7 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
+import gleam/time/duration
 
 pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   decisions.desk(
@@ -27,15 +28,20 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
 }
 
 /// The transaction that receives a statement line: it expects the
-/// recommendation before the classifier's job is queued.
+/// recommendation, due within a day, before the classifier's job is
+/// queued.
 pub fn receive(store: Memory, fee: String) -> Result(Nil, decisions.Refusal) {
   memory.transaction(store, decisions.expect(
     desk(),
     _,
     key: "refund:" <> fee,
-    trigger: Trigger(kind: "statement_line", id: fee),
-    about: clinic.clinica_x,
+    expectation: decisions.expectation(
+      trigger: Trigger(kind: "statement_line", id: fee),
+      about: clinic.clinica_x,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
   ))
+  |> result.replace(Nil)
 }
 
 /// The transaction that receives a corrected statement.

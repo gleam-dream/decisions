@@ -8,18 +8,21 @@
 //// both versions build alike.
 
 import decisions.{type Desk, type Ordinary, Gated}
+import decisions/entry
 import decisions/memory.{type Memory, type Tx}
+import decisions/model
+import decisions/occurrence
 import decisions/policy
 import decisions/store.{type Head, type Stored, Head, Stored}
 import decisions/vocabulary.{
   ApproveRejectOrCorrect, Manifest, Recommendation, RuleFired, Rules, Subject,
   Trigger,
 }
-import decisions/wire
+import decisions/wire.{type Codec}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/time/timestamp.{type Timestamp}
 
 /// One record 0.5.0 wrote: its key, the head beside it and its entries.
@@ -152,5 +155,81 @@ pub fn proposal(key: String) -> decisions.Proposal(String) {
       signals: [],
       reads: vocabulary.no_reads,
     ),
+  )
+}
+
+// -- Entries shaped as 0.5.0 wrote them ---------------------------------------
+
+/// 0.5.0's `expect` (`until: None`) or `expect_until` (`until: Some(at)`):
+/// one deadline that both ends the expectation and bounds the decision.
+pub fn expected(
+  point: String,
+  trigger: vocabulary.Trigger,
+  subject: vocabulary.Subject,
+  until: Option(Timestamp),
+) -> entry.Event(o) {
+  entry.Expected(
+    point:,
+    trigger:,
+    subject:,
+    recommend_by: until,
+    decide_by: until,
+  )
+}
+
+/// 0.5.0's `record_failure`: a failed attempt, on a key expected or not.
+pub fn failed(
+  point: String,
+  trigger: vocabulary.Trigger,
+  subject: vocabulary.Subject,
+  failure: model.Failure,
+) -> entry.Event(o) {
+  entry.AttemptFailed(point:, trigger:, subject:, failure:)
+}
+
+/// Append the events after what the key holds, stamped with the store
+/// clock, with the head and wake-ups 0.5.0 wrote for a record not begun.
+/// 0.6.0 removed the verbs that wrote them; the entries are unchanged, so
+/// `entry.to_stored` writes the same text. Crashes on anything else: it is
+/// test set-up.
+pub fn append(
+  tx: tx,
+  port: store.Port(tx),
+  output: Codec(o),
+  key: String,
+  events: List(entry.Event(o)),
+) -> Nil {
+  let assert Ok(existing) = port.load(tx, key)
+  let assert Ok(now) = port.now(tx)
+  let assert Ok(prior) = list.try_map(existing, entry.from_stored(_, output))
+  let first = list.length(prior) + 1
+  let added =
+    list.index_map(events, fn(event, index) {
+      entry.Entry(seq: first + index, at: now, event:)
+    })
+  let assert Error(occurrence.NotYet(pending)) =
+    occurrence.fold(key, list.append(prior, added))
+  let assert Ok(stored) = list.try_map(added, entry.to_stored(_, output))
+  let assert Ok(Nil) =
+    port.append(tx, key, occurrence.pending_head(pending), stored)
+  let assert Ok(Nil) =
+    port.schedule(
+      tx,
+      pending.point,
+      key,
+      occurrence.pending_wake_times(pending),
+    )
+  Nil
+}
+
+/// An expectation for `key` as the fixture's writer would make one.
+pub fn expectation(
+  key: String,
+  by: decisions.Deadline,
+) -> decisions.Expectation {
+  decisions.expectation(
+    trigger: Trigger("mixed", key),
+    about: Subject("person", key),
+    recommend_by: by,
   )
 }

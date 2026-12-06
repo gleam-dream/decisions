@@ -184,16 +184,14 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
       expect_by(desk, tx, late, deadline)
     })
   let fail = fn(desk, tx) {
-    decisions.record_failure(
+    kit.fail_next(
       desk,
       tx,
       key: failing,
-      trigger: vocabulary.Trigger("test", failing),
-      about: kit.ana,
       failure: model.failure(model.Raised("down")),
     )
   }
-  let assert Ok([_]) = kit.tx(env, fail(desk, _))
+  let assert Ok(decisions.Open(_)) = kit.tx(env, fail(desk, _))
   let assert Ok(pending) =
     queue.pending(env.pool, point: spec.name, limit: 10, after: None)
   assert list.map(pending, fn(summary) { summary.due })
@@ -225,14 +223,13 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
   assert recorded.status == occurrence.Expired(ending.DeadlinePassed)
   assert recorded.valid_until == Some(deadline)
   assert kinds(recorded) == ["expected", "expired", "recommended"]
-  // Refused in a transaction that commits anyway, as a caller that treats
-  // the refusal as done would run it: nothing is written.
+  // A late failure answers how the key ended, and nothing is written.
   let read = fn() {
     kit.tx(env, decisions.read_record(late_desk, _, key: failing))
   }
   let before = read()
-  let assert Ok(Error(decisions.EndedBefore(ending.DeadlinePassed))) =
-    kit.tx(env, fn(tx) { Ok(fail(late_desk, tx)) })
+  let assert Ok(decisions.Ended(ending.DeadlinePassed)) =
+    kit.tx(env, fail(late_desk, _))
   assert read() == before
   assert kit.effects_of(env.db, late) == 0
   kit.check(env, [late_desk])
@@ -326,13 +323,13 @@ fn hour_ahead(env: kit.Env) -> timestamp.Timestamp {
 }
 
 fn expect_by(desk, tx, key: String, deadline: timestamp.Timestamp) {
-  decisions.expect_until(
+  kit.expect_by(
     desk,
     tx,
     key:,
     trigger: vocabulary.Trigger("test", key),
     about: kit.ana,
-    valid_until: deadline,
+    by: deadline,
   )
 }
 

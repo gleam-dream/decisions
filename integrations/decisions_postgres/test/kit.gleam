@@ -4,6 +4,7 @@
 //// processes and the invariant checker.
 
 import decisions.{type Desk, type Gated, type Ordinary, type Released, Gated}
+import decisions/model
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
 import decisions/store
 import decisions/testing
@@ -670,4 +671,64 @@ pub fn own(
   decisions_postgres.transaction_with(env.pool, fn(tx) {
     body(tx) |> result.map_error(decisions_postgres.Own)
   })
+}
+
+/// `decisions.expect`, due within a day; nothing is decided by it.
+pub fn expect(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  trigger trigger: vocabulary.Trigger,
+  about subject: vocabulary.Subject,
+) -> Result(Nil, decisions.Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger:,
+      about: subject,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+  )
+  |> result.replace(Nil)
+}
+
+/// `decisions.expect` with one deadline that ends the expectation and
+/// bounds the decision.
+pub fn expect_by(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  trigger trigger: vocabulary.Trigger,
+  about subject: vocabulary.Subject,
+  by deadline: timestamp.Timestamp,
+) -> Result(Nil, decisions.Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger:,
+      about: subject,
+      recommend_by: decisions.At(deadline),
+    )
+      |> decisions.decided_by(at: deadline),
+  )
+  |> result.replace(Nil)
+}
+
+/// The key's next try, failed: `attempt`, then `settle` with the failure.
+/// A key that is not open answers its standing, and nothing is written.
+pub fn fail_next(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  failure failure: model.Failure,
+) -> Result(decisions.Standing(o), decisions.Refusal) {
+  case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(try)) ->
+      decisions.settle(desk, tx, attempt: try, with: decisions.Failed(failure))
+    other -> other
+  }
 }

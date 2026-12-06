@@ -14,8 +14,10 @@
 //// // In the transaction that admits the run, which keeps the evidence:
 //// case decisions_fabric.recommendation(received, output:, by:, signals:,
 ////   keeping: evidence, in: tx) {
-////   Ok(Recommend(recommendation)) -> decisions.recommend_once(desk, tx, ..)
-////   Ok(RecordFailure(failure)) -> decisions.record_failure(desk, tx, ..)
+////   Ok(Recommend(recommendation)) ->
+////     decisions.settle(desk, tx, attempt:, with: decisions.Recommend(..))
+////   Ok(RecordFailure(failure)) ->
+////     decisions.settle(desk, tx, attempt:, with: decisions.GaveUp(failure))
 ////   Error(store) -> Error(store)
 //// }
 //// ```
@@ -382,9 +384,11 @@ pub type EvidenceFailed {
 
 /// What the application records for a finished run.
 pub type Admission(output) {
-  /// Recommend it (`decisions.recommend_once`).
+  /// Recommend it: settle the key's try with `decisions.Recommend`.
   Recommend(Recommendation(output))
-  /// Record the failed attempt (`decisions.record_failure`).
+  /// The run failed: settle the key's try with `decisions.Failed`, or with
+  /// `decisions.GaveUp` when the run is the key's only try (a run that
+  /// ended is not run again).
   RecordFailure(Failure)
 }
 

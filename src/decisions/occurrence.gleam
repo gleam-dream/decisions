@@ -148,7 +148,7 @@ pub type Pending {
     trigger: Trigger,
     /// When the record was first written.
     since: Timestamp,
-    /// `decisions.expect` or `decisions.expect_until` recorded that a
+    /// `decisions.expect` recorded that a
     /// recommendation is expected.
     expected: Bool,
     attempts: List(Attempt),
@@ -446,8 +446,7 @@ fn ended(occurrence: Occurrence(o)) -> Option(ending.Ending) {
   }
 }
 
-/// Whether the recommendation was expected first (`decisions.expect` or
-/// `decisions.expect_until`).
+/// Whether the recommendation was expected first (`decisions.expect`).
 pub fn was_expected(occurrence: Occurrence(o)) -> Bool {
   list.any(occurrence.entries, fn(entry) {
     case entry.event {

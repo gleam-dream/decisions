@@ -22,7 +22,7 @@ import decisions_otp/telemetry
 import gleam/erlang/process
 import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration
@@ -155,6 +155,14 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
         reads: vocabulary.no_reads,
       ))
     })
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key: "ev-1",
+      trigger: Trigger("lab", "ev-1"),
+      about: Subject("person", "ev-1"),
+    ))
   let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =
     isolated.recommend(
       desk,
@@ -180,7 +188,7 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
   let desk = lab.desk(lab.point("owner.expect", None), lab.asking("finance"))
   let about = Subject("person", "ex-1")
   let assert Ok(Nil) =
-    store.transaction(s, decisions.expect(
+    store.transaction(s, lab.expect(
       desk,
       _,
       key: "ex-1",
@@ -199,9 +207,10 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
   assert store.queue(s, "finance") == []
 }
 
-/// `expect_until` with `isolated.recommend`: after the key's own deadline a
-/// failed model is `Ended(DeadlinePassed)` and nothing is written; a model that answers
-/// late is recorded, already expired.
+/// An expectation with its own deadline, and `isolated.recommend`: after
+/// the deadline a failed model is `Ended(DeadlinePassed)`, and only the
+/// missing expiry is written, never the failure; a model that answers late
+/// is recorded, already expired.
 pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
   let s = lab.start()
   let desk =
@@ -212,13 +221,13 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
     |> wire.from_milliseconds
   list.each(["od-1", "od-2"], fn(key) {
     let assert Ok(Nil) =
-      store.transaction(s, decisions.expect_until(
+      store.transaction(s, lab.expect_by(
         desk,
         _,
         key:,
         trigger: Trigger("lab", key),
         about: Subject("person", key),
-        valid_until: deadline,
+        by: deadline,
       ))
   })
   store.advance(s, duration.minutes(2))
@@ -232,9 +241,12 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
       request: request("od-1"),
       model: failing,
     )
-  // Nothing was written for the late failure.
+  // Only the expiry the lost wake-up would have written; no failure.
+  let assert Ok(decisions.NotBegun(was)) = before
   assert store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
-    == before
+    == Ok(decisions.NotBegun(
+      occurrence.Pending(..was, ended: Some(ending.DeadlinePassed)),
+    ))
   let assert Ok(isolated.Recommended(late)) =
     isolated.recommend(
       desk,
@@ -258,13 +270,13 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
     |> wire.milliseconds
     |> wire.from_milliseconds
   let assert Ok(Nil) =
-    store.transaction(s, decisions.expect_until(
+    store.transaction(s, lab.expect_by(
       desk,
       _,
       key: "lr-1",
       trigger: Trigger("lab", "lr-1"),
       about: Subject("person", "lr-1"),
-      valid_until: deadline,
+      by: deadline,
     ))
   store.advance(s, duration.minutes(2))
   let assert Ok(decisions.LapsedBefore(_)) =
@@ -304,7 +316,7 @@ pub fn a_worker_drops_a_trigger_superseded_before_test() {
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
       use Nil <- result.try(
-        decisions.expect(
+        lab.expect(
           desk,
           tx,
           key: "dr-1",
