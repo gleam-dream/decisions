@@ -1339,3 +1339,17 @@ pub fn a_lazily_written_expiry_is_stamped_when_it_was_written_test() {
   assert pending.ended == Some(DeadlinePassed)
   assert notices(w) == 1
 }
+
+/// `decided_by` given twice keeps the earlier instant: a deadline only
+/// moves earlier.
+pub fn decided_by_twice_keeps_the_earlier_instant_test() {
+  let w = world.new()
+  let e =
+    expectation(decisions.Within(duration.hours(5)))
+    |> decisions.decided_by(at: t(duration.hours(2)))
+    |> decisions.decided_by(at: t(duration.hours(4)))
+  let _ = opened(expect(w, e))
+  let assert Ok(decisions.NotBegun(pending)) = read(w)
+  assert pending.decide_by == Some(t(duration.hours(2)))
+  assert pending.recommend_by == Some(t(duration.hours(2)))
+}

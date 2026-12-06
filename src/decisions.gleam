@@ -1848,9 +1848,13 @@ pub fn expectation(
 /// recommendation and the proposal's own. A `recommend_by` later than it
 /// is brought to it, since nothing recommended after it could be decided.
 /// Kept in whole milliseconds, rounded down; `expect` refuses one no
-/// store can hold (`BadDeadline`).
+/// store can hold (`BadDeadline`). Given twice, the earlier instant is
+/// kept: a deadline only moves earlier.
 pub fn decided_by(expectation: Expectation, at at: Timestamp) -> Expectation {
-  Expectation(..expectation, decide_by: Some(whole_milliseconds(at)))
+  let at = whole_milliseconds(at)
+  let decide_by =
+    occurrence.earliest(option.values([Some(at), expectation.decide_by]))
+  Expectation(..expectation, decide_by:)
 }
 
 /// Where an expectation stands: open, recommended or ended.
