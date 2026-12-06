@@ -286,3 +286,34 @@ pub fn coverage_counts_endings_only_of_expected_records_test() {
     + c.still_expected
     <= c.expected
 }
+
+/// A delegate occurrence that began expired after its expectation was
+/// withdrawn or given up still returns to its bundle, unjudged, with the
+/// ending: its bundle never waits for ever.
+pub fn a_delegate_ended_before_it_began_returns_to_its_bundle_test() {
+  let endings = [
+    #(ending.Withdrawn("customer left"), "withdrawn: customer left"),
+    #(ending.GaveUp(give_up()), "gave up: the provider llm failed: timed out"),
+  ]
+  list.each(endings, fn(pair) {
+    let #(cause, said) = pair
+    let assert entry.Recommended(..) as recommended =
+      written.recommended("d", Some(in15()))
+    let entries = [
+      entry.Entry(seq: 1, at: legacy.t0(), event: written.expected("d", None)),
+      entry.Entry(seq: 2, at: legacy.t0(), event: entry.Expired(cause)),
+      entry.Entry(
+        seq: 3,
+        at: legacy.t0(),
+        event: entry.Recommended(
+          ..recommended,
+          parent: Some(vocabulary.ParentBundle("bundle-1")),
+        ),
+      ),
+    ]
+    let assert Ok(handed) = occurrence.fold("d", entries)
+    let assert Some(returned) = decisions.return_of(handed)
+    assert decisions.return_bundle(returned) == "bundle-1"
+    assert decisions.return_outcome(returned) == decisions.ReturnUnjudged(said)
+  })
+}
