@@ -42,4 +42,5 @@ Recorded on 2026-12-06. Supersedes the failed attempt of [ADR-0010](0010-keep-fa
 - The retry budget, backoff and scheduling stay with the delivery layer (the OTP runtime, Grind); the core decides only what a try writes.
 - A try is taken before the work it stands for runs, never in the transaction that settles it: taken there, every settle would find its own number fresh, and one job delivered twice would record two failures. `decisions_otp/isolated.recommend` takes it, runs the model outside any transaction and settles it; a worker wraps the same three steps.
 - An application that called `record_failure` without `expect` now expects first: a failed try needs an expectation.
+- A failed attempt on the record is `occurrence.FailedAttempt` (formerly `occurrence.Attempt`), so the two kinds of attempt have two names.
 - `attempt_due` is the record's `recommend_by` when the attempt was made; an earlier `expect` afterwards makes it stale, and `settle` judges by the record.

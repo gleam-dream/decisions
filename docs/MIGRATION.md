@@ -194,6 +194,13 @@ decisions.settle(desk, tx, attempt:, with: decisions.Failed(failure))
 `record_failure_with(.., evidence:)` is the failure's own `evidence`:
 `decisions.Failed(model.Failure(..failure, evidence: [exchange, ..failure.evidence]))`.
 
+### `occurrence.Attempt` is `occurrence.FailedAttempt`
+
+A failed attempt on the record is `occurrence.FailedAttempt` (fields
+unchanged), so it is not mistaken for `decisions.Attempt`, the right to
+settle one try. `Pending.attempts`, `Occurrence.attempts` and
+`NotRecommended(attempts)` hold `FailedAttempt`s.
+
 ### The try number comes from the attempt
 
 An application that counted the failed attempts on the record to number its

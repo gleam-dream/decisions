@@ -2371,7 +2371,7 @@ import decisions_fabric
 /// What became of a finished run.
 pub type Admitted {
   Recommended(Occurrence(String))
-  FailedAttempt(List(Attempt))
+  FailedAttempt(List(FailedAttempt))
 }
 
 /// Admit a run that finished: what its model received, kept as evidence,

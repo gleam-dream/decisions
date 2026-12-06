@@ -24,7 +24,7 @@ import decisions.{type Desk, type Refusal}
 import decisions/ending.{type ExpiryCause}
 import decisions/internal/carried
 import decisions/model.{type Failure, type Model, type Sources}
-import decisions/occurrence.{type Attempt, type Occurrence}
+import decisions/occurrence.{type FailedAttempt, type Occurrence}
 import decisions/store.{type StoreError}
 import decisions/vocabulary.{
   type Manifest, type Recommendation, type Subject, type Trigger,
@@ -259,7 +259,7 @@ pub type Attempted(output) {
   /// open: whether and when to try again is the caller's (`attempts` counts
   /// the tries so far). `decisions/model.repeat_may_differ` says only
   /// whether the same call could answer differently.
-  Failed(failure: Failure, attempts: List(Attempt))
+  Failed(failure: Failure, attempts: List(FailedAttempt))
   /// `recommend_when`'s precondition said to skip, inside the settling
   /// transaction: nothing was recommended or recorded, and the try was
   /// left unsettled. Skip it for good, or withdraw the expectation.

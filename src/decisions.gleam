@@ -1205,7 +1205,7 @@ pub type Refusal {
   UnknownOccurrence
   /// The key was tried and nothing was recommended yet; these are the
   /// failed attempts.
-  NotRecommended(attempts: List(occurrence.Attempt))
+  NotRecommended(attempts: List(occurrence.FailedAttempt))
   /// The occurrence is not waiting for this: it settled, or its deadline
   /// passed, or it waits for a consulted point.
   NotAwaiting

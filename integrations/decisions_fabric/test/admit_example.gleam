@@ -5,7 +5,7 @@ import decisions.{Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
 import decisions/model.{type Evidence}
-import decisions/occurrence.{type Attempt, type Occurrence}
+import decisions/occurrence.{type FailedAttempt, type Occurrence}
 import decisions/policy.{AnyoneHolding}
 import decisions/vocabulary.{
   type Facts, type Ref, Agent, Manifest, Subject, Trigger,
@@ -68,7 +68,7 @@ import decisions_fabric
 /// What became of a finished run.
 pub type Admitted {
   Recommended(Occurrence(String))
-  FailedAttempt(List(Attempt))
+  FailedAttempt(List(FailedAttempt))
 }
 
 /// Admit a run that finished: what its model received, kept as evidence,
