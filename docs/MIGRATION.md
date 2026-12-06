@@ -15,9 +15,15 @@ Run 0.6.0 on every node before any 0.6.0 node writes, and do not roll back
 afterwards. A 0.5.0 node cannot decode the endings 0.6.0 writes
 (`withdrawn`, `gave_up`): it reads such a record as unreadable. It reads an
 expectation whose two deadlines differ as one without a deadline, and
-ignores the decision deadline. Records 0.5.0 wrote need nothing: 0.6.0 reads
+ignores the decision deadline. Records 0.5.0 wrote need nothing to be read: 0.6.0 reads
 them, and writes them again, byte for byte, and a 0.5.0 `valid_until` keeps
-both meanings.
+both meanings. A record 0.5.0 left holding only failed attempts, from
+`record_failure` on a key nothing expected, is not expected: `attempt`,
+`settle` and `withdraw_expectation` refuse it `NotExpected`. Give it an
+expectation with `expect` (the integrations' legacy bound will do it in
+bulk) before a worker tries it; until then `recommend_once` still
+recommends it and a newer event still supersedes it, so no such record is
+left without a way to end.
 
 decisions_postgres applies the head columns of migration 5 before a 0.6.0
 node starts. Its fence, which makes a node still on 0.5.0 fail instead of

@@ -651,16 +651,18 @@ pub fn give_up_on_a_legacy_undated_record_test() {
 pub fn give_up_on_a_legacy_attempts_only_record_test() {
   let w = world.new()
   legacy(w, [#("attempt_failed", failed_json())])
-  let a = opened(attempt(w))
-  assert decisions.attempt_number(a) == 2
-  let assert Ok(Ended(ending.GaveUp(_))) = settle(w, a, gave_up())
-  assert kinds(w) == ["attempt_failed", "attempt_failed", "expired"]
-  assert notices(w) == 1
+  assert attempt(w) == Error(decisions.NotExpected)
+  // An attempt taken while the key was expected elsewhere, or before its
+  // expectation rolled back, settles nothing here either.
+  let elsewhere = world.new()
+  let a = open15(elsewhere)
+  assert settle(w, a, gave_up()) == Error(decisions.NotExpected)
+  assert kinds(w) == ["attempt_failed"]
+  assert notices(w) == 0
   let assert Ok(record) = read(w)
   let c = learning.coverage([record])
   assert c.expected == 0
   assert c.gave_up_before == 0
-  invariants(w)
 }
 
 /// A stale GaveUp after a recommendation writes nothing (and does not end

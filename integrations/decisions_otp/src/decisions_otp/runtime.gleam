@@ -51,8 +51,8 @@
 //// | `handling` | Example | What the runtime does |
 //// | --- | --- | --- |
 //// | `Redeliver` | `DeskRefused(StoreFailed(Contended(..)))` or `StoreFailed(Unavailable(..))`; a failed backlog call or commit, or a commit whose outcome is unknown | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0 |
-//// | `Backoff` | `ApplicationFailed(reason)` or a handler that raises; `DeskRefused` of `StoreFailed(Conflict(..))`, `NoPolicy`, `ConsultFailed` (such as a policy step that consults a point the desk has no handler for) or `ToolUnsure` | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
-//// | `SetAside` | `DeskRefused` of `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable` or `KeyTaken` | sets the job aside at once |
+//// | `Backoff` | `ApplicationFailed(reason)` or a handler that raises; `DeskRefused` of `StoreFailed(Conflict(..))`, `NoPolicy`, `ConsultFailed` (such as a policy step that consults a point the desk has no handler for), `ToolUnsure` or `NotExpected` (a try before its expectation committed) | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
+//// | `SetAside` | `DeskRefused` of `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` or `KeyExpected` | sets the job aside at once |
 //// | `Drop` | `DeskRefused(UnknownOccurrence)`, `NotAwaiting` and every other refusal | removes the job as done; reported by `[decisions, job, dropped]` |
 ////
 //// A job set aside leaves its queue and stays readable

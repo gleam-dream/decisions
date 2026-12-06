@@ -1182,23 +1182,26 @@ pub fn s18_a_legacy_expectation_with_a_deadline_is_open_test() {
   invariants(w)
 }
 
-pub fn s18_legacy_attempts_without_expectation_are_open_test() {
+/// A record 0.5.0 left holding failed attempts and no expectation is not
+/// expected: `attempt` and `withdraw_expectation` on it are refused
+/// `NotExpected`, and write nothing. `expect` gives it an expectation with
+/// a deadline, after which its tries are numbered after the attempts it
+/// holds and it can end like any other; `recommend_once`, its old door,
+/// still recommends it.
+pub fn s18_legacy_attempts_without_expectation_are_not_expected_test() {
   let w = world.new()
   legacy(w, key, None, [
     #(0, "attempt_failed", failed_json()),
     #(1, "attempt_failed", failed_json()),
   ])
   world.at(w, minutes(2))
-  let a = opened(attempt(w))
-  assert decisions.attempt_number(a) == 3
-  assert decisions.attempt_due(a) == None
-  let next = opened(settle(w, a, failed()))
-  assert decisions.attempt_number(next) == 4
-  // Liveness gap: nothing ends this record by time. Only the application
-  // (expect with a deadline, withdraw, GaveUp) or a supersession can.
+  assert attempt(w) == Error(decisions.NotExpected)
+  assert withdraw(w, "moot") == Error(decisions.NotExpected)
+  assert kinds(w) == ["attempt_failed", "attempt_failed"]
   let bounded = opened(expect(w, expectation(decisions.Within(minutes(15)))))
-  assert decisions.attempt_number(bounded) == 4
+  assert decisions.attempt_number(bounded) == 3
   assert decisions.attempt_due(bounded) == Some(t(minutes(17)))
+  let assert Ok(Ended(_)) = withdraw(w, "moot")
 }
 
 pub fn s18_a_legacy_lapsed_record_is_ended_test() {

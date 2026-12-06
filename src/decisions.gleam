@@ -1314,8 +1314,10 @@ pub type Refusal {
   /// the trigger still waits for its try.
   KeyExpected
   /// `attempt`, `settle` or `withdraw_expectation` on a key nothing
-  /// expects. Its expectation may not be visible yet (its transaction has
-  /// not committed), so a runtime delivers the job again after a backoff.
+  /// expects: it holds nothing, or only failed attempts 0.5.0 wrote, which
+  /// `expect` gives an expectation. Its expectation may not be visible yet
+  /// (its transaction has not committed), so a runtime delivers the job
+  /// again after a backoff, and sets it aside once the attempts are used.
   NotExpected
   /// `expect` on a key expected about another subject, or, while it is
   /// open, for another trigger; or `settle` with a proposal about another
@@ -1447,7 +1449,8 @@ pub type Disposition {
 /// | `StoreFailed(Contended)`, `StoreFailed(Unavailable)` | `Transient` | Nothing written, or the outcome is unknown; another try is the remedy |
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
 /// | `NoPolicy`, `ConsultFailed`, `HandOverFailed`, `ReturnFailed`, `RecallFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec or the key; the occurrence or its trigger still waits |
+/// | `NotExpected` | `Retry` | The expectation's transaction may not have committed yet; a key that is never expected is set aside once the attempts are used |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken`, `KeyExpected` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec, the key or the verb; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {
@@ -1865,7 +1868,12 @@ pub type Standing(output) {
 /// The right to settle one numbered try (ADR 0094). Only `expect`,
 /// `attempt` and `settle` make one. It is a value, not a lease, and it is
 /// not stored: two holders of one number may both run, and the record
-/// keeps one outcome for the number.
+/// keeps one outcome for the number. `settle` judges it against the record
+/// under its key as it is: a desk of another point refuses it
+/// `UnknownOccurrence`; a store where the key is not expected (another
+/// store, or the same after the `expect` that gave it rolled back) refuses
+/// it `NotExpected`; and where the key was expected again since, its number
+/// is fresh or stale against that record like any other.
 pub opaque type Attempt {
   Attempt(
     point: String,
@@ -2026,6 +2034,9 @@ pub fn attempt(
     Ok(found) -> mine(desk, found) |> result.map(Recommended)
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
+    // A record that only holds failed attempts 0.5.0 wrote is not expected.
+    Error(occurrence.NotYet(occurrence.Pending(expected: False, ..))) ->
+      Error(NotExpected)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended, occurrence.pending_has_lapsed(pending, now) {
         Some(cause), _ -> Ok(Ended(cause))
@@ -2073,6 +2084,9 @@ pub fn settle(
     Ok(found) -> mine(desk, found) |> result.map(Recommended)
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
+    // A record that only holds failed attempts 0.5.0 wrote is not expected.
+    Error(occurrence.NotYet(occurrence.Pending(expected: False, ..))) ->
+      Error(NotExpected)
     Error(occurrence.NotYet(pending)) -> {
       let fresh = list.length(pending.attempts) + 1 == attempt.number
       let failed = fn(failure) {
@@ -2136,6 +2150,9 @@ pub fn withdraw_expectation(
     Ok(found) -> mine(desk, found) |> result.map(Recommended)
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
+    // A record that only holds failed attempts 0.5.0 wrote is not expected.
+    Error(occurrence.NotYet(occurrence.Pending(expected: False, ..))) ->
+      Error(NotExpected)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended, occurrence.pending_has_lapsed(pending, now) {
         Some(cause), _ -> Ok(Ended(cause))
