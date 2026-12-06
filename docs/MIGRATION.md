@@ -4,8 +4,10 @@ decisions 0.6.0 is a breaking release, and the integrations that ship with
 it are too. An expectation now states how it ended: it is recommended, or it
 lapses, is superseded, withdrawn by the application, or given up with the
 failure (ADR-0092). It carries two deadlines, one that ends the expectation
-and one that bounds the decision (ADR-0093). The integrations expose the
-core's types, so each accepts only core 0.6.
+and one that bounds the decision (ADR-0093). A try is an attempt the record
+numbers, settled once per number by one rule table (ADR-0094), and the verbs
+it replaces are removed (ADR-0095). The integrations expose the core's types,
+so each accepts only core 0.6.
 
 ### Upgrading: every node first, no rollback
 
@@ -108,10 +110,137 @@ record whose expectation lapsed, was withdrawn or given up counts as such
 also when a late recommendation came after it; before, it counted only as
 expected. A constructor or a pattern that names every field adds the two.
 
+### `expect` takes an expectation with its deadline
+
+`expect` takes one `Expectation`, built by `decisions.expectation`, which
+always carries `recommend_by`: `Within(duration)`, counted on the store clock
+after the key's lock, or `At(instant)`. It answers where the key stands
+(`Standing`) instead of `Nil`. `expect_until` and the deadline-less `expect`
+are removed (ADR-0095).
+
+```gleam
+// Before
+use Nil <- result.try(decisions.expect(
+  desk, tx, key:, trigger:, about: subject,
+))
+use Nil <- result.try(decisions.expect_until(
+  desk, tx, key:, trigger:, about: subject, valid_until: closes,
+))
+
+// After
+use _standing <- result.try(decisions.expect(
+  desk, tx, key:,
+  expectation: decisions.expectation(
+    trigger:, about: subject, recommend_by: decisions.Within(duration.hours(1)),
+  ),
+))
+// One instant that ends the expectation and bounds the decision, as
+// `expect_until` did:
+use _standing <- result.try(decisions.expect(
+  desk, tx, key:,
+  expectation: decisions.expectation(
+    trigger:, about: subject, recommend_by: decisions.At(closes),
+  )
+    |> decisions.decided_by(at: closes),
+))
+```
+
+`expect` again with the same trigger and subject writes only an earlier
+deadline. A key that ended answers `Ended(cause)` and one recommended answers
+`Recommended(first)`, whatever the trigger; another subject, and another
+trigger while the key is open, are refused `ExpectedOtherwise`. Where 0.5
+refused `expect` on an ended key with `SupersededBefore` or
+`DeadlinePassedBefore`, 0.6 answers `Ok(Ended(cause))`: the admitting
+transaction commits.
+
+### A failure is a settled try: `record_failure` becomes `attempt` and `settle`
+
+`record_failure` and `record_failure_with` are removed. A try is an
+`Attempt` the record numbers; `settle` records its outcome once per number,
+so a job delivered twice writes once (ADR-0094). A failure needs an
+expectation: `attempt` and `settle` on a key nothing expects are refused
+`NotExpected` (`Retry`).
+
+```gleam
+// Before: in the transaction after the model failed
+decisions.record_failure(desk, tx, key:, trigger:, about: subject, failure:)
+// Result(List(Attempt), Refusal), and a repeated call recorded it twice
+
+// After: take the try, run the model outside any transaction, settle it
+case decisions.attempt(desk, tx, key:) {
+  Ok(decisions.Open(attempt)) -> run_and_settle(attempt)
+  Ok(decisions.Recommended(_)) | Ok(decisions.Ended(_)) -> done()
+  Error(refusal) -> Error(refusal)
+}
+// ...
+decisions.settle(desk, tx, attempt:, with: decisions.Failed(failure))
+// Ok(Open(next)) to try again later; GaveUp(failure) to stop for good;
+// Recommend(proposal) for an answer.
+```
+
+`record_failure_with(.., evidence:)` is the failure's own `evidence`:
+`decisions.Failed(model.Failure(..failure, evidence: [exchange, ..failure.evidence]))`.
+
+### The try number comes from the attempt
+
+An application that counted the failed attempts on the record to number its
+next try, or to decide to give up, reads the number from the attempt.
+
+```gleam
+// Before
+let tries = case decisions.read_record(desk, tx, key:) {
+  Ok(decisions.NotBegun(pending)) -> list.length(pending.attempts) + 1
+  _ -> 1
+}
+case tries > budget {
+  True -> give_up()
+  False -> try_again(tries)
+}
+
+// After
+let assert Ok(decisions.Open(attempt)) = decisions.attempt(desk, tx, key:)
+case decisions.attempt_number(attempt) >= budget {
+  // The last try: settle it GaveUp(failure) if it fails.
+  True -> last_try(attempt)
+  False -> try_again(attempt)
+}
+```
+
+`attempt_due(attempt)` is when the expectation lapses, to plan a backoff
+within it.
+
+### An expectation can be withdrawn
+
+`decisions.withdraw_expectation(desk, tx, key:, reason:)` ends an open
+expectation `Withdrawn(reason)`, with one settlement notice. A
+recommendation that comes after is kept, starts expired and runs nothing.
+
+### `model.retryable` is `model.repeat_may_differ`
+
+Same answers, a name that says its scope: whether repeating the same call
+may give a different answer. It says nothing about a fresh attempt or about
+the expectation, which only the application ends.
+
+```gleam
+// Before
+model.retryable(failure.cause)
+
+// After
+model.repeat_may_differ(failure.cause)
+```
+
 ## decisions_otp
 
 - `isolated.Attempted`'s `Superseded(event)` and `Lapsed(deadline)` are one
   `Ended(cause: ending.ExpiryCause)`.
+- `isolated.recommend` settles a failed model's try (`attempt`, then
+  `settle` with `Failed`), so a failure needs an expectation: expect the key
+  in the transaction that admits the job, or a failed model is refused
+  `NotExpected`. After the expectation lapsed, a failed model writes only the
+  missing expiry and answers `Ended(DeadlinePassed)`.
+- The shared stress suite has twenty-nine scenarios: S21a to S21d race
+  `attempt`, `settle` and `withdraw_expectation`. An adapter that runs the
+  suite by index adds four.
 
 ```gleam
 // Before
@@ -130,6 +259,15 @@ Ok(isolated.Ended(_cause)) -> done()
   `decisions_postgres.migrate` before a 0.6.0 node starts. A head written
   before it reads the three as none until its record is written again; its
   status column is right whatever they say.
+- `scripts/test-postgres.sh s21` runs the S21 scenarios and the S22
+  expectation races against PostgreSQL ten times each.
+
+## decisions_fabric
+
+- `Admission`'s `RecordFailure(failure)` is settled as a try: expect the
+  run's key and settle its try with `decisions.Failed(failure)`, or with
+  `decisions.GaveUp(failure)` when the run is the key's only try. The
+  admitting example in the README does the latter.
 
 # Migrating to decisions_fabric 0.2
 
