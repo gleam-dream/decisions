@@ -12,6 +12,8 @@ Recorded on 2026-12-06. Supersedes the expectation's deadline of [ADR-0054](0054
 - An entry 0.5.0 wrote keeps both meanings: its `valid_until` is `recommend_by` and `decide_by` at once, and one without `valid_until` has neither, as before. The fold reads both from every entry, and the record's deadline of each kind is the earliest its expectations carry, so a later expectation only ever brings either earlier.
 - `occurrence.Pending` holds `recommend_by` and `decide_by` (formerly one `valid_until`) and the trigger of the record's first entry.
 
+- **Entries are stamped when the desk writes them, and the lapse instant is `recommend_by`.** An expiry written late, by the first verb that finds the record past its deadline because no wake-up came, carries the time it was written, as every entry does (ADR-0008): the record stays append-only truth and its times stay in order. When the expectation lapsed is `recommend_by`, on the record (`occurrence.Pending.recommend_by`); nothing reads the expiry's time as the lapse instant: the settlement notice carries no time, and coverage counts endings, not times.
+
 ## Why
 
 - 0.5.0's one deadline meant both "give up recommending" and "the decision is worth nothing after this". Consumers needed them apart: a reply drafted within fifteen minutes may be decided for hours; one deadline either expired good drafts before anyone saw them or left work pending for hours.

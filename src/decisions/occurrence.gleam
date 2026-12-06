@@ -160,6 +160,9 @@ pub type Pending {
     /// follows: the earliest `decide_by` they carry, `None` when none
     /// does. On an expectation 0.5.0 wrote it equals `recommend_by`.
     decide_by: Option(Timestamp),
+    /// How the record ended before it began. A lapse happened at
+    /// `recommend_by`; its `expired` entry is stamped when the desk wrote
+    /// it, which may be later, when no wake-up came.
     ended: Option(ExpiryCause),
   )
 }

@@ -1321,3 +1321,21 @@ pub fn recommend_once_on_an_expected_key_is_refused_test() {
     ))
     == Error(decisions.KeyExpected)
 }
+
+/// An entry is stamped when the desk wrote it, also an expiry written late
+/// because no wake-up came: the record says when the expectation lapsed in
+/// `recommend_by`, and when the desk noticed in the entry. Coverage and the
+/// settlement notice do not read the entry's time.
+pub fn a_lazily_written_expiry_is_stamped_when_it_was_written_test() {
+  let w = world.new()
+  let _ = open15(w)
+  world.at(w, duration.hours(5))
+  let assert Ok(Ended(DeadlinePassed)) = attempt(w)
+  let assert [_, expired] = memory.entries(w.db, key)
+  assert expired.kind == "expired"
+  assert expired.at == t(duration.hours(5))
+  let assert Ok(decisions.NotBegun(pending)) = read(w)
+  assert pending.recommend_by == Some(t(minutes(15)))
+  assert pending.ended == Some(DeadlinePassed)
+  assert notices(w) == 1
+}
