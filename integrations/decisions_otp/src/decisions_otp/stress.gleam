@@ -1459,6 +1459,9 @@ fn head(target: Target(tx), name: String, status: store.Status) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
+    ended: None,
+    attempts: 0,
+    last_failure: None,
   )
 }
 

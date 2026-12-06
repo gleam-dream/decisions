@@ -517,6 +517,9 @@ pub fn the_transaction_helper_classifies_failures_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
+      ended: None,
+      attempts: 0,
+      last_failure: None,
     )
   let first = [
     store.Stored(

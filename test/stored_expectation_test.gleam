@@ -5,6 +5,7 @@ import decisions
 import decisions/ending
 import decisions/entry
 import decisions/memory
+import decisions/model
 import decisions/occurrence
 import decisions/store.{Stored}
 import decisions/vocabulary.{Subject, Trigger}
@@ -114,19 +115,51 @@ pub fn every_entry_0_5_0_wrote_is_read_and_written_unchanged_test() {
   })
 }
 
+fn folded_head(record: legacy.Record) -> store.Head {
+  let assert Ok(entries) =
+    list.try_map(record.entries, entry.from_stored(_, wire.text()))
+  case occurrence.fold(record.id, entries) {
+    Ok(known) -> occurrence.head(known)
+    Error(occurrence.NotYet(pending)) -> occurrence.pending_head(pending)
+    Error(_) -> panic as { record.id <> " does not fold" }
+  }
+}
+
 /// Every record Hex decisions 0.5.0 wrote folds to the head 0.5.0 wrote
-/// beside it.
+/// beside it, in everything 0.5.0's head held.
 pub fn every_record_0_5_0_wrote_folds_to_its_head_test() {
   list.each(legacy.records(), fn(record) {
-    let assert Ok(entries) =
-      list.try_map(record.entries, entry.from_stored(_, wire.text()))
-    let head = case occurrence.fold(record.id, entries) {
-      Ok(known) -> occurrence.head(known)
-      Error(occurrence.NotYet(pending)) -> occurrence.pending_head(pending)
-      Error(_) -> panic as { record.id <> " does not fold" }
-    }
+    let head =
+      store.Head(
+        ..folded_head(record),
+        ended: None,
+        attempts: 0,
+        last_failure: None,
+      )
     assert #(record.id, head) == #(record.id, record.head)
   })
+}
+
+/// The head this version folds from a record 0.5.0 wrote also says how it
+/// ended and what failed, as it does for a record of this version.
+pub fn the_head_of_a_record_0_5_0_wrote_says_how_it_ended_test() {
+  let of = fn(id) {
+    let head = folded_head(legacy.record(id))
+    #(head.ended, head.attempts, head.last_failure)
+  }
+  assert of("legacy-lapsed")
+    == #(Some(ending.BeforeRecommendation(ending.DeadlinePassed)), 0, None)
+  assert of("legacy-lapsed-late")
+    == #(Some(ending.BeforeRecommendation(ending.DeadlinePassed)), 0, None)
+  assert of("legacy-superseded")
+    == #(
+      Some(ending.BeforeRecommendation(ending.Superseded("superseded"))),
+      0,
+      None,
+    )
+  assert of("legacy-unbounded-failed")
+    == #(None, 2, Some(model.ProviderFailed("llm", "timed out")))
+  assert of("legacy-recommended") == #(None, 0, None)
 }
 
 /// An expectation 0.5.0 wrote with a deadline keeps both meanings: the

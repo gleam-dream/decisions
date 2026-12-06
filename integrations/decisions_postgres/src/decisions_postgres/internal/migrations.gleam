@@ -19,6 +19,7 @@
 //// | 2 | The bundle columns of a head, their check and index, and a `decisions_append` that writes them |
 //// | 3 | Removes what version 2 added: since core 0.4 a bundle is one occurrence, and no head has one |
 //// | 4 | The entry kinds of the bundle's hand-over: `decisions_entries_kind` admits `handed_over` and `returned` |
+//// | 5 | The head's `ended`, `attempts` and `last_failure`, and a `decisions_append` of eighteen arguments that writes them |
 
 import gleam/list
 import gleam/string
@@ -97,6 +98,27 @@ const drop_bundle_check =
 
 const drop_bundle_columns =
   "ALTER TABLE decisions_occurrences DROP COLUMN bundle_size, DROP COLUMN bundle_key"
+
+// The statements of version 5: how a record ended, and its failed
+// attempts, on the head.
+
+/// Three columns: a catalog change only. `ended` and `last_failure` are
+/// nullable with no default, and `attempts` has a constant default, which
+/// PostgreSQL 11 and later keep in the catalog instead of writing it into
+/// every row. No row is read or rewritten.
+const add_ending_columns =
+  "ALTER TABLE decisions_occurrences ADD COLUMN ended jsonb, ADD COLUMN attempts integer NOT NULL DEFAULT 0, ADD COLUMN last_failure jsonb"
+
+/// The append of eighteen arguments: version 1's, writing the three
+/// columns too.
+const add_ending_append =
+  "CREATE FUNCTION decisions_append(p_id text, p_point text, p_subject_kind text, p_subject_id text, p_status text, p_awaiting text[], p_approved text[], p_may_not_decide text[], p_due_ms bigint, p_arrived_ms bigint, p_review boolean, p_seqs integer[], p_ats_ms bigint[], p_kinds text[], p_events text[], p_ended jsonb, p_attempts integer, p_last_failure jsonb) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$ DECLARE v_last integer := p_seqs[array_upper(p_seqs, 1)]; v_found boolean; v_set_aside boolean := false; p_due timestamptz := decisions_at(p_due_ms); p_arrived timestamptz := decisions_at(p_arrived_ms); BEGIN IF coalesce(p_seqs[1] = 1, false) THEN INSERT INTO decisions_occurrences (id, point, subject_kind, subject_id, status, awaiting, approved, may_not_decide, due, arrived, review_pending, last_seq, ended, attempts, last_failure) VALUES (p_id, p_point, p_subject_kind, p_subject_id, p_status, p_awaiting, p_approved, p_may_not_decide, p_due, p_arrived, p_review, v_last, p_ended, p_attempts, p_last_failure); ELSE UPDATE decisions_occurrences SET point = p_point, subject_kind = p_subject_kind, subject_id = p_subject_id, status = p_status, awaiting = p_awaiting, approved = p_approved, may_not_decide = p_may_not_decide, due = p_due, arrived = p_arrived, review_pending = p_review, ended = p_ended, attempts = p_attempts, last_failure = p_last_failure, last_seq = coalesce(v_last, last_seq), updated_at = clock_timestamp() WHERE id = p_id RETURNING set_aside_at IS NOT NULL, last_seq INTO v_set_aside, v_last; v_found := FOUND; IF NOT v_found AND array_length(p_seqs, 1) IS NULL THEN RETURN NULL; END IF; END IF; INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event) SELECT p_id, u.seq, decisions_at(u.at_ms), u.kind, u.event FROM unnest(p_seqs, p_ats_ms, p_kinds, p_events) AS u (seq, at_ms, kind, event); DELETE FROM decisions_awaiting a WHERE a.occurrence_id = p_id AND (v_set_aside OR NOT (a.set_name = ANY (p_awaiting))); IF NOT coalesce(v_set_aside, false) THEN INSERT INTO decisions_awaiting (occurrence_id, set_name, point, due_order, arrived, may_not_decide) SELECT DISTINCT p_id, s, p_point, coalesce(p_due, 'infinity'::timestamptz), p_arrived, p_may_not_decide FROM unnest(p_awaiting) AS s ON CONFLICT (occurrence_id, set_name) DO UPDATE SET due_order = EXCLUDED.due_order, arrived = EXCLUDED.arrived, may_not_decide = EXCLUDED.may_not_decide; END IF; PERFORM pg_notify('decisions_changed', json_build_object('id', p_id, 'point', p_point, 'status', p_status, 'seq', v_last)::text); RETURN v_last; END $$"
+
+const drop_ending_append =
+  "DROP FUNCTION decisions_append(text, text, text, text, text, text[], text[], text[], bigint, bigint, boolean, integer[], bigint[], text[], text[], jsonb, integer, jsonb)"
+
+const drop_ending_columns =
+  "ALTER TABLE decisions_occurrences DROP COLUMN last_failure, DROP COLUMN attempts, DROP COLUMN ended"
 
 pub fn all() -> List(Migration) {
   [
@@ -236,6 +258,37 @@ pub fn all() -> List(Migration) {
         "ALTER TABLE decisions_entries DROP CONSTRAINT decisions_entries_kind",
         kind_check(kinds_v1),
         "DELETE FROM decisions_schema_migrations WHERE version = 4",
+      ],
+    ),
+    // Version 5: the head keeps how the record ended (`ended`, `{"stage",
+    // "cause"}`, set exactly when the status is `expired`), how many
+    // attempts failed and the last one's cause, so that a store's reads
+    // tell the endings apart without decoding an entry (ADR 0092). Three
+    // columns added as a catalog change, and an append of eighteen
+    // arguments that writes them, which this release calls: migrate before
+    // a node of this release starts.
+    //
+    // A head written before this step reads its three columns as NULL, 0
+    // and NULL until its record is written again. Its status column is
+    // right whatever they say, so no record reads as open that has ended;
+    // only `ended`, `attempts` and `last_failure` are missing on such a
+    // head, and no verb reads them (the desk folds the entries). Version
+    // 1's append stays until the release's fence replaces it, so this step
+    // alone keeps a node of the previous release running.
+    Migration(
+      version: 5,
+      file: "20261206000000-decisions_postgres_v5.sql",
+      up: [
+        lock,
+        add_ending_columns,
+        add_ending_append,
+        "INSERT INTO decisions_schema_migrations (version) VALUES (5)",
+      ],
+      down: [
+        lock,
+        drop_ending_append,
+        drop_ending_columns,
+        "DELETE FROM decisions_schema_migrations WHERE version = 5",
       ],
     ),
   ]

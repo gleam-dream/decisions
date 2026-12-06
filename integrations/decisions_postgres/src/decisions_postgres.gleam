@@ -108,6 +108,8 @@
 //// uses the port must resolve them through its `search_path`.
 
 import decisions.{type Card, type Desk, type Ordinary, type Refusal}
+import decisions/ending
+import decisions/model
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Port, type StoreError,
@@ -325,8 +327,9 @@ fn in_transaction(
 ///   release, which the port reports as `store.Conflict`. An occurrence id
 ///   or point name longer than `max_name_bytes` (255) is refused at once
 ///   with a `store.Conflict` that says so. With no entries, the head is
-///   replaced. It is the append of fifteen arguments that schema version
-///   1 defines, so it runs at every schema version.
+///   replaced. It is the append of eighteen arguments that schema version
+///   5 defines, which also writes the head's ending, failed attempts and
+///   last failure: migrate before this release starts.
 /// - `schedule` keeps the pending wake-ups whose time is still wanted,
 ///   removes the others, and admits a Grind job for each new one.
 /// - `settled` admits the notice, and a Grind job for it when the point
@@ -417,7 +420,7 @@ fn append(
     False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
-        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ($16::text)::jsonb, $17, ($18::text)::jsonb)",
       )
       |> pog.parameter(pog.text(id))
       |> pog.parameter(pog.text(head.point))
@@ -434,6 +437,15 @@ fn append(
       |> pog.parameter(pog.array(sql.at, list.map(entries, fn(e) { e.at })))
       |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.kind })))
       |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.event })))
+      |> pog.parameter(pog.nullable(
+        fn(ended) { pog.text(json.to_string(ending.to_json(ended))) },
+        head.ended,
+      ))
+      |> pog.parameter(pog.int(head.attempts))
+      |> pog.parameter(pog.nullable(
+        fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
+        head.last_failure,
+      ))
       |> sql.run(tx)
       |> result.replace(Nil)
   }
@@ -443,7 +455,8 @@ fn append(
 const head_columns =
   "point, subject_kind, subject_id, status, awaiting,
                 decisions_ms(due), decisions_ms(arrived), approved,
-                may_not_decide, review_pending"
+                may_not_decide, review_pending, ended::text, attempts,
+                last_failure::text"
 
 fn waiting(
   tx: pog.Connection,
@@ -712,6 +725,9 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use approved <- decode.field(at + 7, decode.list(decode.string))
   use may_not_decide <- decode.field(at + 8, decode.list(decode.string))
   use review_pending <- decode.field(at + 9, decode.bool)
+  use ended <- decode.field(at + 10, json_column(ending.decoder()))
+  use attempts <- decode.field(at + 11, decode.int)
+  use last_failure <- decode.field(at + 12, json_column(model.cause_decoder()))
   decode.success(Head(
     point:,
     subject: Subject(kind:, id:),
@@ -722,7 +738,23 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
     approved:,
     may_not_decide:,
     review_pending:,
+    ended:,
+    attempts:,
+    last_failure:,
   ))
+}
+
+/// A nullable `jsonb` column read as text, decoded with `inner`.
+fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
+  use text <- decode.then(decode.optional(decode.string))
+  case text {
+    None -> decode.success(None)
+    Some(text) ->
+      case json.parse(text, inner) {
+        Ok(value) -> decode.success(Some(value))
+        Error(_) -> decode.failure(None, "a JSON column")
+      }
+  }
 }
 
 /// A status column, decoded.

@@ -55,6 +55,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Desk, type Ordinary, Gated}
+import decisions/ending
 import decisions/internal/rescue
 import decisions/model
 import decisions/occurrence
@@ -492,6 +493,9 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: ["bia"],
       may_not_decide: ["felipe", "bia"],
       review_pending: False,
+      ended: None,
+      attempts: 2,
+      last_failure: Some(model.ProviderFailed("llm", "timed out")),
     )
   let second =
     Head(
@@ -502,6 +506,30 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: [],
       may_not_decide: [],
       review_pending: True,
+    )
+  // An ending is kept with its stage and its cause's whole payload: a
+  // give-up's failure with its evidence and reads.
+  let third =
+    Head(
+      ..second,
+      status: store.Expired,
+      review_pending: False,
+      ended: Some(
+        ending.BeforeRecommendation(
+          ending.GaveUp(model.Failure(
+            cause: model.Undecodable("not json"),
+            evidence: [Ref("exchange", "x1", "1")],
+            reads: gave_up_reads(),
+          )),
+        ),
+      ),
+    )
+  let fourth =
+    Head(
+      ..third,
+      ended: Some(ending.AfterRecommendation(ending.Withdrawn("dropped"))),
+      attempts: 0,
+      last_failure: None,
     )
   use Nil <- result.try(
     appended(adapter, id, first, [stored(1, "recommended")]),
@@ -514,11 +542,32 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
     )
   })
   use Nil <- result.try(appended(adapter, id, second, [stored(2, "released")]))
+  use Nil <- result.try({
+    use read <- head_of(adapter, id)
+    expect(
+      read == Some(second),
+      "the replaced head came back as " <> string.inspect(read),
+    )
+  })
+  use Nil <- result.try(appended(adapter, id, third, [stored(3, "expired")]))
+  use Nil <- result.try({
+    use read <- head_of(adapter, id)
+    expect(
+      read == Some(third),
+      "the ended head came back as " <> string.inspect(read),
+    )
+  })
+  use Nil <- result.try(appended(adapter, id, fourth, []))
   use read <- head_of(adapter, id)
   expect(
-    read == Some(second),
-    "the replaced head came back as " <> string.inspect(read),
+    read == Some(fourth),
+    "the head replaced with no entries came back as " <> string.inspect(read),
   )
+}
+
+fn gave_up_reads() -> vocabulary.Reads {
+  let assert Ok(reads) = vocabulary.reads([Ref("balance", "c1", "r1")])
+  reads
 }
 
 /// A record not begun with its own deadline (`decisions.expect_until`):
@@ -541,6 +590,9 @@ fn pending_due(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: [],
       may_not_decide: [],
       review_pending: False,
+      ended: None,
+      attempts: 1,
+      last_failure: Some(model.Raised("down")),
     )
   use Nil <- result.try(
     within(adapter, fn(tx) {
@@ -1207,6 +1259,9 @@ fn head(_adapter: Adapter(tx), point: String) -> Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
+    ended: None,
+    attempts: 0,
+    last_failure: None,
   )
 }
 

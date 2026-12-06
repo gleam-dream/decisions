@@ -31,6 +31,8 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import decisions/ending.{type Ending}
+import decisions/model.{type Cause}
 import decisions/vocabulary.{type Ref, type Stop, type Subject}
 import gleam/option.{type Option}
 import gleam/time/timestamp.{type Timestamp}
@@ -79,6 +81,16 @@ pub type Head {
     may_not_decide: List(String),
     /// Sampled, released, and not yet reviewed.
     review_pending: Bool,
+    /// How the record ended by expiry: `Some` exactly when the status is
+    /// `Expired`, so a store's reads tell a lapse, a withdrawal, a give-up,
+    /// a supersession and an occurrence's own expiry apart without
+    /// decoding an entry.
+    ended: Option(Ending),
+    /// The failed attempts on the record. They all come before the
+    /// recommendation, so the count stops growing once it exists.
+    attempts: Int,
+    /// The cause of the last failed attempt, `None` when there is none.
+    last_failure: Option(Cause),
   )
 }
 

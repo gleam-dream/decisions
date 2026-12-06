@@ -19,7 +19,7 @@ import decisions/wire
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/time/timestamp.{type Timestamp}
 
 /// One record 0.5.0 wrote: its key, the head beside it and its entries.
@@ -71,6 +71,9 @@ fn decode(text: String) -> Result(List(Record), json.DecodeError) {
       approved:,
       may_not_decide: may_not,
       review_pending: review,
+      ended: None,
+      attempts: 0,
+      last_failure: None,
     ))
   }
   let stored = {

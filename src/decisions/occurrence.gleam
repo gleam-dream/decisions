@@ -404,7 +404,7 @@ pub fn pending_wake_times(pending: Pending) -> List(Timestamp) {
 
 /// The head a store keeps beside a record that has not begun: `Pending`
 /// while it waits, due at its own deadline when it has one; `Expired` once
-/// a newer event superseded it or its deadline passed.
+/// it ended, with the ending.
 pub fn pending_head(pending: Pending) -> store.Head {
   store.Head(
     point: pending.point,
@@ -422,7 +422,28 @@ pub fn pending_head(pending: Pending) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
+    ended: option.map(pending.ended, ending.BeforeRecommendation),
+    attempts: list.length(pending.attempts),
+    last_failure: last_failure(pending.attempts),
   )
+}
+
+/// The cause of the last failed attempt.
+fn last_failure(attempts: List(Attempt)) -> Option(model.Cause) {
+  list.last(attempts)
+  |> result.map(fn(attempt) { attempt.failure.cause })
+  |> option.from_result
+}
+
+/// How an expired occurrence ended, as its head keeps it: its expectation
+/// ended before the recommendation, and it began expired with that cause;
+/// or it expired itself after it began.
+fn ended(occurrence: Occurrence(o)) -> Option(ending.Ending) {
+  case occurrence.status, ended_before(occurrence) {
+    Expired(cause:), Some(_) -> Some(ending.BeforeRecommendation(cause:))
+    Expired(cause:), None -> Some(ending.AfterRecommendation(cause:))
+    _, _ -> None
+  }
 }
 
 /// Whether the recommendation was expected first (`decisions.expect` or
@@ -642,6 +663,9 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
       True, Released(..) -> reviews(occurrence) == []
       _, _ -> False
     },
+    ended: ended(occurrence),
+    attempts: list.length(occurrence.attempts),
+    last_failure: last_failure(occurrence.attempts),
   )
 }
 

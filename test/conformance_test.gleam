@@ -7,7 +7,7 @@ import decisions/memory.{type Memory, type Tx}
 import decisions/store.{Conflict, Stored}
 import decisions/vocabulary
 import gleam/list
-import gleam/option
+import gleam/option.{None}
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
@@ -274,6 +274,9 @@ pub fn each_check_catches_its_broken_adapter_test() {
                         approved: [],
                         may_not_decide: [],
                         review_pending: False,
+                        ended: None,
+                        attempts: 0,
+                        last_failure: None,
                       ),
                       [fake],
                     )
@@ -303,5 +306,27 @@ pub fn each_check_catches_its_broken_adapter_test() {
           <> string.inspect(failing)
         }
     }
+  })
+}
+
+/// A store must give back how a record ended, its failed attempts and the
+/// last one's cause as written: an adapter that drops any of them fails
+/// the head check.
+pub fn an_adapter_that_drops_how_a_record_ended_fails_the_head_check_test() {
+  let dropping = [
+    fn(head: store.Head) { store.Head(..head, ended: None) },
+    fn(head: store.Head) { store.Head(..head, attempts: 0) },
+    fn(head: store.Head) { store.Head(..head, last_failure: None) },
+  ]
+  list.each(dropping, fn(drop) {
+    let failing =
+      failed(
+        port(fn(p) {
+          store.Port(..p, append: fn(tx, id, head, entries) {
+            p.append(tx, id, drop(head), entries)
+          })
+        }),
+      )
+    assert list.contains(failing, "the head comes back as written")
   })
 }
