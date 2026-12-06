@@ -205,9 +205,10 @@ pub fn an_expected_record_whose_model_keeps_failing_expires_test() {
   invariants(w)
   // Nothing more is recorded under the key.
   let before = memory.entries(w.db, key)
-  assert record_failure(w) == Error(decisions.DeadlinePassedBefore(closes()))
+  assert record_failure(w)
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   assert expect_until(w, closes())
-    == Error(decisions.DeadlinePassedBefore(closes()))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   assert memory.entries(w.db, key) == before
   // A wake-up delivered again does nothing.
   assert world.in_tx(w, decisions.wake(desk(), _, occurrence: key))
@@ -219,7 +220,8 @@ pub fn the_clock_decides_without_the_wake_up_test() {
   let assert Ok(Nil) = expect_until(w, closes())
   at_seconds(w, day)
   let before = memory.entries(w.db, key)
-  assert record_failure(w) == Error(decisions.DeadlinePassedBefore(closes()))
+  assert record_failure(w)
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   assert memory.entries(w.db, key) == before
 }
 
@@ -389,7 +391,7 @@ pub fn a_deadline_survives_a_restart_test() {
 }
 
 pub fn a_lapsed_record_refusal_is_final_test() {
-  assert decisions.disposition(decisions.DeadlinePassedBefore(closes()))
+  assert decisions.disposition(decisions.EndedBefore(ending.DeadlinePassed))
     == decisions.Final
 }
 
@@ -398,7 +400,7 @@ pub fn a_lapsed_record_refuses_reads_and_plain_expectations_test() {
   let assert Ok(Nil) = expect_until(w, closes())
   at_seconds(w, day)
   assert world.in_tx(w, decisions.read(desk(), _, occurrence: key))
-    == Error(decisions.DeadlinePassedBefore(closes()))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   assert world.in_tx(w, decisions.expect(
       desk(),
       _,
@@ -406,7 +408,7 @@ pub fn a_lapsed_record_refuses_reads_and_plain_expectations_test() {
       trigger: Trigger("message", "m1"),
       about: ana,
     ))
-    == Error(decisions.DeadlinePassedBefore(closes()))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   // The record itself is still readable as not begun.
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.ended == None
@@ -481,6 +483,8 @@ pub fn the_lapsed_record_is_counted_in_coverage_test() {
       superseded_before: 0,
       lapsed_before: 1,
       still_expected: 0,
+      withdrawn_before: 0,
+      gave_up_before: 0,
     )
 }
 
@@ -599,7 +603,7 @@ pub fn an_expectation_already_past_refuses_its_redelivery_test() {
   let assert Ok(Nil) = expect_until(w, closes())
   let before = memory.entries(w.db, key)
   assert expect_until(w, closes())
-    == Error(decisions.DeadlinePassedBefore(closes()))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   assert memory.entries(w.db, key) == before
 }
 
@@ -613,7 +617,7 @@ pub fn a_card_cannot_open_on_a_record_lapsed_before_it_began_test() {
         ref.revision
       }),
     )
-    == Error(decisions.DeadlinePassedBefore(closes()))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
 }
 
 pub fn a_hold_accepted_before_the_deadline_is_released_after_it_test() {
@@ -643,7 +647,7 @@ pub fn a_hold_accepted_before_the_deadline_is_released_after_it_test() {
 }
 
 /// A refused verb, in a transaction that commits anyway, as a caller that
-/// treats `DeadlinePassedBefore` as done would run it.
+/// treats `EndedBefore(DeadlinePassed)` as done would run it.
 fn committed(w: World, body) {
   let assert Ok(answer) = world.in_tx(w, fn(tx) { Ok(body(tx)) })
   answer
@@ -662,7 +666,7 @@ pub fn a_refused_late_verb_writes_nothing_even_when_committed_test() {
       about: ana,
       valid_until: closes(),
     ))
-    == Error(decisions.DeadlinePassedBefore(closes()))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   assert committed(w, decisions.expect(
       desk(),
       _,
@@ -670,7 +674,7 @@ pub fn a_refused_late_verb_writes_nothing_even_when_committed_test() {
       trigger: Trigger("message", "m1"),
       about: ana,
     ))
-    == Error(decisions.DeadlinePassedBefore(closes()))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   assert committed(w, decisions.record_failure(
       desk(),
       _,
@@ -679,7 +683,7 @@ pub fn a_refused_late_verb_writes_nothing_even_when_committed_test() {
       about: ana,
       failure: model.failure(model.Raised("down")),
     ))
-    == Error(decisions.DeadlinePassedBefore(closes()))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   assert committed(
       w,
       decisions.record_failure_with(
@@ -692,7 +696,7 @@ pub fn a_refused_late_verb_writes_nothing_even_when_committed_test() {
         evidence: [],
       ),
     )
-    == Error(decisions.DeadlinePassedBefore(closes()))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
   assert memory.entries(w.db, key) == before
   assert wake_times(w) == [closes()]
 }
@@ -710,7 +714,7 @@ pub fn a_key_superseded_before_its_deadline_stays_refused_after_it_test() {
       proposal: proposal(),
     ))
     |> fn(answer) {
-      answer == Error(decisions.SupersededBefore("newer_message"))
+      answer == Error(decisions.EndedBefore(ending.Superseded("newer_message")))
     }
   assert memory.entries(w.db, key) == before
 }

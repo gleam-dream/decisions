@@ -2166,8 +2166,7 @@ pub type Follower =
 /// A record superseded before it began (expected, then a newer event), or
 /// lapsed at its own deadline before it began (`decisions.expect_until`),
 /// still admits a notice, and its follower is handed it like any other.
-/// Reading it (`decisions.read`) is refused with `SupersededBefore` or
-/// `DeadlinePassedBefore`, whose handling is `Drop`: return that refusal
+/// Reading it (`decisions.read`) is refused with `EndedBefore`, whose handling is `Drop`: return that refusal
 /// and the notice ends delivered; `decisions.read_record` tells such a
 /// record apart as `NotBegun`. When a late recommendation was recorded
 /// before the notice is delivered, `read` returns the expired occurrence

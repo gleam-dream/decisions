@@ -231,9 +231,8 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
     kit.tx(env, decisions.read_record(late_desk, _, key: failing))
   }
   let before = read()
-  let assert Ok(Error(decisions.DeadlinePassedBefore(at))) =
+  let assert Ok(Error(decisions.EndedBefore(ending.DeadlinePassed))) =
     kit.tx(env, fn(tx) { Ok(fail(late_desk, tx)) })
-  assert at == deadline
   assert read() == before
   assert kit.effects_of(env.db, late) == 0
   kit.check(env, [late_desk])

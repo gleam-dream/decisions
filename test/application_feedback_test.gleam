@@ -708,7 +708,7 @@ pub fn m_an_expected_key_closes_the_window_test() {
   let assert Ok(Nil) = receive("m1")
   let assert Ok(Nil) = receive("m2")
   assert worker_commits("m1") |> result.replace(Nil)
-    == Error(decisions.SupersededBefore("newer_message"))
+    == Error(decisions.EndedBefore(ending.Superseded("newer_message")))
   let assert Ok(current) = worker_commits("m2")
   let assert occurrence.Awaiting(_) = current.status
   assert memory.queue(db, "finance") == [current.id]

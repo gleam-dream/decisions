@@ -21,6 +21,7 @@
 //// ```
 
 import decisions.{type Desk, type Refusal}
+import decisions/ending.{type ExpiryCause}
 import decisions/internal/carried
 import decisions/model.{type Failure, type Model, type Sources}
 import decisions/occurrence.{type Attempt, type Occurrence}
@@ -35,7 +36,6 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration.{type Duration}
-import gleam/time/timestamp.{type Timestamp}
 import sinal
 
 /// The most heap a model's process may use, in whole megabytes, at least
@@ -262,18 +262,15 @@ pub type Attempted(output) {
   /// recommending transaction: nothing was recommended or recorded. Skip
   /// it for good.
   Skipped(reason: String)
-  /// A newer event superseded the key before anything was recommended
-  /// (it was expected with `decisions.expect`): the recommendation, or
-  /// the failed attempt, was refused with `SupersededBefore` and nothing
-  /// was written. The trigger is done.
-  Superseded(event: String)
-  /// The key's own deadline (`decisions.expect_until`) passed before
-  /// anything was recommended, and the model failed: the failed attempt
-  /// was refused with `DeadlinePassedBefore` and nothing was written. The
-  /// trigger is done. A model that answers after the deadline is not
+  /// The key's expectation ended before anything was recommended, with
+  /// this cause: a newer event superseded it, and the recommendation or
+  /// the failed attempt was refused; or its own deadline passed, or it
+  /// was withdrawn or given up, and the model failed, so the failed
+  /// attempt was refused (`decisions.EndedBefore`). Nothing was written.
+  /// The trigger is done. A model that answers after the deadline is not
   /// this: its recommendation is recorded and returned as `Recommended`,
   /// with the occurrence already expired.
-  Lapsed(deadline: Timestamp)
+  Ended(cause: ExpiryCause)
 }
 
 /// Why `recommend_when`'s precondition does not let the recommendation
@@ -298,7 +295,7 @@ pub type Unmet {
 /// with `model` first; `recommend` runs whatever it is given.
 ///
 /// After the key's own deadline (`decisions.expect_until`), a failed
-/// model is `Lapsed(deadline)` and nothing is written, and a model that
+/// model is `Ended(DeadlinePassed)` and nothing is written, and a model that
 /// answered is `Recommended` with an occurrence that is already expired.
 ///
 /// `transaction` runs its body in one transaction and commits on `Ok`,
@@ -329,7 +326,7 @@ pub fn recommend(
 /// Call `happened` and then `expect` for the key in the transaction that
 /// receives the trigger: a newer event then supersedes the key before it is
 /// recommended, and the late recommendation comes back as
-/// `Ok(Superseded(event))`. `recommend_when` remains the right tool for a
+/// `Ok(Ended(Superseded(event)))`. `recommend_when` remains the right tool for a
 /// precondition that is not "a newer trigger arrived", such as "the
 /// customer still has an open account" or "the feature is still switched
 /// on". Such a check closes a race only when it **locks what it reads**
@@ -410,8 +407,7 @@ fn superseded(
   attempted: Result(Attempted(o), Refusal),
 ) -> Result(Attempted(o), Refusal) {
   case attempted {
-    Error(decisions.SupersededBefore(event:)) -> Ok(Superseded(event))
-    Error(decisions.DeadlinePassedBefore(deadline:)) -> Ok(Lapsed(deadline))
+    Error(decisions.EndedBefore(cause:)) -> Ok(Ended(cause))
     other -> other
   }
 }

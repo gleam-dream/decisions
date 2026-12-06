@@ -63,7 +63,7 @@
 //// `released`, `rejected`, `expired` or `withdrawn`. `happened` ends every
 //// record of its subject that has not been released yet: a pending record
 //// is reported in `not_begun` and its later recommendation is refused with
-//// `SupersededBefore` (unless its own deadline had already passed: it then
+//// `EndedBefore(Superseded)` (unless its own deadline had already passed: it then
 //// expires as deadline passed, and a later recommendation is recorded
 //// expired); an undecided or held one expires and nothing is released. Only a key never expected can still
 //// be recommended after the event that should have superseded it.
@@ -1287,18 +1287,16 @@ pub type Refusal {
   /// The handler wired with `handing_over` failed to recall the delegate
   /// occurrence at `point` of a bundle that settled.
   RecallFailed(point: String, reason: String)
-  /// A newer event, `event`, superseded this key before anything was
-  /// recommended under it: the trigger's work is moot. Nothing was written,
-  /// shown or released. A runtime drops the job as done.
-  SupersededBefore(event: String)
-  /// The key's own deadline (`expect_until`) passed by the store clock
-  /// before anything was recommended under it: nothing can be decided any
-  /// more. Nothing was written. `expect`, `expect_until`, `record_failure`,
-  /// `record_failure_with`, `read` and every verb that needs an occurrence
-  /// refuse such a key this
-  /// way; `recommend_once` does not, it records the late recommendation
-  /// expired. A runtime drops the job as done.
-  DeadlinePassedBefore(deadline: Timestamp)
+  /// The key's expectation ended before anything was recommended under it,
+  /// with this cause: it lapsed at its own deadline by the store clock
+  /// (`DeadlinePassed`; the instant is on the record), a newer event
+  /// superseded it (`Superseded`), the application withdrew it
+  /// (`Withdrawn`) or gave up on it (`GaveUp`, with the failure). Nothing
+  /// can be decided under the key. Nothing was written. `read` and every
+  /// verb that needs an occurrence refuse such a key this way;
+  /// `recommend_once` does not, except after a supersession: it records
+  /// the late recommendation expired. A runtime drops the job as done.
+  EndedBefore(cause: ending.ExpiryCause)
   /// `recommend_once` or `record_failure` was given a key that an
   /// occurrence of another point already holds. Keys are one namespace
   /// across every point of a store. `take` refuses with it a key whose
@@ -1460,8 +1458,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | UnknownItem(_)
     | ReasonGivenTwice(_)
     | ReasonMissing(_)
-    | SupersededBefore(_)
-    | DeadlinePassedBefore(_)
+    | EndedBefore(_)
     | ToolRefused(..)
     | PolicyDenies(..)
     | ItemUnjudged(_)
@@ -1563,12 +1560,8 @@ pub fn describe(refusal: Refusal) -> String {
       "the reads give " <> two.name <> "(" <> two.argument <> ") two contents"
     ReservedParent(bundle:) ->
       "only a hand-over hangs an occurrence from the bundle " <> bundle
-    SupersededBefore(event:) ->
-      "superseded by " <> event <> " before it was recommended"
-    DeadlinePassedBefore(deadline:) ->
-      "its deadline, "
-      <> timestamp.to_rfc3339(deadline, duration.seconds(0))
-      <> ", passed before it was recommended"
+    EndedBefore(cause:) ->
+      "ended before it was recommended: " <> ending.describe(cause)
     NoPolicy(reason:) -> "the policy could not be read: " <> reason
     Unpublishable(faults:) ->
       "the policy cannot be used: "
@@ -1632,7 +1625,7 @@ fn own_parent(proposal: Proposal(o)) -> Result(Nil, Refusal) {
 ///
 /// An expectation (`expect`) and failed attempts recorded under the key
 /// stay at the start of the record. A key that a newer event superseded
-/// before it was recommended is refused with `SupersededBefore(event)`, and
+/// before it was recommended is refused with `EndedBefore(Superseded(event))`, and
 /// nothing is written, shown or released: the work in flight is moot.
 ///
 /// **Deadlines.** The deadline written on the recommendation is the
@@ -1675,9 +1668,12 @@ fn recommend_keyed(
     Error(occurrence.NoEntries) -> begin(desk, tx, key, proposal, [], None, now)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended {
-        Some(ending.Superseded(event:)) -> Error(SupersededBefore(event:))
-        Some(ending.DeadlinePassed) | Some(ending.Recalled) | None ->
-          begin(desk, tx, key, proposal, entries, Some(pending), now)
+        Some(ending.Superseded(_) as cause) -> Error(EndedBefore(cause))
+        Some(ending.DeadlinePassed)
+        | Some(ending.Withdrawn(_))
+        | Some(ending.GaveUp(_))
+        | Some(ending.Recalled)
+        | None -> begin(desk, tx, key, proposal, entries, Some(pending), now)
       }
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
   }
@@ -1688,7 +1684,7 @@ fn recommend_keyed(
 /// the record holds the key, so `happened` for a newer event about the
 /// subject supersedes it like any waiting occurrence, and the
 /// `recommend_once` that follows for this key is refused with
-/// `SupersededBefore`. Call it in the same transaction as the `happened`
+/// `EndedBefore(Superseded)`. Call it in the same transaction as the `happened`
 /// that the trigger itself reports, **after** that `happened`, and in the
 /// transaction that admits the job that will recommend, so the expectation
 /// and the job exist together or not at all.
@@ -1703,8 +1699,8 @@ fn recommend_keyed(
 /// Safe to repeat: an expected key is recorded once. On a key that already
 /// holds a recommendation it does nothing; on a key another point holds it
 /// is refused with `KeyTaken`; on a key already superseded it is refused
-/// with `SupersededBefore`, and on one whose own deadline passed with
-/// `DeadlinePassedBefore`. An expectation made with `expect` has no
+/// with `EndedBefore(Superseded)`, and on one whose own deadline passed with
+/// `EndedBefore(DeadlinePassed)`. An expectation made with `expect` has no
 /// deadline: a record that stays expected (its worker died for good) keeps
 /// the head status `Pending` and its arrival time, which a queue or an
 /// operator can ask for. To give it one, use `expect_until`.
@@ -1729,7 +1725,7 @@ pub fn expect(
 /// `DeadlinePassed` and admits its settlement notice, and `expect`,
 /// `expect_until`, `record_failure`, `record_failure_with`, `read` and
 /// every verb that needs an occurrence are refused with
-/// `DeadlinePassedBefore` and write nothing. A recommendation that comes
+/// `EndedBefore(DeadlinePassed)` and write nothing. A recommendation that comes
 /// after is still recorded, and starts expired (`recommend_once`). The
 /// deadline the recommendation carries is the earliest of this one, the
 /// point's validity and the proposal's.
@@ -1805,29 +1801,10 @@ fn still_open(
   now: Timestamp,
 ) -> Result(Nil, Refusal) {
   case pending.ended, occurrence.pending_has_lapsed(pending, now) {
-    Some(cause), _ -> Error(ended_before(pending, cause))
-    None, True -> Error(deadline_passed_before(pending))
+    Some(cause), _ -> Error(EndedBefore(cause))
+    None, True -> Error(EndedBefore(ending.DeadlinePassed))
     None, False -> Ok(Nil)
   }
-}
-
-fn ended_before(
-  pending: occurrence.Pending,
-  cause: ending.ExpiryCause,
-) -> Refusal {
-  case cause {
-    ending.Superseded(event:) -> SupersededBefore(event:)
-    ending.DeadlinePassed | ending.Recalled -> deadline_passed_before(pending)
-  }
-}
-
-fn deadline_passed_before(pending: occurrence.Pending) -> Refusal {
-  // `fold` reads a record that ended by a deadline it never had as
-  // unreadable, so a pending record here always has one.
-  DeadlinePassedBefore(deadline: option.unwrap(
-    pending.recommend_by,
-    timestamp.unix_epoch,
-  ))
 }
 
 /// Append one entry to a record that has not begun, with its head. When
@@ -1906,10 +1883,10 @@ fn pending_entries(
 /// which a caller decides on another try (see `model.retryable`). When
 /// the key already holds a recommendation, nothing is written. When a
 /// newer event superseded the key before it was recommended, nothing is
-/// written and the result is `Error(SupersededBefore(event))`: do not try
+/// written and the result is `Error(EndedBefore(Superseded(event)))`: do not try
 /// again. When the key's own deadline (`expect_until`) has passed by the
 /// store clock, nothing is written and the result is
-/// `Error(DeadlinePassedBefore(deadline))`: do not try again either.
+/// `Error(EndedBefore(DeadlinePassed))`: do not try again either.
 ///
 /// Each call records one attempt, so repeating a call records the attempt
 /// again: two attempts that failed alike look the same, and the desk
@@ -3509,7 +3486,7 @@ pub type Supersession(output) {
     expired: List(Occurrence(output)),
     /// The keys of records it ended before they began: expected, or
     /// holding only failed attempts. Their `recommend_once` will be
-    /// refused with `SupersededBefore`, except for a record whose own
+    /// refused with `EndedBefore(Superseded)`, except for a record whose own
     /// deadline had already passed: it expired as `DeadlinePassed`, and a
     /// later recommendation is recorded expired.
     not_begun: List(String),

@@ -217,12 +217,11 @@ pub fn fold(
     ],
       _
     ->
-      case list.filter_map(prefix, expiry), prefix_recommend_by(prefix) {
-        // Nothing is recommended after a supersession. After the record's
-        // own deadline passed, a late recommendation is kept on the record
-        // and the occurrence starts expired. A record that ended by a
-        // deadline it never had was not written by the desk.
-        [ending.DeadlinePassed], Some(_) ->
+      case late_start(prefix) {
+        // A recommendation after the expectation lapsed, was withdrawn or
+        // given up is kept on the record, and the occurrence starts
+        // expired with that cause: inert, nothing runs, shows or releases.
+        Ok(Some(cause)) ->
           Ok(apply_all(
             Occurrence(
               id:,
@@ -240,12 +239,12 @@ pub fn fold(
               policy_version: None,
               later: [],
               sampled: False,
-              status: Expired(ending.DeadlinePassed),
+              status: Expired(cause),
             ),
             later,
           ))
-        [_, ..], _ -> Error(NoRecommendation)
-        [], _ ->
+        Error(Nil) -> Error(NoRecommendation)
+        Ok(None) ->
           Ok(apply_all(
             Occurrence(
               id:,
@@ -270,6 +269,37 @@ pub fn fold(
       }
     _, _ -> Error(NoRecommendation)
   }
+}
+
+/// How the expectation before a recommendation ended, when it did:
+/// `Ok(None)` when it did not, `Ok(Some(cause))` when it lapsed, was
+/// withdrawn or given up, after which a recommendation is still kept, and
+/// `Error(Nil)` when nothing may follow: a supersession, a recall, two
+/// endings, or a lapse by a deadline the record never had. The desk never
+/// writes those.
+fn late_start(prefix: List(Entry(o))) -> Result(Option(ExpiryCause), Nil) {
+  case list.filter_map(prefix, expiry), prefix_recommend_by(prefix) {
+    [], _ -> Ok(None)
+    [ending.DeadlinePassed], Some(_) -> Ok(Some(ending.DeadlinePassed))
+    [ending.Withdrawn(_) as cause], _ | [ending.GaveUp(_) as cause], _ ->
+      Ok(Some(cause))
+    _, _ -> Error(Nil)
+  }
+}
+
+/// How the expectation ended before the occurrence's recommendation, when
+/// it did: it lapsed, was withdrawn or given up, and the occurrence began
+/// expired with this cause. `None` for an occurrence recommended while
+/// its expectation was open, or never expected.
+pub fn ended_before(occurrence: Occurrence(o)) -> Option(ExpiryCause) {
+  list.take_while(occurrence.entries, fn(entry) {
+    case entry.event {
+      entry.Recommended(..) -> False
+      _ -> True
+    }
+  })
+  |> list.find_map(expiry)
+  |> option.from_result
 }
 
 fn expiry(entry: Entry(o)) -> Result(ExpiryCause, Nil) {

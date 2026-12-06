@@ -189,7 +189,7 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
     ))
   let assert Ok(_) =
     store.transaction(s, decisions.happened(desk, _, "superseded", about:))
-  let assert Ok(isolated.Superseded(event: "superseded")) =
+  let assert Ok(isolated.Ended(ending.Superseded("superseded"))) =
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
@@ -200,7 +200,7 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
 }
 
 /// `expect_until` with `isolated.recommend`: after the key's own deadline a
-/// failed model is `Lapsed` and nothing is written; a model that answers
+/// failed model is `Ended(DeadlinePassed)` and nothing is written; a model that answers
 /// late is recorded, already expired.
 pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
   let s = lab.start()
@@ -225,14 +225,13 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
   let before = store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
   let failing =
     model.new(fn(_, _) { Error(model.failure(model.Raised("down"))) })
-  let assert Ok(isolated.Lapsed(deadline: at)) =
+  let assert Ok(isolated.Ended(ending.DeadlinePassed)) =
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
       request: request("od-1"),
       model: failing,
     )
-  assert at == deadline
   // Nothing was written for the late failure.
   assert store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
     == before
@@ -296,7 +295,7 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
     == learning.Replay(tally: learning.nothing, unanswered: [])
 }
 
-/// A worker whose `recommend_once` meets `SupersededBefore` drops the
+/// A worker whose `recommend_once` meets `EndedBefore(Superseded)` drops the
 /// trigger as done, and the event says why.
 pub fn a_worker_drops_a_trigger_superseded_before_test() {
   let s = lab.start()

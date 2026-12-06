@@ -1,0 +1,247 @@
+//// How an expectation ends, as the record keeps it and the fold reads it
+//// (ADR 0092): withdrawn with a reason, given up with the failure, and a
+//// recommendation that comes after a lapse, a withdrawal or a give-up.
+
+import decisions
+import decisions/ending
+import decisions/entry
+import decisions/learning
+import decisions/memory.{type Memory}
+import decisions/model
+import decisions/occurrence
+import decisions/store.{Stored}
+import decisions/vocabulary.{Ref}
+import decisions/wire
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/time/duration
+import gleam/time/timestamp
+import support/legacy
+import support/written
+
+fn fresh() -> Memory {
+  let memory = memory.new()
+  memory.set_clock(memory, legacy.t0())
+  memory
+}
+
+fn in15() -> timestamp.Timestamp {
+  timestamp.add(legacy.t0(), duration.minutes(15))
+}
+
+fn read_record(memory: Memory, key: String) -> decisions.Record(String) {
+  let assert Ok(record) =
+    memory.transaction(memory, decisions.read_record(legacy.desk(), _, key:))
+  record
+}
+
+fn give_up() -> model.Failure {
+  let assert Ok(reads) =
+    vocabulary.reads([Ref(kind: "balance", id: "c1", revision: "r1")])
+  model.Failure(
+    cause: model.ProviderFailed("llm", "timed out"),
+    evidence: [Ref(kind: "exchange", id: "x1", revision: "1")],
+    reads:,
+  )
+}
+
+/// A withdrawal keeps its reason, and a give-up the whole failure it gave
+/// up on: cause, evidence and reads, stored as a failed attempt stores
+/// them.
+pub fn the_new_endings_are_stored_with_what_they_carry_test() {
+  assert json.to_string(ending.cause_to_json(ending.Withdrawn("dropped")))
+    == "{\"t\":\"withdrawn\",\"reason\":\"dropped\"}"
+  assert json.to_string(ending.cause_to_json(ending.GaveUp(give_up())))
+    == "{\"t\":\"gave_up\",\"failure\":{\"t\":\"provider_failed\",\"provider\":\"llm\",\"reason\":\"timed out\"},\"evidence\":[{\"kind\":\"exchange\",\"id\":\"x1\",\"revision\":\"1\"}],\"reads\":[{\"kind\":\"balance\",\"id\":\"c1\",\"revision\":\"r1\"}]}"
+  let each = [
+    ending.DeadlinePassed,
+    ending.Superseded("newer"),
+    ending.Recalled,
+    ending.Withdrawn("dropped"),
+    ending.GaveUp(give_up()),
+  ]
+  assert each
+    == list.map(each, fn(cause) {
+      let assert Ok(back) =
+        json.parse(
+          json.to_string(ending.cause_to_json(cause)),
+          ending.cause_decoder(),
+        )
+      back
+    })
+  let entry =
+    entry.Entry(
+      seq: 2,
+      at: legacy.t0(),
+      event: entry.Expired(ending.GaveUp(give_up())),
+    )
+  let assert Ok(stored) = entry.to_stored(entry, wire.text())
+  assert stored.kind == "expired"
+  assert entry.from_stored(Stored(..stored, event: stored.event), wire.text())
+    == Ok(entry)
+}
+
+/// A withdrawn expectation has ended before anything was recommended, with
+/// its reason: the record has not begun, is due at nothing, and `read`
+/// refuses it with the ending.
+pub fn a_withdrawn_expectation_ends_with_its_reason_test() {
+  let memory = fresh()
+  written.write(memory, "w", [
+    written.expected("w", Some(in15())),
+    entry.Expired(ending.Withdrawn("customer left")),
+  ])
+  let assert decisions.NotBegun(pending) = read_record(memory, "w")
+  assert pending.ended == Some(ending.Withdrawn("customer left"))
+  assert occurrence.pending_head(pending).status == store.Expired
+  assert occurrence.pending_head(pending).due == None
+  assert occurrence.pending_wake_times(pending) == []
+  assert memory.transaction(memory, decisions.read(
+      legacy.desk(),
+      _,
+      occurrence: "w",
+    ))
+    == Error(decisions.EndedBefore(ending.Withdrawn("customer left")))
+}
+
+/// A give-up keeps on its ending the failure it gave up on, whether or not
+/// a failed attempt was written for it: a stale give-up, which writes none,
+/// still says why (fix a).
+pub fn a_give_up_says_why_even_without_an_attempt_of_its_own_test() {
+  let memory = fresh()
+  written.write(memory, "g", [
+    written.expected("g", Some(in15())),
+    written.failed("g", model.failure(model.Raised("first"))),
+    entry.Expired(ending.GaveUp(give_up())),
+  ])
+  let assert decisions.NotBegun(pending) = read_record(memory, "g")
+  assert pending.ended == Some(ending.GaveUp(give_up()))
+  // The one failed attempt on the record is not the failure given up on.
+  let assert [attempt] = pending.attempts
+  assert attempt.failure == model.failure(model.Raised("first"))
+}
+
+/// `read` on a key given up refuses it as given up, with the failure, and
+/// not as a withdrawal (fix c).
+pub fn read_on_a_key_given_up_refuses_it_as_given_up_test() {
+  let memory = fresh()
+  written.write(memory, "g", [
+    written.expected("g", Some(in15())),
+    entry.Expired(ending.GaveUp(give_up())),
+  ])
+  let refusal =
+    memory.transaction(memory, decisions.read(legacy.desk(), _, occurrence: "g"))
+  assert refusal == Error(decisions.EndedBefore(ending.GaveUp(give_up())))
+  let assert Error(ended) = refusal
+  assert decisions.disposition(ended) == decisions.Final
+  assert decisions.describe(ended)
+    == "ended before it was recommended: gave up: the provider llm failed: timed out"
+}
+
+/// A recommendation after a lapse, a withdrawal or a give-up is kept, and
+/// the occurrence it begins is expired with that ending: nothing can be
+/// decided or released.
+pub fn a_late_recommendation_begins_expired_with_the_ending_before_it_test() {
+  let endings = [
+    #("lapsed", ending.DeadlinePassed),
+    #("withdrawn", ending.Withdrawn("customer left")),
+    #("gave-up", ending.GaveUp(give_up())),
+  ]
+  let memory = fresh()
+  list.each(endings, fn(pair) {
+    let #(key, cause) = pair
+    written.write(memory, key, [
+      written.expected(key, Some(in15())),
+      entry.Expired(cause),
+      written.recommended(key, Some(in15())),
+    ])
+    let assert decisions.Begun(known) = read_record(memory, key)
+    assert known.status == occurrence.Expired(cause)
+    assert occurrence.ended_before(known) == Some(cause)
+    assert occurrence.head(known).status == store.Expired
+    assert occurrence.wake_times(known) == []
+  })
+}
+
+/// Nothing is recommended after a supersession or a recall: a record that
+/// holds one does not fold.
+pub fn nothing_follows_a_supersession_test() {
+  list.each([ending.Superseded("newer"), ending.Recalled], fn(cause) {
+    let entries = [
+      entry.Entry(
+        seq: 1,
+        at: legacy.t0(),
+        event: written.expected("s", Some(in15())),
+      ),
+      entry.Entry(seq: 2, at: legacy.t0(), event: entry.Expired(cause)),
+      entry.Entry(
+        seq: 3,
+        at: legacy.t0(),
+        event: written.recommended("s", Some(in15())),
+      ),
+    ]
+    assert occurrence.fold("s", entries) == Error(occurrence.NoRecommendation)
+  })
+}
+
+/// `recommend_once` on a key withdrawn or given up records the late
+/// recommendation expired: no policy runs, nothing waits for a verdict.
+pub fn recommend_once_after_a_withdrawal_records_it_expired_test() {
+  let memory = fresh()
+  written.write(memory, "w", [
+    written.expected("w", Some(in15())),
+    entry.Expired(ending.Withdrawn("customer left")),
+  ])
+  let assert Ok(known) =
+    memory.transaction(memory, decisions.recommend_once(
+      legacy.desk(),
+      _,
+      key: "w",
+      proposal: legacy.proposal("w"),
+    ))
+  assert known.status == occurrence.Expired(ending.Withdrawn("customer left"))
+  assert known.policy_version == None
+}
+
+/// Coverage counts a record by how its expectation ended before anything
+/// was recommended, also when a late recommendation came after (fix b).
+pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
+  let memory = fresh()
+  let ended = [
+    #("lapsed", ending.DeadlinePassed),
+    #("withdrawn", ending.Withdrawn("customer left")),
+    #("gave-up", ending.GaveUp(give_up())),
+  ]
+  list.each(ended, fn(pair) {
+    let #(key, cause) = pair
+    written.write(memory, key, [
+      written.expected(key, Some(in15())),
+      entry.Expired(cause),
+    ])
+    let late = key <> "-late"
+    written.write(memory, late, [
+      written.expected(late, Some(in15())),
+      entry.Expired(cause),
+      written.recommended(late, Some(in15())),
+    ])
+  })
+  written.write(memory, "in-time", [
+    written.expected("in-time", Some(in15())),
+    written.recommended("in-time", Some(in15())),
+  ])
+  written.write(memory, "open", [written.expected("open", Some(in15()))])
+  let keys = [
+    "lapsed", "lapsed-late", "withdrawn", "withdrawn-late", "gave-up",
+    "gave-up-late", "in-time", "open",
+  ]
+  let records = list.map(keys, read_record(memory, _))
+  assert learning.coverage(records)
+    == learning.Coverage(
+      expected: 8,
+      superseded_before: 0,
+      lapsed_before: 2,
+      still_expected: 1,
+      withdrawn_before: 2,
+      gave_up_before: 2,
+    )
+}

@@ -1,0 +1,37 @@
+# An expectation states how it ended
+
+<a id="adr-0092"></a>
+
+Recorded on 2026-12-06. Builds on [ADR-0050](0050-a-trigger-is-admitted-before-the-model-runs.md#adr-0050) and [ADR-0054](0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054); its stored deadlines are [ADR-0093](0093-an-expectation-has-two-deadlines.md#adr-0093).
+
+## Decision
+
+- **An expectation is a promise that a recommendation for a key will exist by an instant.** It ends exactly one of five ways: **Recommended**; **Lapsed** (`DeadlinePassed`: its `recommend_by` passed by the store clock, which time alone guarantees); **Superseded** (a newer event the point declares); **Withdrawn(reason)** (the application ended it); **GaveUp(failure)** (the application's try failed and it will not try again). A failed attempt is history and ends nothing. Nothing ends an expectation implicitly.
+- **The cause of an ending is `decisions/ending.ExpiryCause`**: `DeadlinePassed`, `Superseded(event)`, `Recalled`, `Withdrawn(reason)` and `GaveUp(failure: model.Failure)`, with its codec (`ending.cause_to_json`, `ending.cause_decoder`). It moved out of `decisions/vocabulary`, and its codec out of `decisions/wire`, because a give-up carries `model.Failure`, and `decisions/model` imports `vocabulary` and `wire`: the cause could not name the failure where it was.
+- **A give-up keeps its failure on its ending**, stored `expired {cause: {t: "gave_up", failure, evidence, reads}}` in the shape of a failed attempt, whether or not a failed attempt was also written for the try. A withdrawal is stored `{t: "withdrawn", reason}`.
+- **A recommendation after a lapse, a withdrawal or a give-up is kept** as the record's first and only `recommended` entry, and the occurrence it begins is `Expired` with that cause: no policy runs, nothing is shown, decided, released, woken or superseded, and no second settlement notice is admitted. After a supersession or a recall nothing is recommended, and a record that holds such a recommendation does not fold. `occurrence.ended_before(occurrence)` names the ending a late recommendation followed.
+- **One refusal names every ending before a recommendation**: `EndedBefore(cause: ExpiryCause)`, `Final`, replaces `SupersededBefore(event)` and `DeadlinePassedBefore(deadline)`. `read` and every verb that needs an occurrence refuse a key that ended before it began this way. The lapse instant is on the record (`occurrence.Pending.recommend_by`), not on the refusal.
+- **Coverage counts a record by the ending before its recommendation**: `learning.Coverage` gains `withdrawn_before` and `gave_up_before`, and a record whose expectation lapsed, was withdrawn or given up counts as such also when a late recommendation came after it.
+- **The head keeps the ending, the failed attempts and the last failure's cause** (`store.Head.ended`, `attempts`, `last_failure`), so a store's reads tell the endings apart without decoding an entry. `ended` is `ending.Ending`: `BeforeRecommendation(cause)` when the expectation ended, `AfterRecommendation(cause)` when the occurrence expired after it began; it is set exactly when the head's status is `expired`.
+
+## Why
+
+- Every consumer hand-wrote the same loop around an expectation and each invented its own "final but not ended" state: a request that gave up still read as pending, and one an operator dropped had no way to say so. An expectation that names its endings, and only those, leaves nothing to invent.
+- A give-up written by a try that was not the latest (a stale try) wrote no failed attempt, so a record that ended that way did not say why. The failure belongs to the ending.
+- `WithdrawnBefore("gave up")`, the prototype's answer for a give-up, made a give-up read as a withdrawal. One refusal that carries the cause cannot misname it, and it is one refusal for an application to handle instead of four.
+- Counting a late recommendation only as "expected" hid a withdrawal or a give-up from coverage as soon as a slow model answered.
+- The type says why an expectation ended, with no field that only one cause fills; and the cause of an ending has one home.
+
+## Alternatives
+
+- **Move `model.Cause` and `model.Failure` into `vocabulary`.** Rejected: it breaks every construction of a failure, about 180 places, to serve one variant.
+- **A payload-free `GaveUp`, with the failure only on the stored entry.** Rejected: `Ended(GaveUp)` would not say why, and reading why would need the entries.
+- **`GaveUp(reason: String)`.** Rejected: it loses the typed cause, the evidence and the reads.
+- **Keep `SupersededBefore` and `DeadlinePassedBefore` and add two more refusals.** Rejected: four refusals with one meaning and one disposition.
+
+## Consequences
+
+- `vocabulary.ExpiryCause` and its variants are `ending.ExpiryCause`; `wire.expiry_cause` and `wire.expiry_cause_decoder` are `ending.cause_to_json` and `ending.cause_decoder`. About forty places in the integrations and tests changed their import.
+- `SupersededBefore(event)` is `EndedBefore(ending.Superseded(event))`; `DeadlinePassedBefore(deadline)` is `EndedBefore(ending.DeadlinePassed)`. `decisions_otp/isolated.Attempted`'s `Superseded(event)` and `Lapsed(deadline)` are one `Ended(cause)`.
+- A 0.5.0 node cannot decode `withdrawn` or `gave_up`: it reads such a record as unreadable. Every node runs 0.6.0 before the first 0.6.0 write, and there is no rollback.
+- A store's head gains three fields; an adapter stores and returns them (`decisions/conformance` checks it).

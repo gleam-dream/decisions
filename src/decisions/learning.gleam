@@ -1440,20 +1440,23 @@ pub fn candidate_under(
 
 /// How triggers fared before a recommendation, for coverage: of the
 /// records read, how many began with an expectation (`decisions.expect` or
-/// `decisions.expect_until`), how many of those a newer event superseded
-/// before anything was recommended, how many expired at their own
-/// deadline before anything was recommended (the expiry written: a record
-/// lapsed by the clock whose wake-up has not run yet still counts as
-/// expected), and how many are still expected with
-/// nothing recommended (work in flight, or a worker that died for good). A
-/// recommendation recorded after the deadline began the record, so it
-/// counts only as expected.
+/// `decisions.expect_until`); how many of those ended before anything was
+/// recommended, by how they ended: a newer event superseded it, it lapsed
+/// at its own deadline (the expiry written: a record lapsed by the clock
+/// whose wake-up has not run yet still counts as expected), the
+/// application withdrew it or gave up; and how many are still expected
+/// with nothing recommended (work in flight, or a worker that died for
+/// good). A record counts by the ending before its recommendation also
+/// when a late recommendation came after it, so a withdrawal or a give-up
+/// is never hidden by a model that answered too late.
 pub type Coverage {
   Coverage(
     expected: Int,
     superseded_before: Int,
     lapsed_before: Int,
     still_expected: Int,
+    withdrawn_before: Int,
+    gave_up_before: Int,
   )
 }
 
@@ -1465,22 +1468,31 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
       False -> sum
     }
   }
-  list.fold(records, Coverage(0, 0, 0, 0), fn(sum, record) {
+  // A record counts by how its expectation ended before anything was
+  // recommended, whether or not a late recommendation came after.
+  let ended = fn(sum: Coverage, cause: Option(ending.ExpiryCause)) {
+    case cause {
+      Some(ending.Superseded(_)) ->
+        Coverage(..sum, superseded_before: sum.superseded_before + 1)
+      Some(ending.DeadlinePassed) | Some(ending.Recalled) ->
+        Coverage(..sum, lapsed_before: sum.lapsed_before + 1)
+      Some(ending.Withdrawn(_)) ->
+        Coverage(..sum, withdrawn_before: sum.withdrawn_before + 1)
+      Some(ending.GaveUp(_)) ->
+        Coverage(..sum, gave_up_before: sum.gave_up_before + 1)
+      None -> sum
+    }
+  }
+  list.fold(records, Coverage(0, 0, 0, 0, 0, 0), fn(sum, record) {
     case record {
       decisions.Begun(known) ->
-        case occurrence.was_expected(known) {
-          True -> Coverage(..sum, expected: sum.expected + 1)
-          False -> sum
-        }
+        expected(sum, occurrence.was_expected(known))
+        |> ended(occurrence.ended_before(known))
       decisions.NotBegun(pending) -> {
-        let sum = expected(sum, pending.expected)
+        let sum = expected(sum, pending.expected) |> ended(pending.ended)
         case pending.ended, pending.expected {
-          Some(ending.Superseded(_)), _ ->
-            Coverage(..sum, superseded_before: sum.superseded_before + 1)
-          Some(ending.DeadlinePassed), _ | Some(ending.Recalled), _ ->
-            Coverage(..sum, lapsed_before: sum.lapsed_before + 1)
           None, True -> Coverage(..sum, still_expected: sum.still_expected + 1)
-          None, False -> sum
+          _, _ -> sum
         }
       }
     }
