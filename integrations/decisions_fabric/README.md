@@ -36,10 +36,11 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
 
 What counts as a read:
 
-- A call of a listed tool whose result reached the model: `Succeeded`, or
-  `Reconciled` with an output the tool could have returned (it decodes with
-  the output codec; Fabric places a reconciliation's content in the
-  transcript), once a model attempt was started with it
+- A call of a listed tool whose result reached the model, with its content
+  as recorded: `Succeeded`, whatever the tool's output codec reads today, or
+  `Reconciled` unless it is Fabric's form for a reconciled failure or note
+  (Fabric places a reconciliation's content in the transcript), once a model
+  attempt was started with it
   (`action.id.turn < snapshot.turns_used`). Fabric commits the attempt
   before it sends the request, so a runner lost in between, on a run then
   cancelled, counts results no request carried; only a failure's reads can
@@ -47,7 +48,15 @@ What counts as a read:
   ended before sending (cancelled, failed, handed over on an approval) never
   reached a model.
 - Not a reconciled failure or an unconfirmed note, which say there was no
-  answer, as a failed call does.
+  answer, as a failed call does: Fabric writes them as `{"error": message}`
+  and `{"unconfirmed": note}`, and the package matches those exact shapes,
+  not the tool's codec, so a reconciliation recorded before a codec change
+  stays a read.
+- After a change to a tool's output codec, a content recorded before it
+  that the new codec does not decode is still a read, kept as evidence and
+  handed to `signals` as recorded. A candidate replaying it cannot be given
+  it as the tool's output: `replayed` fails with `ReadFailed`, so
+  `learning.replay` lists the example as unanswered.
 - Not a call that failed (`ToolFailed`): a failed read is not remembered,
   in Fabric or in `decisions`, so a retry that then succeeds is the read.
 - Not a delegation. A sub-agent's run is its own: its reads are not in this

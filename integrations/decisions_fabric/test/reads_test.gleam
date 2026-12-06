@@ -217,6 +217,13 @@ pub fn a_reconciled_read_was_received_test() {
   assert received == [reference("balance", acme, content)]
 }
 
+pub fn a_reconciliation_recorded_before_a_codec_change_is_still_a_read_test() {
+  let #(snapshot, content, runs) = reconciled([Finish])
+  let assert Ok(Nil) = store.stop(runs)
+  assert reads(snapshot, [decisions_fabric.read(support.balance_in_cents())])
+    == Ok([reference("balance", acme, content)])
+}
+
 pub fn a_reconciled_failure_is_not_a_read_test() {
   let assert Ok(content) =
     tool.reconciliation(support.balance(), Error("the ledger is down"))

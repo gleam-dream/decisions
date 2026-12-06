@@ -268,3 +268,91 @@ pub fn a_failed_evidence_write_records_nothing_test() {
   let assert Ok(_) = resolver(store)(acme_read)
   let assert Ok(_) = resolver(store)(beta_read)
 }
+
+pub fn a_result_the_current_codec_no_longer_decodes_is_still_a_read_test() {
+  let store = memory.new()
+  let #(snapshot, runs) = answered()
+  let assert Ok(Nil) = store.stop(runs)
+  let assert Ok(received) =
+    decisions_fabric.received(snapshot, reads: [
+      decisions_fabric.read(support.balance_in_cents()),
+    ])
+  let assert Ok(decisions_fabric.Recommend(recommendation)) =
+    memory.transaction(store, fn(tx) {
+      decisions_fabric.recommendation(
+        received,
+        output: fn(_) { Ok("done") },
+        by: admit_example.teller,
+        signals: fn(_) { [] },
+        keeping: memory.evidence(),
+        in: tx,
+      )
+    })
+  // Both reads the model received are on the recommendation, and their
+  // contents are kept, as recorded.
+  let assert [acme_read, beta_read] = vocabulary.received(recommendation.reads)
+  assert acme_read.id == acme && beta_read.id == beta
+  let assert Ok(acme_content) = resolver(store)(acme_read)
+  assert acme_read.revision == model.digest(acme_content)
+  let assert Ok(_) = resolver(store)(beta_read)
+}
+
+pub fn a_recorded_content_the_candidates_codec_cannot_decode_fails_the_replay_test() {
+  let #(snapshot, runs) = answered()
+  let assert Ok(received) =
+    decisions_fabric.received(snapshot, reads: [
+      decisions_fabric.read(support.balance()),
+    ])
+  let assert Ok(decisions_fabric.Recommend(recorded)) =
+    memory.transaction(memory.new(), fn(tx) {
+      decisions_fabric.recommendation(
+        received,
+        output: fn(_) { Ok("done") },
+        by: admit_example.teller,
+        signals: fn(_) { [] },
+        keeping: memory.evidence(),
+        in: tx,
+      )
+    })
+  let assert [acme_read, ..] = vocabulary.received(recorded.reads)
+  let assert Ok(content) = resolver_of(snapshot, acme_read)
+  let sources = model.recorded(context: [], reads: [#(acme_read, content)])
+  // The candidate's balance tool returns cents since a deploy.
+  let #(handle, _) =
+    support.start(
+      runs,
+      support.agent("candidate", [Call([#("balance", acme)]), Finish], fn() {
+        [decisions_fabric.answered(support.balance_in_cents(), by: sources)]
+      }),
+    )
+  let replayed = support.snapshot(handle)
+  let assert Ok(Nil) = store.stop(runs)
+  let assert Ok(candidate) =
+    decisions_fabric.received(replayed, reads: [
+      decisions_fabric.read(support.balance_in_cents()),
+    ])
+  let assert Error(failure) =
+    decisions_fabric.replayed(candidate, by: sources, output: fn(_) {
+      Ok("guess")
+    })
+  let assert model.ReadFailed(read: "balance", argument:, reason: _) =
+    failure.cause
+  assert argument == acme
+}
+
+/// The content the run recorded for `read`.
+fn resolver_of(
+  snapshot: run.Snapshot(String),
+  read: vocabulary.Ref,
+) -> Result(String, Nil) {
+  list.find_map(snapshot.actions, fn(action) {
+    case action.state {
+      run.Succeeded(content) ->
+        case model.digest(content) == read.revision {
+          True -> Ok(content)
+          False -> Error(Nil)
+        }
+      _ -> Error(Nil)
+    }
+  })
+}
