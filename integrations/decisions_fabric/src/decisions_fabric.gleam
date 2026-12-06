@@ -316,9 +316,16 @@ fn reached(
 
 /// Whether a reconciliation's content is Fabric's form for a failure or an
 /// unconfirmed note: an object whose one member is `error` or
-/// `unconfirmed`, holding text.
+/// `unconfirmed`, holding text. Anything else, `{"error": 42}` or an object
+/// with more members, is a read.
+///
+/// Fabric bounds a tool's result but not a reconciliation, and reads the
+/// text its record holds with no byte bound (its `stored_json`), so neither
+/// does this: a failure of any size is told from an answer. Both forms
+/// nest one level, so the parse admits one level and a deeper document is
+/// refused before a value is built, and is a read.
 fn no_answer(content: String) -> Bool {
-  case value.parse(content, value.default_limits()) {
+  case value.parse(content, value.unlimited() |> value.with_max_depth(1)) {
     Ok(value.Object([#("error", value.String(_))]))
     | Ok(value.Object([#("unconfirmed", value.String(_))])) -> True
     _ -> False
