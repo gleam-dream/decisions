@@ -410,7 +410,7 @@ pub fn a_lapsed_record_refuses_reads_and_plain_expectations_test() {
   // The record itself is still readable as not begun.
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.ended == None
-  assert pending.valid_until == Some(closes())
+  assert pending.recommend_by == Some(closes())
 }
 
 pub fn an_expectation_whose_deadline_has_passed_is_written_expired_test() {
@@ -452,7 +452,7 @@ pub fn a_deadline_is_kept_in_whole_milliseconds_test() {
   assert head(w).due == Some(closes())
   assert wake_times(w) == [closes()]
   let assert Ok(decisions.NotBegun(pending)) = read(w)
-  assert pending.valid_until == Some(closes())
+  assert pending.recommend_by == Some(closes())
 }
 
 pub fn a_dropped_wake_up_of_a_record_not_begun_is_reported_test() {
@@ -547,7 +547,8 @@ pub fn a_record_ended_by_a_deadline_it_never_had_is_unreadable_test() {
         point: "deadline.reply",
         trigger: Trigger("message", "m1"),
         subject: ana,
-        valid_until: None,
+        recommend_by: None,
+        decide_by: None,
       ),
     ),
     entry.Entry(seq: 2, at:, event: entry.Expired(DeadlinePassed)),
@@ -732,7 +733,8 @@ pub fn a_recommendation_after_a_deadline_never_had_is_unreadable_test() {
         point: "deadline.reply",
         trigger: Trigger("message", "m1"),
         subject: ana,
-        valid_until: None,
+        recommend_by: None,
+        decide_by: None,
       ),
     ),
     entry.Entry(seq: 2, at:, event: entry.Expired(DeadlinePassed)),

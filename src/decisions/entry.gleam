@@ -65,14 +65,22 @@ pub type Event(output) {
   /// trigger was received and the model is at work. Appended by
   /// `decisions.expect`, in the transaction that received the trigger, so
   /// that `happened` can supersede the work in flight before it is
-  /// recommended. `valid_until` is the occurrence's own deadline, when the
-  /// application gave one (`decisions.expect_until`); a later expectation
-  /// may only bring it earlier.
+  /// recommended. A later expectation may only bring a deadline earlier.
+  ///
+  /// It carries two deadlines (ADR 0093). `recommend_by` is the instant by
+  /// which a recommendation must exist: the record lapses at it.
+  /// `decide_by` bounds the decision of the occurrence that follows, with
+  /// the point's validity and the proposal's deadline; `None` when the
+  /// expectation does not bound it. An entry whose two deadlines coincide
+  /// is stored as 0.5.0 stored its one deadline, `valid_until`, which
+  /// means both; one with neither is stored with neither, as 0.5.0's
+  /// `expect` without a deadline wrote it.
   Expected(
     point: String,
     trigger: Trigger,
     subject: Subject,
-    valid_until: Option(Timestamp),
+    recommend_by: Option(Timestamp),
+    decide_by: Option(Timestamp),
   )
   /// The recommendation the occurrence began with.
   Recommended(
@@ -419,6 +427,30 @@ fn int_text(value: Int) -> String {
   json.to_string(json.int(value))
 }
 
+/// The deadlines of an `expected` entry as stored: `valid_until` alone
+/// when the two coincide, exactly as 0.5.0 stored its one deadline;
+/// otherwise `recommend_by` and `decide_by`, each only when there is one.
+fn expected_deadlines(
+  recommend_by: Option(Timestamp),
+  decide_by: Option(Timestamp),
+) -> List(#(String, Json)) {
+  case recommend_by == decide_by, recommend_by {
+    True, Some(at) -> [#("valid_until", wire.time(at))]
+    True, None -> []
+    False, _ ->
+      list.append(
+        case recommend_by {
+          Some(at) -> [#("recommend_by", wire.time(at))]
+          None -> []
+        },
+        case decide_by {
+          Some(at) -> [#("decide_by", wire.time(at))]
+          None -> []
+        },
+      )
+  }
+}
+
 fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
   case event {
     AttemptFailed(point:, trigger:, subject:, failure:) ->
@@ -434,7 +466,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           ]),
         ),
       )
-    Expected(point:, trigger:, subject:, valid_until:) ->
+    Expected(point:, trigger:, subject:, recommend_by:, decide_by:) ->
       Ok(
         Plain(
           json.object(list.append(
@@ -443,12 +475,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
               #("trigger", wire.trigger(trigger)),
               #("subject", wire.subject(subject)),
             ],
-            // Left out when there is none, so such an entry is stored as
-            // before deadlines per occurrence existed.
-            case valid_until {
-              Some(at) -> [#("valid_until", wire.time(at))]
-              None -> []
-            },
+            expected_deadlines(recommend_by, decide_by),
           )),
         ),
       )
@@ -704,7 +731,46 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         None,
         decode.optional(wire.time_decoder()),
       )
-      decode.success(Expected(point:, trigger:, subject:, valid_until:))
+      use recommend_by <- decode.optional_field(
+        "recommend_by",
+        None,
+        decode.optional(wire.time_decoder()),
+      )
+      use decide_by <- decode.optional_field(
+        "decide_by",
+        None,
+        decode.optional(wire.time_decoder()),
+      )
+      case valid_until, recommend_by, decide_by {
+        // As 0.5.0 stored it: one deadline that means both, or none.
+        _, None, None ->
+          decode.success(Expected(
+            point:,
+            trigger:,
+            subject:,
+            recommend_by: valid_until,
+            decide_by: valid_until,
+          ))
+        None, _, _ ->
+          decode.success(Expected(
+            point:,
+            trigger:,
+            subject:,
+            recommend_by:,
+            decide_by:,
+          ))
+        Some(_), _, _ ->
+          decode.failure(
+            Expected(
+              point:,
+              trigger:,
+              subject:,
+              recommend_by: None,
+              decide_by: None,
+            ),
+            "valid_until, or recommend_by and decide_by, not both",
+          )
+      }
     }
     "informed" -> {
       use from <- decode.field("from", decode.string)

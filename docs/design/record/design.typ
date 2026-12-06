@@ -110,7 +110,7 @@
     #attribute(name: "Entries", type: "Ordered entries numbered from 1", provenance: "observed")[The record. Failed attempts may come first; the recommendation follows them.]
     #attribute(name: "Trigger, subject, requester, parent, context", type: "Fixed by the recommendation entry", provenance: "derived")[Read from the first non-attempt entry.]
     #attribute(name: "Recommendation", type: "Output, recommender, explanation, signals, reads", provenance: "observed")[What the recommender proposed, never changed.]
-    #attribute(name: "Deadline", type: "Optional time", provenance: "derived")[The effective deadline: the earliest of the recommendation's time plus the point's validity, the deadline the expectation carried, and the deadline the proposal carried. Fixed on the recommendation entry; a recommendation never moves it later (#adr(54)).]
+    #attribute(name: "Deadline", type: "Optional time", provenance: "derived")[The effective deadline: the earliest of the recommendation's time plus the point's validity, the decision deadline the expectation carried (its `decide_by`), and the deadline the proposal carried. Fixed on the recommendation entry; a recommendation never moves it later (#adr(54), #adr(93)).]
     #attribute(name: "Informed facts", type: "Facts", provenance: "observed")[What consulted points returned.]
     #attribute(name: "Policy version and steps", type: "Version and the remaining timeline", provenance: "derived")[From the latest `policy_applied` entry.]
     #attribute(name: "Sampled", type: "Flag", provenance: "derived")[Set once any applied answer sampled it; it never clears.]
@@ -308,7 +308,7 @@
   #subsection(title: "Entry kinds")[
     #md-table(3, (
       [*Kind*], [*Appended by*], [*What it means*],
-      [`expected`], [`expect`, `expect_until`], [A recommendation is expected under the key, about the subject, with the occurrence's own deadline when it has one; again only for an earlier deadline. Only before `recommended`.],
+      [`expected`], [`expect`, `expect_until`], [A recommendation is expected under the key, about the subject, with its two deadlines (#adr(93)): #term("term-recommend-by"), at which the record lapses, and the decision deadline it gives the occurrence that follows, each when it has one; again only for an earlier deadline. Stored as `valid_until` when the two coincide, exactly as 0.5.0 stored its one deadline, which means both. Only before `recommended`.],
       [`attempt_failed`], [`record_failure`, `record_failure_with`], [A model failed under the key before any recommendation, with any evidence the application stored and the reads the model received before it failed (#adr(79)). Only before `recommended`.],
       [`recommended`], [`recommend`, `recommend_once`], [The recommendation, with point, trigger, parent, subject, requester, context and #term("term-effective-deadline"). It may follow an `expired` entry whose cause is deadline passed, and the occurrence then starts expired.],
       [`informed`], [`inform`], [A consulted point's answer as facts.],

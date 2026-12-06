@@ -1772,14 +1772,15 @@ fn expect_with(
       point: desk.point.name,
       trigger:,
       subject:,
-      valid_until: deadline,
+      recommend_by: deadline,
+      decide_by: deadline,
     )
   case occurrence.fold(key, entries) {
     Ok(found) -> mine(desk, found) |> result.replace(Nil)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
     Error(occurrence.NotYet(pending)) -> {
       use Nil <- result.try(still_open(pending, now))
-      let earlier = case deadline, pending.valid_until {
+      let earlier = case deadline, pending.recommend_by {
         Some(new), Some(old) -> timestamp.compare(new, old) == order.Lt
         Some(_), None -> True
         None, _ -> False
@@ -1824,7 +1825,7 @@ fn deadline_passed_before(pending: occurrence.Pending) -> Refusal {
   // `fold` reads a record that ended by a deadline it never had as
   // unreadable, so a pending record here always has one.
   DeadlinePassedBefore(deadline: option.unwrap(
-    pending.valid_until,
+    pending.recommend_by,
     timestamp.unix_epoch,
   ))
 }
@@ -2020,7 +2021,7 @@ fn begin(
   let own =
     occurrence.earliest(
       option.values([
-        option.then(pending, fn(pending) { pending.valid_until }),
+        option.then(pending, fn(pending) { pending.decide_by }),
         proposal.valid_until,
       ]),
     )
@@ -3967,7 +3968,7 @@ fn wake_pending(
       )
       |> result.map(LapsedBefore)
     False, None ->
-      case pending.valid_until {
+      case pending.recommend_by {
         Some(until) -> Ok(NotDue(until))
         None -> Ok(NothingDue)
       }
