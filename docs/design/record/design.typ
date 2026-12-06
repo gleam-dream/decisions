@@ -308,7 +308,7 @@
   #subsection(title: "Entry kinds")[
     #md-table(3, (
       [*Kind*], [*Appended by*], [*What it means*],
-      [`expected`], [`expect`, `expect_until`], [A recommendation is expected under the key, about the subject, with its two deadlines (#adr(93)): #term("term-recommend-by"), at which the record lapses, and the decision deadline it gives the occurrence that follows, each when it has one; again only for an earlier deadline. Stored as `valid_until` when the two coincide, exactly as 0.5.0 stored its one deadline, which means both. Only before `recommended`.],
+      [`expected`], [`expect`, `expect_until`], [A recommendation is expected under the key, about the subject, with its two deadlines (#adr(93)): #term("term-recommend-by"), at which the record lapses, and the decision deadline it gives the occurrence that follows, each when it has one; again only for an earlier deadline. When the two coincide the entry is the one 0.5.0 wrote, and an entry 0.5.0 wrote means both; each member is present or absent, never null, and is read strictly (`decisions/entry` holds the codec). Only before `recommended`.],
       [`attempt_failed`], [`record_failure`, `record_failure_with`], [A model failed under the key before any recommendation, with any evidence the application stored and the reads the model received before it failed (#adr(79)). Only before `recommended`.],
       [`recommended`], [`recommend`, `recommend_once`], [The recommendation, with point, trigger, parent, subject, requester, context and #term("term-effective-deadline"). It may follow an `expired` entry whose cause is deadline passed, and the occurrence then starts expired.],
       [`informed`], [`inform`], [A consulted point's answer as facts.],
