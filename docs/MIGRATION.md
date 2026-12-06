@@ -88,7 +88,9 @@ deadline, or `None`), and so are `occurrence.Pending`'s, beside the
 `trigger` of the record's first entry. `pending.valid_until` is
 `pending.recommend_by`. An entry whose two deadlines coincide is stored as
 `valid_until`, as 0.5.0 stored it; one whose deadlines differ stores
-`recommend_by` and, when there is one, `decide_by`.
+`recommend_by` and, when there is one, `decide_by`. The new members are read
+strictly: no null, no instant past the year 9999, no `decide_by` without a
+`recommend_by` or earlier than it.
 
 ### The head says how a record ended
 
