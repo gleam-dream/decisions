@@ -1,3 +1,136 @@
+# Migrating to decisions 0.6
+
+decisions 0.6.0 is a breaking release, and the integrations that ship with
+it are too. An expectation now states how it ended: it is recommended, or it
+lapses, is superseded, withdrawn by the application, or given up with the
+failure (ADR-0092). It carries two deadlines, one that ends the expectation
+and one that bounds the decision (ADR-0093). The integrations expose the
+core's types, so each accepts only core 0.6.
+
+### Upgrading: every node first, no rollback
+
+Run 0.6.0 on every node before any 0.6.0 node writes, and do not roll back
+afterwards. A 0.5.0 node cannot decode the endings 0.6.0 writes
+(`withdrawn`, `gave_up`): it reads such a record as unreadable. It reads an
+expectation whose two deadlines differ as one without a deadline, and
+ignores the decision deadline. Records 0.5.0 wrote need nothing: 0.6.0 reads
+them, and writes them again, byte for byte, and a 0.5.0 `valid_until` keeps
+both meanings.
+
+decisions_postgres applies the head columns of migration 5 before a 0.6.0
+node starts. Its fence, which makes a node still on 0.5.0 fail instead of
+reading or writing, and `backfill_heads`, which fills the new head columns
+of records written before the migration, come with the integration's
+release, with the steps to run them.
+
+## decisions
+
+### The cause of an ending lives in `decisions/ending`
+
+`ExpiryCause` and its variants moved from `decisions/vocabulary` to
+`decisions/ending`, and its codec from `decisions/wire`, because a give-up
+carries a `model.Failure` and `vocabulary` cannot name it. The stored form
+is unchanged.
+
+```gleam
+// Before
+import decisions/vocabulary.{DeadlinePassed, Superseded}
+
+assert known.status == occurrence.Expired(DeadlinePassed)
+wire.expiry_cause(cause)
+wire.expiry_cause_decoder()
+
+// After
+import decisions/ending.{DeadlinePassed, Superseded}
+
+assert known.status == occurrence.Expired(DeadlinePassed)
+ending.cause_to_json(cause)
+ending.cause_decoder()
+```
+
+### Two new endings
+
+`ending.ExpiryCause` gains `Withdrawn(reason: String)` and
+`GaveUp(failure: model.Failure)`. An exhaustive match over it adds two
+branches. A give-up keeps on its ending the failure it gave up on, whatever
+else the record holds. A recommendation that comes after a lapse, a
+withdrawal or a give-up is kept, and the occurrence it begins is `Expired`
+with that cause: nothing runs, shows or releases (ADR-0092).
+`occurrence.ended_before(occurrence)` says which ending it followed.
+
+### `EndedBefore(cause)` replaces `SupersededBefore` and `DeadlinePassedBefore`
+
+One refusal names every ending before a recommendation. Its disposition is
+`Final`, as theirs was. The lapse instant is on the record
+(`occurrence.Pending.recommend_by`), not on the refusal.
+
+```gleam
+// Before
+case decisions.read(desk, tx, occurrence: key) {
+  Error(decisions.SupersededBefore(event:)) -> done(event)
+  Error(decisions.DeadlinePassedBefore(deadline:)) -> lapsed(deadline)
+  ...
+}
+
+// After
+case decisions.read(desk, tx, occurrence: key) {
+  Error(decisions.EndedBefore(ending.Superseded(event:))) -> done(event)
+  Error(decisions.EndedBefore(cause)) -> ended(cause)
+  ...
+}
+```
+
+### An expectation has two deadlines
+
+`entry.Expected`'s `valid_until` is two fields, `recommend_by` (the record
+lapses at it) and `decide_by` (a bound of the occurrence's effective
+deadline, or `None`), and so are `occurrence.Pending`'s, beside the
+`trigger` of the record's first entry. `pending.valid_until` is
+`pending.recommend_by`. An entry whose two deadlines coincide is stored as
+`valid_until`, as 0.5.0 stored it; one whose deadlines differ stores
+`recommend_by` and, when there is one, `decide_by`.
+
+### The head says how a record ended
+
+`store.Head` gains `ended: Option(ending.Ending)`, `attempts: Int` and
+`last_failure: Option(model.Cause)`. `ended` is
+`BeforeRecommendation(cause)` when the expectation ended and
+`AfterRecommendation(cause)` when the occurrence expired after it began,
+and is set exactly when the status is `Expired`. A constructor of a head
+adds the three fields. An adapter of your own stores and returns them: the
+conformance check "the head comes back as written" now writes an ended head
+with a give-up's failure and expects it back whole.
+
+### Coverage counts the new endings
+
+`learning.Coverage` gains `withdrawn_before` and `gave_up_before`, and a
+record whose expectation lapsed, was withdrawn or given up counts as such
+also when a late recommendation came after it; before, it counted only as
+expected. A constructor or a pattern that names every field adds the two.
+
+## decisions_otp
+
+- `isolated.Attempted`'s `Superseded(event)` and `Lapsed(deadline)` are one
+  `Ended(cause: ending.ExpiryCause)`.
+
+```gleam
+// Before
+Ok(isolated.Superseded(event)) -> done()
+Ok(isolated.Lapsed(deadline)) -> done()
+
+// After
+Ok(isolated.Ended(_cause)) -> done()
+```
+
+## decisions_postgres
+
+- Migration 5 adds the head's `ended`, `attempts` and `last_failure` columns
+  as a catalog change, reading and rewriting no row, and the append of
+  eighteen arguments that writes them, which the store calls: run
+  `decisions_postgres.migrate` before a 0.6.0 node starts. A head written
+  before it reads the three as none until its record is written again; its
+  status column is right whatever they say.
+
 # Migrating to decisions_fabric 0.2
 
 `decisions_fabric` 0.2.0 (tag `decisions_fabric-v0.2.0`) changes one
