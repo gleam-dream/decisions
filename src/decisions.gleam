@@ -1864,8 +1864,8 @@ pub type Standing(output) {
   /// may try, as this numbered attempt.
   Open(Attempt)
   /// The recommendation exists, and this is the first and only one. It
-  /// began expired when it came after the expectation ended: read its
-  /// status.
+  /// began expired when it came after a lapse, a withdrawal or a give-up:
+  /// read its status. Nothing is recommended after a supersession.
   Recommended(Occurrence(output))
   /// The expectation ended before anything was recommended, with this
   /// cause.
