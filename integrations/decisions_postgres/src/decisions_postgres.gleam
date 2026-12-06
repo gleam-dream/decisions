@@ -420,7 +420,7 @@ fn append(
     False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
-        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ($16::text)::jsonb, $17, ($18::text)::jsonb)",
+        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
       )
       |> pog.parameter(pog.text(id))
       |> pog.parameter(pog.text(head.point))
@@ -455,8 +455,8 @@ fn append(
 const head_columns =
   "point, subject_kind, subject_id, status, awaiting,
                 decisions_ms(due), decisions_ms(arrived), approved,
-                may_not_decide, review_pending, ended::text, attempts,
-                last_failure::text"
+                may_not_decide, review_pending, ended, attempts,
+                last_failure"
 
 fn waiting(
   tx: pog.Connection,
@@ -744,7 +744,7 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   ))
 }
 
-/// A nullable `jsonb` column read as text, decoded with `inner`.
+/// A nullable column of JSON text, decoded with `inner`.
 fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
   use text <- decode.then(decode.optional(decode.string))
   case text {
