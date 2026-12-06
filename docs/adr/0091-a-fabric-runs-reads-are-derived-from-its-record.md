@@ -53,3 +53,4 @@ Recorded on 2026-12-05. Supersedes, for Fabric only, [ADR-0004](0004-fabric-llm-
 ## What changes for consumers
 
 - `decisions_fabric` 0.1.0: `read`, `argument`, `answered`, `received`, `recommendation` (its `signals` a function of the reads received), `replayed`; the types `Read`, `Received`, `Refusal` (`NotFinished`, `ListedTwice`) and `Admission` (`Recommend`, `RecordFailure`). Nothing changes in `decisions` or in the other integrations.
+- `decisions_fabric` 0.2.0: a `Succeeded` read is kept whatever the listed definition's output codec reads today, and a `Reconciled` one unless it is Fabric's failure or note form; `replayed` fails with `ReadFailed` on a recorded content the candidate's tool cannot return; `recommendation` returns `EvidenceFailed(read, reason)` instead of a `String`. An application that matched `Error(reason)` on `recommendation` reads `reason` from the record.

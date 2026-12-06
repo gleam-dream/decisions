@@ -87,7 +87,7 @@ application code.
 `decisions` is published on Hex. The integrations are not: take them from
 this repository by Git tag, one tag per package and version
 (`decisions_otp-v0.5.0`, `decisions_postgres-v0.6.0`,
-`decisions_fabric-v0.1.0`). They may be published on
+`decisions_fabric-v0.2.0`). They may be published on
 Hex later.
 
 ```toml
@@ -105,7 +105,7 @@ pog = ">= 4.1.0 and < 4.2.0"
 pgo = ">= 0.20.0 and < 0.21.0"
 
 # Fabric: a Fabric agent run as the recommender.
-decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.1.0", path = "integrations/decisions_fabric" }
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.2.0", path = "integrations/decisions_fabric" }
 fabric = ">= 0.8.0 and < 0.9.0"
 ```
 

@@ -22,7 +22,7 @@ bump's merge commit runs `.github/workflows/release.yml`, which stages the
 release on hex.pm for a maintainer's approval (staged publishing is on). The
 integrations are released as Git tags of this
 repository (`decisions_otp-v0.5.0`, `decisions_postgres-v0.6.0`, and
-`decisions_fabric-v0.1.0` once tagged), not on Hex.
+`decisions_fabric-v0.1.0`), not on Hex.
 Each integration requires the published core by its Hex range
 (`decisions = ">= 0.5.0 and < 0.6.0"`), and its tests run against that
 release. When a change to an integration needs an unreleased core, the

@@ -20,7 +20,7 @@ alone, after Fabric no longer retains the run.
 [dependencies]
 decisions = ">= 0.5.0 and < 0.6.0"
 fabric = ">= 0.8.0 and < 0.9.0"
-decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.1.0", path = "integrations/decisions_fabric" }
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.2.0", path = "integrations/decisions_fabric" }
 ```
 
 ## The module

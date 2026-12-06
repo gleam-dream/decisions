@@ -2,7 +2,7 @@
 # model received, kept as evidence, and the recommendation that names the
 # run. A separate package, so that neither core depends on the other.
 name = "decisions_fabric"
-version = "0.1.0"
+version = "0.2.0"
 target = "erlang"
 gleam = ">= 1.18.0"
 licenses = ["Apache-2.0"]
