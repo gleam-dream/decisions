@@ -217,6 +217,13 @@ pub fn a_reconciled_read_was_received_test() {
   assert received == [reference("balance", acme, content)]
 }
 
+pub fn a_reconciliation_recorded_before_a_codec_change_is_still_a_read_test() {
+  let #(snapshot, content, runs) = reconciled([Finish])
+  let assert Ok(Nil) = store.stop(runs)
+  assert reads(snapshot, [decisions_fabric.read(support.balance_in_cents())])
+    == Ok([reference("balance", acme, content)])
+}
+
 pub fn a_reconciled_failure_is_not_a_read_test() {
   let assert Ok(content) =
     tool.reconciliation(support.balance(), Error("the ledger is down"))
@@ -225,6 +232,28 @@ pub fn a_reconciled_failure_is_not_a_read_test() {
   let assert [action] = snapshot.actions
   assert action.state == run.Reconciled(content)
   assert reads(snapshot, [decisions_fabric.read(support.balance())]) == Ok([])
+}
+
+pub fn a_reconciled_failure_larger_than_a_mebibyte_is_not_a_read_test() {
+  // Fabric bounds a tool's result, not a reconciliation: a person may give
+  // a failure of any size, and the record keeps it whole.
+  let message = string.repeat("x", 1_100_000)
+  let assert Ok(content) =
+    tool.reconciliation(support.balance(), Error(message))
+  let #(snapshot, _, runs) = reconciled_as(content, [Finish])
+  let assert Ok(Nil) = store.stop(runs)
+  let assert [action] = snapshot.actions
+  assert action.state == run.Reconciled(content)
+  assert reads(snapshot, [decisions_fabric.read(support.balance())]) == Ok([])
+}
+
+pub fn a_reconciliation_shaped_otherwise_is_a_read_test() {
+  // Only an object whose one member is error or unconfirmed, holding text,
+  // gives no answer.
+  let #(snapshot, content, runs) = reconciled_as("{\"error\":42}", [Finish])
+  let assert Ok(Nil) = store.stop(runs)
+  assert reads(snapshot, [decisions_fabric.read(support.balance())])
+    == Ok([reference("balance", acme, content)])
 }
 
 pub fn an_unconfirmed_reconciliation_is_not_a_read_test() {

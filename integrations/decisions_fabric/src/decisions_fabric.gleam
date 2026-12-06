@@ -25,11 +25,12 @@
 //// a run that has none.
 ////
 //// A read is a call of a tool the application lists with `read` whose
-//// result reached the model: `Succeeded`, or `Reconciled` with an output
-//// the tool could have returned (Fabric places a reconciliation's content
-//// in the transcript; a reconciled failure or an unconfirmed note is not a
-//// read, as a failed call is not), once a model attempt was started
-//// with it. A result of the run's last batch that the
+//// result reached the model, with its content as recorded: `Succeeded`,
+//// whatever the tool's output codec reads today, or `Reconciled` unless
+//// it is Fabric's form for a reconciled failure or an unconfirmed note
+//// (Fabric places a reconciliation's content in the transcript; a
+//// reconciled failure or note is not a read, as a failed call is not),
+//// once a model attempt was started with it. A result of the run's last batch that the
 //// run ended before sending (cancelled, failed, handed over on an
 //// approval) never reached a model, and is not a read. A call that failed,
 //// was denied, rejected, withdrawn or handed over is not a read, and a
@@ -67,13 +68,13 @@ import json/blueprint/codec
 import json/blueprint/value.{type Value}
 
 /// A tool whose calls are reads: its name, how the run compares its
-/// arguments, and whether a content is an output it could have returned.
-/// Build it with `read`.
+/// arguments, and how a replay checks that a recorded content is an output
+/// the tool returns today. Build it with `read`.
 pub opaque type Read {
   Read(
     name: String,
     question: fn(String) -> Result(String, Nil),
-    returns: fn(String) -> Bool,
+    decodes: fn(String) -> Result(Nil, String),
   )
 }
 
@@ -96,7 +97,11 @@ pub fn read(definition: tool.Definition(input, output)) -> Read {
       |> result.replace_error(Nil)
       |> result.try(canonical_text(input, _))
     },
-    returns: fn(content) { result.is_ok(codec.decode_json(output, content)) },
+    decodes: fn(content) {
+      codec.decode_json(output, content)
+      |> result.replace(Nil)
+      |> result.map_error(codec.describe_decode_error)
+    },
   )
 }
 
@@ -177,7 +182,7 @@ pub opaque type Received(answer) {
     reads: Result(#(Reads, List(#(Ref, String))), Failure),
     /// Every question a listed tool's body was asked, as a name and an
     /// argument, received or not: what a replay must find on the record.
-    asked: List(#(String, String)),
+    asked: List(#(Read, String)),
     explanation: Explanation,
   )
 }
@@ -229,7 +234,7 @@ pub fn received(
         list.find(tools, fn(tool) { tool.name == action.call.name }),
       )
       use <- bool.guard(!body_asked(action), Error(Nil))
-      Ok(#(tool.name, argument_of(tool, action)))
+      Ok(#(tool, argument_of(tool, action)))
     })
     |> list.unique
   let contents =
@@ -238,7 +243,6 @@ pub fn received(
         list.find(tools, fn(tool) { tool.name == action.call.name }),
       )
       use content <- result.try(reached(snapshot, action))
-      use <- bool.guard(!tool.returns(content), Error(Nil))
       let argument = argument_of(tool, action)
       Ok(#(model.reference(name: tool.name, argument:, content:), content))
     })
@@ -275,12 +279,16 @@ fn body_asked(action: run.ActionRecord) -> Bool {
   }
 }
 
-/// The result of `action` that reached the run's model, which `received`
-/// keeps only when it is an output the tool could have returned: a
-/// `Succeeded` result always is, since Fabric encodes it with the tool's
-/// output codec, and a reconciliation is when a person gave the tool's
-/// output (`tool.reconciliation(definition, Ok(..))`); a reconciled
-/// failure or an unconfirmed note is not, as a failed call is not.
+/// The result of `action` that reached the run's model, as recorded. A
+/// `Succeeded` result is always one: what the model received is a read,
+/// whatever the tool's output codec reads today. A reconciliation is one
+/// unless it is Fabric's form for a reconciled failure, `{"error":
+/// message}` (`tool.reconciliation(definition, Error(..))`), or for an
+/// unconfirmed note, `{"unconfirmed": note}`
+/// (`tool.unconfirmed_reconciliation`): those say there was no answer, as
+/// a failed call does. The forms are Fabric's own, not the tool's codec,
+/// so a reconciliation recorded before a change to the output codec stays
+/// a read.
 ///
 /// Fabric puts a turn's results in the transcript all together, once
 /// every call of the turn has one, and then starts the next model attempt
@@ -296,10 +304,31 @@ fn reached(
   action: run.ActionRecord,
 ) -> Result(String, Nil) {
   case action.id.turn < snapshot.turns_used, action.child, action.state {
-    True, None, run.Succeeded(content:)
-    | True, None, run.Reconciled(content:)
-    -> Ok(content)
+    True, None, run.Succeeded(content:) -> Ok(content)
+    True, None, run.Reconciled(content:) ->
+      case no_answer(content) {
+        True -> Error(Nil)
+        False -> Ok(content)
+      }
     _, _, _ -> Error(Nil)
+  }
+}
+
+/// Whether a reconciliation's content is Fabric's form for a failure or an
+/// unconfirmed note: an object whose one member is `error` or
+/// `unconfirmed`, holding text. Anything else, `{"error": 42}` or an object
+/// with more members, is a read.
+///
+/// Fabric bounds a tool's result but not a reconciliation, and reads the
+/// text its record holds with no byte bound (its `stored_json`), so neither
+/// does this: a failure of any size is told from an answer. Both forms
+/// nest one level, so the parse admits one level and a deeper document is
+/// refused before a value is built, and is a read.
+fn no_answer(content: String) -> Bool {
+  case value.parse(content, value.unlimited() |> value.with_max_depth(1)) {
+    Ok(value.Object([#("error", value.String(_))]))
+    | Ok(value.Object([#("unconfirmed", value.String(_))])) -> True
+    _ -> False
   }
 }
 
@@ -344,6 +373,13 @@ fn explanation(snapshot: Snapshot(answer)) -> Explanation {
   }
 }
 
+/// The evidence store failed to keep a read's content: the read, and the
+/// reason the store's `put` gave. Reads kept before it stay kept unless
+/// the caller rolls its transaction back.
+pub type EvidenceFailed {
+  EvidenceFailed(read: Ref, reason: String)
+}
+
 /// What the application records for a finished run.
 pub type Admission(output) {
   /// Recommend it (`decisions.recommend_once`).
@@ -356,8 +392,9 @@ pub type Admission(output) {
 /// kept as evidence first, under the reference the record names it by
 /// (`decisions/model.capture`), in `tx`, so a card and the export resolve
 /// the record after Fabric no longer retains the run. Call it in the
-/// transaction that recommends or records the failure. An `Error` is the
-/// evidence store's: what was kept before it stays kept unless the caller
+/// transaction that recommends or records the failure. An `Error` is
+/// `EvidenceFailed`: the read the evidence store failed to keep, and the
+/// reason its `put` gave. What was kept before it stays kept unless the caller
 /// rolls its transaction back, which is the caller's to do. Evidence left
 /// behind is harmless: it never changes and is named by its digest.
 ///
@@ -386,7 +423,7 @@ pub fn recommendation(
   signals signals: fn(List(#(Ref, String))) -> Facts,
   keeping evidence: Evidence(tx),
   in tx: tx,
-) -> Result(Admission(output), String) {
+) -> Result(Admission(output), EvidenceFailed) {
   case received.reads {
     Error(contradicted) -> Ok(RecordFailure(contradicted))
     Ok(#(reads, contents)) -> {
@@ -411,7 +448,7 @@ fn keep(
   evidence: Evidence(tx),
   tx: tx,
   read: #(Ref, String),
-) -> Result(Nil, String) {
+) -> Result(Nil, EvidenceFailed) {
   let #(ref, content) = read
   case evidence.get(tx, ref) {
     Ok(_) -> Ok(Nil)
@@ -420,6 +457,7 @@ fn keep(
         Ok(content)
       })
       |> result.replace(Nil)
+      |> result.map_error(fn(reason) { EvidenceFailed(read: ref, reason:) })
   }
 }
 
@@ -432,6 +470,10 @@ fn keep(
 /// gives (`model.recorded` gives `NotRecorded(read, argument)`), though
 /// the candidate's model answered after its tool reported the failure, so
 /// a replay never scores an answer given without what the record holds.
+/// A recorded content the tool's output codec no longer decodes, recorded
+/// before a change to that codec, cannot be given to the candidate as the
+/// tool's output: `answered` hands its model the decode error, and
+/// `replayed` fails with `ReadFailed(read, argument, reason)`.
 /// Call it on the run of a candidate agent whose read tools are bound with
 /// `answered` over the same `sources`. A run whose record gives one read
 /// two contents is that `Contradicted` failure; a cause `output` gives
@@ -444,7 +486,16 @@ pub fn replayed(
   use #(reads, _) <- result.try(received.reads)
   use Nil <- result.try(
     list.try_each(received.asked, fn(question) {
-      sources.read(question.0, question.1) |> result.replace(Nil)
+      let #(tool, argument) = question
+      use content <- result.try(sources.read(tool.name, argument))
+      tool.decodes(content)
+      |> result.map_error(fn(reason) {
+        model.failure(model.ReadFailed(
+          read: tool.name,
+          argument:,
+          reason: "the recorded content is not the tool's output: " <> reason,
+        ))
+      })
     }),
   )
   output(received.ended)

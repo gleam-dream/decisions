@@ -74,6 +74,17 @@ pub fn balance() -> tool.Definition(String, String) {
   admit_example.balance()
 }
 
+/// The balance tool after a deploy changed its output to a number of
+/// cents: what earlier runs recorded no longer decodes with it.
+pub fn balance_in_cents() -> tool.Definition(String, Int) {
+  tool.define(
+    "balance",
+    "The balance of an account, in cents.",
+    one_field("account", codec.string()),
+    codec.int(),
+  )
+}
+
 /// The holder of an account.
 pub fn holder() -> tool.Definition(String, String) {
   tool.define(

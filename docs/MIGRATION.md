@@ -1,3 +1,47 @@
+# Migrating to decisions_fabric 0.2
+
+`decisions_fabric` 0.2.0 (tag `decisions_fabric-v0.2.0`) changes one
+signature and fixes a lost read; it still accepts `decisions` 0.5 and
+`fabric` 0.8.
+
+- `recommendation` returns `Result(Admission(output), EvidenceFailed)`, not
+  `Result(Admission(output), String)`. `EvidenceFailed(read:, reason:)`
+  names the read the evidence store failed to keep; map `failed.reason`
+  where you used the string.
+- A `Succeeded` result of a listed tool is a read whatever the listed
+  definition's output codec reads today, once a model attempt was started
+  with it (`action.id.turn < snapshot.turns_used`); a delegation to a
+  sub-agent is never a read
+  ([ADR-0091](adr/0091-a-fabric-runs-reads-are-derived-from-its-record.md#adr-0091)).
+  Under 0.1.0, a run recorded before
+  a change to a read tool's output was recommended without that read, its
+  evidence or the signals computed from it.
+
+  Such an occurrence cannot be repaired by admitting the run again:
+  `recommend_once` with its key finds the occurrence already recorded and
+  writes nothing, and a record is never rewritten. To find one, look for a
+  recommendation explained by a Fabric run (`RunAnswer` or `RunAction`) that
+  holds no reads while its run, if Fabric still retains it, made calls of a
+  listed read tool. It stays on the record as it was recorded. If it is
+  not yet released, an event its point declares (`decisions.superseded_by`),
+  reported about its subject with `decisions.happened`, supersedes it as any
+  other; either way, a correct
+  recommendation comes from a new request under a new key, admitted by
+  0.2.0. 0.1.0 was tagged for less than a day, and its only known consumer
+  never deployed it.
+
+- A `Reconciled` result, under the same rule, is a read unless it is
+  Fabric's form for a reconciled failure or note: an object with exactly
+  one member, whose key is `error` or `unconfirmed` and whose value is text,
+  of any size. `{"error": 42}`, and an object with more members, are
+  reads.
+- `replayed` fails with `ReadFailed(read, argument, reason)` when a recorded
+  content does not decode with the candidate tool's output codec.
+
+```toml
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.2.0", path = "integrations/decisions_fabric" }
+```
+
 # Migrating to decisions 0.5
 
 decisions 0.5.0, decisions_otp 0.5.0 and decisions_postgres 0.6.0 are

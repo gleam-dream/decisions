@@ -20,26 +20,27 @@ alone, after Fabric no longer retains the run.
 [dependencies]
 decisions = ">= 0.5.0 and < 0.6.0"
 fabric = ">= 0.8.0 and < 0.9.0"
-decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.1.0", path = "integrations/decisions_fabric" }
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.2.0", path = "integrations/decisions_fabric" }
 ```
 
 ## The module
 
-| Function                                                                      | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read(definition)`                                                            | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).                                                                                                                                                                                                                                    |
-| `argument(definition, input)`                                                 | The argument the record names a read of `definition` asked `input` by: the input encoded with the input codec, every object's keys sorted. The `Ref.id` to find one read by, without building the key yourself.                                                                                                                                                                                                                                      |
-| `answered(definition, by: sources)`                                           | The same tool bound with `tool.read` to answer from `decisions` `Sources`: it asks `sources.read` with the argument `read` names, and decodes the content with the output codec. A candidate agent built with it replays an exported example from `model.recorded`.                                                                                                                                                                                  |
-| `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`), and so is a list naming one tool twice (`ListedTwice`).                                                                                                                                                                         |
-| `recommendation(received, output:, by:, signals:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to record: `Recommend` the output `output` decodes from how the run ended, with the signals `signals` computes from the reads received (each `#(Ref, content)`, in the order first received), the reads, and `RunAnswer(run)` or `RunAction(run, action)`; or `RecordFailure` with the cause the application chose, or for a contradicted run. Safe to deliver again. |
-| `replayed(received, by: sources, output:)`                                    | A candidate run replayed over `sources` as a `decisions` model returns it: every question a listed tool's body was asked is asked of `sources` again, and a read the record does not hold fails with `NotRecorded`, so `learning.replay` lists the example as unanswered; otherwise the output `output` decodes.                                                                                                                                     |
+| Function                                                                      | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read(definition)`                                                            | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).                                                                                                                                                                                                                                                                                  |
+| `argument(definition, input)`                                                 | The argument the record names a read of `definition` asked `input` by: the input encoded with the input codec, every object's keys sorted. The `Ref.id` to find one read by, without building the key yourself.                                                                                                                                                                                                                                                                                    |
+| `answered(definition, by: sources)`                                           | The same tool bound with `tool.read` to answer from `decisions` `Sources`: it asks `sources.read` with the argument `read` names, and decodes the content with the output codec. A candidate agent built with it replays an exported example from `model.recorded`.                                                                                                                                                                                                                                |
+| `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`), and so is a list naming one tool twice (`ListedTwice`).                                                                                                                                                                                                                       |
+| `recommendation(received, output:, by:, signals:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to record: `Recommend` the output `output` decodes from how the run ended, with the signals `signals` computes from the reads received (each `#(Ref, content)`, in the order first received), the reads, and `RunAnswer(run)` or `RunAction(run, action)`; or `RecordFailure` with the cause the application chose, or for a contradicted run. An `Error` is `EvidenceFailed(read, reason)`. Safe to deliver again. |
+| `replayed(received, by: sources, output:)`                                    | A candidate run replayed over `sources` as a `decisions` model returns it: every question a listed tool's body was asked is asked of `sources` again, and a read the record does not hold fails with `NotRecorded`, so `learning.replay` lists the example as unanswered; otherwise the output `output` decodes.                                                                                                                                                                                   |
 
 What counts as a read:
 
-- A call of a listed tool whose result reached the model: `Succeeded`, or
-  `Reconciled` with an output the tool could have returned (it decodes with
-  the output codec; Fabric places a reconciliation's content in the
-  transcript), once a model attempt was started with it
+- A call of a listed tool whose result reached the model, with its content
+  as recorded: `Succeeded`, whatever the tool's output codec reads today, or
+  `Reconciled` unless it is Fabric's form for a reconciled failure or note
+  (Fabric places a reconciliation's content in the transcript), once a model
+  attempt was started with it
   (`action.id.turn < snapshot.turns_used`). Fabric commits the attempt
   before it sends the request, so a runner lost in between, on a run then
   cancelled, counts results no request carried; only a failure's reads can
@@ -47,7 +48,15 @@ What counts as a read:
   ended before sending (cancelled, failed, handed over on an approval) never
   reached a model.
 - Not a reconciled failure or an unconfirmed note, which say there was no
-  answer, as a failed call does.
+  answer, as a failed call does: Fabric writes them as `{"error": message}`
+  and `{"unconfirmed": note}`, and the package matches those exact shapes,
+  not the tool's codec, so a reconciliation recorded before a codec change
+  stays a read.
+- After a change to a tool's output codec, a content recorded before it
+  that the new codec does not decode is still a read, kept as evidence and
+  handed to `signals` as recorded. A candidate replaying it cannot be given
+  it as the tool's output: `replayed` fails with `ReadFailed`, so
+  `learning.replay` lists the example as unanswered.
 - Not a call that failed (`ToolFailed`): a failed read is not remembered,
   in Fabric or in `decisions`, so a retry that then succeeds is the read.
 - Not a delegation. A sub-agent's run is its own: its reads are not in this
@@ -76,7 +85,7 @@ transaction `recommendation` keeps the evidence and says what to record,
 and the job recommends with `recommend_once` or records the failed attempt
 once. With the evidence kept, the export needs no
 `Archive.reads`: the record's reads resolve through the evidence. When the evidence
-store fails, `recommendation` returns its `Error`; rolling back what was kept
+store fails, `recommendation` returns `EvidenceFailed(read, reason)`; rolling back what was kept
 before it is the job's transaction's to do, and evidence left behind is
 harmless, since it never changes and is named by its digest.
 
