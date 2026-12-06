@@ -1594,7 +1594,9 @@ no second notice. Read late outputs from the records, not from the notices.
 The record not begun is due at its deadline: `decisions_postgres/queue.pending`
 reports it in `due`.
 
-**Upgrading.** `entry.Expected` and `occurrence.Pending` gain `valid_until`,
+**Upgrading to 0.1.0**, from the versions before it, as it was then (0.6 changes these names again: see
+[the migration guide](docs/MIGRATION.md)). `entry.Expected` and
+`occurrence.Pending` gained `valid_until`,
 `Pending.superseded` is now `ended`, and `learning.Coverage` gains
 `lapsed_before`: patterns that name every field, and constructors, add them.
 `decisions.Woken` gains `LapsedBefore` and `isolated.Attempted` gains
