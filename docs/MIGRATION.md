@@ -96,7 +96,9 @@ deadline, or `None`), and so are `occurrence.Pending`'s, beside the
 `last_failure: Option(model.Cause)`. `ended` is
 `BeforeRecommendation(cause)` when the expectation ended and
 `AfterRecommendation(cause)` when the occurrence expired after it began,
-and is set exactly when the status is `Expired`. A constructor of a head
+and is set exactly when the status is `Expired`. A stage admits only some causes
+(`ending.admits`): `Withdrawn` and `GaveUp` end only an expectation,
+`Recalled` only an occurrence; `ending.decoder` refuses any other pair. A constructor of a head
 adds the three fields. An adapter of your own stores and returns them: the
 conformance check "the head comes back as written" now writes an ended head
 with a give-up's failure and expects it back whole.

@@ -527,7 +527,7 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
   let fourth =
     Head(
       ..third,
-      ended: Some(ending.AfterRecommendation(ending.Withdrawn("dropped"))),
+      ended: Some(ending.AfterRecommendation(ending.Recalled)),
       attempts: 0,
       last_failure: None,
     )

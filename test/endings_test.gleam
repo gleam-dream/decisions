@@ -317,3 +317,39 @@ pub fn a_delegate_ended_before_it_began_returns_to_its_bundle_test() {
     assert decisions.return_outcome(returned) == decisions.ReturnUnjudged(said)
   })
 }
+
+/// Only a cause its stage admits is an ending: before a recommendation an
+/// expectation lapses, is superseded, withdrawn or given up; after it an
+/// occurrence's validity passes, it is superseded, or its bundle recalls
+/// it. Any other pair does not decode, and a record not begun that says it
+/// was recalled does not fold.
+pub fn an_ending_holds_only_a_cause_its_stage_admits_test() {
+  let decoded = fn(ending) {
+    json.parse(json.to_string(ending.to_json(ending)), ending.decoder())
+  }
+  let valid = [
+    ending.BeforeRecommendation(ending.DeadlinePassed),
+    ending.BeforeRecommendation(ending.Superseded("newer")),
+    ending.BeforeRecommendation(ending.Withdrawn("left")),
+    ending.BeforeRecommendation(ending.GaveUp(give_up())),
+    ending.AfterRecommendation(ending.DeadlinePassed),
+    ending.AfterRecommendation(ending.Superseded("newer")),
+    ending.AfterRecommendation(ending.Recalled),
+  ]
+  list.each(valid, fn(ending) {
+    assert decoded(ending) == Ok(ending)
+  })
+  let invalid = [
+    ending.BeforeRecommendation(ending.Recalled),
+    ending.AfterRecommendation(ending.Withdrawn("left")),
+    ending.AfterRecommendation(ending.GaveUp(give_up())),
+  ]
+  list.each(invalid, fn(ending) {
+    let assert Error(_) = decoded(ending)
+  })
+  let entries = [
+    entry.Entry(seq: 1, at: legacy.t0(), event: written.expected("r", None)),
+    entry.Entry(seq: 2, at: legacy.t0(), event: entry.Expired(ending.Recalled)),
+  ]
+  assert occurrence.fold("r", entries) == Error(occurrence.NoRecommendation)
+}

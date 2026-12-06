@@ -346,9 +346,15 @@ fn pending(
     )
   // A record ends by its deadline only when it has one; one that says
   // otherwise was not written by the desk.
+  // A record not begun is never recalled: only an occurrence is.
   case found.ended, found.recommend_by {
-    Some(ending.DeadlinePassed), None -> Error(Nil)
-    _, _ -> Ok(found)
+    Some(ending.DeadlinePassed), None | Some(ending.Recalled), _ -> Error(Nil)
+    Some(ending.DeadlinePassed), Some(_)
+    | Some(ending.Superseded(_)), _
+    | Some(ending.Withdrawn(_)), _
+    | Some(ending.GaveUp(_)), _
+    | None, _
+    -> Ok(found)
   }
 }
 

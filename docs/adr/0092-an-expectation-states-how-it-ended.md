@@ -13,6 +13,7 @@ Recorded on 2026-12-06. Builds on [ADR-0050](0050-a-trigger-is-admitted-before-t
 - **One refusal names every ending before a recommendation**: `EndedBefore(cause: ExpiryCause)`, `Final`, replaces `SupersededBefore(event)` and `DeadlinePassedBefore(deadline)`. `read` and every verb that needs an occurrence refuse a key that ended before it began this way. The lapse instant is on the record (`occurrence.Pending.recommend_by`), not on the refusal.
 - **Coverage counts a record by the ending before its recommendation**: `learning.Coverage` gains `withdrawn_before` and `gave_up_before`, and a record whose expectation lapsed, was withdrawn or given up counts as such also when a late recommendation came after it.
 - **The head keeps the ending, the failed attempts and the last failure's cause** (`store.Head.ended`, `attempts`, `last_failure`), so a store's reads tell the endings apart without decoding an entry. `ended` is `ending.Ending`: `BeforeRecommendation(cause)` when the expectation ended, `AfterRecommendation(cause)` when the occurrence expired after it began; it is set exactly when the head's status is `expired`.
+- **One cause type serves both stages, and a rule says which pairs exist.** Before a recommendation an expectation lapses, is superseded, withdrawn or given up; after it an occurrence's validity passes, it is superseded or its bundle recalls it. `ending.admits(ending)` states the rule; `ending.decoder` refuses any other pair, and the fold refuses a record not begun that says it was recalled. A head's status and its ending agree because the fold derives both from one value (`occurrence.head`, `occurrence.pending_head`); an adapter stores them as given, and a PostgreSQL head written before its migration 5 holds no ending until it is backfilled.
 
 ## Why
 
@@ -28,6 +29,7 @@ Recorded on 2026-12-06. Builds on [ADR-0050](0050-a-trigger-is-admitted-before-t
 - **A payload-free `GaveUp`, with the failure only on the stored entry.** Rejected: `Ended(GaveUp)` would not say why, and reading why would need the entries.
 - **`GaveUp(reason: String)`.** Rejected: it loses the typed cause, the evidence and the reads.
 - **Keep `SupersededBefore` and `DeadlinePassedBefore` and add two more refusals.** Rejected: four refusals with one meaning and one disposition.
+- **Two cause types, one per stage, with `Ending` carrying each and an occurrence's `Expired` carrying the `Ending`.** It would make the invalid pairs unrepresentable. Rejected for now: Gleam gives each constructor one name per module, so the two types need two modules or two names for the two causes they share (`DeadlinePassed`, `Superseded`); a late recommendation starts the occurrence expired with the expectation's cause, so `Expired` would carry the `Ending` and every match on it change; and the change touches about 310 matches on a cause and 90 on `Expired` across the core and the integrations, for three pairs the fold never writes. The rule, its decoder check and the single derivation point hold them out instead.
 
 ## Consequences
 
