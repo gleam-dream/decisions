@@ -376,3 +376,51 @@ pub fn the_widened_kind_check_holds_without_being_validated_test() {
   ])
   assert kind_check_is_validated(env.db) == True
 }
+
+/// Whatever an entry can store, the head can store and read back the same:
+/// a failure whose reason holds U+0000, which `jsonb` refuses, is kept on
+/// the head as its last failure and on a give-up's ending, and the record
+/// takes later appends.
+pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let id = kit.tag("nul")
+  let at = wire.from_milliseconds(1_800_000_000_000)
+  let failure = model.failure(model.Raised("before\u{0000}after"))
+  let failed =
+    Head(
+      point: kit.tag("nul_point"),
+      subject: kit.ana,
+      status: store.Pending,
+      awaiting: [],
+      due: None,
+      arrived: at,
+      approved: [],
+      may_not_decide: [],
+      review_pending: False,
+      ended: None,
+      attempts: 1,
+      last_failure: Some(failure.cause),
+    )
+  let port = decisions_postgres.port(env.store)
+  let assert Ok(Nil) =
+    kit.within(
+      env,
+      port.append(_, id, failed, [
+        Stored(1, at, "attempt_failed", "{}"),
+      ]),
+    )
+  assert decisions_postgres.head(env.pool, id) == Ok(Some(failed))
+  let gave_up =
+    Head(
+      ..failed,
+      status: store.Expired,
+      ended: Some(ending.BeforeRecommendation(ending.GaveUp(failure))),
+    )
+  let assert Ok(Nil) =
+    kit.within(
+      env,
+      port.append(_, id, gave_up, [Stored(2, at, "expired", "{}")]),
+    )
+  assert decisions_postgres.head(env.pool, id) == Ok(Some(gave_up))
+}

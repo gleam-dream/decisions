@@ -49,12 +49,15 @@ pub type ExpiryCause {
 /// an occurrence, and `DeadlinePassed` and `Superseded` end either. The
 /// fold writes no other pair, `decoder` refuses one, and an adapter's head
 /// holds an ending exactly when its status is `Expired` (a PostgreSQL head
-/// written before its migration 5 holds none until it is backfilled). One
-/// cause type serves both stages (ADR 0092 says why).
+/// written before its migration 5, or since by a node of the previous
+/// release, holds none until it is written again or backfilled). One cause
+/// type serves both stages (ADR 0092 says why).
 pub type Ending {
   /// The expectation ended before anything was recommended: it lapsed, was
-  /// withdrawn, given up or superseded. A recommendation that came after is
-  /// kept, and the occurrence it began is `Expired` with this cause.
+  /// withdrawn, given up or superseded. A recommendation that came after a
+  /// lapse, a withdrawal or a give-up is kept, and the occurrence it began
+  /// is `Expired` with this cause. A supersession admits none: a record
+  /// with a recommendation after its supersession does not fold.
   BeforeRecommendation(cause: ExpiryCause)
   /// The occurrence expired after its recommendation: its validity passed
   /// before a verdict, a newer event superseded it while it waited, or its

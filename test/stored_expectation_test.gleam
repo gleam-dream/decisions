@@ -96,12 +96,18 @@ pub fn every_stored_shape_decodes_test() {
 }
 
 /// An entry that holds 0.5.0's one deadline and either of the two is not
-/// one any version writes, and does not decode.
+/// one any version writes, and does not decode, whether the other member
+/// holds an instant or null.
 pub fn valid_until_beside_another_deadline_does_not_decode_test() {
-  assert decoded(head_of_text <> ",\"valid_until\":1,\"recommend_by\":1}")
-    == Error(Nil)
-  assert decoded(head_of_text <> ",\"valid_until\":1,\"decide_by\":2}")
-    == Error(Nil)
+  let refused = [
+    ",\"valid_until\":1,\"recommend_by\":1}",
+    ",\"valid_until\":1,\"decide_by\":2}",
+    ",\"valid_until\":1,\"recommend_by\":null}",
+    ",\"valid_until\":1,\"decide_by\":null}",
+  ]
+  list.each(refused, fn(tail) {
+    assert #(tail, decoded(head_of_text <> tail)) == #(tail, Error(Nil))
+  })
 }
 
 /// Every row Hex decisions 0.5.0 wrote decodes and is written again by
