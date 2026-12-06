@@ -251,7 +251,9 @@ and a hand-over whose key an application expected first is refused
 ### An expectation can be withdrawn
 
 `decisions.withdraw_expectation(desk, tx, key:, reason:)` ends an open
-expectation `Withdrawn(reason)`, with one settlement notice. A
+expectation `Withdrawn(reason)`, with one settlement notice. It needs no
+try and keeps no failure: after a try that failed, settle it
+`GaveUp(failure)` instead, so the record says why. A
 recommendation that comes after is kept, starts expired and runs nothing.
 
 ### `model.retryable` is `model.repeat_may_differ`

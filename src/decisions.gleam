@@ -71,9 +71,10 @@
 //// Every verb loads the occurrence first, which locks it, then reads the
 //// store's clock, so entries are stored in time order. A verb that returns
 //// `Error` has written nothing the caller must keep: roll the transaction
-//// back. The two exceptions to "nothing is kept" are recorded on purpose
-//// by `settle` with a failure and `record_refusal`, each in a transaction
-//// of its own.
+//// back. A try's failure is kept by `settle`, which runs in whatever
+//// transaction the caller gives it, apart from the one the try ran in; a
+//// refused verdict is kept by `record_refusal`, in a transaction of its
+//// own after the refused one rolled back.
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
@@ -1909,7 +1910,11 @@ pub type Outcome(output) {
   /// and ends nothing.
   Failed(Failure)
   /// It failed, and the application will not try again: the expectation
-  /// ends `GaveUp` with this failure.
+  /// ends `GaveUp` with this failure, kept on the ending whether or not the
+  /// try was fresh. Use it when a try that holds an `Attempt` fails and is
+  /// the last one; use `withdraw_expectation` to stop without a try, such
+  /// as when the trigger no longer matters. A caller holding a failure who
+  /// withdraws instead loses it: the withdrawal keeps only its reason.
   GaveUp(Failure)
 }
 
@@ -2148,7 +2153,9 @@ pub fn settle(
 }
 
 /// End the key's expectation now, with the application's reason, and
-/// admit its settlement notice: `Ended(Withdrawn(reason))`. A
+/// admit its settlement notice: `Ended(Withdrawn(reason))`. It needs no
+/// `Attempt` and keeps no failure: to stop after a try that failed, settle
+/// that try `GaveUp(failure)` instead, so the record says why. A
 /// recommendation that comes after is kept and starts expired, as after a
 /// lapse. A key already recommended or ended answers its standing and
 /// writes nothing; one whose `recommend_by` passed lapses instead. A key
