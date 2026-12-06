@@ -1,10 +1,11 @@
 //// Use case 1: a WhatsApp reply. Held, withdrawn, superseded.
 
 import decisions
+import decisions/ending.{Superseded}
 import decisions/memory
 import decisions/occurrence
 import decisions/testing
-import decisions/vocabulary.{Correct, Manifest, Reason, Ref, Superseded}
+import decisions/vocabulary.{Correct, Manifest, Reason, Ref}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/time/duration

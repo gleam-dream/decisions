@@ -34,16 +34,16 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import decisions/ending.{type ExpiryCause}
 import decisions/entry.{type Entry, type Event}
 import decisions/item_policy
 import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
 import decisions/vocabulary.{
-  type Assessment, type Effect, type ExpiryCause, type Facts, type Item,
-  type Manifest, type Parent, type Reason, type Recommendation, type Ref,
-  type Subject, type Surface, type Trigger, type Verdict, Approve, Correct,
-  Reject,
+  type Assessment, type Effect, type Facts, type Item, type Manifest,
+  type Parent, type Reason, type Recommendation, type Ref, type Subject,
+  type Surface, type Trigger, type Verdict, Approve, Correct, Reject,
 }
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -215,7 +215,7 @@ pub fn fold(
         // own deadline passed, a late recommendation is kept on the record
         // and the occurrence starts expired. A record that ended by a
         // deadline it never had was not written by the desk.
-        [vocabulary.DeadlinePassed], Some(_) ->
+        [ending.DeadlinePassed], Some(_) ->
           Ok(apply_all(
             Occurrence(
               id:,
@@ -233,7 +233,7 @@ pub fn fold(
               policy_version: None,
               later: [],
               sampled: False,
-              status: Expired(vocabulary.DeadlinePassed),
+              status: Expired(ending.DeadlinePassed),
             ),
             later,
           ))
@@ -303,7 +303,7 @@ fn pending(
   // A record ends by its deadline only when it has one; one that says
   // otherwise was not written by the desk.
   case found.ended, found.valid_until {
-    Some(vocabulary.DeadlinePassed), None -> Error(Nil)
+    Some(ending.DeadlinePassed), None -> Error(Nil)
     _, _ -> Ok(found)
   }
 }

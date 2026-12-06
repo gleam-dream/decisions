@@ -1,11 +1,12 @@
 //// Use case 11: escalation over time, and expiry.
 
 import decisions
+import decisions/ending.{DeadlinePassed}
 import decisions/memory
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding, Ask, Either, Never, Proceed, When}
 import decisions/testing
-import decisions/vocabulary.{Approve, DeadlinePassed, Person, Trigger}
+import decisions/vocabulary.{Approve, Person, Trigger}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/time/duration

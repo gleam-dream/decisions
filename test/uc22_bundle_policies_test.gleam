@@ -7,6 +7,7 @@
 
 import decisions.{type Bundled, type Desk, type Ordinary, type Point, Gated}
 import decisions/bundle.{type Bundle}
+import decisions/ending
 import decisions/entry
 import decisions/fact.{type Key}
 import decisions/item_policy
@@ -981,7 +982,7 @@ pub fn a_bundle_that_settles_first_recalls_its_delegate_test() {
     )
   let assert occurrence.Rejected(..) = rejected.status
   let recalled = world.read(w, review_desk(True), "order-80/invoice/1")
-  assert recalled.status == occurrence.Expired(vocabulary.Recalled)
+  assert recalled.status == occurrence.Expired(ending.Recalled)
   // A recalled delegate returns nothing.
   assert decisions.return_of(recalled) == None
 }
@@ -1213,7 +1214,7 @@ pub fn a_bundle_that_lapsed_before_a_return_expires_at_its_wake_up_test() {
   assert occurrence.is_undecided(world.read(w, d, "order-114").status)
   wake_bundle(w, d, "order-114")
   assert world.read(w, d, "order-114").status
-    == occurrence.Expired(vocabulary.DeadlinePassed)
+    == occurrence.Expired(ending.DeadlinePassed)
   assert world.all(w.db, "sent") == []
 }
 
@@ -4012,7 +4013,7 @@ pub fn every_verb_works_on_a_04_record_with_two_contents_for_one_read_test() {
       ),
     )
   assert world.read(w, review_desk(True), "order-05/invoice/1").status
-    == occurrence.Expired(vocabulary.Recalled)
+    == occurrence.Expired(ending.Recalled)
 
   // A sampled bundle is reviewed after its release.
   let sampled = sampled_desk()
@@ -4050,6 +4051,6 @@ pub fn every_verb_works_on_a_04_record_with_two_contents_for_one_read_test() {
   world.at(w, duration.hours(24 * 400))
   let assert Ok(_) =
     world.in_tx(w, decisions.wake(d, _, occurrence: "order-07"))
-  let assert occurrence.Expired(vocabulary.DeadlinePassed) =
+  let assert occurrence.Expired(ending.DeadlinePassed) =
     world.read(w, d, "order-07").status
 }

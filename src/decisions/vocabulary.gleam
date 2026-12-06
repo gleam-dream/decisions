@@ -345,15 +345,6 @@ pub type Finding(output) {
   Wrong(truth: Option(output))
 }
 
-/// Why an occurrence can no longer be decided.
-pub type ExpiryCause {
-  DeadlinePassed
-  Superseded(event: String)
-  /// A delegate occurrence whose bundle settled first (`decisions.recall`):
-  /// nobody needs its judgment any more, and it returns nothing.
-  Recalled
-}
-
 /// A person, or another system, giving verdicts, with the decision sets
 /// they hold. Who holds a set is a fact of the session, not of the record.
 pub type Validator {

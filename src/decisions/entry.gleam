@@ -20,15 +20,16 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import decisions/ending.{type ExpiryCause}
 import decisions/internal/exact
 import decisions/item_policy.{type Answer}
 import decisions/model.{type Failure, Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store.{type Stored, Stored}
 import decisions/vocabulary.{
-  type Assessment, type Effect, type ExpiryCause, type Facts, type Item,
-  type Manifest, type Parent, type Reason, type Recommendation, type Ref,
-  type Subject, type Surface, type Trigger, type Verdict,
+  type Assessment, type Effect, type Facts, type Item, type Manifest,
+  type Parent, type Reason, type Recommendation, type Ref, type Subject,
+  type Surface, type Trigger, type Verdict,
 }
 import decisions/wire.{type Codec}
 import gleam/dynamic/decode.{type Decoder}
@@ -661,7 +662,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
     Refused(reason:) ->
       Ok(Plain(json.object([#("reason", json.string(reason))])))
     Expired(cause:) ->
-      Ok(Plain(json.object([#("cause", wire.expiry_cause(cause))])))
+      Ok(Plain(json.object([#("cause", ending.cause_to_json(cause))])))
     Assessed(assessment:) -> {
       use assessment <- result.map(wire.assessment(assessment, output))
       exact_object([], #("assessment", assessment), [])
@@ -750,7 +751,7 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
       decode.success(Refused(reason:))
     }
     "expired" -> {
-      use cause <- decode.field("cause", wire.expiry_cause_decoder())
+      use cause <- decode.field("cause", ending.cause_decoder())
       decode.success(Expired(cause:))
     }
     _ -> decode.failure(Refused(""), "a known entry kind")

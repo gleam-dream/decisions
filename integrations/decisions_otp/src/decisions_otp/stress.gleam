@@ -40,6 +40,7 @@
 
 import decisions.{type Desk, type Ordinary, type Refusal, Gated}
 import decisions/conformance.{type Adapter}
+import decisions/ending
 import decisions/entry
 import decisions/fact.{type Key}
 import decisions/model
@@ -1012,7 +1013,7 @@ fn held_superseded(target: Target(tx), load: Load) -> Result(Nil, String) {
         list.count(rows, fn(row) { string.starts_with(row, decisions_key(key)) })
       case final.status, sent {
         occurrence.Released(..), 1 -> Ok("released")
-        occurrence.Expired(vocabulary.Superseded(_)), 0 -> Ok("superseded")
+        occurrence.Expired(ending.Superseded(_)), 0 -> Ok("superseded")
         other, _ ->
           Error(
             key
@@ -2449,7 +2450,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     |> result.map_error(said),
   )
   use Nil <- result.try(expect(
-    first.status == occurrence.Expired(vocabulary.DeadlinePassed)
+    first.status == occurrence.Expired(ending.DeadlinePassed)
       && first.policy_version == None
       && kinds(first) == ["expected", "expired", "recommended"],
     "the recommendation before the wake-up is " <> string.inspect(first.status),
@@ -2485,7 +2486,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
   ))
   use known <- result.try(read(again, replies, waiting))
   use Nil <- result.try(expect(
-    known.status == occurrence.Expired(vocabulary.DeadlinePassed)
+    known.status == occurrence.Expired(ending.DeadlinePassed)
       && known.valid_until == Some(deadline),
     "the waiting occurrence ended " <> string.inspect(known.status),
   ))
@@ -2521,7 +2522,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     |> result.map_error(said),
   )
   use Nil <- result.try(expect(
-    recorded.status == occurrence.Expired(vocabulary.DeadlinePassed)
+    recorded.status == occurrence.Expired(ending.DeadlinePassed)
       && recorded.policy_version == None
       && kinds(recorded) == ["expected", "expired", "recommended"],
     "the late recommendation is " <> string.inspect(recorded.status),
@@ -2738,9 +2739,9 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
 fn handed(record: decisions.Record(String)) -> String {
   let cause = fn(cause) {
     case cause {
-      vocabulary.Superseded(_) -> "superseded"
-      vocabulary.DeadlinePassed -> "deadline passed"
-      vocabulary.Recalled -> "recalled"
+      ending.Superseded(_) -> "superseded"
+      ending.DeadlinePassed -> "deadline passed"
+      ending.Recalled -> "recalled"
     }
   }
   case record {

@@ -2,6 +2,7 @@
 //// (items A to P of the coordinator's list).
 
 import decisions.{type Desk, type Ordinary, Gated}
+import decisions/ending
 import decisions/fact
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
@@ -511,8 +512,7 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   memory.set_clock(db, timestamp.add(memory.now(db), duration.hours(2)))
   let assert Ok(decisions.Woken(expired)) =
     memory.transaction(db, decisions.wake(d, _, occurrence: waiting.id))
-  assert occurrence.account(expired)
-    == occurrence.Lapsed(vocabulary.DeadlinePassed)
+  assert occurrence.account(expired) == occurrence.Lapsed(ending.DeadlinePassed)
   assert occurrence.decided_by(expired) == None
 }
 

@@ -3,6 +3,7 @@
 //// wake-up and decided by the store clock as a point's validity.
 
 import decisions.{Gated}
+import decisions/ending.{DeadlinePassed, Superseded}
 import decisions/entry
 import decisions/learning
 import decisions/memory
@@ -12,8 +13,8 @@ import decisions/policy.{AnyoneHolding}
 import decisions/store
 import decisions/testing
 import decisions/vocabulary.{
-  Agent, Approve, DeadlinePassed, Manifest, Recommendation, RuleFired, Subject,
-  Superseded, Trigger, Validator,
+  Agent, Approve, Manifest, Recommendation, RuleFired, Subject, Trigger,
+  Validator,
 }
 import decisions/wire
 import gleam/list

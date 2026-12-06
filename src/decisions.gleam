@@ -78,6 +78,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/bundle.{type Bundle}
+import decisions/ending
 import decisions/entry.{type Entry, type Event}
 import decisions/fact.{type Key, type Kind}
 import decisions/item_policy.{type ItemPolicy}
@@ -90,7 +91,7 @@ import decisions/vocabulary.{
   type Parent, type Reason, type Recommendation, type Ref, type Stop,
   type Subject, type Surface, type Trigger, type Validator, type Verdict,
   type Verdicts, Approve, ApproveOrReject, ApproveRejectOrCorrect, Correct,
-  Person, Ref, Refuse, Reject, Superseded, Unsure,
+  Person, Ref, Refuse, Reject, Unsure,
 }
 import decisions/wire.{type Codec}
 import gleam/bit_array
@@ -1057,10 +1058,10 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
               ))
           }
         occurrence.Rejected(reason:, ..) -> sent(ReturnRejected(reason:))
-        occurrence.Expired(vocabulary.Recalled) -> None
-        occurrence.Expired(vocabulary.DeadlinePassed) ->
+        occurrence.Expired(ending.Recalled) -> None
+        occurrence.Expired(ending.DeadlinePassed) ->
           sent(ReturnUnjudged("expired"))
-        occurrence.Expired(vocabulary.Superseded(event:)) ->
+        occurrence.Expired(ending.Superseded(event:)) ->
           sent(ReturnUnjudged("superseded by " <> event))
         occurrence.Withdrawn(..) -> sent(ReturnUnjudged("withdrawn"))
         occurrence.Refused(..) -> sent(ReturnUnjudged("refused"))
@@ -1674,8 +1675,8 @@ fn recommend_keyed(
     Error(occurrence.NoEntries) -> begin(desk, tx, key, proposal, [], None, now)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended {
-        Some(Superseded(event:)) -> Error(SupersededBefore(event:))
-        Some(vocabulary.DeadlinePassed) | Some(vocabulary.Recalled) | None ->
+        Some(ending.Superseded(event:)) -> Error(SupersededBefore(event:))
+        Some(ending.DeadlinePassed) | Some(ending.Recalled) | None ->
           begin(desk, tx, key, proposal, entries, Some(pending), now)
       }
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
@@ -1811,12 +1812,11 @@ fn still_open(
 
 fn ended_before(
   pending: occurrence.Pending,
-  cause: vocabulary.ExpiryCause,
+  cause: ending.ExpiryCause,
 ) -> Refusal {
   case cause {
-    Superseded(event:) -> SupersededBefore(event:)
-    vocabulary.DeadlinePassed | vocabulary.Recalled ->
-      deadline_passed_before(pending)
+    ending.Superseded(event:) -> SupersededBefore(event:)
+    ending.DeadlinePassed | ending.Recalled -> deadline_passed_before(pending)
   }
 }
 
@@ -1850,7 +1850,7 @@ fn write_pending(
         True ->
           pending_entries(
             entries,
-            [event, entry.Expired(vocabulary.DeadlinePassed)],
+            [event, entry.Expired(ending.DeadlinePassed)],
             now,
           )
         False -> added
@@ -2047,7 +2047,7 @@ fn begin(
       entry.Entry(
         seq: list.length(prior) + 1,
         at: now,
-        event: entry.Expired(vocabulary.DeadlinePassed),
+        event: entry.Expired(ending.DeadlinePassed),
       ),
     ]
     False -> []
@@ -2090,7 +2090,7 @@ fn begin(
         occurrence.Expired(_), _ -> save(desk, tx, draft)
         // Its own deadline has passed already: expired at once, no policy.
         _, True ->
-          add(draft, entry.Expired(vocabulary.DeadlinePassed))
+          add(draft, entry.Expired(ending.DeadlinePassed))
           |> save(desk, tx, _)
         _, False -> settle(desk, tx, draft)
       }
@@ -3654,8 +3654,8 @@ fn supersede(
     Error(occurrence.NotYet(occurrence.Pending(ended: None, ..) as pending)) -> {
       // A record whose own deadline had already passed ended by it.
       let cause = case occurrence.pending_has_lapsed(pending, now) {
-        True -> vocabulary.DeadlinePassed
-        False -> Superseded(event:)
+        True -> ending.DeadlinePassed
+        False -> ending.Superseded(event:)
       }
       write_pending(
         desk,
@@ -3675,8 +3675,8 @@ fn supersede(
         False -> Ok(NothingSuperseded)
         True -> {
           let cause = case occurrence.has_lapsed(draft.occurrence, draft.now) {
-            True -> vocabulary.DeadlinePassed
-            False -> Superseded(event:)
+            True -> ending.DeadlinePassed
+            False -> ending.Superseded(event:)
           }
           add(draft, entry.Expired(cause))
           |> save(desk, tx, _)
@@ -3882,7 +3882,7 @@ pub fn recall(
         draft.occurrence.parent == Some(vocabulary.ParentBundle(recall.bundle))
       case its_delegate && is_supersedable(draft.occurrence.status) {
         True ->
-          add(draft, entry.Expired(vocabulary.Recalled))
+          add(draft, entry.Expired(ending.Recalled))
           |> save(desk, tx, _)
           |> result.replace(Nil)
         False -> Ok(Nil)
@@ -3962,7 +3962,7 @@ fn wake_pending(
         id,
         entries,
         Some(pending),
-        entry.Expired(vocabulary.DeadlinePassed),
+        entry.Expired(ending.DeadlinePassed),
         now,
       )
       |> result.map(LapsedBefore)
@@ -4006,7 +4006,7 @@ fn wake_occurrence(
     | occurrence.WaitingForReturns ->
       case occurrence.has_lapsed(waiting, now) {
         True ->
-          add(draft, entry.Expired(vocabulary.DeadlinePassed))
+          add(draft, entry.Expired(ending.DeadlinePassed))
           |> save(desk, tx, _)
           |> moved
         False -> {

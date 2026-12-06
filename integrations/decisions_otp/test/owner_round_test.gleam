@@ -3,6 +3,7 @@
 //// not loop on a redelivered trigger.
 
 import decisions
+import decisions/ending
 import decisions/entry
 import decisions/learning
 import decisions/model
@@ -242,7 +243,7 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
       request: request("od-2"),
       model: sound(),
     )
-  assert late.status == occurrence.Expired(vocabulary.DeadlinePassed)
+  assert late.status == occurrence.Expired(ending.DeadlinePassed)
   assert store.queue(s, "finance") == []
 }
 

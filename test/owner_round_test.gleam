@@ -2,6 +2,7 @@
 //// superseded, work in flight expected, and four tracker frictions.
 
 import decisions.{type Desk, type Ordinary, Gated}
+import decisions/ending.{Superseded}
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
 import decisions/model
@@ -10,8 +11,8 @@ import decisions/policy.{AnyoneHolding, Ask, Never, Proceed}
 import decisions/store
 import decisions/testing
 import decisions/vocabulary.{
-  Agent, Approve, Manifest, Recommendation, Ref, RuleFired, Subject, Superseded,
-  Trigger, Validator,
+  Agent, Approve, Manifest, Recommendation, Ref, RuleFired, Subject, Trigger,
+  Validator,
 }
 import decisions/wire
 import gleam/json

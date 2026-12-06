@@ -49,16 +49,15 @@
 
 import decisions/internal/exact
 import decisions/vocabulary.{
-  type Abstention, type Assessment, type Effect, type ExpiryCause,
-  type Explanation, type Fact, type Facts, type Finding, type Manifest,
-  type Parent, type Reads, type Reason, type Recommendation, type Recommender,
-  type Ref, type Subject, type Trigger, type Validator, type Verdict,
-  type Verdicts, Abstention, Agent, Approve, ApproveOrReject,
-  ApproveRejectOrCorrect, Assessment, Cascaded, Classifier, Correct,
-  DeadlinePassed, Flag, Manifest, ModelCall, NotPerformed, Number, OwnAct,
-  ParentBundle, ParentOccurrence, ParentRun, Performed, Person, Reason, Recalled,
-  Receipt, Recommendation, Ref, Reject, Right, RuleFired, Rules, RunAction,
-  RunAnswer, Subject, Superseded, Text, Trigger, Uncertain, Validator, Wrong,
+  type Abstention, type Assessment, type Effect, type Explanation, type Fact,
+  type Facts, type Finding, type Manifest, type Parent, type Reads, type Reason,
+  type Recommendation, type Recommender, type Ref, type Subject, type Trigger,
+  type Validator, type Verdict, type Verdicts, Abstention, Agent, Approve,
+  ApproveOrReject, ApproveRejectOrCorrect, Assessment, Cascaded, Classifier,
+  Correct, Flag, Manifest, ModelCall, NotPerformed, Number, OwnAct, ParentBundle,
+  ParentOccurrence, ParentRun, Performed, Person, Reason, Receipt,
+  Recommendation, Ref, Reject, Right, RuleFired, Rules, RunAction, RunAnswer,
+  Subject, Text, Trigger, Uncertain, Validator, Wrong,
 }
 import gleam/dynamic/decode.{type Decoder}
 import gleam/int
@@ -703,29 +702,6 @@ pub fn decode_assessment(
   use source <- result.try(exact.member(members, "source", decode.string))
   use known_at <- result.try(exact.member(members, "known_at", time_decoder()))
   Ok(Assessment(finding:, evidence:, source:, known_at:))
-}
-
-/// Tagged `deadline` or `superseded`.
-pub fn expiry_cause(cause: ExpiryCause) -> Json {
-  case cause {
-    DeadlinePassed -> tagged("deadline", [])
-    Superseded(event:) -> tagged("superseded", [#("event", json.string(event))])
-    Recalled -> tagged("recalled", [])
-  }
-}
-
-/// Decodes an `ExpiryCause` written by `expiry_cause`.
-pub fn expiry_cause_decoder() -> Decoder(ExpiryCause) {
-  use tag <- decode.field("t", decode.string)
-  case tag {
-    "deadline" -> decode.success(DeadlinePassed)
-    "recalled" -> decode.success(Recalled)
-    "superseded" -> {
-      use event <- decode.field("event", decode.string)
-      decode.success(Superseded(event:))
-    }
-    _ -> decode.failure(DeadlinePassed, "ExpiryCause")
-  }
 }
 
 /// Tagged `performed`, `not_performed` or `uncertain`.

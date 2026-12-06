@@ -3,6 +3,7 @@
 //// correction.
 
 import decisions.{type Desk, type Ordinary, Gated}
+import decisions/ending
 import decisions/entry
 import decisions/fact
 import decisions/learning
@@ -749,7 +750,7 @@ pub fn c15_documented_behaviour_holds_test() {
       "new",
       about: Subject("company", "x"),
     ))
-  assert e.status == occurrence.Expired(vocabulary.DeadlinePassed)
+  assert e.status == occurrence.Expired(ending.DeadlinePassed)
 
   let db = fresh()
   let holding =
@@ -778,5 +779,5 @@ pub fn c15_documented_behaviour_holds_test() {
       "new",
       about: Subject("company", "x"),
     ))
-  assert superseded.status == occurrence.Expired(vocabulary.Superseded("new"))
+  assert superseded.status == occurrence.Expired(ending.Superseded("new"))
 }

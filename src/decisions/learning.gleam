@@ -28,6 +28,7 @@
 
 import decisions.{type Point}
 import decisions/bundle.{type Bundle}
+import decisions/ending
 import decisions/entry
 import decisions/internal/exact
 import decisions/item_policy
@@ -1474,9 +1475,9 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
       decisions.NotBegun(pending) -> {
         let sum = expected(sum, pending.expected)
         case pending.ended, pending.expected {
-          Some(vocabulary.Superseded(_)), _ ->
+          Some(ending.Superseded(_)), _ ->
             Coverage(..sum, superseded_before: sum.superseded_before + 1)
-          Some(vocabulary.DeadlinePassed), _ | Some(vocabulary.Recalled), _ ->
+          Some(ending.DeadlinePassed), _ | Some(ending.Recalled), _ ->
             Coverage(..sum, lapsed_before: sum.lapsed_before + 1)
           None, True -> Coverage(..sum, still_expected: sum.still_expected + 1)
           None, False -> sum
