@@ -241,6 +241,13 @@ let assert Ok(decisions.Open(attempt)) = decisions.attempt(desk, tx, key:)
 decisions.settle(desk, tx, attempt:, with: decisions.Recommend(proposal))
 ```
 
+### A hand-over's key is not expected
+
+A delegate occurrence's key belongs to its hand-over: `expect`, `attempt`,
+`settle` and `withdraw_expectation` refuse it with `ReservedParent(bundle)`,
+and a hand-over whose key an application expected first is refused
+`KeyExpected`.
+
 ### An expectation can be withdrawn
 
 `decisions.withdraw_expectation(desk, tx, key:, reason:)` ends an open

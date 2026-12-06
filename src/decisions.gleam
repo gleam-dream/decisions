@@ -1334,7 +1334,9 @@ pub type Refusal {
   KeyTaken(point: String)
   /// `recommend` or `recommend_once` was given a proposal that hangs from
   /// a bundle (`vocabulary.ParentBundle`): the parent of a delegate
-  /// occurrence, which only `take` recommends.
+  /// occurrence, which only `take` recommends. `expect`, `attempt`,
+  /// `settle` and `withdraw_expectation` refuse a delegate occurrence's key
+  /// the same way: it belongs to its hand-over.
   ReservedParent(bundle: String)
   /// `recommend`, `recommend_once` or `settle` was given reads
   /// that give one read two contents: on the recommendation, across it and
@@ -1962,6 +1964,7 @@ pub fn expect(
   case occurrence.fold(key, entries) {
     Ok(found) -> {
       use found <- result.try(mine(desk, found))
+      use Nil <- result.try(not_handed_over(found))
       case found.subject == expectation.subject {
         True -> Ok(Recommended(found))
         False -> otherwise(found.trigger, found.subject)
@@ -2031,7 +2034,11 @@ pub fn attempt(
 ) -> Result(Standing(o), Refusal) {
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
-    Ok(found) -> mine(desk, found) |> result.map(Recommended)
+    Ok(found) ->
+      mine(desk, found)
+      |> result.try(fn(found) {
+        not_handed_over(found) |> result.replace(Recommended(found))
+      })
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
     // A record that only holds failed attempts 0.5.0 wrote is not expected.
@@ -2081,7 +2088,11 @@ pub fn settle(
   let key = attempt.key
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
-    Ok(found) -> mine(desk, found) |> result.map(Recommended)
+    Ok(found) ->
+      mine(desk, found)
+      |> result.try(fn(found) {
+        not_handed_over(found) |> result.replace(Recommended(found))
+      })
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
     // A record that only holds failed attempts 0.5.0 wrote is not expected.
@@ -2147,7 +2158,11 @@ pub fn withdraw_expectation(
 ) -> Result(Standing(o), Refusal) {
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
-    Ok(found) -> mine(desk, found) |> result.map(Recommended)
+    Ok(found) ->
+      mine(desk, found)
+      |> result.try(fn(found) {
+        not_handed_over(found) |> result.replace(Recommended(found))
+      })
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
     // A record that only holds failed attempts 0.5.0 wrote is not expected.
@@ -2169,6 +2184,17 @@ pub fn withdraw_expectation(
           )
           |> result.map(standing_of(key, _))
       }
+  }
+}
+
+/// A delegate occurrence's key belongs to its hand-over: only `take`
+/// recommends it, and no expectation is the application's to keep there.
+fn not_handed_over(found: Occurrence(o)) -> Result(Nil, Refusal) {
+  case found.parent {
+    Some(vocabulary.ParentBundle(id:)) -> Error(ReservedParent(bundle: id))
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> Ok(Nil)
   }
 }
 

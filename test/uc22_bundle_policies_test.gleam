@@ -4054,3 +4054,58 @@ pub fn every_verb_works_on_a_04_record_with_two_contents_for_one_read_test() {
   let assert occurrence.Expired(ending.DeadlinePassed) =
     world.read(w, d, "order-07").status
 }
+
+/// A hand-over's key belongs to the library: the expectation verbs refuse
+/// the key of a delegate occurrence (`ReservedParent`), and a hand-over
+/// whose key an application expected first is refused (`KeyExpected`), so
+/// no delegate begins on an expectation that could end without returning
+/// to its bundle.
+pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
+  let w = world.new()
+  let finance = review_desk(True)
+  let d =
+    order_desk_handing(fn(tx, h) {
+      decisions.take(finance, tx, h)
+      |> result.replace(Nil)
+      |> result.map_error(decisions.DeskRefused)
+    })
+  let _ = recommend(w, d, "order-136", reply_and_invoice())
+  let key = "order-136/invoice/1"
+  let reserved = Error(decisions.ReservedParent(bundle: "order-136"))
+  let expectation =
+    decisions.expectation(
+      trigger: vocabulary.Trigger("app", key),
+      about: world.clinica,
+      recommend_by: decisions.Within(duration.hours(1)),
+    )
+  assert world.in_tx(w, decisions.expect(finance, _, key:, expectation:))
+    == reserved
+  assert world.in_tx(w, decisions.attempt(finance, _, key:)) == reserved
+  assert world.in_tx(w, decisions.withdraw_expectation(
+      finance,
+      _,
+      key:,
+      reason: "mine",
+    ))
+    == reserved
+  // Expected before its hand-over, the key is refused to the hand-over.
+  let early = "order-140/invoice/1"
+  let assert Ok(_) =
+    world.in_tx(w, decisions.expect(
+      finance,
+      _,
+      key: early,
+      expectation: decisions.expectation(
+        trigger: vocabulary.Trigger("app", early),
+        about: world.clinica,
+        recommend_by: decisions.Within(duration.hours(1)),
+      ),
+    ))
+  assert world.in_tx(w, decisions.recommend_once(
+      d,
+      _,
+      key: "order-140",
+      proposal: proposal("order-140", reply_and_invoice()),
+    ))
+    == Error(decisions.KeyExpected)
+}

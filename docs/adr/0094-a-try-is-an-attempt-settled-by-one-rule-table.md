@@ -20,6 +20,7 @@ Recorded on 2026-12-06. Supersedes the failed attempt of [ADR-0010](0010-keep-fa
 | recommended                                         | nothing: `Recommended(the first)`                                         | nothing                                                                  | nothing                                                                                         |
 
 - Exactly one `recommended` entry per key, the first, whatever the try's number. A late recommendation is inert. `settle` checks the proposal's subject against the expectation (`ExpectedOtherwise`), not its trigger, which is the occurrence's own. An attempt of another point is refused `UnknownOccurrence`.
+- **A hand-over's key is the library's.** `expect`, `attempt`, `settle` and `withdraw_expectation` refuse a delegate occurrence's key with `ReservedParent(bundle)`, and `take` refuses a key an application expected first with `KeyExpected`, so no delegate begins on an expectation that could end without returning to its bundle; `return_of` still returns, unjudged, any delegate that began expired.
 - **`attempt(desk, tx, key:)`** answers the standing and the next try; it and `settle` write the missing expiry of a record whose `recommend_by` passed while its wake-up was lost or late. **`withdraw_expectation(desk, tx, key:, reason:)`** ends an open expectation `Withdrawn(reason)` with one notice. A key nothing expects is refused `NotExpected`, `Retry`: its expectation may not have committed yet.
 
 ## Why
