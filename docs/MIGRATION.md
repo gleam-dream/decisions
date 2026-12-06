@@ -216,6 +216,25 @@ case decisions.attempt_number(attempt) >= budget {
 `attempt_due(attempt)` is when the expectation lapses, to plan a backoff
 within it.
 
+### An expected key has one door: `KeyExpected`
+
+A key that has an expectation, open or ended, is recommended only by
+settling a try; `recommend_once` on it is refused `KeyExpected`
+(`Poisoned`: set the job aside, the trigger still waits). `recommend` and
+`recommend_once` on a key nothing expects are unchanged. A late
+recommendation, after a lapse, a withdrawal or a give-up, comes only from a
+try taken before the ending.
+
+```gleam
+// Before: the job of an expected key
+decisions.recommend_once(desk, tx, key:, proposal:)
+
+// After: take the try, run the model, settle it
+let assert Ok(decisions.Open(attempt)) = decisions.attempt(desk, tx, key:)
+// ...
+decisions.settle(desk, tx, attempt:, with: decisions.Recommend(proposal))
+```
+
 ### An expectation can be withdrawn
 
 `decisions.withdraw_expectation(desk, tx, key:, reason:)` ends an open

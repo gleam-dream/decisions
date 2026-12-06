@@ -184,23 +184,21 @@ pub fn nothing_follows_a_supersession_test() {
   })
 }
 
-/// `recommend_once` on a key withdrawn or given up records the late
-/// recommendation expired: no policy runs, nothing waits for a verdict.
-pub fn recommend_once_after_a_withdrawal_records_it_expired_test() {
+/// `recommend_once` on a key that was expected, even one withdrawn, is
+/// refused: such a key is recommended only by settling a try.
+pub fn recommend_once_after_a_withdrawal_is_refused_test() {
   let memory = fresh()
   written.write(memory, "w", [
     written.expected("w", Some(in15())),
     entry.Expired(ending.Withdrawn("customer left")),
   ])
-  let assert Ok(known) =
-    memory.transaction(memory, decisions.recommend_once(
+  assert memory.transaction(memory, decisions.recommend_once(
       legacy.desk(),
       _,
       key: "w",
       proposal: legacy.proposal("w"),
     ))
-  assert known.status == occurrence.Expired(ending.Withdrawn("customer left"))
-  assert known.policy_version == None
+    == Error(decisions.KeyExpected)
 }
 
 /// Coverage counts a record by how its expectation ended before anything

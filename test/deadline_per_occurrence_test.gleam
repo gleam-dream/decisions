@@ -21,6 +21,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
+import support/expecting
 import support/legacy
 import support/policies
 import support/world.{type World}
@@ -98,8 +99,33 @@ fn expect_by(w: World, until: Timestamp) {
   ))
 }
 
+/// One try of the expected key, recommending `p`.
 fn recommend(w: World, p) {
+  world.in_tx(w, expecting.recommend(desk(), _, key:, proposal: p))
+}
+
+/// `recommend_once` on a key nothing expects.
+fn recommend_plain(w: World, p) {
   world.in_tx(w, decisions.recommend_once(desk(), _, key:, proposal: p))
+}
+
+/// The key's next try, taken now and settled later.
+fn held(w: World) -> decisions.Attempt {
+  let assert Ok(decisions.Open(try)) =
+    world.in_tx(w, decisions.attempt(desk(), _, key:))
+  try
+}
+
+/// Settle a held try with `p`: the occurrence it answers.
+fn settle_recommend(w: World, try: decisions.Attempt, p) {
+  let assert Ok(decisions.Recommended(known)) =
+    world.in_tx(w, decisions.settle(
+      desk(),
+      _,
+      attempt: try,
+      with: decisions.Recommend(p),
+    ))
+  known
 }
 
 /// The next try, failed: `attempt`, then `settle` with the failure.
@@ -257,10 +283,12 @@ fn kinds_of(w: World) -> List(String) {
 pub fn a_recommendation_after_the_expiry_is_recorded_expired_test() {
   let w = world.new()
   let assert Ok(_) = expect_by(w, closes())
+  // A try taken before the deadline, whose model answers after it.
+  let try = held(w)
   at_seconds(w, day)
   assert world.deliver_due(w, wakers()) == 1
   at_seconds(w, day + 5)
-  let assert Ok(late) = recommend(w, proposal())
+  let late = settle_recommend(w, try, proposal())
   assert late.status == occurrence.Expired(DeadlinePassed)
   assert kinds(late) == ["expected", "expired", "recommended"]
   assert late.policy_version == None
@@ -275,8 +303,9 @@ pub fn a_recommendation_after_the_expiry_is_recorded_expired_test() {
 pub fn a_recommendation_after_the_deadline_before_the_wake_up_is_the_same_test() {
   let w = world.new()
   let assert Ok(_) = expect_by(w, closes())
+  let try = held(w)
   at_seconds(w, day + 5)
-  let assert Ok(late) = recommend(w, proposal())
+  let late = settle_recommend(w, try, proposal())
   assert late.status == occurrence.Expired(DeadlinePassed)
   assert kinds(late) == ["expected", "expired", "recommended"]
   assert late.policy_version == None
@@ -292,7 +321,7 @@ pub fn a_proposal_whose_deadline_has_passed_is_recorded_expired_test() {
   let w = world.new()
   at_seconds(w, 10)
   let assert Ok(late) =
-    recommend(w, decisions.valid_until(proposal(), at: world.t0()))
+    recommend_plain(w, decisions.valid_until(proposal(), at: world.t0()))
   assert late.valid_until == Some(world.t0())
   assert late.status == occurrence.Expired(DeadlinePassed)
   assert notices(w) == 1
@@ -313,12 +342,7 @@ pub fn the_point_validity_bounds_the_deadline_test() {
     ))
   at_seconds(w, 90)
   let assert Ok(known) =
-    world.in_tx(w, decisions.recommend_once(
-      short,
-      _,
-      key:,
-      proposal: proposal(),
-    ))
+    world.in_tx(w, expecting.recommend(short, _, key:, proposal: proposal()))
   let hour_later = timestamp.add(world.t0(), duration.seconds(90 + 3600))
   assert known.valid_until == Some(hour_later)
   assert head(w).due == Some(hour_later)
@@ -619,7 +643,7 @@ pub fn a_proposal_deadline_is_kept_in_whole_milliseconds_test() {
   let w = world.new()
   let precise = timestamp.add(closes(), duration.nanoseconds(999_999))
   let assert Ok(known) =
-    recommend(w, decisions.valid_until(proposal(), at: precise))
+    recommend_plain(w, decisions.valid_until(proposal(), at: precise))
   assert known.valid_until == Some(closes())
 }
 
@@ -657,7 +681,7 @@ pub fn a_hold_accepted_before_the_deadline_is_released_after_it_test() {
     ))
   at_seconds(w, day - 600)
   let assert Ok(known) =
-    world.in_tx(w, decisions.recommend_once(held, _, key:, proposal: proposal()))
+    world.in_tx(w, expecting.recommend(held, _, key:, proposal: proposal()))
   let assert occurrence.Held(..) = known.status
   // The hold ends 50 minutes after the deadline; the deadline does not
   // stop it.
@@ -711,12 +735,7 @@ pub fn a_key_superseded_before_its_deadline_stays_refused_after_it_test() {
   let assert Ok(_) = newer_message(w)
   at_seconds(w, day + 5)
   let before = memory.entries(w.db, key)
-  assert committed(w, decisions.recommend_once(
-      desk(),
-      _,
-      key:,
-      proposal: proposal(),
-    ))
+  assert committed(w, expecting.recommend(desk(), _, key:, proposal: proposal()))
     |> fn(answer) {
       answer == Error(decisions.EndedBefore(ending.Superseded("newer_message")))
     }
@@ -726,8 +745,9 @@ pub fn a_key_superseded_before_its_deadline_stays_refused_after_it_test() {
 pub fn a_late_recommendation_after_the_expiry_is_lapsed_test() {
   let w = world.new()
   let assert Ok(_) = expect_by(w, closes())
+  let try = held(w)
   at_seconds(w, day + 5)
-  let assert Ok(late) = recommend(w, proposal())
+  let late = settle_recommend(w, try, proposal())
   assert occurrence.account(late) == occurrence.Lapsed(DeadlinePassed)
 }
 

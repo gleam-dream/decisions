@@ -1307,6 +1307,12 @@ pub type Refusal {
   /// `recommend_once` does not, except after a supersession: it records
   /// the late recommendation expired. A runtime drops the job as done.
   EndedBefore(cause: ending.ExpiryCause)
+  /// `recommend_once` on a key that has an expectation, open or ended: such
+  /// a key is recommended only by settling its try (`attempt`, `settle`),
+  /// which checks the proposal against the expectation. Nothing was
+  /// written. The job is set aside: the caller uses the wrong verb, and
+  /// the trigger still waits for its try.
+  KeyExpected
   /// `attempt`, `settle` or `withdraw_expectation` on a key nothing
   /// expects. Its expectation may not be visible yet (its transaction has
   /// not committed), so a runtime delivers the job again after a backoff.
@@ -1461,7 +1467,8 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | ContradictoryReads(_)
     | Unencodable(_)
     | KeyTaken(_)
-    | ReservedParent(_) -> Poisoned
+    | ReservedParent(_)
+    | KeyExpected -> Poisoned
     UnknownOccurrence
     | NotRecommended(_)
     | NotAwaiting
@@ -1588,6 +1595,8 @@ pub fn describe(refusal: Refusal) -> String {
     EndedBefore(cause:) ->
       "ended before it was recommended: " <> ending.describe(cause)
     NotExpected -> "nothing is expected under this key"
+    KeyExpected ->
+      "the key is expected: settle its try instead of recommending it"
     ExpectedOtherwise(..) ->
       "the key is expected for another trigger or about another subject"
     BadDeadline -> "the deadline is beyond what a store can hold"
@@ -1695,6 +1704,10 @@ fn recommend_keyed(
   case occurrence.fold(key, entries) {
     Ok(found) -> mine(desk, found)
     Error(occurrence.NoEntries) -> begin(desk, tx, key, proposal, [], None, now)
+    // A key that has an expectation is recommended only by settling its
+    // try (ADR 0095).
+    Error(occurrence.NotYet(occurrence.Pending(expected: True, ..))) ->
+      Error(KeyExpected)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended {
         Some(ending.Superseded(_) as cause) -> Error(EndedBefore(cause))

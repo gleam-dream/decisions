@@ -76,6 +76,27 @@ fn desk() -> Desk(String, Ordinary, Tx) {
   )
 }
 
+/// `recommend`, for a key that is expected: one try, settled.
+fn recommend_expected(
+  w: world.World,
+  key: String,
+  recommendation: Recommendation(String),
+) -> occurrence.Occurrence(String) {
+  let assert Ok(recommended) =
+    world.in_tx(w, expecting.recommend(
+      desk(),
+      _,
+      key:,
+      proposal: decisions.proposal(
+        trigger: Trigger("probe", key),
+        about: world.clinica,
+        context: context(),
+        recommending: recommendation,
+      ),
+    ))
+  recommended
+}
+
 fn recommend(
   w: world.World,
   key: String,
@@ -996,7 +1017,7 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
     ),
   )
   let _ =
-    recommend(
+    recommend_expected(
       w,
       "o1",
       answer("x", [

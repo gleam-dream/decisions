@@ -174,19 +174,19 @@ pub fn late_after_an_unwritten_lapse_is_inert_test() {
 }
 
 /// recommend_once (not settle) brings the late output in the same way.
-pub fn late_by_recommend_once_after_a_give_up_test() {
+/// `recommend_once` is no door to a key that gave up: it is refused and
+/// writes nothing. A late output comes only from a try held before.
+pub fn recommend_once_after_a_give_up_is_refused_test() {
   let w = world.new()
   let _ = ended(w, GaveUpBy)
-  let assert Ok(late) =
-    world.in_tx(w, decisions.recommend_once(
+  assert world.in_tx(w, decisions.recommend_once(
       desk(),
       _,
       key:,
       proposal: proposal(),
     ))
-  assert late.status
-    == occurrence.Expired(ending.GaveUp(expecting.gave_up_failure()))
-  assert kinds(w) == ["expected", "attempt_failed", "expired", "recommended"]
+    == Error(decisions.KeyExpected)
+  assert kinds(w) == ["expected", "attempt_failed", "expired"]
   assert notices(w) == 1
   invariants(w)
 }

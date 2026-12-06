@@ -55,39 +55,50 @@ pub fn correct(store: Memory) -> Result(List(String), decisions.Refusal) {
   |> result.map(fn(superseded) { superseded.not_begun })
 }
 
-/// The classifier's job commits its recommendation.
+/// The classifier's job: take the key's try, run the classifier outside
+/// any transaction, and settle the try with what it answered. A key whose
+/// expectation ended answers `Ended(cause)`, and the classifier never runs.
 pub fn recommend(
   store: Memory,
   fee: String,
-) -> Result(String, decisions.Refusal) {
-  memory.transaction(store, decisions.recommend_once(
-    desk(),
-    _,
-    key: "refund:" <> fee,
-    proposal: decisions.proposal(
-      trigger: Trigger(kind: "statement_line", id: fee),
-      about: clinic.clinica_x,
-      context: Manifest(refs: [], renderer: "refund-1"),
-      recommending: Recommendation(
-        output: Refund(fee:, cents: 4000),
-        by: Classifier(name: "refund-classifier", version: "v5"),
-        explanation: Receipt(Ref("classifier", fee, "1")),
-        signals: [],
-        reads: vocabulary.no_reads,
-      ),
-    ),
-  ))
-  |> result.map(fn(recorded) { recorded.id })
+) -> Result(decisions.Standing(Refund), decisions.Refusal) {
+  let key = "refund:" <> fee
+  use standing <- result.try(
+    memory.transaction(store, decisions.attempt(desk(), _, key:)),
+  )
+  case standing {
+    decisions.Open(try) ->
+      memory.transaction(store, decisions.settle(
+        desk(),
+        _,
+        attempt: try,
+        with: decisions.Recommend(decisions.proposal(
+          trigger: Trigger(kind: "statement_line", id: fee),
+          about: clinic.clinica_x,
+          context: Manifest(refs: [], renderer: "refund-1"),
+          recommending: Recommendation(
+            output: Refund(fee:, cents: 4000),
+            by: Classifier(name: "refund-classifier", version: "v5"),
+            explanation: Receipt(Ref("classifier", fee, "1")),
+            signals: [],
+            reads: vocabulary.no_reads,
+          ),
+        )),
+      ))
+    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
+  }
 }
 
 // snips-end: expect-then-recommend
 
 /// The whole topic: the line expected, the correction superseding it, and
-/// the classifier's late answer refused and classified for its queue.
-pub fn run() -> #(Result(List(String), decisions.Refusal), decisions.Handling) {
+/// the classifier's job finding the key ended before it runs.
+pub fn run() -> #(
+  Result(List(String), decisions.Refusal),
+  Result(decisions.Standing(Refund), decisions.Refusal),
+) {
   let store = memory.new()
   let assert Ok(Nil) = receive(store, "fee-7")
   let superseded = correct(store)
-  let assert Error(late) = recommend(store, "fee-7")
-  #(superseded, decisions.handling(decisions.DeskRefused(late)))
+  #(superseded, recommend(store, "fee-7"))
 }

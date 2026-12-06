@@ -68,6 +68,9 @@ pub fn every_ending_is_on_the_head_test() {
       key: "withdrawn",
       reason: "no longer needed",
     ))
+  // A try held before the withdrawal, whose model answers after it.
+  let assert decisions.Open(late_try) =
+    run(memory, decisions.attempt(desk, _, key: "late"))
   let _ =
     run(memory, decisions.withdraw_expectation(
       desk,
@@ -108,11 +111,11 @@ pub fn every_ending_is_on_the_head_test() {
   let assert decisions.Ended(_) =
     run(memory, decisions.attempt(desk, _, key: "late"))
   let _ =
-    run(memory, decisions.recommend_once(
+    run(memory, decisions.settle(
       desk,
       _,
-      key: "late",
-      proposal: written.proposal("late"),
+      attempt: late_try,
+      with: decisions.Recommend(written.proposal("late")),
     ))
   memory.advance(memory, duration.hours(2))
   assert deliver_wakes(memory) == 2

@@ -196,6 +196,8 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
     queue.pending(env.pool, point: spec.name, limit: 10, after: None)
   assert list.map(pending, fn(summary) { summary.due })
     == [Some(deadline), Some(deadline)]
+  // The late key's try is taken now; its model answers after the deadline.
+  let assert Ok(late_try) = kit.tx(env, kit.take_try(desk, _, key: late))
   // Before the deadline the wake-up says when to come back, and nothing is
   // due on the store's clock.
   assert kit.tx(env, decisions.wake(desk, _, occurrence: failing))
@@ -213,12 +215,12 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
   let assert Ok(Some(head)) =
     kit.within(env, decisions_postgres.inspection().head(_, failing))
   assert head.status == store.Expired
-  let assert Ok(recorded) =
-    kit.tx(env, decisions.recommend_once(
+  let assert Ok(decisions.Recommended(recorded)) =
+    kit.tx(env, decisions.settle(
       late_desk,
       _,
-      key: late,
-      proposal: kit.proposal(spec.name, kit.ana),
+      attempt: late_try,
+      with: decisions.Recommend(kit.proposal(spec.name, kit.ana)),
     ))
   assert recorded.status == occurrence.Expired(ending.DeadlinePassed)
   assert recorded.valid_until == Some(deadline)
@@ -274,6 +276,12 @@ pub fn a_wake_up_racing_a_late_recommendation_leaves_one_notice_test() {
   list.each(keys, fn(key) {
     let assert Ok(Nil) = kit.tx(env, expect_by(desk, _, key, deadline))
   })
+  // Each key's try is taken before the deadline; the race settles them.
+  let tries =
+    list.map(keys, fn(key) {
+      let assert Ok(try) = kit.tx(env, kit.take_try(desk, _, key:))
+      try
+    })
   // Every key waits for its wake-up before the race.
   let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
   assert list.all(keys, fn(key) {
@@ -281,13 +289,13 @@ pub fn a_wake_up_racing_a_late_recommendation_leaves_one_notice_test() {
   })
   let outcomes =
     kit.race(list.length(keys) + 1, 10_000, fn(n) {
-      case list.drop(keys, n - 1) |> list.first {
-        Ok(key) if n > 0 ->
-          kit.tx(env, decisions.recommend_once(
+      case list.drop(tries, n - 1) |> list.first {
+        Ok(try) if n > 0 ->
+          kit.tx(env, decisions.settle(
             late_desk,
             _,
-            key:,
-            proposal: kit.proposal(spec.name, kit.ana),
+            attempt: try,
+            with: decisions.Recommend(kit.proposal(spec.name, kit.ana)),
           ))
           |> result.replace(Nil)
           |> result.map_error(string.inspect)

@@ -5,6 +5,7 @@
 
 import decisions.{type Desk, type Gated, type Ordinary, type Released, Gated}
 import decisions/model
+import decisions/occurrence
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
 import decisions/store
 import decisions/testing
@@ -730,5 +731,45 @@ pub fn fail_next(
     Ok(decisions.Open(try)) ->
       decisions.settle(desk, tx, attempt: try, with: decisions.Failed(failure))
     other -> other
+  }
+}
+
+/// The key's next try, taken now and settled later.
+pub fn take_try(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+) -> Result(decisions.Attempt, decisions.Refusal) {
+  case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(try)) -> Ok(try)
+    Ok(_) -> Error(decisions.NotAwaiting)
+    Error(refusal) -> Error(refusal)
+  }
+}
+
+/// Recommend under an expected key as one try: `attempt`, then `settle`
+/// with `Recommend`; the occurrence, or `EndedBefore(cause)` when the
+/// expectation had ended.
+pub fn recommend_expected(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  proposal proposal: decisions.Proposal(o),
+) -> Result(occurrence.Occurrence(o), decisions.Refusal) {
+  let standing = case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(try)) ->
+      decisions.settle(
+        desk,
+        tx,
+        attempt: try,
+        with: decisions.Recommend(proposal),
+      )
+    other -> other
+  }
+  case standing {
+    Ok(decisions.Recommended(known)) -> Ok(known)
+    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
+    Ok(decisions.Open(_)) -> Error(decisions.NotAwaiting)
+    Error(refusal) -> Error(refusal)
   }
 }

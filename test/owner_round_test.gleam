@@ -246,7 +246,7 @@ fn admit(db: Memory, d, key: String) {
 }
 
 fn commit(db: Memory, d, key: String) {
-  memory.transaction(db, decisions.recommend_once(
+  memory.transaction(db, expecting.recommend(
     d,
     _,
     key:,

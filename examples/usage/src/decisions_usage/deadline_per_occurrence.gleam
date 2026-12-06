@@ -62,29 +62,39 @@ pub fn receive(
   |> result.replace(Nil)
 }
 
-/// The model's draft keeps the deadline the expectation carries.
+/// The model's draft, settled as the key's try, keeps the deadline the
+/// expectation carries. The try is taken first; the model runs between the
+/// two transactions.
 pub fn draft(
   store: Memory,
   message: String,
   text: String,
-) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
-  memory.transaction(store, decisions.recommend_once(
-    desk(),
-    _,
-    key: "reply:" <> message,
-    proposal: decisions.proposal(
-      trigger: Trigger(kind: "message", id: message),
-      about: Subject("party", "ana"),
-      context: Manifest(refs: [], renderer: "reply-1"),
-      recommending: Recommendation(
-        output: text,
-        by: Agent(kind: "reply", version: "1"),
-        explanation: RuleFired("draft"),
-        signals: [],
-        reads: vocabulary.no_reads,
-      ),
-    ),
-  ))
+) -> Result(decisions.Standing(String), decisions.Refusal) {
+  let key = "reply:" <> message
+  use standing <- result.try(
+    memory.transaction(store, decisions.attempt(desk(), _, key:)),
+  )
+  case standing {
+    decisions.Open(try) ->
+      memory.transaction(store, decisions.settle(
+        desk(),
+        _,
+        attempt: try,
+        with: decisions.Recommend(decisions.proposal(
+          trigger: Trigger(kind: "message", id: message),
+          about: Subject("party", "ana"),
+          context: Manifest(refs: [], renderer: "reply-1"),
+          recommending: Recommendation(
+            output: text,
+            by: Agent(kind: "reply", version: "1"),
+            explanation: RuleFired("draft"),
+            signals: [],
+            reads: vocabulary.no_reads,
+          ),
+        )),
+      ))
+    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
+  }
 }
 
 // snips-end: deadline-per-occurrence
@@ -99,7 +109,8 @@ pub fn run() -> #(Bool, String) {
   memory.set_clock(store, monday)
   let assert Ok(Nil) = receive(store, "m-1", monday)
   memory.advance(store, duration.seconds(90))
-  let assert Ok(drafted) = draft(store, "m-1", "Olá Ana, segue o boleto.")
+  let assert Ok(decisions.Recommended(drafted)) =
+    draft(store, "m-1", "Olá Ana, segue o boleto.")
   memory.set_clock(store, timestamp.add(monday, duration.hours(24)))
   let woken =
     memory.transaction(store, decisions.wake(desk(), _, occurrence: "reply:m-1"))

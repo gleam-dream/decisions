@@ -1,6 +1,6 @@
 //// The owner's round against the database: a held occurrence superseded
 //// releases nothing and its later wake-up does nothing; an expected key
-//// superseded before its recommendation is refused at `recommend_once`
+//// superseded before its recommendation is refused at its try
 //// and nothing is written; `expect` commits with the application's own
 //// row and job; pending records are found by one query and kept out of
 //// every validator's queue; a follower that meets `EndedBefore(Superseded)` ends
@@ -149,9 +149,9 @@ pub fn expect_commits_with_the_application_row_and_job_test() {
 }
 
 /// An expected key superseded while the model runs: `happened` reports it
-/// as not begun, and the late `recommend_once` is refused with
-/// `EndedBefore(Superseded)` and writes nothing.
-pub fn an_expected_key_superseded_is_refused_at_recommend_once_test() {
+/// as not begun, and the try that follows answers that it ended
+/// superseded and writes nothing.
+pub fn an_expected_key_superseded_is_refused_at_its_try_test() {
   let #(name, store) = kit.store()
   let spec =
     kit.Spec(
@@ -180,7 +180,7 @@ pub fn an_expected_key_superseded_is_refused_at_recommend_once_test() {
   let assert Error(decisions_postgres.Refused(decisions.EndedBefore(ending.Superseded(
     _,
   )))) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_expected(
       desk,
       _,
       key:,
@@ -252,7 +252,7 @@ pub fn a_follower_that_meets_superseded_before_ends_done_test() {
   let about = subject()
   let next_key = kit.tag("next")
   let follower = #(spec.name, fn(tx, _id) {
-    decisions.recommend_once(
+    kit.recommend_expected(
       next_desk,
       tx,
       key: next_key,

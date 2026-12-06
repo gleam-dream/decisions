@@ -571,11 +571,8 @@ fn recommend(
   by by: Recommender,
   score value: Float,
 ) -> Result(occurrence.Occurrence(String), Refusal) {
-  decisions.recommend_once(
-    desk,
-    tx,
-    key:,
-    proposal: decisions.proposal(
+  let proposal =
+    decisions.proposal(
       trigger: Trigger(kind: "stress", id: key),
       about:,
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
@@ -586,8 +583,77 @@ fn recommend(
         signals: [fact.set(score(), value)],
         reads: vocabulary.no_reads,
       ),
-    ),
+    )
+  // An expected key is recommended by settling its try; any other key
+  // with `recommend_once`.
+  case decisions.attempt(desk, tx, key:) {
+    Error(decisions.NotExpected) ->
+      decisions.recommend_once(desk, tx, key:, proposal:)
+    Ok(decisions.Open(try)) ->
+      decisions.settle(
+        desk,
+        tx,
+        attempt: try,
+        with: decisions.Recommend(proposal),
+      )
+      |> result.try(recommended)
+    Ok(standing) -> recommended(standing)
+    Error(refusal) -> Error(refusal)
+  }
+}
+
+/// The key's next try, taken now: a model that answers after the
+/// expectation ended settles it later.
+fn take_try(
+  desk: Desk(String, Ordinary, tx),
+  tx: tx,
+  key: String,
+) -> Result(decisions.Attempt, Refusal) {
+  case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(try)) -> Ok(try)
+    Ok(_) -> Error(decisions.NotAwaiting)
+    Error(refusal) -> Error(refusal)
+  }
+}
+
+/// Settle a held try with a recommendation, as `recommend` builds one.
+fn recommend_held(
+  desk: Desk(String, Ordinary, tx),
+  tx: tx,
+  try: decisions.Attempt,
+  key: String,
+  about about: Subject,
+  output output: String,
+) -> Result(occurrence.Occurrence(String), Refusal) {
+  decisions.settle(
+    desk,
+    tx,
+    attempt: try,
+    with: decisions.Recommend(decisions.proposal(
+      trigger: Trigger(kind: "stress", id: key),
+      about:,
+      context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
+      recommending: Recommendation(
+        output:,
+        by: Rules("rules", "1"),
+        explanation: RuleFired("stress"),
+        signals: [fact.set(score(), 0.5)],
+        reads: vocabulary.no_reads,
+      ),
+    )),
   )
+  |> result.try(recommended)
+}
+
+/// The occurrence a standing holds, or the ending that refuses it.
+fn recommended(
+  standing: decisions.Standing(String),
+) -> Result(occurrence.Occurrence(String), Refusal) {
+  case standing {
+    decisions.Recommended(known) -> Ok(known)
+    decisions.Ended(cause) -> Error(decisions.EndedBefore(cause))
+    decisions.Open(_) -> Error(decisions.NotExpected)
+  }
 }
 
 fn open_and_decide(
@@ -2514,19 +2580,26 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     })
     |> result.map_error(said),
   )
+  // The two late keys' tries are taken before the deadline; their models
+  // answer after it.
+  use late_try <- result.try(
+    within(target, take_try(replies, _, late)) |> result.map_error(said),
+  )
+  use late_first_try <- result.try(
+    within(target, take_try(replies, _, late_first)) |> result.map_error(said),
+  )
   use again <- result.try(target.restart())
   let replies = rebuilt_asking(again, replies)
   again.advance(duration.minutes(2))
   // Past the deadline, before any runtime delivers a wake-up.
   use first <- result.try(
-    within(again, recommend(
+    within(again, recommend_held(
       replies,
       _,
+      late_first_try,
       late_first,
       about: ana,
       output: "tarde",
-      by: Rules("rules", "1"),
-      score: 0.5,
     ))
     |> result.map_error(said),
   )
@@ -2590,14 +2663,13 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     other -> Error("a failure after the deadline: " <> string.inspect(other))
   })
   use recorded <- result.try(
-    within(again, recommend(
+    within(again, recommend_held(
       replies,
       _,
+      late_try,
       late,
       about: ana,
       output: "tarde",
-      by: Rules("rules", "1"),
-      score: 0.5,
     ))
     |> result.map_error(said),
   )
@@ -2697,6 +2769,12 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
     })
     |> result.map_error(said),
   )
+  use late_try <- result.try(
+    within(target, take_try(desk, _, late)) |> result.map_error(said),
+  )
+  use woken_try <- result.try(
+    within(target, take_try(desk, _, woken)) |> result.map_error(said),
+  )
   // Past the deadline, the late key is recommended before any wake-up; the
   // woken key is expired by its wake-up first, which admits its notice
   // while it has not begun, and recommended after: its notice is read at
@@ -2707,26 +2785,24 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
     |> result.map_error(said),
   )
   use _ <- result.try(
-    within(target, recommend(
+    within(target, recommend_held(
       desk,
       _,
+      woken_try,
       woken,
       about: about(woken),
       output: "tarde",
-      by: Rules("rules", "1"),
-      score: 0.5,
     ))
     |> result.map_error(said),
   )
   use _ <- result.try(
-    within(target, recommend(
+    within(target, recommend_held(
       desk,
       _,
+      late_try,
       late,
       about: about(late),
       output: "tarde",
-      by: Rules("rules", "1"),
-      score: 0.5,
     ))
     |> result.map_error(said),
   )

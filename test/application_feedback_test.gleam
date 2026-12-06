@@ -703,7 +703,7 @@ pub fn m_an_expected_key_closes_the_window_test() {
     })
   }
   let worker_commits = fn(trigger: String) {
-    memory.transaction(db, decisions.recommend_once(
+    memory.transaction(db, expecting.recommend(
       d,
       _,
       key: "reply:" <> trigger,

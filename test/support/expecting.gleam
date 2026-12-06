@@ -13,6 +13,7 @@ import decisions.{
 }
 import decisions/memory
 import decisions/model
+import decisions/occurrence
 import decisions/policy.{AnyoneHolding}
 import decisions/store
 import decisions/testing
@@ -232,4 +233,35 @@ pub fn supersede(w: World) -> Nil {
   let assert Ok(_) =
     world.in_tx(w, decisions.happened(desk(), _, event, about: ana))
   Nil
+}
+
+/// Recommend `proposal` under an expected key as one try: `attempt`, then
+/// `settle` with `Recommend`, both in `tx`. Answers as `recommend_once`
+/// would: the occurrence, or `EndedBefore(cause)` when the expectation
+/// ended before the try was taken.
+pub fn recommend(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  proposal proposal: decisions.Proposal(o),
+) -> Result(occurrence.Occurrence(o), Refusal) {
+  case decisions.attempt(desk, tx, key:) {
+    Ok(Open(try)) ->
+      case
+        decisions.settle(
+          desk,
+          tx,
+          attempt: try,
+          with: decisions.Recommend(proposal),
+        )
+      {
+        Ok(decisions.Recommended(known)) -> Ok(known)
+        Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
+        Ok(Open(_)) -> panic as "a recommendation leaves no try open"
+        Error(refusal) -> Error(refusal)
+      }
+    Ok(decisions.Recommended(known)) -> Ok(known)
+    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
+    Error(refusal) -> Error(refusal)
+  }
 }

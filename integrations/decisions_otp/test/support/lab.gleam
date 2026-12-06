@@ -143,11 +143,8 @@ pub fn recommend(
   by by: Recommender,
   score value: Float,
 ) -> Result(Occurrence(String), decisions.Refusal) {
-  decisions.recommend_once(
-    desk,
-    tx,
-    key:,
-    proposal: decisions.proposal(
+  let proposal =
+    decisions.proposal(
       trigger: Trigger(kind: "lab", id: key),
       about:,
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "lab-1"),
@@ -158,8 +155,27 @@ pub fn recommend(
         signals: [fact.set(score(), value)],
         reads: vocabulary.no_reads,
       ),
-    ),
-  )
+    )
+  // An expected key is recommended by settling its try; any other key
+  // with `recommend_once`.
+  let standing = case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(try)) ->
+      decisions.settle(
+        desk,
+        tx,
+        attempt: try,
+        with: decisions.Recommend(proposal),
+      )
+    other -> other
+  }
+  case standing {
+    Error(decisions.NotExpected) ->
+      decisions.recommend_once(desk, tx, key:, proposal:)
+    Ok(decisions.Recommended(known)) -> Ok(known)
+    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
+    Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
+    Error(refusal) -> Error(refusal)
+  }
 }
 
 pub fn open_and_decide(

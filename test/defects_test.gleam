@@ -486,7 +486,7 @@ pub fn a_failed_attempt_is_on_the_record_test() {
   assert head.status == store.Pending
 
   let assert Ok(recommended) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, expecting.recommend(
       desk,
       _,
       key: "refund-11",

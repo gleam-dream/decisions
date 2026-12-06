@@ -1482,11 +1482,15 @@ exactly one way, and never implicitly:
 
 | How it ended | By                                                 | Then                                                                                                        |
 | ------------ | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Recommended  | `settle` with `Recommend`, or `recommend_once`     | The occurrence begins as usual                                                                              |
+| Recommended  | `settle` with `Recommend`                          | The occurrence begins as usual                                                                              |
 | Lapsed       | its `recommend_by` passing by the store clock      | `Ended(DeadlinePassed)`; a recommendation after it is kept, starts expired and runs nothing                 |
-| Superseded   | `happened` with a declared event about the subject | `Ended(Superseded(event))`; `recommend_once` is refused with `EndedBefore(Superseded(event))`               |
+| Superseded   | `happened` with a declared event about the subject | `Ended(Superseded(event))`, and a try taken after it never runs                                             |
 | Withdrawn    | `decisions.withdraw_expectation(key:, reason:)`    | `Ended(Withdrawn(reason))`; a recommendation after it is kept, starts expired and runs nothing              |
 | Given up     | `settle` with `GaveUp(failure)`                    | `Ended(GaveUp(failure))`, with the failure; a recommendation after it is kept, starts expired, runs nothing |
+
+An expected key has one door: `recommend_once` on it is refused
+`KeyExpected`, so a proposal about another subject cannot take the key. A
+key nothing expects is still recommended with `recommend_once`.
 
 A failed try ends nothing: `Failed` answers `Open` with the next try, and how
 often and when to try again is the delivery layer's choice.
@@ -1551,29 +1555,38 @@ pub fn correct(store: Memory) -> Result(List(String), decisions.Refusal) {
   |> result.map(fn(superseded) { superseded.not_begun })
 }
 
-/// The classifier's job commits its recommendation.
+/// The classifier's job: take the key's try, run the classifier outside
+/// any transaction, and settle the try with what it answered. A key whose
+/// expectation ended answers `Ended(cause)`, and the classifier never runs.
 pub fn recommend(
   store: Memory,
   fee: String,
-) -> Result(String, decisions.Refusal) {
-  memory.transaction(store, decisions.recommend_once(
-    desk(),
-    _,
-    key: "refund:" <> fee,
-    proposal: decisions.proposal(
-      trigger: Trigger(kind: "statement_line", id: fee),
-      about: clinic.clinica_x,
-      context: Manifest(refs: [], renderer: "refund-1"),
-      recommending: Recommendation(
-        output: Refund(fee:, cents: 4000),
-        by: Classifier(name: "refund-classifier", version: "v5"),
-        explanation: Receipt(Ref("classifier", fee, "1")),
-        signals: [],
-        reads: vocabulary.no_reads,
-      ),
-    ),
-  ))
-  |> result.map(fn(recorded) { recorded.id })
+) -> Result(decisions.Standing(Refund), decisions.Refusal) {
+  let key = "refund:" <> fee
+  use standing <- result.try(
+    memory.transaction(store, decisions.attempt(desk(), _, key:)),
+  )
+  case standing {
+    decisions.Open(try) ->
+      memory.transaction(store, decisions.settle(
+        desk(),
+        _,
+        attempt: try,
+        with: decisions.Recommend(decisions.proposal(
+          trigger: Trigger(kind: "statement_line", id: fee),
+          about: clinic.clinica_x,
+          context: Manifest(refs: [], renderer: "refund-1"),
+          recommending: Recommendation(
+            output: Refund(fee:, cents: 4000),
+            by: Classifier(name: "refund-classifier", version: "v5"),
+            explanation: Receipt(Ref("classifier", fee, "1")),
+            signals: [],
+            reads: vocabulary.no_reads,
+          ),
+        )),
+      ))
+    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
+  }
 }
 
 ```
@@ -1603,7 +1616,7 @@ the store clock whether or not the wake-up was delivered on time.
 | `happened` with a declared event, nothing recommended yet                             | The record expires with `DeadlinePassed` rather than superseded, and is reported in `not_begun`; a later recommendation is recorded expired |
 | `read`, `open` and the other verbs that need an occurrence, before any recommendation | Refused with `EndedBefore(DeadlinePassed)`; nothing written                                                                                 |
 | `expect`, `attempt`, `settle` or `withdraw_expectation` before any recommendation     | `Ok(Ended(DeadlinePassed))`; the expiry is written with its notice if no wake-up wrote it yet. The admitting transaction commits            |
-| `recommend_once`, or `settle` with `Recommend`                                        | Recorded and expired at once; no policy runs, nothing is shown                                                                              |
+| `settle` with `Recommend`, from a try taken before                                    | Recorded and expired at once; no policy runs, nothing is shown                                                                              |
 
 A deadline ends the wait for a decision, not a hold: an output accepted
 before the deadline and held is still released when its hold ends, as with a
@@ -1679,29 +1692,39 @@ pub fn receive(
   |> result.replace(Nil)
 }
 
-/// The model's draft keeps the deadline the expectation carries.
+/// The model's draft, settled as the key's try, keeps the deadline the
+/// expectation carries. The try is taken first; the model runs between the
+/// two transactions.
 pub fn draft(
   store: Memory,
   message: String,
   text: String,
-) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
-  memory.transaction(store, decisions.recommend_once(
-    desk(),
-    _,
-    key: "reply:" <> message,
-    proposal: decisions.proposal(
-      trigger: Trigger(kind: "message", id: message),
-      about: Subject("party", "ana"),
-      context: Manifest(refs: [], renderer: "reply-1"),
-      recommending: Recommendation(
-        output: text,
-        by: Agent(kind: "reply", version: "1"),
-        explanation: RuleFired("draft"),
-        signals: [],
-        reads: vocabulary.no_reads,
-      ),
-    ),
-  ))
+) -> Result(decisions.Standing(String), decisions.Refusal) {
+  let key = "reply:" <> message
+  use standing <- result.try(
+    memory.transaction(store, decisions.attempt(desk(), _, key:)),
+  )
+  case standing {
+    decisions.Open(try) ->
+      memory.transaction(store, decisions.settle(
+        desk(),
+        _,
+        attempt: try,
+        with: decisions.Recommend(decisions.proposal(
+          trigger: Trigger(kind: "message", id: message),
+          about: Subject("party", "ana"),
+          context: Manifest(refs: [], renderer: "reply-1"),
+          recommending: Recommendation(
+            output: text,
+            by: Agent(kind: "reply", version: "1"),
+            explanation: RuleFired("draft"),
+            signals: [],
+            reads: vocabulary.no_reads,
+          ),
+        )),
+      ))
+    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
+  }
 }
 
 ```

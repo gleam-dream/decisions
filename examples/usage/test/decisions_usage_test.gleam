@@ -1,5 +1,6 @@
 import decisions
 import decisions/bundle as decisions_bundle
+import decisions/ending
 import decisions/learning.{ReadTally, Replay, Tally}
 import decisions/view.{Item}
 import decisions/vocabulary.{Ref}
@@ -94,7 +95,11 @@ pub fn either_alternatives_are_judged_on_the_approvals_test() {
 }
 
 pub fn a_late_recommendation_for_a_superseded_line_is_dropped_test() {
-  assert expect_then_recommend.run() == #(Ok(["refund:fee-7"]), decisions.Drop)
+  assert expect_then_recommend.run()
+    == #(
+      Ok(["refund:fee-7"]),
+      Ok(decisions.Ended(ending.Superseded("statement_corrected"))),
+    )
 }
 
 pub fn a_draft_expires_when_its_own_window_closes_test() {

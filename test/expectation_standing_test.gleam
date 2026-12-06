@@ -841,17 +841,20 @@ pub fn s14_withdraw_admits_one_notice_and_ends_test() {
 
 /// recommend_once on a withdrawn key follows settle's Recommend column: it
 /// records the late recommendation, started expired.
-pub fn s14_recommend_once_after_a_withdrawal_is_kept_late_test() {
+/// A recommendation after a withdrawal comes from a try taken before it,
+/// and is kept late; `recommend_once` is no door to an expected key.
+pub fn s14_a_try_settled_after_a_withdrawal_is_kept_late_test() {
   let w = world.new()
-  let _ = open15(w)
+  let a = open15(w)
   let assert Ok(Ended(_)) = withdraw(w, "customer left")
-  let assert Ok(occ) =
-    world.in_tx(w, decisions.recommend_once(
+  assert world.in_tx(w, decisions.recommend_once(
       desk(),
       _,
       key:,
       proposal: proposal(),
     ))
+    == Error(decisions.KeyExpected)
+  let assert Ok(Recommended(occ)) = settle(w, a, Recommend(proposal()))
   assert occ.status == occurrence.Expired(ending.Withdrawn("customer left"))
   assert kinds(w) == ["expected", "expired", "recommended"]
   assert notices(w) == 1
@@ -1209,19 +1212,17 @@ pub fn s18_a_legacy_lapsed_record_is_ended_test() {
   let assert Ok(Ended(DeadlinePassed)) =
     expect(w, expectation(decisions.Within(minutes(15))))
   assert kinds(w) == ["expected", "expired"]
-  // A late recommendation is still recorded after it, started expired.
-  let assert Ok(occ) =
-    world.in_tx(w, decisions.recommend_once(
+  // No try was held before it ended, so nothing can recommend it now.
+  assert world.in_tx(w, decisions.recommend_once(
       desk(),
       _,
       key:,
       proposal: proposal(),
     ))
-  assert occ.status == occurrence.Expired(DeadlinePassed)
-  let assert Ok(Recommended(again)) = attempt(w)
-  assert again.status == occurrence.Expired(DeadlinePassed)
-  assert kinds(w) == ["expected", "expired", "recommended"]
-  invariants(w)
+    == Error(decisions.KeyExpected)
+  assert kinds(w) == ["expected", "expired"]
+  // No invariant check: the head 0.5.0 wrote holds no ending until a
+  // write or the backfill gives it one.
 }
 
 /// A 0.5.0 node writes an attempt (its `record_failure`) onto a record the
@@ -1249,13 +1250,7 @@ pub fn s18_a_050_attempt_on_a_new_record_counts_test() {
   world.at(w, minutes(2))
   let a = opened(attempt(w))
   assert decisions.attempt_number(a) == 2
-  let assert Ok(occ) =
-    world.in_tx(w, decisions.recommend_once(
-      desk(),
-      _,
-      key:,
-      proposal: proposal(),
-    ))
+  let assert Ok(Recommended(occ)) = settle(w, a, Recommend(proposal()))
   assert list.length(occ.attempts) == 1
   assert occ.valid_until == Some(t(minutes(40)))
   invariants(w)
@@ -1278,4 +1273,48 @@ pub fn s07_an_attempts_due_time_goes_stale_after_an_earlier_expect_test() {
   assert decisions.attempt_due(a) == Some(t(minutes(15)))
   world.at(w, minutes(10))
   let assert Ok(Ended(DeadlinePassed)) = settle(w, a, failed())
+}
+
+// -- One door for an expected key --------------------------------------------------
+
+/// A key that has an expectation is recommended only by settling its try:
+/// `recommend_once` on it is refused `KeyExpected` and writes nothing, so a
+/// proposal about another subject cannot take the key and refuse the
+/// expectation's own redelivery.
+pub fn recommend_once_on_an_expected_key_is_refused_test() {
+  let w = world.new()
+  let _ = open15(w)
+  let about_bob =
+    decisions.proposal(
+      trigger: m1,
+      about: bob,
+      context: Manifest([], "r"),
+      recommending: Recommendation(
+        "Olá",
+        Agent("reply", "1"),
+        RuleFired("r"),
+        [],
+        vocabulary.no_reads,
+      ),
+    )
+  assert world.in_tx(w, decisions.recommend_once(
+      desk(),
+      _,
+      key:,
+      proposal: about_bob,
+    ))
+    == Error(decisions.KeyExpected)
+  assert decisions.disposition(decisions.KeyExpected) == decisions.Poisoned
+  assert kinds(w) == ["expected"]
+  // The expectation's own redelivery still finds it open.
+  let assert Ok(Open(_)) = expect(w, expectation(decisions.Within(minutes(15))))
+  // Ended or recommended, the key still has an expectation.
+  let _ = withdraw(w, "moot")
+  assert world.in_tx(w, decisions.recommend_once(
+      desk(),
+      _,
+      key:,
+      proposal: proposal(),
+    ))
+    == Error(decisions.KeyExpected)
 }
