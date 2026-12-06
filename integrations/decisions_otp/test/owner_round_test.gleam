@@ -42,15 +42,11 @@ fn request(key: String) -> isolated.Request {
 }
 
 fn sound() -> model.Model(String) {
-  model.new(fn(_, _) {
-    Ok(Recommendation(
-      "ok",
-      Rules("r", "1"),
-      RuleFired("r"),
-      [],
-      vocabulary.no_reads,
-    ))
-  })
+  model.new(fn(_, _) { Ok(answer()) })
+}
+
+fn answer() -> vocabulary.Recommendation(String) {
+  Recommendation("ok", Rules("r", "1"), RuleFired("r"), [], vocabulary.no_reads)
 }
 
 fn calls(counter: store.Store, name: String) -> Int {
@@ -63,6 +59,8 @@ fn calls(counter: store.Store, name: String) -> Int {
 pub fn a_precondition_says_skip_or_could_not_check_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.skip", None), lab.asking("finance"))
+  expect(s, desk, "k-1")
+  expect(s, desk, "k-2")
   let assert Ok(isolated.Skipped("a later trigger arrived")) =
     isolated.recommend_when(
       desk,
@@ -81,8 +79,25 @@ pub fn a_precondition_says_skip_or_could_not_check_test() {
         Error(isolated.CouldNotCheck(port_types.Contended("busy")))
       },
     )
-  // Neither wrote anything.
-  assert store.occurrences_of(s, "owner.skip", after: None, limit: 10).ids == []
+  // Neither wrote anything after its expectation.
+  assert list.map(["k-1", "k-2"], fn(key) {
+      list.map(store.entries(s, key), fn(stored) { stored.kind })
+    })
+    == [["expected"], ["expected"]]
+}
+
+/// `decisions.expect` for `key`, due within a day, about the request's
+/// subject.
+fn expect(s: store.Store, desk, key: String) -> Nil {
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key:,
+      trigger: Trigger("lab", key),
+      about: Subject("person", key),
+    ))
+  Nil
 }
 
 /// Issue 01, in the runtime: a precondition that could not check is
@@ -114,6 +129,8 @@ pub fn the_runtime_retries_a_precondition_that_could_not_check_test() {
       Error(refusal) -> Error(decisions.DeskRefused(refusal))
     }
   }
+  expect(s, desk, "check-1")
+  expect(s, desk, "skip-1")
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
       use Nil <- result.try(store.backlog(s).submit(tx, "check-1", ""))
@@ -129,8 +146,8 @@ pub fn the_runtime_retries_a_precondition_that_could_not_check_test() {
     )
   assert lab.wait_until(
     fn() {
-      store.occurrences_of(s, "owner.check", after: None, limit: 10).ids
-      == ["check-1"]
+      list.map(store.entries(s, "check-1"), fn(stored) { stored.kind })
+      |> list.contains("recommended")
       && store.backlog(s).claim_trigger() == Ok(None)
     },
     within: 5000,
@@ -230,31 +247,41 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
         by: deadline,
       ))
   })
-  store.advance(s, duration.minutes(2))
-  let before = store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
-  let failing =
-    model.new(fn(_, _) { Error(model.failure(model.Raised("down"))) })
-  let assert Ok(isolated.Ended(ending.DeadlinePassed)) =
-    isolated.recommend(
-      desk,
-      in: store.transaction(s, _),
-      request: request("od-1"),
-      model: failing,
-    )
-  // Only the expiry the lost wake-up would have written; no failure.
-  let assert Ok(decisions.NotBegun(was)) = before
-  assert store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
-    == Ok(decisions.NotBegun(
-      occurrence.Pending(..was, ended: Some(ending.DeadlinePassed)),
-    ))
+  // A model whose try was taken before the deadline and that answers after
+  // it: its recommendation is kept, already expired.
   let assert Ok(isolated.Recommended(late)) =
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
       request: request("od-2"),
-      model: sound(),
+      model: model.new(fn(_, _) {
+        store.advance(s, duration.minutes(2))
+        Ok(answer())
+      }),
     )
   assert late.status == occurrence.Expired(ending.DeadlinePassed)
+  // Past the deadline the try is never taken, so no model runs: only the
+  // expiry the lost wake-up would have written; no failure.
+  let before = store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
+  let ran = process.new_subject()
+  let watched =
+    model.new(fn(_, _) {
+      process.send(ran, Nil)
+      Error(model.failure(model.Raised("down")))
+    })
+  let assert Ok(isolated.Ended(ending.DeadlinePassed)) =
+    isolated.recommend(
+      desk,
+      in: store.transaction(s, _),
+      request: request("od-1"),
+      model: watched,
+    )
+  assert process.receive(ran, 0) == Error(Nil)
+  let assert Ok(decisions.NotBegun(was)) = before
+  assert store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
+    == Ok(decisions.NotBegun(
+      occurrence.Pending(..was, ended: Some(ending.DeadlinePassed)),
+    ))
   assert store.queue(s, "finance") == []
 }
 
@@ -278,15 +305,19 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
       about: Subject("person", "lr-1"),
       by: deadline,
     ))
-  store.advance(s, duration.minutes(2))
-  let assert Ok(decisions.LapsedBefore(_)) =
-    store.transaction(s, decisions.wake(desk, _, occurrence: "lr-1"))
+  // The try is taken before the deadline; the wake-up expires the record
+  // while the model runs, and the model answers after it.
   let assert Ok(isolated.Recommended(late)) =
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
       request: request("lr-1"),
-      model: sound(),
+      model: model.new(fn(_, _) {
+        store.advance(s, duration.minutes(2))
+        let assert Ok(decisions.LapsedBefore(_)) =
+          store.transaction(s, decisions.wake(desk, _, occurrence: "lr-1"))
+        Ok(answer())
+      }),
     )
   let assert ["expected", "expired", "recommended"] =
     list.map(late.entries, fn(e) { entry.kind(e.event) })

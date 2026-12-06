@@ -31,6 +31,7 @@
 //// | S21b | `withdraw_expectation` races `settle` (Recommend, Failed, GaveUp): one ending, one notice; a late output after it is kept and inert |
 //// | S21c | wake-ups race late settles, attempts and withdrawals at `recommend_by`: one expiry, one notice, a late output after it inert |
 //// | S21d | one job delivered to eight workers looping attempt and settle: one outcome per number, a single ending |
+//// | S21e | one job delivered to eight workers at once through `isolated.recommend`, every model started before any settles: one failed attempt per round, then one recommendation |
 ////
 //// A database adapter's test runs them like this:
 ////
@@ -237,6 +238,10 @@ pub fn scenarios() -> List(Scenario(tx)) {
     Scenario(
       "S21d one job delivered to eight workers",
       s21_duplicated_deliveries,
+    ),
+    Scenario(
+      "S21e one job delivered to eight workers through isolated.recommend",
+      s21_shipped_helper,
     ),
   ]
 }
@@ -2916,16 +2921,24 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
   let submit = fn(batch: List(Int)) {
     transaction(target, fn(tx) {
       list.try_each(batch, fn(n) {
-        target.backlog.submit(
-          tx,
-          prefix <> "-" <> int.to_string(n),
-          case n % 3 {
-            0 -> "auto"
-            1 -> "held"
-            _ -> "ask"
-          },
+        let key = prefix <> "-" <> int.to_string(n)
+        let #(chosen, payload) = case n % 3 {
+          0 -> #(automatic, "auto")
+          1 -> #(held, "held")
+          _ -> #(asked, "ask")
+        }
+        // The trigger is expected with its job, so the worker settles a try.
+        use Nil <- result.try(
+          expect_for_a_day(
+            chosen,
+            tx,
+            key:,
+            trigger: Trigger("stress", key),
+            about: ana,
+          )
+          |> result.map_error(decisions.describe),
         )
-        |> store_text
+        target.backlog.submit(tx, key, payload) |> store_text
       })
     })
   }
@@ -3043,8 +3056,8 @@ fn await_kill(kills: process.Subject(Nil)) -> Result(Nil, String) {
 
 fn within_attempted(
   target: Target(tx),
-  body: fn(tx) -> Result(isolated.Attempted(String), Refusal),
-) -> Result(isolated.Attempted(String), Refusal) {
+  body: fn(tx) -> Result(a, Refusal),
+) -> Result(a, Refusal) {
   case within(target, body) {
     Ok(value) -> Ok(value)
     Error(Refused(refusal)) -> Error(refusal)
@@ -4327,5 +4340,120 @@ fn s21_duplicated_deliveries(
     }),
   )
   use Nil <- result.try(ex_no_breaks("S21d", ex_tally("S21d", tags)))
+  invariants(target, [desk])
+}
+
+/// S21e: one job delivered to eight workers at once through the shipped
+/// helper, `isolated.recommend`, for three rounds whose models all fail,
+/// then a round whose models all answer. Every model starts only once all
+/// eight have taken their try, so each round's workers hold one number:
+/// one failed attempt per round, then one recommendation.
+fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
+  let desk =
+    desk(target, point(unique(target, "s21-helper"), None), asking("finance"))
+  let workers = 8
+  let rounds = 3
+  let trials = int.max(2, load.a1_trials / 8)
+  use Nil <- result.try(
+    list.try_each(numbers(1, trials), fn(_trial) {
+      let key = unique(target, "helper")
+      use _ <- result.try(ex_expect(
+        target,
+        desk,
+        key,
+        decisions.Within(duration.minutes(30)),
+      ))
+      use Nil <- result.try(
+        list.try_each(numbers(1, rounds + 1), fn(round) {
+          // A gate: each model sends its own subject and waits on it; the
+          // gate lets them all go once every worker's model has started.
+          let handoff = process.new_subject()
+          process.spawn(fn() {
+            let ready = process.new_subject()
+            process.send(handoff, ready)
+            let gates =
+              list.filter_map(numbers(1, workers), fn(_) {
+                process.receive(ready, 10_000)
+              })
+            list.each(gates, process.send(_, Nil))
+          })
+          let assert Ok(ready) = process.receive(handoff, 5000)
+          let answers =
+            race(numbers(1, workers), fn(worker) {
+              let model =
+                model.new(fn(_, _) {
+                  let gate = process.new_subject()
+                  process.send(ready, gate)
+                  let _ = process.receive(gate, 10_000)
+                  case round > rounds {
+                    True ->
+                      Ok(Recommendation(
+                        output: "out-" <> int.to_string(worker),
+                        by: Rules("rules", "1"),
+                        explanation: RuleFired("stress"),
+                        signals: [fact.set(score(), 0.5)],
+                        reads: vocabulary.no_reads,
+                      ))
+                    False -> Error(ex_failure(worker, round))
+                  }
+                })
+              isolated.recommend(
+                desk,
+                in: within_attempted(target, _),
+                request: isolated.Request(
+                  source: "stress",
+                  key:,
+                  trigger: Trigger(kind: "stress", id: key),
+                  about: ana,
+                  context: Manifest(
+                    refs: [Ref("input", key, "1")],
+                    renderer: "stress-1",
+                  ),
+                  sources: model.recorded(context: [], reads: []),
+                ),
+                model:,
+              )
+            })
+          use answers <- result.try(
+            list.try_map(answers, fn(answer) {
+              answer |> result.map_error(decisions.describe)
+            }),
+          )
+          use audited <- result.try(ex_audit(target, desk, key))
+          case round > rounds {
+            False ->
+              expect(
+                audited.failed == round
+                  && audited.fate == StillOpen
+                  && list.all(answers, fn(answer) {
+                  case answer {
+                    isolated.Failed(..) -> True
+                    _ -> False
+                  }
+                }),
+                key
+                  <> " after failing round "
+                  <> int.to_string(round)
+                  <> ": "
+                  <> string.inspect(audited),
+              )
+            True ->
+              expect(
+                audited.failed == rounds
+                  && audited.fate == RecommendedOnTime
+                  && list.all(answers, fn(answer) {
+                  case answer {
+                    isolated.Recommended(_) -> True
+                    _ -> False
+                  }
+                }),
+                key <> " after the answering round: " <> string.inspect(audited),
+              )
+          }
+        }),
+      )
+      Ok(Nil)
+    }),
+  )
   invariants(target, [desk])
 }

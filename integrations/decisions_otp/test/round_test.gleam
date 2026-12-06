@@ -366,6 +366,16 @@ pub fn a_precondition_that_fails_recommends_nothing_test() {
       }
     }
   }
+  list.each(["t-1", "t-2"], fn(key) {
+    let assert Ok(Nil) =
+      store.transaction(s, lab.expect(
+        desk,
+        _,
+        key:,
+        trigger: Trigger("lab", key),
+        about: lab.ana,
+      ))
+  })
   lab.within(s, store.put(_, "latest", "ana", "t-2"))
   let assert Ok(isolated.Skipped(_)) =
     isolated.recommend_when(
@@ -383,8 +393,11 @@ pub fn a_precondition_that_fails_recommends_nothing_test() {
       model: sound,
       holds: latest("t-2"),
     )
-  assert store.occurrences_of(s, "item8.auto", after: None, limit: 10).ids
-    == ["t-2"]
+  // t-1 holds its expectation only; t-2 was recommended.
+  assert list.map(["t-1", "t-2"], fn(key) {
+      list.map(store.entries(s, key), fn(stored) { stored.kind })
+    })
+    == [["expected"], ["expected", "recommended", "policy_applied", "released"]]
 }
 
 /// Item 9. A subscriber that dropped hints is told so, even when nothing

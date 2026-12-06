@@ -579,3 +579,62 @@ pub fn a_tool_that_reads_after_its_child_was_killed_counts_in_the_run_test() {
   let assert Ok(recommendation) = model.run(outer, context(), sources)
   assert vocabulary.received(recommendation.reads) == [ledger]
 }
+
+/// One job delivered to two workers at once, both models failing: the
+/// record keeps one failed attempt for the one try, because each worker
+/// takes its try before its model runs and the second settles a stale
+/// number.
+pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("lab.twice", None), lab.proceeding())
+  let key = "m-twice"
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key:,
+      trigger: Trigger("lab", key),
+      about: lab.ana,
+    ))
+  let ready = process.new_subject()
+  let go = process.new_subject()
+  let finished = process.new_subject()
+  let fails =
+    model.new(fn(_, _) {
+      process.send(ready, Nil)
+      let _ = process.receive(go, 5000)
+      Error(model.failure(model.ProviderFailed("llm", "timed out")))
+    })
+  let request =
+    isolated.Request(
+      source: "isolated_test",
+      key:,
+      trigger: Trigger("lab", key),
+      about: lab.ana,
+      context: context(),
+      sources: model.recorded(context: [], reads: []),
+    )
+  list.each([1, 2], fn(_) {
+    process.spawn(fn() {
+      let outcome =
+        isolated.recommend(
+          desk,
+          in: store.transaction(s, _),
+          request:,
+          model: fails,
+        )
+      process.send(finished, outcome)
+    })
+  })
+  // Both models run before either settles.
+  let assert Ok(Nil) = process.receive(ready, 5000)
+  let assert Ok(Nil) = process.receive(ready, 5000)
+  process.send(go, Nil)
+  process.send(go, Nil)
+  let assert Ok(Ok(_)) = process.receive(finished, 5000)
+  let assert Ok(Ok(_)) = process.receive(finished, 5000)
+  assert list.count(store.entries(s, key), fn(stored) {
+      stored.kind == "attempt_failed"
+    })
+    == 1
+}

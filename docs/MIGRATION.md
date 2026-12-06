@@ -240,14 +240,19 @@ model.repeat_may_differ(failure.cause)
 
 - `isolated.Attempted`'s `Superseded(event)` and `Lapsed(deadline)` are one
   `Ended(cause: ending.ExpiryCause)`.
-- `isolated.recommend` settles a failed model's try (`attempt`, then
-  `settle` with `Failed`), so a failure needs an expectation: expect the key
-  in the transaction that admits the job, or a failed model is refused
-  `NotExpected`. After the expectation lapsed, a failed model writes only the
-  missing expiry and answers `Ended(DeadlinePassed)`.
-- The shared stress suite has twenty-nine scenarios: S21a to S21d race
-  `attempt`, `settle` and `withdraw_expectation`. An adapter that runs the
-  suite by index adds four.
+- `isolated.recommend` and `recommend_when` work an expected key: they take
+  the key's try before the model runs and settle it after, with `Recommend`
+  or `Failed`, so one job delivered to several workers settles one outcome
+  per try. Expect the key in the transaction that admits the job: a key
+  nothing expects is refused `NotExpected` before the model runs. A key that
+  ended answers `Ended(cause)` and runs no model. A precondition that says
+  skip leaves the try unsettled. `in:` is now a transaction over the opaque
+  `isolated.Step`; `store.transaction(s, _)` and
+  `decisions_postgres.refusing(db, _)` are passed as before.
+- The shared stress suite has thirty scenarios: S21a to S21d race
+  `attempt`, `settle` and `withdraw_expectation`, and S21e races one job
+  through `isolated.recommend`. An adapter that runs the suite by index adds
+  five.
 
 ```gleam
 // Before

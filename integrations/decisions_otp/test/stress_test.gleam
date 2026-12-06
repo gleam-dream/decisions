@@ -158,7 +158,11 @@ pub fn s21d_duplicated_deliveries_test() {
   run("S21d ")
 }
 
+pub fn s21e_the_shipped_helper_test() {
+  run("S21e ")
+}
+
 /// Every scenario has a test above.
 pub fn every_scenario_is_run_test() {
-  assert list.length(stress.names()) == 29
+  assert list.length(stress.names()) == 30
 }
