@@ -11,8 +11,21 @@ signature and fixes a lost read; it still accepts `decisions` 0.5 and
 - A `Succeeded` result of a listed tool is a read whatever the listed
   definition's output codec reads today. Under 0.1.0, a run recorded before
   a change to a read tool's output was recommended without that read, its
-  evidence or the signals computed from it: re-admit such a run where it
-  was filed with no reads.
+  evidence or the signals computed from it.
+
+  Such an occurrence cannot be repaired by admitting the run again:
+  `recommend_once` with its key finds the occurrence already recorded and
+  writes nothing, and a record is never rewritten. To find one, look for a
+  recommendation explained by a Fabric run (`RunAnswer` or `RunAction`) that
+  holds no reads while its run, if Fabric still retains it, made calls of a
+  listed read tool. It stays on the record as it was recorded. If it is
+  not yet released, an event its point declares (`decisions.superseded_by`),
+  reported about its subject with `decisions.happened`, supersedes it as any
+  other; either way, a correct
+  recommendation comes from a new request under a new key, admitted by
+  0.2.0. 0.1.0 was tagged for less than a day, and its only known consumer
+  never deployed it.
+
 - A `Reconciled` result is a read unless it is Fabric's form for a
   reconciled failure (`{"error": ..}`) or note (`{"unconfirmed": ..}`).
 - `replayed` fails with `ReadFailed(read, argument, reason)` when a recorded
