@@ -87,8 +87,9 @@ pub type Head {
     /// decoding an entry. One exception, as for `attempts` and
     /// `last_failure`: a PostgreSQL head written before its migration 5,
     /// or since by a node of the previous release, reads `None`, `0` and
-    /// `None` until its record is written again or the head is backfilled
-    /// (ADR 0092). Its status is right whatever these three say.
+    /// `None` until a node of this release writes its record again or the
+    /// head is backfilled (ADR 0092). Its status is right whatever these
+    /// three say.
     ended: Option(Ending),
     /// The failed attempts on the record. They all come before the
     /// recommendation, so the count stops growing once it exists. `0` on

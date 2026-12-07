@@ -50,8 +50,8 @@ pub type ExpiryCause {
 /// fold writes no other pair, `decoder` refuses one, and an adapter's head
 /// holds an ending exactly when its status is `Expired` (a PostgreSQL head
 /// written before its migration 5, or since by a node of the previous
-/// release, holds none until it is written again or backfilled). One cause
-/// type serves both stages (ADR 0092 says why).
+/// release, holds none until a node of this release writes it again or it
+/// is backfilled). One cause type serves both stages (ADR 0092 says why).
 pub type Ending {
   /// The expectation ended before anything was recommended: it lapsed, was
   /// withdrawn, given up or superseded. A recommendation that came after a

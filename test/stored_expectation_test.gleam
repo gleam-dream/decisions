@@ -243,6 +243,27 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
   assert known.status != occurrence.Expired(ending.DeadlinePassed)
 }
 
+/// A deadline past the year 9999 is not written in either new member,
+/// alone or beside the other, as it would not decode: what the store
+/// refuses to read it refuses to write. A coinciding one stays
+/// `valid_until`, as 0.5.0 wrote it.
+pub fn a_deadline_past_the_year_9999_is_not_written_test() {
+  let past = at(253_402_300_800_000)
+  let last = at(253_402_300_799_999)
+  let refused = [
+    expected(Some(past), None),
+    expected(Some(at(1_800_000_900_000)), Some(past)),
+    expected(Some(last), Some(past)),
+  ]
+  list.each(refused, fn(event) {
+    assert #(event, result.is_error(entry.to_stored(event, wire.text())))
+      == #(event, True)
+  })
+  let assert Ok(_) = entry.to_stored(expected(Some(last), None), wire.text())
+  let assert Ok(_) =
+    entry.to_stored(expected(Some(past), Some(past)), wire.text())
+}
+
 /// The two new members decode strictly: a decision deadline without
 /// `recommend_by`, one earlier than it, a null member and an instant past
 /// the year 9999 are not entries any version writes, and do not decode.

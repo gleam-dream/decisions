@@ -115,13 +115,15 @@ with a give-up's failure and expects it back whole.
 
 ### Coverage counts the new endings
 
-`learning.Coverage` gains `withdrawn_before` and `gave_up_before`, and a
-record whose expectation lapsed, was withdrawn or given up counts as such
-also when a late recommendation came after it; before, it counted only as
-expected. Only an expected record counts by its ending, so the columns
-partition `expected`; a record that only ever held failed attempts, which
-0.5 counted as superseded when it was, counts in none. A constructor or a
-pattern that names every field adds the two.
+`learning.Coverage` gains `recommended_in_time`, `withdrawn_before` and
+`gave_up_before`, and a record whose expectation lapsed, was withdrawn or
+given up counts as such also when a late recommendation came after it;
+before, it counted only as expected. An expected record recommended before
+its expectation ended counts as `recommended_in_time`, so the other
+columns partition `expected`: each expected record counts in exactly one.
+A record that only ever held failed attempts, which 0.5 counted as
+superseded when it was, counts in none. A constructor or a pattern that
+names every field adds the three.
 
 ### `expect` takes an expectation with its deadline
 
@@ -306,15 +308,30 @@ Ok(isolated.Ended(_cause)) -> done()
 
 ## decisions_postgres
 
-- Migration 5 adds the head's `ended`, `attempts` and `last_failure` columns
-  as a catalog change, reading and rewriting no row, and the append of
-  eighteen arguments that writes them, which the store calls: run
-  `decisions_postgres.migrate` before a 0.6.0 node starts. A head written
-  before it reads the three as none until its record is written again; its
-  status column is right whatever they say. A node still on 0.5.0 that
-  writes after the migration leaves them none too: migration 5 replaces the
-  old append so that it resets them. The step waits at most five seconds
-  for a lock; if it gives up, run `migrate` again.
+- Migration 5 adds the head's `ended` and `last_failure` columns as nullable
+  `text` holding JSON, as entries do (`jsonb` refuses U+0000, which a
+  failure's reason may hold), and `attempts` as an `integer` with a constant
+  default, so it is a catalog change that reads and rewrites no row. It adds
+  the `decisions_append` of eighteen arguments that writes them, which the
+  store calls: run `decisions_postgres.migrate` before a 0.6.0 node starts.
+- A head written before it reads the three as none until a 0.6.0 node writes
+  its record again or the head is backfilled; its status column is right
+  whatever they say. Only `decisions_postgres.head`, `Inspection.head` and
+  the queue reads that return a head show the gap.
+- Version 1's append of fifteen arguments stays, so a node still on 0.5.0
+  keeps running; migration 5 replaces it so that a head such a node writes
+  leaves the three none too, rather than keeping an ending its new status
+  contradicts.
+- Once it holds the migration's advisory lock, the step waits at most five
+  seconds for each lock it takes after, first its `ALTER`'s on
+  `decisions_occurrences`, so it fails rather than queue every query behind a
+  long transaction; if it gives up, run `migrate` again. The wait for the
+  advisory lock itself, held while another node migrates, is not bounded.
+- The release's second migration, its fence (the old `decisions_load` and
+  `decisions_append` refuse, so a node on core 0.5 can neither read nor
+  write), and `backfill_heads`, which fills the three columns from each
+  record's entries wherever they are unknown, come with the integration's
+  release.
 - `scripts/test-postgres.sh s21` runs the S21 scenarios and the S22
   expectation races against PostgreSQL ten times each.
 
