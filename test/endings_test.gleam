@@ -204,7 +204,8 @@ pub fn recommend_once_after_a_withdrawal_records_it_expired_test() {
 }
 
 /// Coverage counts a record by how its expectation ended before anything
-/// was recommended, also when a late recommendation came after (fix b).
+/// was recommended, also when a late recommendation came after (fix b),
+/// and one recommended in time as such: the columns sum to `expected`.
 pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
   let memory = fresh()
   let ended = [
@@ -235,9 +236,12 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
     "gave-up-late", "in-time", "open",
   ]
   let records = list.map(keys, read_record(memory, _))
-  assert learning.coverage(records)
+  let c = learning.coverage(records)
+  assert partition(c) == c.expected
+  assert c
     == learning.Coverage(
       expected: 8,
+      recommended_in_time: 1,
       superseded_before: 0,
       lapsed_before: 2,
       still_expected: 1,
@@ -246,9 +250,9 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
     )
 }
 
-/// Coverage's columns partition the expected records: an ending is counted
-/// only for a record that was expected, so a record that only ever held
-/// failed attempts counts nowhere, whatever ended it.
+/// Coverage's columns partition the expected records: each expected
+/// record counts in exactly one, and a record that only ever held failed
+/// attempts counts nowhere, whatever ended it.
 pub fn coverage_counts_endings_only_of_expected_records_test() {
   let memory = fresh()
   written.write(memory, "attempts-only", [
@@ -273,18 +277,25 @@ pub fn coverage_counts_endings_only_of_expected_records_test() {
   assert c
     == learning.Coverage(
       expected: 1,
+      recommended_in_time: 0,
       superseded_before: 0,
       lapsed_before: 0,
       still_expected: 0,
       withdrawn_before: 0,
       gave_up_before: 1,
     )
-  assert c.superseded_before
-    + c.lapsed_before
-    + c.withdrawn_before
-    + c.gave_up_before
-    + c.still_expected
-    <= c.expected
+  assert partition(c) == c.expected
+}
+
+/// The sum of coverage's columns other than `expected`: every expected
+/// record counts in exactly one, so it is `expected`.
+fn partition(c: learning.Coverage) -> Int {
+  c.recommended_in_time
+  + c.superseded_before
+  + c.lapsed_before
+  + c.withdrawn_before
+  + c.gave_up_before
+  + c.still_expected
 }
 
 /// A delegate occurrence that began expired after its expectation was

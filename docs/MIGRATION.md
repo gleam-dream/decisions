@@ -107,13 +107,15 @@ with a give-up's failure and expects it back whole.
 
 ### Coverage counts the new endings
 
-`learning.Coverage` gains `withdrawn_before` and `gave_up_before`, and a
-record whose expectation lapsed, was withdrawn or given up counts as such
-also when a late recommendation came after it; before, it counted only as
-expected. Only an expected record counts by its ending, so the columns
-partition `expected`; a record that only ever held failed attempts, which
-0.5 counted as superseded when it was, counts in none. A constructor or a
-pattern that names every field adds the two.
+`learning.Coverage` gains `recommended_in_time`, `withdrawn_before` and
+`gave_up_before`, and a record whose expectation lapsed, was withdrawn or
+given up counts as such also when a late recommendation came after it;
+before, it counted only as expected. An expected record recommended before
+its expectation ended counts as `recommended_in_time`, so the other
+columns partition `expected`: each expected record counts in exactly one.
+A record that only ever held failed attempts, which 0.5 counted as
+superseded when it was, counts in none. A constructor or a pattern that
+names every field adds the three.
 
 ## decisions_otp
 

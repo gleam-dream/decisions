@@ -480,6 +480,7 @@ pub fn the_lapsed_record_is_counted_in_coverage_test() {
   assert learning.coverage([record])
     == learning.Coverage(
       expected: 1,
+      recommended_in_time: 0,
       superseded_before: 0,
       lapsed_before: 1,
       still_expected: 0,

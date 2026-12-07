@@ -1440,7 +1440,8 @@ pub fn candidate_under(
 
 /// How triggers fared before a recommendation, for coverage: of the
 /// records read, how many began with an expectation (`decisions.expect` or
-/// `decisions.expect_until`); how many of those ended before anything was
+/// `decisions.expect_until`); how many of those were recommended before
+/// their expectation ended; how many ended before anything was
 /// recommended, by how they ended: a newer event superseded it, it lapsed
 /// at its own deadline (the expiry written: a record lapsed by the clock
 /// whose wake-up has not run yet still counts as expected), the
@@ -1448,12 +1449,14 @@ pub fn candidate_under(
 /// with nothing recommended (work in flight, or a worker that died for
 /// good). A record counts by the ending before its recommendation also
 /// when a late recommendation came after it, so a withdrawal or a give-up
-/// is never hidden by a model that answered too late. The columns partition
-/// `expected`: a record never expected, one that only ever held failed
+/// is never hidden by a model that answered too late. The columns other
+/// than `expected` partition it: each expected record counts in exactly
+/// one, and a record never expected, one that only ever held failed
 /// attempts, counts in none of them, whatever ended it.
 pub type Coverage {
   Coverage(
     expected: Int,
+    recommended_in_time: Int,
     superseded_before: Int,
     lapsed_before: Int,
     still_expected: Int,
@@ -1472,8 +1475,9 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
   }
   // A record counts by how its expectation ended before anything was
   // recommended, whether or not a late recommendation came after.
-  // Only an expected record counts by its ending, so the columns partition
-  // `expected`.
+  // Only an expected record counts by its ending, and one recommended
+  // before any ending counts as recommended in time, so the columns
+  // partition `expected`.
   let ended = fn(sum: Coverage, was: Bool, cause: Option(ending.ExpiryCause)) {
     case was, cause {
       False, _ -> sum
@@ -1488,11 +1492,18 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
       True, None -> sum
     }
   }
-  list.fold(records, Coverage(0, 0, 0, 0, 0, 0), fn(sum, record) {
+  list.fold(records, Coverage(0, 0, 0, 0, 0, 0, 0), fn(sum, record) {
     case record {
-      decisions.Begun(known) ->
-        expected(sum, occurrence.was_expected(known))
-        |> ended(occurrence.was_expected(known), occurrence.ended_before(known))
+      decisions.Begun(known) -> {
+        let was = occurrence.was_expected(known)
+        let before = occurrence.ended_before(known)
+        let sum = expected(sum, was) |> ended(was, before)
+        case was, before {
+          True, None ->
+            Coverage(..sum, recommended_in_time: sum.recommended_in_time + 1)
+          _, _ -> sum
+        }
+      }
       decisions.NotBegun(pending) -> {
         let sum =
           expected(sum, pending.expected)
