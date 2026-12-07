@@ -139,10 +139,13 @@ Ok(isolated.Ended(_cause)) -> done()
   `decisions_postgres.migrate` before a 0.6.0 node starts. A head written
   before it reads the three as none until a 0.6.0 node writes its record
   again or the head is backfilled; its status column is right whatever they
-  say. A node still on 0.5.0 that
-  writes after the migration leaves them none too: migration 5 replaces the
-  old append so that it resets them. The step waits at most five seconds
-  for a lock; if it gives up, run `migrate` again.
+  say. A node still on 0.5.0 that writes after the migration leaves them none
+  too: migration 5 replaces the old append so that it resets them. Once it
+  holds the migration's advisory lock, the step waits at most five seconds
+  for each lock it takes after, first its `ALTER`'s on
+  `decisions_occurrences`, so it fails rather than queue every query behind a
+  long transaction; if it gives up, run `migrate` again. The wait for the
+  advisory lock itself, held while another node migrates, is not bounded.
 
 # Migrating to decisions_fabric 0.2
 
