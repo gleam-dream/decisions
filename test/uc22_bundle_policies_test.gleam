@@ -39,6 +39,7 @@ import json/blueprint/codec
 import support/held
 import support/policies
 import support/world.{type World}
+import support/written
 
 /// What an order desk can be told to do.
 pub type Command {
@@ -961,6 +962,88 @@ pub fn a_hand_over_nobody_judged_comes_back_test() {
       decisions.judging(c) |> bundle.keep(named("followup"), reason: None),
     ))
     == Error(decisions.ItemUnjudged("invoice"))
+}
+
+/// A delegate key whose expectation ended before the hand-over (it
+/// lapsed, was withdrawn or given up) still returns to its bundle when
+/// `take` records the hand-over there: the occurrence begins expired, and
+/// the bundle gets it back unjudged with how it ended, so it never waits
+/// for ever. The ending admitted the settlement notice; the return could
+/// not be sent then, as nothing had been handed over.
+pub fn a_delegate_key_ended_before_the_hand_over_returns_test() {
+  let endings = [
+    #("order-140", None, "expired"),
+    #(
+      "order-141",
+      Some(ending.Withdrawn("customer left")),
+      "withdrawn: customer left",
+    ),
+    #(
+      "order-142",
+      Some(
+        ending.GaveUp(model.Failure(
+          cause: model.ProviderFailed("llm", "timed out"),
+          evidence: [],
+          reads: vocabulary.no_reads,
+        )),
+      ),
+      "gave up: the provider llm failed: timed out",
+    ),
+  ]
+  list.each(endings, fn(case_) {
+    let #(order_key, cause, said) = case_
+    let w = world.new()
+    let key = order_key <> "/invoice/1"
+    let trigger = Trigger(kind: "hand_over", id: key)
+    let assert Ok(Nil) = case cause {
+      // Lapsed through the public verb: a deadline already past.
+      None ->
+        world.in_tx(w, decisions.expect_until(
+          review_desk(True),
+          _,
+          key:,
+          trigger:,
+          about: world.ana,
+          valid_until: world.t0(),
+        ))
+      Some(cause) -> {
+        written.write(w.db, key, [
+          entry.Expected(
+            point: "invoice-review",
+            trigger:,
+            subject: world.ana,
+            recommend_by: None,
+            decide_by: None,
+          ),
+          entry.Expired(cause),
+        ])
+        Ok(Nil)
+      }
+    }
+    let d = order_desk(True)
+    let _ = recommend(w, d, order_key, order_77())
+    let taken = world.read(w, review_desk(True), key)
+    let assert occurrence.Expired(_) = taken.status
+    let back = world.read(w, d, order_key)
+    assert #(order_key, occurrence.outstanding(back)) == #(order_key, [])
+    // The last return makes the bundle due: its wake-up asks again.
+    wake_bundle(w, d, order_key)
+    let c = card(w, d, order_key, ana)
+    assert #(
+        order_key,
+        list.contains(
+          view.marks(decisions.shown(c)),
+          view.ItemMark(
+            "invoice",
+            "needs_you",
+            None,
+            Some(said),
+            Some("invoice-review"),
+          ),
+        ),
+      )
+      == #(order_key, True)
+  })
 }
 
 pub fn a_bundle_that_settles_first_recalls_its_delegate_test() {

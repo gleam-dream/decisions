@@ -2074,8 +2074,16 @@ fn begin(
           settled: option.then(pending, fn(pending) { pending.ended }) != None,
         )
       case recommended.status, own_passed {
-        // Expired before it began: kept on the record, nothing more runs.
-        occurrence.Expired(_), _ -> save(desk, tx, draft)
+        // Expired before it began: kept on the record, and no policy runs.
+        // An ending written before admitted the notice, but nothing had
+        // been handed over then, so the return is sent now.
+        occurrence.Expired(_), _ -> {
+          use current <- result.try(save(desk, tx, draft))
+          case draft.settled {
+            True -> settling(desk, tx, current) |> result.replace(current)
+            False -> Ok(current)
+          }
+        }
         // Its own deadline has passed already: expired at once, no policy.
         _, True ->
           add(draft, entry.Expired(ending.DeadlinePassed))
