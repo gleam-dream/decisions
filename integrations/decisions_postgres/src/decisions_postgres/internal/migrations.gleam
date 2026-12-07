@@ -287,7 +287,8 @@ pub fn all() -> List(Migration) {
     // a node of this release starts.
     //
     // A head written before this step reads its three columns as NULL, 0
-    // and NULL until its record is written again. Its status column is
+    // and NULL until a node of this release writes its record again. Its
+    // status column is
     // right whatever they say, so no record reads as open that has ended;
     // only `ended`, `attempts` and `last_failure` are missing on such a
     // head, and no verb reads them (the desk folds the entries). Version
