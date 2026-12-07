@@ -428,11 +428,15 @@ fn int_text(value: Int) -> String {
   json.to_string(json.int(value))
 }
 
+/// The first millisecond of the year 10000: a deadline in a member of its
+/// own is before it, both when written and when read.
+const deadline_bound = 253_402_300_800_000
+
 /// A deadline of an `expected` entry written by 0.6.0: whole milliseconds
 /// before the end of the year 9999, the latest instant a store holds.
 fn deadline_decoder() -> Decoder(Timestamp) {
   use ms <- decode.then(decode.int)
-  case ms < 253_402_300_800_000 {
+  case ms < deadline_bound {
     True -> decode.success(wire.from_milliseconds(ms))
     False ->
       decode.failure(wire.from_milliseconds(0), "an instant before 10000-01-01")
@@ -442,8 +446,9 @@ fn deadline_decoder() -> Decoder(Timestamp) {
 /// The deadlines of an `expected` entry as stored: `valid_until` alone
 /// when the two coincide, exactly as 0.5.0 stored its one deadline;
 /// otherwise `recommend_by` and `decide_by`, each only when there is one.
-/// A pair no version reads back, a decision deadline without
-/// `recommend_by` or earlier than it, is refused.
+/// What no version reads back is refused: a decision deadline without
+/// `recommend_by` or earlier than it, and either member past the year
+/// 9999.
 fn expected_deadlines(
   recommend_by: Option(Timestamp),
   decide_by: Option(Timestamp),
@@ -452,17 +457,32 @@ fn expected_deadlines(
     Some(by), Some(decide) if by == decide ->
       Ok([#("valid_until", wire.time(by))])
     None, None -> Ok([])
-    Some(by), None -> Ok([#("recommend_by", wire.time(by))])
+    Some(by), None -> {
+      use by <- result.map(split_deadline("recommend_by", by))
+      [by]
+    }
     Some(by), Some(decide) ->
       case timestamp.compare(decide, by) {
         order.Lt -> Error("an expected entry decided before its recommend_by")
-        _ ->
-          Ok([
-            #("recommend_by", wire.time(by)),
-            #("decide_by", wire.time(decide)),
-          ])
+        _ -> {
+          use by <- result.try(split_deadline("recommend_by", by))
+          use decide <- result.map(split_deadline("decide_by", decide))
+          [by, decide]
+        }
       }
     None, Some(_) -> Error("an expected entry decided by with no recommend_by")
+  }
+}
+
+/// A deadline in a member of its own, refused where `deadline_decoder`
+/// would refuse it.
+fn split_deadline(
+  member: String,
+  at: Timestamp,
+) -> Result(#(String, Json), String) {
+  case wire.milliseconds(at) < deadline_bound {
+    True -> Ok(#(member, wire.time(at)))
+    False -> Error("an expected entry with " <> member <> " past the year 9999")
   }
 }
 
