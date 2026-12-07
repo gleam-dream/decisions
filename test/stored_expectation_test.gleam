@@ -96,18 +96,30 @@ pub fn every_stored_shape_decodes_test() {
 }
 
 /// An entry that holds 0.5.0's one deadline and either of the two is not
-/// one any version writes, and does not decode, whether the other member
-/// holds an instant or null.
+/// one any version writes, and does not decode, whichever of them holds an
+/// instant or null.
 pub fn valid_until_beside_another_deadline_does_not_decode_test() {
   let refused = [
     ",\"valid_until\":1,\"recommend_by\":1}",
     ",\"valid_until\":1,\"decide_by\":2}",
     ",\"valid_until\":1,\"recommend_by\":null}",
     ",\"valid_until\":1,\"decide_by\":null}",
+    ",\"valid_until\":null,\"recommend_by\":1}",
+    ",\"valid_until\":null,\"recommend_by\":1,\"decide_by\":2}",
+    ",\"valid_until\":null,\"decide_by\":2}",
   ]
   list.each(refused, fn(tail) {
     assert #(tail, decoded(head_of_text <> tail)) == #(tail, Error(Nil))
   })
+}
+
+/// No released version wrote `valid_until: null` on an `expected` entry:
+/// each left the member out when there was no deadline. A present null
+/// is not an entry any version writes, and does not decode; an absent
+/// member still reads as no deadline.
+pub fn a_null_valid_until_does_not_decode_test() {
+  assert decoded(head_of_text <> ",\"valid_until\":null}") == Error(Nil)
+  let assert Ok(_) = decoded(head_of_text <> "}")
 }
 
 /// Every row Hex decisions 0.5.0 wrote decodes and is written again by

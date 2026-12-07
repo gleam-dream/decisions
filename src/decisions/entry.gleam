@@ -761,10 +761,12 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
       use point <- decode.field("point", decode.string)
       use trigger <- decode.field("trigger", wire.trigger_decoder())
       use subject <- decode.field("subject", wire.subject_decoder())
+      // Present with an instant or absent, as every release wrote it: none
+      // wrote a null here.
       use valid_until <- decode.optional_field(
         "valid_until",
         None,
-        decode.optional(wire.time_decoder()),
+        decode.map(wire.time_decoder(), Some),
       )
       // The two members 0.6.0 writes are strict: present with an instant
       // a store can hold, or absent; never null.
