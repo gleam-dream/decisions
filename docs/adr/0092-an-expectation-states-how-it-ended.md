@@ -25,15 +25,15 @@ Recorded on 2026-12-06. Builds on [ADR-0050](0050-a-trigger-is-admitted-before-t
 
 ## Verification
 
-The tests named without a file are in `test/endings_test.gleam`; those marked deadline are in `test/deadline_per_occurrence_test.gleam`. `scripts/test.sh` runs them, and `scripts/test-postgres.sh` the PostgreSQL tests.
+`scripts/test.sh` runs the core's tests and every adapter's conformance suite; `scripts/test-postgres.sh` runs the PostgreSQL tests.
 
-- **Each ending is stored with what it carries.** `the_new_endings_are_stored_with_what_they_carry_test`, `a_withdrawn_expectation_ends_with_its_reason_test`, and `a_give_up_says_why_even_without_an_attempt_of_its_own_test` for a give-up with no failed attempt of its own.
-- **One refusal names the ending.** `read_on_a_key_given_up_refuses_it_as_given_up_test`; for a supersession, deadline `a_key_superseded_before_its_deadline_stays_refused_after_it_test` and `an_expected_key_superseded_while_the_model_runs_is_refused_test` in `test/owner_round_test.gleam`.
-- **A late recommendation is kept after a lapse, a withdrawal or a give-up.** `a_late_recommendation_begins_expired_with_the_ending_before_it_test`, `recommend_once_after_a_withdrawal_records_it_expired_test`; deadline `a_recommendation_after_the_expiry_is_recorded_expired_test`, which also shows no second settlement notice after a lapse. None shows it after a withdrawal or a give-up.
-- **Nothing follows a supersession or a recall.** `nothing_follows_a_supersession_test` (the fold), and the refusals above (the verb).
-- **The stage admits the cause.** `an_ending_holds_only_a_cause_its_stage_admits_test`: the decoder refuses the three other pairs, and the fold refuses a record not begun that says it was recalled.
-- **Coverage.** `coverage_counts_a_record_by_the_ending_before_its_recommendation_test` and `coverage_counts_endings_only_of_expected_records_test`, each asserting the columns sum to `expected`.
-- **The head keeps the ending.** `the_head_of_a_record_0_5_0_wrote_says_how_it_ended_test` in `test/stored_expectation_test.gleam`; the conformance check "the head comes back as written", which every adapter runs, and `an_adapter_that_drops_how_a_record_ended_fails_the_head_check_test` in `test/conformance_test.gleam`. Against PostgreSQL, in `integrations/decisions_postgres/test/decisions_postgres/migrations_test.gleam`: `a_failure_holding_a_nul_is_kept_on_the_head_test`, and for the exception, `a_head_written_before_version_5_reads_its_new_columns_as_none_test` and `the_old_append_leaves_the_new_head_columns_unknown_test`.
+- **Each ending is stored with what it carries**, a withdrawal its reason and a give-up its whole failure, also with no failed attempt of its own: `test/endings_test.gleam`.
+- **One refusal names every ending before a recommendation**, with its cause: `test/endings_test.gleam`; for a supersession, `test/deadline_per_occurrence_test.gleam` and `test/owner_round_test.gleam`.
+- **A recommendation after a lapse, a withdrawal or a give-up is kept and begins expired with that cause**: `test/endings_test.gleam` and `test/deadline_per_occurrence_test.gleam`. No second settlement notice after a lapse: `test/deadline_per_occurrence_test.gleam`. None checks the notice after a withdrawal or a give-up.
+- **Nothing follows a supersession or a recall**: the fold in `test/endings_test.gleam`, the refusing verbs in the tests named for the refusal above.
+- **A stage admits only its causes**, in the decoder and in the fold: `test/endings_test.gleam`.
+- **Coverage counts a record by the ending before its recommendation, and its columns partition `expected`**: `test/endings_test.gleam`.
+- **The head keeps the ending, the failed attempts and the last failure**: `test/stored_expectation_test.gleam` for records 0.5.0 wrote; the conformance suite (`decisions/conformance`, its check that the head comes back as written, which every adapter runs, and `test/conformance_test.gleam`, which shows the check catches an adapter that drops the ending). Against PostgreSQL, that a head keeps whatever a failure holds, and the exception for heads written before migration 5 or by the previous release: `integrations/decisions_postgres/test/decisions_postgres/migrations_test.gleam`.
 
 ## Alternatives
 
