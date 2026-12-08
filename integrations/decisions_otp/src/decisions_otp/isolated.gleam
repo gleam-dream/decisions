@@ -256,7 +256,10 @@ pub type Attempted(output) {
   /// an earlier delivery of the same key.
   Recommended(occurrence: Occurrence(output))
   /// The model failed; the try is settled `Failed`, and the record's failed
-  /// attempts are these, the earlier ones included. The expectation stays
+  /// attempts are these, the earlier ones included. `failure` is this
+  /// call's model's; `attempts` is the record's, which holds it unless
+  /// another holder of the same try recorded its own failure first, so the
+  /// entry for this try may be that holder's. The expectation stays
   /// open: whether and when to try again is the caller's (`attempts` counts
   /// the tries so far). `decisions/model.repeat_may_differ` says only
   /// whether the same call could answer differently.
