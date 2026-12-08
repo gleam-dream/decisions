@@ -433,11 +433,21 @@ fn cell(model: M, now: Timestamp, kind: Kind, number: Int) -> String {
     order.Eq -> "fresh"
     order.Gt -> "newer"
   }
+  // A proposal about another subject than the key's is refused, so it is
+  // a cell of its own and never fills a Recommend cell.
+  let subject = case model {
+    Empty -> None
+    MOpen(subject:, ..) | MEnded(subject:, ..) | MRec(subject:, ..) ->
+      Some(subject)
+  }
   let outcome = case kind {
     Fail -> "Failed"
     GiveUp -> "GaveUp"
-    Rec(subject) if subject == ana -> "Recommend"
-    Rec(_) -> "Recommend other"
+    Rec(proposed) ->
+      case subject {
+        Some(subject) if subject != proposed -> "Recommend other subject"
+        _ -> "Recommend"
+      }
   }
   "cell " <> state <> " x " <> outcome <> " x " <> class
 }
@@ -1111,6 +1121,19 @@ pub fn s19_liveness_from_every_tenth_state_test() {
     let _ = run(9000 + i)
     Nil
   })
+}
+
+/// A rule-table cell is the key's state against the outcome: a
+/// recommendation about another subject than the key's is never counted
+/// as one the key could take, whichever subject the key is about.
+pub fn a_cell_compares_the_proposal_with_the_keys_subject_test() {
+  let open = fn(subject) { MOpen(subject, own_trigger("k"), minutes(15), 0) }
+  assert cell(open(bob), minutes(0), Rec(ana), 1)
+    == "cell open x Recommend other subject x fresh"
+  assert cell(open(bob), minutes(0), Rec(bob), 1)
+    == "cell open x Recommend x fresh"
+  assert cell(open(ana), minutes(0), Rec(bob), 1)
+    == "cell open x Recommend other subject x fresh"
 }
 
 /// The random walks reach every outcome the model names, and every cell of
