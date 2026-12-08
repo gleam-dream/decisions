@@ -11,7 +11,7 @@ repository = { type = "github", user = "gleam-dream", repo = "decisions" }
 
 [dependencies]
 decisions = { path = "../.." }
-fabric = ">= 0.8.0 and < 0.9.0"
+fabric = ">= 0.8.1 and < 0.9.0"
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
 json_blueprint = ">= 3.0.0 and < 4.0.0"
 
