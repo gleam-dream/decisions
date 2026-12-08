@@ -187,24 +187,19 @@ pub fn s02_within_is_counted_from_the_store_clock_test() {
   invariants(w)
 }
 
-/// The clock is read after the key's lock: a port that logs its calls
-/// shows `load` of the key before `now`.
+/// The clock is read after the key's lock: a store whose clock moves on
+/// five minutes while the key is loaded resolves `Within(15m)` from the
+/// later time.
 pub fn s02_within_is_resolved_after_the_keys_lock_test() {
   let w = world.new()
   let base = memory.port()
-  let logging =
-    store.Port(
-      ..base,
-      load: fn(tx, id) {
-        world.push(tx, "calls", "load:" <> id)
-        base.load(tx, id)
-      },
-      now: fn(tx) {
-        world.push(tx, "calls", "now")
-        base.now(tx)
-      },
-    )
-  let logged =
+  let moving =
+    store.Port(..base, load: fn(tx, id) {
+      let loaded = base.load(tx, id)
+      world.at(w, minutes(5))
+      loaded
+    })
+  let moved =
     decisions.desk(
       point(),
       drives: fn(_) {
@@ -213,16 +208,16 @@ pub fn s02_within_is_resolved_after_the_keys_lock_test() {
         })
       },
       under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("support"))) },
-      over: logging,
+      over: moving,
     )
-  let assert Ok(Open(_)) =
+  let assert Ok(Open(a)) =
     world.in_tx(w, decisions.expect(
-      logged,
+      moved,
       _,
       key:,
       expectation: expectation(decisions.Within(minutes(15))),
     ))
-  assert world.all(w.db, "calls") == ["load:" <> key, "now"]
+  assert decisions.attempt_due(a) == Some(t(minutes(20)))
 }
 
 pub fn s02_a_redelivered_expect_writes_nothing_test() {
