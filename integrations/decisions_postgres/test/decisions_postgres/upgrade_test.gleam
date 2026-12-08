@@ -119,8 +119,7 @@ fn legacy(
 ) -> Nil {
   let written = entry.Entry(seq: 1, at:, event:)
   let assert Ok(stored) = entry.to_stored(written, wire.text())
-  let assert Error(occurrence.NotYet(pending)) =
-    occurrence.fold(key, [written])
+  let assert Error(occurrence.NotYet(pending)) = occurrence.fold(key, [written])
   let head = occurrence.pending_head(pending)
   assert head.due == None
   let port = decisions_postgres.port(env.store)
@@ -256,6 +255,5 @@ pub fn bound_legacy_past_the_deadline_ends_the_record_test() {
   assert record(env, desk, key).ended == Some(ending.DeadlinePassed)
   let assert Ok(Some(head)) = decisions_postgres.head(env.pool, key)
   assert head.status == store.Expired
-  assert head.ended
-    == Some(ending.BeforeRecommendation(ending.DeadlinePassed))
+  assert head.ended == Some(ending.BeforeRecommendation(ending.DeadlinePassed))
 }

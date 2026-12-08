@@ -14,10 +14,10 @@ import decisions/vocabulary.{
   RuleFired, Rules, Subject, Trigger, Validator,
 }
 import decisions/wire
-import decisions_postgres/internal/migrations
 import decisions_postgres.{
   type Follower, type Pool, type Store, type Tx, type Waker,
 }
+import decisions_postgres/internal/migrations
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int

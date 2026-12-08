@@ -928,7 +928,9 @@ fn backfill_one(
   ))
   |> pog.execute(tx)
   |> result.map(fn(returned) { returned.count })
-  |> result.map_error(fn(error) { decisions.StoreFailed(sql.store_error(error)) })
+  |> result.map_error(fn(error) {
+    decisions.StoreFailed(sql.store_error(error))
+  })
 }
 
 /// Give every record of the desk's point that has not begun and has no
