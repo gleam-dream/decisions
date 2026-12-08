@@ -1667,27 +1667,28 @@ fn own_parent(proposal: Proposal(o)) -> Result(Nil, Refusal) {
 /// point of a store: a key another point's occurrence holds is refused
 /// with `KeyTaken`, so prefix keys with something the point owns.
 ///
-/// An expectation (`expect`) and failed attempts recorded under the key
-/// stay at the start of the record. A key that a newer event superseded
-/// before it was recommended is refused with `EndedBefore(Superseded(event))`, and
-/// nothing is written, shown or released: the work in flight is moot.
+/// It is for a key nothing expects. A key that has an expectation
+/// (`expect`), open or ended, is refused `KeyExpected` and nothing is
+/// written: take its try with `attempt` before the model runs and record
+/// the output with `settle(attempt:, with: Recommend(proposal))`, which
+/// keeps the key's deadlines and a late output. Failed attempts 0.5.0 wrote
+/// under a key nobody expected stay at the start of the record. Such a key
+/// that a newer event superseded before it was recommended is refused with
+/// `EndedBefore(Superseded(event))`, and nothing is written, shown or
+/// released: the work in flight is moot.
 ///
 /// **Deadlines.** The deadline written on the recommendation is the
-/// earliest of the point's validity counted from now, the decision deadline
-/// the key's expectations carry (`decided_by`) and the proposal's
-/// (`valid_until`). When the occurrence's own deadline (the key's or the
-/// proposal's) has already passed by the store clock, the recommendation
-/// is recorded and the occurrence expires at once with
-/// `DeadlinePassed`: no policy runs and nothing is shown or released, and
-/// the expired occurrence is returned, so the late output stays on the
-/// record. That holds whether or not the wake-up that expires the key was
-/// delivered first; when it was not, the expiry is written before the
-/// recommendation, so the record has one shape either way.
+/// earliest of the point's validity counted from now and the proposal's
+/// (`valid_until`). When the proposal's has already passed by the store
+/// clock, the recommendation is recorded and the occurrence expires at
+/// once with `DeadlinePassed`: no policy runs and nothing is shown or
+/// released, and the expired occurrence is returned.
 ///
 /// **The superseding window.** `happened` supersedes what the record holds
-/// when it runs. Call `expect` with this key in the transaction that
-/// receives the trigger, and the record holds it while the model works;
-/// the window stays open only for a key that was not expected first.
+/// when it runs, and until the recommendation the record holds nothing
+/// under this key. A trigger whose key must be superseded while the model
+/// works is expected in the transaction that receives it and settled
+/// through `attempt` and `settle`.
 pub fn recommend_once(
   desk: Desk(o, k, tx),
   tx: tx,

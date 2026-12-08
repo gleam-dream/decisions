@@ -839,8 +839,6 @@ pub fn s14_withdraw_admits_one_notice_and_ends_test() {
   invariants(w)
 }
 
-/// recommend_once on a withdrawn key follows settle's Recommend column: it
-/// records the late recommendation, started expired.
 /// A recommendation after a withdrawal comes from a try taken before it,
 /// and is kept late; `recommend_once` is no door to an expected key.
 pub fn s14_a_try_settled_after_a_withdrawal_is_kept_late_test() {

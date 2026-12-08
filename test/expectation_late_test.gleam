@@ -173,7 +173,6 @@ pub fn late_after_an_unwritten_lapse_is_inert_test() {
   late_is_inert(LapsedUnwritten)
 }
 
-/// recommend_once (not settle) brings the late output in the same way.
 /// `recommend_once` is no door to a key that gave up: it is refused and
 /// writes nothing. A late output comes only from a try held before.
 pub fn recommend_once_after_a_give_up_is_refused_test() {
