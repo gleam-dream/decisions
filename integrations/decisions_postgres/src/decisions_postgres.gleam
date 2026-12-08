@@ -422,7 +422,7 @@ fn append(
     False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
-        "SELECT decisions_append_v5($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+        "SELECT decisions_append_v5($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
       )
       |> pog.parameter(pog.text(id))
       |> pog.parameter(pog.text(head.point))
@@ -448,8 +448,25 @@ fn append(
         fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
         head.last_failure,
       ))
+      |> pog.parameter(pog.nullable(pog.text, first_trigger(entries)))
       |> sql.run(tx)
       |> result.replace(Nil)
+  }
+}
+
+/// The trigger of a record's first entry, as JSON text, when `entries`
+/// begin the record: the append keeps it on the head, for
+/// `queue.expectations`. It is read in Gleam, not by PostgreSQL's `json`
+/// operators, which refuse an escaped U+0000 anywhere in the event; as
+/// JSON text it keeps whatever the trigger holds. `None` when the entries
+/// do not begin the record, or the first holds no trigger.
+fn first_trigger(entries: List(Stored)) -> Option(String) {
+  case entries {
+    [Stored(seq: 1, event:, ..), ..] ->
+      json.parse(event, decode.at(["trigger"], wire.trigger_decoder()))
+      |> result.map(fn(trigger) { json.to_string(wire.trigger(trigger)) })
+      |> option.from_result
+    _ -> None
   }
 }
 
@@ -869,7 +886,7 @@ pub fn backfill_heads(
     use ids <- result.try(
       pog.query(
         "SELECT id FROM decisions_occurrences
-          WHERE (attempts IS NULL OR trigger_kind IS NULL) AND id > $1
+          WHERE (attempts IS NULL OR first_trigger IS NULL) AND id > $1
           ORDER BY id LIMIT $2",
       )
       |> pog.parameter(pog.text(after))
@@ -922,9 +939,8 @@ fn backfill_one(
             last_failure = CASE WHEN attempts IS NULL THEN $4
                                 ELSE last_failure END,
             attempts = coalesce(attempts, $3),
-            trigger_kind = coalesce(trigger_kind, $5),
-            trigger_id = coalesce(trigger_id, $6)
-      WHERE id = $1 AND (attempts IS NULL OR trigger_kind IS NULL)",
+            first_trigger = coalesce(first_trigger, $5)
+      WHERE id = $1 AND (attempts IS NULL OR first_trigger IS NULL)",
   )
   |> pog.parameter(pog.text(id))
   |> pog.parameter(pog.nullable(
@@ -936,8 +952,7 @@ fn backfill_one(
     fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
     head.last_failure,
   ))
-  |> pog.parameter(pog.text(trigger.kind))
-  |> pog.parameter(pog.text(trigger.id))
+  |> pog.parameter(pog.text(json.to_string(wire.trigger(trigger))))
   |> pog.execute(tx)
   |> result.map(fn(returned) { returned.count })
   |> result.map_error(fn(error) {

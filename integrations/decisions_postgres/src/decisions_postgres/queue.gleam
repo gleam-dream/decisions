@@ -22,9 +22,8 @@
 
 import decisions/model
 import decisions/store.{type Status}
-import decisions/vocabulary.{
-  type Subject, type Trigger, type Validator, Subject, Trigger,
-}
+import decisions/vocabulary.{type Subject, type Trigger, type Validator, Subject}
+import decisions/wire
 import decisions_postgres.{type Pool}
 import decisions_postgres/internal/sql
 import gleam/dynamic/decode
@@ -365,7 +364,7 @@ pub fn expectations(
     Some(last) -> #(False, last.recommend_by, last.key)
   }
   pog.query(
-    "SELECT id, subject_kind, subject_id, trigger_kind, trigger_id,
+    "SELECT id, subject_kind, subject_id, first_trigger,
             decisions_ms(due), attempts, last_failure
      FROM decisions_occurrences
      WHERE point = $1 AND status = 'pending'
@@ -384,23 +383,10 @@ pub fn expectations(
     use key <- decode.field(0, decode.string)
     use kind <- decode.field(1, decode.string)
     use subject_id <- decode.field(2, decode.string)
-    use trigger_kind <- decode.field(3, decode.optional(decode.string))
-    use trigger_id <- decode.field(4, decode.optional(decode.string))
-    use recommend_by <- decode.field(5, decode.optional(sql.time()))
-    use attempts <- decode.field(6, decode.optional(decode.int))
-    use last_failure <- decode.field(7, decode.optional(decode.string))
-    use last_failure <- decode.then(case last_failure {
-      None -> decode.success(None)
-      Some(text) ->
-        case json.parse(text, model.cause_decoder()) {
-          Ok(cause) -> decode.success(Some(cause))
-          Error(_) -> decode.failure(None, "a failure cause")
-        }
-    })
-    let trigger = case trigger_kind, trigger_id {
-      Some(kind), Some(id) -> Some(Trigger(kind:, id:))
-      _, _ -> None
-    }
+    use trigger <- decode.field(3, json_column(wire.trigger_decoder()))
+    use recommend_by <- decode.field(4, decode.optional(sql.time()))
+    use attempts <- decode.field(5, decode.optional(decode.int))
+    use last_failure <- decode.field(6, json_column(model.cause_decoder()))
     decode.success(Expectation(
       key:,
       subject: Subject(kind:, id: subject_id),
@@ -411,6 +397,19 @@ pub fn expectations(
     ))
   })
   |> rows(db)
+}
+
+/// A nullable column of JSON text, decoded with `inner`.
+fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
+  use text <- decode.then(decode.optional(decode.string))
+  case text {
+    None -> decode.success(None)
+    Some(text) ->
+      case json.parse(text, inner) {
+        Ok(value) -> decode.success(Some(value))
+        Error(_) -> decode.failure(None, "a JSON column")
+      }
+  }
 }
 
 /// An occurrence that settled, and when its settlement was recorded.

@@ -20,7 +20,7 @@
 //// | 2 | The bundle columns of a head, their check and index, and a `decisions_append` that writes them |
 //// | 3 | Removes what version 2 added: since core 0.4 a bundle is one occurrence, and no head has one |
 //// | 4 | The entry kinds of the bundle's hand-over: `decisions_entries_kind` admits `handed_over` and `returned` |
-//// | 5 | The head's `ended`, `attempts`, `last_failure`, `trigger_kind` and `trigger_id`, and the index of the records not begun by deadline; `decisions_load_v5` and `decisions_append_v5`, the only load and append this release calls; version 1's `decisions_load` and `decisions_append` made to raise SQLSTATE 55000, the fence that stops a node of the release before. It has no way down |
+//// | 5 | The head's `ended`, `attempts`, `last_failure` and `first_trigger`, and the index of the records not begun by deadline; `decisions_load_v5` and `decisions_append_v5`, the only load and append this release calls; version 1's `decisions_load` and `decisions_append` made to raise SQLSTATE 55000, the fence that stops a node of the release before. It has no way down |
 
 import gleam/list
 import gleam/string
@@ -104,18 +104,19 @@ const drop_bundle_columns =
 // attempts, on the head; and the fence that stops a node of the release
 // before.
 
-/// Five columns: a catalog change only. `ended` and `last_failure` hold
+/// Four columns: a catalog change only. `ended` and `last_failure` hold
 /// JSON text, as `decisions_entries.event` does, not `jsonb`: `jsonb`
 /// refuses U+0000, which a failure's reason may hold, and nothing queries
-/// inside them. `trigger_kind` and `trigger_id` are the trigger of the
-/// record's first entry, kept so that `queue.expectations` reads the head
-/// alone; the core's head does not carry them. All five are nullable with
+/// inside them. `first_trigger` is the trigger of the record's first
+/// entry, as JSON text for the same reason, kept so that
+/// `queue.expectations` reads the head alone; the core's head does not
+/// carry it. All four are nullable with
 /// no default, so no row is read or rewritten, and `attempts IS NULL`
 /// marks exactly the heads written before this step: no head is written
 /// after it but by this release, whole (`decisions_postgres.backfill_heads`
 /// fills the others).
 const add_ending_columns =
-  "ALTER TABLE decisions_occurrences ADD COLUMN ended text, ADD COLUMN attempts integer, ADD COLUMN last_failure text, ADD COLUMN trigger_kind text, ADD COLUMN trigger_id text"
+  "ALTER TABLE decisions_occurrences ADD COLUMN ended text, ADD COLUMN attempts integer, ADD COLUMN last_failure text, ADD COLUMN first_trigger text"
 
 /// The records not begun of a point, soonest deadline first, none last:
 /// `queue.expectations`. Building it reads the table once, inside the
@@ -123,12 +124,12 @@ const add_ending_columns =
 const add_expectations_index =
   "CREATE INDEX decisions_occurrences_expectations ON decisions_occurrences (point, (coalesce(due, 'infinity'::timestamptz)), id) WHERE status = 'pending'"
 
-/// The append of eighteen arguments: version 1's, writing the three
+/// The append of nineteen arguments: version 1's, writing the three
 /// columns too, and on the record's first write the trigger of its first
-/// entry, read from that entry's JSON; under the name only this release
+/// entry, which the caller passes; under the name only this release
 /// calls.
 const add_ending_append =
-  "CREATE FUNCTION decisions_append_v5(p_id text, p_point text, p_subject_kind text, p_subject_id text, p_status text, p_awaiting text[], p_approved text[], p_may_not_decide text[], p_due_ms bigint, p_arrived_ms bigint, p_review boolean, p_seqs integer[], p_ats_ms bigint[], p_kinds text[], p_events text[], p_ended text, p_attempts integer, p_last_failure text) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$ DECLARE v_last integer := p_seqs[array_upper(p_seqs, 1)]; v_found boolean; v_set_aside boolean := false; p_due timestamptz := decisions_at(p_due_ms); p_arrived timestamptz := decisions_at(p_arrived_ms); BEGIN IF coalesce(p_seqs[1] = 1, false) THEN INSERT INTO decisions_occurrences (id, point, subject_kind, subject_id, status, awaiting, approved, may_not_decide, due, arrived, review_pending, last_seq, ended, attempts, last_failure, trigger_kind, trigger_id) VALUES (p_id, p_point, p_subject_kind, p_subject_id, p_status, p_awaiting, p_approved, p_may_not_decide, p_due, p_arrived, p_review, v_last, p_ended, p_attempts, p_last_failure, p_events[1]::json -> 'trigger' ->> 'kind', p_events[1]::json -> 'trigger' ->> 'id'); ELSE UPDATE decisions_occurrences SET point = p_point, subject_kind = p_subject_kind, subject_id = p_subject_id, status = p_status, awaiting = p_awaiting, approved = p_approved, may_not_decide = p_may_not_decide, due = p_due, arrived = p_arrived, review_pending = p_review, ended = p_ended, attempts = p_attempts, last_failure = p_last_failure, last_seq = coalesce(v_last, last_seq), updated_at = clock_timestamp() WHERE id = p_id RETURNING set_aside_at IS NOT NULL, last_seq INTO v_set_aside, v_last; v_found := FOUND; IF NOT v_found AND array_length(p_seqs, 1) IS NULL THEN RETURN NULL; END IF; END IF; INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event) SELECT p_id, u.seq, decisions_at(u.at_ms), u.kind, u.event FROM unnest(p_seqs, p_ats_ms, p_kinds, p_events) AS u (seq, at_ms, kind, event); DELETE FROM decisions_awaiting a WHERE a.occurrence_id = p_id AND (v_set_aside OR NOT (a.set_name = ANY (p_awaiting))); IF NOT coalesce(v_set_aside, false) THEN INSERT INTO decisions_awaiting (occurrence_id, set_name, point, due_order, arrived, may_not_decide) SELECT DISTINCT p_id, s, p_point, coalesce(p_due, 'infinity'::timestamptz), p_arrived, p_may_not_decide FROM unnest(p_awaiting) AS s ON CONFLICT (occurrence_id, set_name) DO UPDATE SET due_order = EXCLUDED.due_order, arrived = EXCLUDED.arrived, may_not_decide = EXCLUDED.may_not_decide; END IF; PERFORM pg_notify('decisions_changed', json_build_object('id', p_id, 'point', p_point, 'status', p_status, 'seq', v_last)::text); RETURN v_last; END $$"
+  "CREATE FUNCTION decisions_append_v5(p_id text, p_point text, p_subject_kind text, p_subject_id text, p_status text, p_awaiting text[], p_approved text[], p_may_not_decide text[], p_due_ms bigint, p_arrived_ms bigint, p_review boolean, p_seqs integer[], p_ats_ms bigint[], p_kinds text[], p_events text[], p_ended text, p_attempts integer, p_last_failure text, p_first_trigger text) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$ DECLARE v_last integer := p_seqs[array_upper(p_seqs, 1)]; v_found boolean; v_set_aside boolean := false; p_due timestamptz := decisions_at(p_due_ms); p_arrived timestamptz := decisions_at(p_arrived_ms); BEGIN IF coalesce(p_seqs[1] = 1, false) THEN INSERT INTO decisions_occurrences (id, point, subject_kind, subject_id, status, awaiting, approved, may_not_decide, due, arrived, review_pending, last_seq, ended, attempts, last_failure, first_trigger) VALUES (p_id, p_point, p_subject_kind, p_subject_id, p_status, p_awaiting, p_approved, p_may_not_decide, p_due, p_arrived, p_review, v_last, p_ended, p_attempts, p_last_failure, p_first_trigger); ELSE UPDATE decisions_occurrences SET point = p_point, subject_kind = p_subject_kind, subject_id = p_subject_id, status = p_status, awaiting = p_awaiting, approved = p_approved, may_not_decide = p_may_not_decide, due = p_due, arrived = p_arrived, review_pending = p_review, ended = p_ended, attempts = p_attempts, last_failure = p_last_failure, last_seq = coalesce(v_last, last_seq), updated_at = clock_timestamp() WHERE id = p_id RETURNING set_aside_at IS NOT NULL, last_seq INTO v_set_aside, v_last; v_found := FOUND; IF NOT v_found AND array_length(p_seqs, 1) IS NULL THEN RETURN NULL; END IF; END IF; INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event) SELECT p_id, u.seq, decisions_at(u.at_ms), u.kind, u.event FROM unnest(p_seqs, p_ats_ms, p_kinds, p_events) AS u (seq, at_ms, kind, event); DELETE FROM decisions_awaiting a WHERE a.occurrence_id = p_id AND (v_set_aside OR NOT (a.set_name = ANY (p_awaiting))); IF NOT coalesce(v_set_aside, false) THEN INSERT INTO decisions_awaiting (occurrence_id, set_name, point, due_order, arrived, may_not_decide) SELECT DISTINCT p_id, s, p_point, coalesce(p_due, 'infinity'::timestamptz), p_arrived, p_may_not_decide FROM unnest(p_awaiting) AS s ON CONFLICT (occurrence_id, set_name) DO UPDATE SET due_order = EXCLUDED.due_order, arrived = EXCLUDED.arrived, may_not_decide = EXCLUDED.may_not_decide; END IF; PERFORM pg_notify('decisions_changed', json_build_object('id', p_id, 'point', p_point, 'status', p_status, 'seq', v_last)::text); RETURN v_last; END $$"
 
 /// Version 1's load, kept whole under the name only this release calls.
 const rename_load =
@@ -307,14 +308,14 @@ pub fn all() -> List(Migration) {
     // when the status is `expired`), how many attempts failed and the last
     // one's cause, so that a store's reads tell the endings apart without
     // decoding an entry (ADR 0092), and the trigger of its first entry, for
-    // `queue.expectations`. Five columns added as a catalog change, one
-    // partial index, and an append of eighteen arguments that writes them.
+    // `queue.expectations`. Four columns added as a catalog change, one
+    // partial index, and an append of nineteen arguments that writes them.
     //
     // The fence comes with the columns (ADR 0096): version 1's load is
     // renamed to the name only this release calls, and its old load and
     // append raise SQLSTATE 55000. From this step on a node of the release
     // before can neither read nor write, so every head written after it is
-    // whole; a head written before it reads its five columns as NULL
+    // whole; a head written before it reads its four columns as NULL
     // until `backfill_heads` fills them, and its status is right
     // meanwhile. The step sets a lock timeout first: the earlier steps
     // took their locks without one. It is the one step with no way down.

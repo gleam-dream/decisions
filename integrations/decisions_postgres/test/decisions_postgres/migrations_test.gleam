@@ -3,13 +3,16 @@
 //// statements, and the constraints name exactly the core's entry kinds and
 //// head statuses.
 
+import decisions
 import decisions/ending
 import decisions/entry
 import decisions/model
 import decisions/store.{type Head, type Stored, Head, Stored}
+import decisions/vocabulary
 import decisions/wire
 import decisions_postgres
 import decisions_postgres/internal/migrations
+import decisions_postgres/queue
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
@@ -503,4 +506,29 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
       port.append(_, id, gave_up, [Stored(2, at, "expired", "{}")]),
     )
   assert decisions_postgres.head(env.pool, id) == Ok(Some(gave_up))
+}
+
+/// Whatever an entry can store, the append takes as a record's first
+/// entry: a recommendation whose output holds U+0000 begins its record,
+/// and a trigger holding it is kept on the head and read back the same.
+pub fn a_first_entry_holding_a_nul_is_appended_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let spec = kit.spec("nul_first")
+  let desk = kit.desk(env.store, spec)
+  let assert Ok(_) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key: kit.tag("nul_output"),
+      proposal: kit.proposal("before\u{0000}after", about: kit.ana),
+    ))
+  let trigger = vocabulary.Trigger("te\u{0000}st", "id\u{0000}1")
+  let key = kit.tag("nul_trigger")
+  let assert Ok(Nil) =
+    kit.tx(env, kit.expect(desk, _, key:, trigger:, about: kit.ana))
+  let assert Ok([listed]) =
+    queue.expectations(env.pool, point: spec.name, limit: 10, after: None)
+  assert listed.key == key
+  assert listed.trigger == Some(trigger)
 }

@@ -9,8 +9,10 @@ import decisions/model
 import decisions/occurrence
 import decisions/store
 import decisions/vocabulary.{Trigger}
+import decisions/wire
 import decisions_postgres
 import gleam/dynamic/decode
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/order
@@ -19,20 +21,17 @@ import gleam/time/timestamp
 import kit
 import pog
 
-/// The trigger each head keeps, `#("", "")` where it is unknown.
-fn triggers(env: kit.Env, ids: List(String)) -> List(#(String, String)) {
+/// The trigger each head keeps on its first entry's behalf, as stored,
+/// `""` where it is unknown.
+fn triggers(env: kit.Env, ids: List(String)) -> List(String) {
   list.map(ids, fn(id) {
     kit.scalar(
       env.db,
-      "SELECT ARRAY[coalesce(trigger_kind, ''), coalesce(trigger_id, '')]
-         FROM decisions_occurrences WHERE id = $1",
+      "SELECT coalesce(first_trigger, '') FROM decisions_occurrences
+        WHERE id = $1",
       [pog.text(id)],
-      decode.list(decode.string),
+      decode.string,
     )
-    |> fn(pair) {
-      let assert [kind, id] = pair
-      #(kind, id)
-    }
   })
 }
 
@@ -51,7 +50,7 @@ fn forget_the_new_columns(env: kit.Env) -> Nil {
     pog.query(
       "UPDATE decisions_occurrences
           SET ended = NULL, attempts = NULL, last_failure = NULL,
-              trigger_kind = NULL, trigger_id = NULL",
+              first_trigger = NULL",
     )
     |> pog.execute(env.db)
   Nil
@@ -109,14 +108,15 @@ pub fn backfill_fills_every_head_written_before_version_5_test() {
   let whole = heads(env, ids)
   // The append wrote each record's trigger, from its first entry.
   let written = triggers(env, ids)
-  assert list.take(written, 3) == list.repeat(#(trigger.kind, trigger.id), 3)
-  assert !list.contains(written, #("", ""))
+  assert list.take(written, 3)
+    == list.repeat(json.to_string(wire.trigger(trigger)), 3)
+  assert !list.contains(written, "")
   let assert [_, Some(failed_head), Some(withdrawn_head), _] = whole
   assert failed_head.attempts == 1
   assert withdrawn_head.ended
     == Some(ending.BeforeRecommendation(ending.Withdrawn("dropped")))
   forget_the_new_columns(env)
-  assert triggers(env, ids) == list.repeat(#("", ""), 4)
+  assert triggers(env, ids) == list.repeat("", 4)
   let unknown = heads(env, ids)
   assert unknown != whole
   assert list.all(unknown, fn(head) {
