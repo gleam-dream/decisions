@@ -191,7 +191,7 @@
     [Own deadline], [Four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure writes nothing and a late verdict are refused.],
     [Every notice], [Records that ended before they began (superseded, lapsed at their own deadline), lapsed records recommended late before and after their wake-up, and one rejected: the runtime hands each settlement notice to the point's follower exactly once, none dropped or set aside.],
     [S21a], [Holders of one number race their settles: one failed attempt per number, numbered without gap or repeat, and a good output is never lost (#adr(94)).],
-    [S21b], [`withdraw_expectation` races `settle` with each outcome: one ending, one notice; a recommendation after it is kept and inert.],
+    [S21b], [`withdraw_expectation` races `settle` with each outcome: one ending, one notice; a recommendation after it is kept and inert. Trials in a set order make the recommendation, the withdrawal and the give-up each come first.],
     [S21c], [Wake-ups race late settles, attempts and withdrawals at `recommend_by`: one expiry, one notice, a late recommendation inert.],
     [S21d], [One job delivered to eight workers that each loop attempt and settle: at most one failed attempt per number, one recommendation and a single ending.],
     [S21e], [One job delivered to eight workers at once through `isolated.recommend`, every model started before any settles: one failed attempt per round, then one recommendation.],

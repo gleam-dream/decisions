@@ -28,7 +28,7 @@
 //// | own deadline | four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure writes nothing, a late verdict is refused |
 //// | every notice | a record superseded before it began, one lapsed at its own deadline, two lapsed and recommended late (before and after their wake-up), and one rejected: the runtime hands each settlement notice to the point's follower exactly once, none dropped or set aside |
 //// | S21a | holders of one number race their settles: one failed attempt per number, numbered without gap or repeat, a good output never lost |
-//// | S21b | `withdraw_expectation` races `settle` (Recommend, Failed, GaveUp): one ending, one notice; a late output after it is kept and inert |
+//// | S21b | `withdraw_expectation` races `settle` (Recommend, Failed, GaveUp): one ending, one notice; a late output after it is kept and inert; trials in a set order make the recommendation, the withdrawal and the give-up each come first |
 //// | S21c | wake-ups race late settles, attempts and withdrawals at `recommend_by`: one expiry, one notice, a late output after it inert |
 //// | S21d | one job delivered to eight workers looping attempt and settle: at most one failed attempt per number, one recommendation, a single ending |
 //// | S21e | one job delivered to eight workers at once through `isolated.recommend`, every model started before any settles: one failed attempt per round, then one recommendation |
@@ -3981,7 +3981,11 @@ fn s21_one_number(target: Target(tx), load: Load) -> Result(Nil, String) {
 /// S21b: withdraw_expectation races settle(Recommend | Failed | GaveUp) and
 /// attempt, all holders of attempt 1. whoever wins, the recommendation
 /// is on the record (on time, or late after the withdrawal or the
-/// give-up); a give-up ends the key whether it is fresh or stale.
+/// give-up); a give-up ends the key whether it is fresh or stale. Which
+/// racer takes the key's lock first is up to the scheduler, so the
+/// shuffled trials check what holds whatever the order, and three trials
+/// in a set order make each order happen: the recommendation first, the
+/// withdrawal first and the give-up first.
 fn s21_withdraw_races_settle(
   target: Target(tx),
   load: Load,
@@ -3989,6 +3993,66 @@ fn s21_withdraw_races_settle(
   let desk =
     desk(target, point(unique(target, "s21-withdraw"), None), asking("finance"))
   let trials = int.max(4, load.a3_trials / 4)
+  let act = fn(key, attempt, racer) {
+    let #(kind, i) = racer
+    let answer = case kind {
+      "withdraw" ->
+        ex_withdraw(target, desk, key, "reason " <> int.to_string(i))
+      "recommend" ->
+        ex_settle(
+          target,
+          desk,
+          attempt,
+          decisions.Recommend(ex_proposal(key, "out-" <> int.to_string(i))),
+        )
+      "failed" ->
+        ex_settle(target, desk, attempt, decisions.Failed(ex_failure(i, 1)))
+      "gave up" ->
+        ex_settle(
+          target,
+          desk,
+          attempt,
+          decisions.GaveUp(ex_failure(100 + i, 1)),
+        )
+      _ -> ex_attempt(target, desk, key)
+    }
+    #(kind, result.map_error(answer, said))
+  }
+  use Nil <- result.try(
+    list.try_each(
+      [
+        #([#("recommend", 1), #("withdraw", 1)], "recommended_on_time"),
+        #([#("withdraw", 1), #("recommend", 1)], "late_after_withdrawn"),
+        #([#("gave up", 1), #("recommend", 1)], "late_after_gave_up"),
+      ],
+      fn(trial) {
+        let #(order, fate) = trial
+        let key = unique(target, "withdraw-in-order")
+        use first <- result.try(ex_expect(
+          target,
+          desk,
+          key,
+          decisions.Within(duration.minutes(30)),
+        ))
+        use attempt <- result.try(ex_open(Ok(first), 1))
+        let answers = list.map(order, act(key, attempt, _))
+        use audited <- result.try(ex_audit(target, desk, key))
+        use Nil <- result.try(
+          list.try_each(answers, ex_agrees(key, audited, _)),
+        )
+        expect(
+          fate_name(audited.fate) == fate,
+          key
+            <> " in the order "
+            <> string.inspect(order)
+            <> ", not "
+            <> fate
+            <> ": "
+            <> string.inspect(audited),
+        )
+      },
+    ),
+  )
   use tags <- result.try(
     list.try_map(numbers(1, trials), fn(_trial) {
       let key = unique(target, "withdraw")
@@ -4007,37 +4071,7 @@ fn s21_withdraw_races_settle(
           list.map(numbers(1, 2), fn(i) { #("gave up", i) }),
           list.map(numbers(1, 2), fn(i) { #("attempt", i) }),
         ])
-      let answers =
-        race(racers, fn(racer) {
-          let #(kind, i) = racer
-          let answer = case kind {
-            "withdraw" ->
-              ex_withdraw(target, desk, key, "reason " <> int.to_string(i))
-            "recommend" ->
-              ex_settle(
-                target,
-                desk,
-                attempt,
-                decisions.Recommend(ex_proposal(key, "out-" <> int.to_string(i))),
-              )
-            "failed" ->
-              ex_settle(
-                target,
-                desk,
-                attempt,
-                decisions.Failed(ex_failure(i, 1)),
-              )
-            "gave up" ->
-              ex_settle(
-                target,
-                desk,
-                attempt,
-                decisions.GaveUp(ex_failure(100 + i, 1)),
-              )
-            _ -> ex_attempt(target, desk, key)
-          }
-          #(kind, result.map_error(answer, said))
-        })
+      let answers = race(racers, act(key, attempt, _))
       use audited <- result.try(ex_audit(target, desk, key))
       use Nil <- result.try(expect(
         audited.failed <= 1,
@@ -4062,17 +4096,7 @@ fn s21_withdraw_races_settle(
       )
     }),
   )
-  let counts = ex_tally("S21b", tags)
-  use Nil <- result.try(ex_no_breaks("S21b", counts))
-  // The race is real: a recommendation on time and a late one both occur.
-  use Nil <- result.try(expect(
-    dict.has_key(counts, "recommended_on_time")
-      && {
-      dict.has_key(counts, "late_after_withdrawn")
-      || dict.has_key(counts, "late_after_gave_up")
-    },
-    "one ending never occurred: " <> string.inspect(counts),
-  ))
+  use Nil <- result.try(ex_no_breaks("S21b", ex_tally("S21b", tags)))
   invariants(target, [desk])
 }
 
