@@ -109,6 +109,7 @@
 
 import decisions.{type Card, type Desk, type Ordinary, type Refusal}
 import decisions/ending
+import decisions/entry
 import decisions/model
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{
@@ -838,6 +839,117 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
         sql.describe(error)
     })
   })
+}
+
+// -- Upgrading from decisions 0.5 ------------------------------------------------------
+
+/// Fill the heads written before migration 5: their ending, their failed
+/// attempts and their last failure, folded from their entries. Each batch
+/// of at most `batch` heads is one transaction that locks each record as
+/// a verb does; every other column is left as it is. Returns how many
+/// heads it filled. Safe to run again, and beside nodes at work: a head a
+/// verb wrote since is whole and skipped, and a second run fills none.
+///
+/// This release reads and writes correctly without it, since a head's
+/// status is right either way; until it runs, a head written before
+/// migration 5 reads no ending, no failed attempts and no last failure.
+/// Run it once after the nodes run this release (ADR 0096).
+///
+/// A record whose entries do not decode or fold stops it with `Conflict`,
+/// naming the record; the batches before it are kept.
+pub fn backfill_heads(
+  store: Store,
+  db: Pool,
+  batch batch: Int,
+) -> Result(Int, Failure) {
+  each_batch(db, batch, "", 0, fn(tx, after) {
+    use ids <- result.try(
+      pog.query(
+        "SELECT id FROM decisions_occurrences
+          WHERE attempts IS NULL AND id > $1 ORDER BY id LIMIT $2",
+      )
+      |> pog.parameter(pog.text(after))
+      |> pog.parameter(pog.int(batch))
+      |> pog.returning(decode.at([0], decode.string))
+      |> sql.run(tx.connection)
+      |> result.map_error(decisions.StoreFailed),
+    )
+    list.try_fold(ids, 0, fn(filled, id) {
+      use done <- result.try(backfill_one(store, tx.connection, id))
+      Ok(filled + done)
+    })
+    |> result.map(fn(filled) { #(ids, filled) })
+  })
+}
+
+/// Fill one head from its entries, under the record's lock: 1 when it was
+/// still unknown, 0 when a verb wrote it whole meanwhile.
+fn backfill_one(
+  store: Store,
+  tx: pog.Connection,
+  id: String,
+) -> Result(Int, Refusal) {
+  let unreadable = fn(reason) {
+    decisions.StoreFailed(store.Conflict(
+      "record " <> id <> " cannot be backfilled: " <> reason,
+    ))
+  }
+  use stored <- result.try(
+    load(store, tx, id) |> result.map_error(decisions.StoreFailed),
+  )
+  // Only the head's three columns are read off the fold, and none of them
+  // holds the output: any JSON stands for it.
+  let any = wire.plain(fn(_) { json.null() }, decode.dynamic)
+  use entries <- result.try(
+    list.try_map(stored, entry.from_stored(_, any))
+    |> result.map_error(unreadable),
+  )
+  use head <- result.try(case occurrence.fold(id, entries) {
+    Ok(found) -> Ok(occurrence.head(found))
+    Error(occurrence.NotYet(pending)) -> Ok(occurrence.pending_head(pending))
+    Error(occurrence.NoEntries) -> Error(unreadable("it holds no entries"))
+    Error(occurrence.NoRecommendation) ->
+      Error(unreadable("its entries are not a record"))
+  })
+  pog.query(
+    "UPDATE decisions_occurrences
+        SET ended = $2, attempts = $3, last_failure = $4
+      WHERE id = $1 AND attempts IS NULL",
+  )
+  |> pog.parameter(pog.text(id))
+  |> pog.parameter(pog.nullable(
+    fn(ended) { pog.text(json.to_string(ending.to_json(ended))) },
+    head.ended,
+  ))
+  |> pog.parameter(pog.int(head.attempts))
+  |> pog.parameter(pog.nullable(
+    fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
+    head.last_failure,
+  ))
+  |> pog.execute(tx)
+  |> result.map(fn(returned) { returned.count })
+  |> result.map_error(fn(error) { decisions.StoreFailed(sql.store_error(error)) })
+}
+
+/// Run `body` over batches of ids in id order, one transaction each,
+/// until a batch is not full; the sum of what the batches counted.
+fn each_batch(
+  db: Pool,
+  batch: Int,
+  after: String,
+  total: Int,
+  body: fn(Tx, String) -> Result(#(List(String), Int), Refusal),
+) -> Result(Int, Failure) {
+  use #(ids, counted) <- result.try(transaction(db, body(_, after)))
+  let total = total + counted
+  case list.last(ids) {
+    Ok(last) if batch > 0 ->
+      case list.length(ids) < batch {
+        True -> Ok(total)
+        False -> each_batch(db, batch, last, total, body)
+      }
+    _ -> Ok(total)
+  }
 }
 
 // -- The transaction helper ----------------------------------------------------------
