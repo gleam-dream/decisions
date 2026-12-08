@@ -516,7 +516,7 @@
     #given[A key expected with its own deadline, on a point that declares no validity or a longer one.]
     #when[The store clock reaches the deadline, before or after the recommendation.]
     #then[The record expires as deadline passed, by the wake-up or by the recommendation that comes after it.]
-    #then[A verdict is refused; a failed try or another expectation for the key answers `Ended(DeadlinePassed)`; nothing is written but the expiry.]
+    #then[A verdict is refused. Before the recommendation, a failed try or another expectation for the key answers `Ended(DeadlinePassed)`, and nothing is written but the expiry; after it, they answer `Recommended(occurrence)`, the occurrence expired, and write nothing.]
   ]
   #behavior(title: "A wake-up that arrives early says when to come back", area: "Time", level: "boundary")[
     #given[A held occurrence whose hold has not ended by the store clock.]
