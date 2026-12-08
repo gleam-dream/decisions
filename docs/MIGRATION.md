@@ -341,6 +341,10 @@ Ok(isolated.Ended(_cause)) -> done()
   run's key and settle its try with `decisions.Failed(failure)`, or with
   `decisions.GaveUp(failure)` when the run is the key's only try. The
   admitting example in the README does the latter.
+- It requires `fabric >= 0.8.1 and < 0.9.0`: a read's argument is Fabric's
+  `tool.read_key`, and a reconciliation is read with `tool.reconciled`. What
+  counts as a read and how it is named do not change, so records written
+  before name their reads the same way.
 
 # Migrating to decisions_fabric 0.2
 

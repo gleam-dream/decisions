@@ -38,7 +38,7 @@ What counts as a read:
 
 - A call of a listed tool whose result reached the model, with its content
   as recorded: `Succeeded`, whatever the tool's output codec reads today, or
-  `Reconciled` unless it is Fabric's form for a reconciled failure or note
+  `Reconciled` unless it is a reconciled failure or note
   (Fabric places a reconciliation's content in the transcript), once a model
   attempt was started with it
   (`action.id.turn < snapshot.turns_used`). Fabric commits the attempt
@@ -48,10 +48,9 @@ What counts as a read:
   ended before sending (cancelled, failed, handed over on an approval) never
   reached a model.
 - Not a reconciled failure or an unconfirmed note, which say there was no
-  answer, as a failed call does: Fabric writes them as `{"error": message}`
-  and `{"unconfirmed": note}`, and the package matches those exact shapes,
-  not the tool's codec, so a reconciliation recorded before a codec change
-  stays a read.
+  answer, as a failed call does: Fabric's `tool.reconciled` reads them as
+  `Failed` and `Unconfirmed` before the tool's codec, so a reconciliation
+  recorded before a codec change (`Unreadable`) stays a read.
 - After a change to a tool's output codec, a content recorded before it
   that the new codec does not decode is still a read, kept as evidence and
   handed to `signals` as recorded. A candidate replaying it cannot be given

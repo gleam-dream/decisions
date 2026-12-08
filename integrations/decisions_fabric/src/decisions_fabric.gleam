@@ -29,7 +29,7 @@
 //// A read is a call of a tool the application lists with `read` whose
 //// result reached the model, with its content as recorded: `Succeeded`,
 //// whatever the tool's output codec reads today, or `Reconciled` unless
-//// it is Fabric's form for a reconciled failure or an unconfirmed note
+//// `tool.reconciled` reads it as a failure or an unconfirmed note
 //// (Fabric places a reconciliation's content in the transcript; a
 //// reconciled failure or note is not a read, as a failed call is not),
 //// once a model attempt was started with it. A result of the run's last batch that the
@@ -66,7 +66,6 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import json/blueprint/codec
-import json/blueprint/value
 
 /// A tool whose calls are reads: its name, how the run compares its
 /// arguments, and how a replay checks that a recorded content is an output
@@ -75,6 +74,9 @@ pub opaque type Read {
   Read(
     name: String,
     question: fn(String) -> Result(String, Nil),
+    /// Whether a reconciliation's content is an answer: anything
+    /// `tool.reconciled` does not read as a failure or an unconfirmed note.
+    answers: fn(String) -> Bool,
     decodes: fn(String) -> Result(Nil, String),
   )
 }
@@ -92,6 +94,12 @@ pub fn read(definition: tool.Definition(input, output)) -> Read {
   Read(
     name: tool.name(definition),
     question: tool.read_key(definition, _),
+    answers: fn(content) {
+      case tool.reconciled(definition, content) {
+        tool.Failed(_) | tool.Unconfirmed(_) -> False
+        tool.Answered(_) | tool.Unreadable(_) -> True
+      }
+    },
     decodes: fn(content) {
       codec.decode_json(output, content)
       |> result.replace(Nil)
@@ -213,7 +221,7 @@ pub fn received(
       use tool <- result.try(
         list.find(tools, fn(tool) { tool.name == action.call.name }),
       )
-      use content <- result.try(reached(snapshot, action))
+      use content <- result.try(reached(snapshot, tool, action))
       let argument = argument_of(tool, action)
       Ok(#(model.reference(name: tool.name, argument:, content:), content))
     })
@@ -253,11 +261,8 @@ fn body_asked(action: run.ActionRecord) -> Bool {
 /// The result of `action` that reached the run's model, as recorded. A
 /// `Succeeded` result is always one: what the model received is a read,
 /// whatever the tool's output codec reads today. A reconciliation is one
-/// unless it is Fabric's form for a reconciled failure, `{"error":
-/// message}` (`tool.reconciliation(definition, Error(..))`), or for an
-/// unconfirmed note, `{"unconfirmed": note}`
-/// (`tool.unconfirmed_reconciliation`): those say there was no answer, as
-/// a failed call does. The forms are Fabric's own, not the tool's codec,
+/// unless `tool.reconciled` reads it as `Failed` or `Unconfirmed`: those
+/// say there was no answer, as a failed call does. `Unreadable` is a read,
 /// so a reconciliation recorded before a change to the output codec stays
 /// a read.
 ///
@@ -272,34 +277,17 @@ fn body_asked(action: run.ActionRecord) -> Bool {
 /// is the sub-agent's answer, never a read.
 fn reached(
   snapshot: Snapshot(answer),
+  tool: Read,
   action: run.ActionRecord,
 ) -> Result(String, Nil) {
   case action.id.turn < snapshot.turns_used, action.child, action.state {
     True, None, run.Succeeded(content:) -> Ok(content)
     True, None, run.Reconciled(content:) ->
-      case no_answer(content) {
-        True -> Error(Nil)
-        False -> Ok(content)
+      case tool.answers(content) {
+        True -> Ok(content)
+        False -> Error(Nil)
       }
     _, _, _ -> Error(Nil)
-  }
-}
-
-/// Whether a reconciliation's content is Fabric's form for a failure or an
-/// unconfirmed note: an object whose one member is `error` or
-/// `unconfirmed`, holding text. Anything else, `{"error": 42}` or an object
-/// with more members, is a read.
-///
-/// Fabric bounds a tool's result but not a reconciliation, and reads the
-/// text its record holds with no byte bound (its `stored_json`), so neither
-/// does this: a failure of any size is told from an answer. Both forms
-/// nest one level, so the parse admits one level and a deeper document is
-/// refused before a value is built, and is a read.
-fn no_answer(content: String) -> Bool {
-  case value.parse(content, value.unlimited() |> value.with_max_depth(1)) {
-    Ok(value.Object([#("error", value.String(_))]))
-    | Ok(value.Object([#("unconfirmed", value.String(_))])) -> True
-    _ -> False
   }
 }
 
