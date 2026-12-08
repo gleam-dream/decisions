@@ -2078,7 +2078,8 @@ pub fn attempt(
 /// | recommended | nothing: `Recommended(the first)` | nothing | nothing |
 ///
 /// The number never matters for `Recommend`: the first recommendation is
-/// the only one, and one that comes after the expectation ended is inert.
+/// the only one; one that comes after a lapse, a withdrawal or a give-up
+/// is kept inert, and one that comes after a supersession is not recorded.
 /// A proposal about another subject than the expectation's is refused
 /// `ExpectedOtherwise`; its trigger is the occurrence's own. An attempt
 /// of another point is refused `UnknownOccurrence`.

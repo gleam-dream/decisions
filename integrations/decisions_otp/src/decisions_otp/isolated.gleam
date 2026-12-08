@@ -275,7 +275,9 @@ pub type Attempted(output) {
   /// failure after it writes nothing but a missing expiry. The trigger is
   /// done. A model that answers after the expectation lapsed, was
   /// withdrawn or given up is not this: its recommendation is kept and
-  /// returned as `Recommended`, with the occurrence already expired.
+  /// returned as `Recommended`, with the occurrence already expired. One
+  /// that answers after a supersession is this, `Superseded(event)`, and
+  /// its recommendation is not recorded.
   Ended(cause: ExpiryCause)
 }
 
@@ -319,8 +321,11 @@ pub opaque type Step(output) {
 /// `Ended(cause)` and runs nothing. A `Deadline` or a `Raised` failure is
 /// reported as `[decisions, model, failed]`. The caller isolates the model
 /// with `model` first; `recommend` runs whatever it is given. A model that
-/// answers after the expectation ended is `Recommended` with an occurrence
-/// already expired; one that fails then answers `Ended(cause)`.
+/// answers after the expectation lapsed, was withdrawn or given up is
+/// `Recommended` with an occurrence already expired; one that answers after
+/// a newer event superseded the key is `Ended(Superseded(event))`, and
+/// nothing is recorded; one that fails after any ending answers
+/// `Ended(cause)`.
 ///
 /// `transaction` runs its body in one transaction and commits on `Ok`,
 /// such as `store.transaction(s, _)`. Safe to repeat.

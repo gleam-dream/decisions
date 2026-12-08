@@ -224,6 +224,40 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
   assert store.queue(s, "finance") == []
 }
 
+/// `expect` with `isolated.recommend`: a newer event supersedes the key
+/// while its model runs. The try was taken before, so the settle answers
+/// `Ended(Superseded)`, and the model's answer is not recorded: an expired
+/// recommendation follows only a lapse, a withdrawal or a give-up.
+pub fn a_key_superseded_while_its_model_runs_records_nothing_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("owner.during", None), lab.asking("finance"))
+  let about = Subject("person", "sw-1")
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key: "sw-1",
+      trigger: Trigger("lab", "sw-1"),
+      about:,
+    ))
+  let superseding =
+    model.new(fn(_, _) {
+      let assert Ok(_) =
+        store.transaction(s, decisions.happened(desk, _, "superseded", about:))
+      Ok(answer())
+    })
+  let assert Ok(isolated.Ended(ending.Superseded("superseded"))) =
+    isolated.recommend(
+      desk,
+      in: store.transaction(s, _),
+      request: isolated.Request(..request("sw-1"), about:),
+      model: superseding,
+    )
+  assert list.map(store.entries(s, "sw-1"), fn(stored) { stored.kind })
+    == ["expected", "expired"]
+  assert store.queue(s, "finance") == []
+}
+
 /// An expectation with its own deadline, and `isolated.recommend`: after
 /// the deadline a failed model is `Ended(DeadlinePassed)`, and only the
 /// missing expiry is written, never the failure; a model that answers late
