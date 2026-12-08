@@ -931,6 +931,63 @@ fn backfill_one(
   |> result.map_error(fn(error) { decisions.StoreFailed(sql.store_error(error)) })
 }
 
+/// Give every record of the desk's point that has not begun and has no
+/// deadline the deadline `recommend_by`: records decisions 0.5 left
+/// undated, those that hold failed attempts only and those expected with
+/// no deadline. Each is expected again (`decisions.expect`) with its own
+/// trigger and subject, so it lapses at the deadline as any expectation
+/// does. Each batch of at most `batch` records is one transaction.
+/// Returns how many records it bounded. Safe to run again: a bounded
+/// record has a deadline, and a second run finds none.
+///
+/// `Within(span)` counts from the run. A deadline already past ends every
+/// such record at once (`Ended(DeadlinePassed)`), each with its notice:
+/// one run can end many old keys together. Run it once per point, after
+/// `backfill_heads` (ADR 0096). A refusal stops it, with the batches
+/// before kept.
+pub fn bound_legacy(
+  db: Pool,
+  desk: Desk(o, k, Tx),
+  recommend_by recommend_by: decisions.Deadline,
+  batch batch: Int,
+) -> Result(Int, Failure) {
+  let point = decisions.name(decisions.point_of(desk))
+  each_batch(db, batch, "", 0, fn(tx, after) {
+    use ids <- result.try(
+      pog.query(
+        "SELECT id FROM decisions_occurrences
+          WHERE point = $1 AND status = 'pending' AND due IS NULL AND id > $2
+          ORDER BY id LIMIT $3",
+      )
+      |> pog.parameter(pog.text(point))
+      |> pog.parameter(pog.text(after))
+      |> pog.parameter(pog.int(batch))
+      |> pog.returning(decode.at([0], decode.string))
+      |> sql.run(tx.connection)
+      |> result.map_error(decisions.StoreFailed),
+    )
+    list.try_fold(ids, 0, fn(bounded, key) {
+      use record <- result.try(decisions.read_record(desk, tx, key:))
+      case record {
+        decisions.Begun(_) -> Ok(bounded)
+        decisions.NotBegun(pending) ->
+          decisions.expect(
+            desk,
+            tx,
+            key:,
+            expectation: decisions.expectation(
+              trigger: pending.trigger,
+              about: pending.subject,
+              recommend_by:,
+            ),
+          )
+          |> result.replace(bounded + 1)
+      }
+    })
+    |> result.map(fn(bounded) { #(ids, bounded) })
+  })
+}
+
 /// Run `body` over batches of ids in id order, one transaction each,
 /// until a batch is not full; the sum of what the batches counted.
 fn each_batch(
