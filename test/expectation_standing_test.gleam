@@ -187,24 +187,19 @@ pub fn s02_within_is_counted_from_the_store_clock_test() {
   invariants(w)
 }
 
-/// The clock is read after the key's lock: a port that logs its calls
-/// shows `load` of the key before `now`.
+/// The clock is read after the key's lock: a store whose clock moves on
+/// five minutes while the key is loaded resolves `Within(15m)` from the
+/// later time.
 pub fn s02_within_is_resolved_after_the_keys_lock_test() {
   let w = world.new()
   let base = memory.port()
-  let logging =
-    store.Port(
-      ..base,
-      load: fn(tx, id) {
-        world.push(tx, "calls", "load:" <> id)
-        base.load(tx, id)
-      },
-      now: fn(tx) {
-        world.push(tx, "calls", "now")
-        base.now(tx)
-      },
-    )
-  let logged =
+  let moving =
+    store.Port(..base, load: fn(tx, id) {
+      let loaded = base.load(tx, id)
+      world.at(w, minutes(5))
+      loaded
+    })
+  let moved =
     decisions.desk(
       point(),
       drives: fn(_) {
@@ -213,16 +208,16 @@ pub fn s02_within_is_resolved_after_the_keys_lock_test() {
         })
       },
       under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("support"))) },
-      over: logging,
+      over: moving,
     )
-  let assert Ok(Open(_)) =
+  let assert Ok(Open(a)) =
     world.in_tx(w, decisions.expect(
-      logged,
+      moved,
       _,
       key:,
       expectation: expectation(decisions.Within(minutes(15))),
     ))
-  assert world.all(w.db, "calls") == ["load:" <> key, "now"]
+  assert decisions.attempt_due(a) == Some(t(minutes(20)))
 }
 
 pub fn s02_a_redelivered_expect_writes_nothing_test() {
@@ -696,11 +691,11 @@ pub fn s09_gave_up_beside_a_good_output_keeps_it_late_test() {
 
 // -- S10 -----------------------------------------------------------------------
 
-pub fn s10_a_crash_between_attempt_and_settle_keeps_the_number_test() {
+pub fn s10_a_rolled_back_settle_keeps_the_number_test() {
   let w = world.new()
   let _ = open15(w)
-  // The try ran in a transaction that crashed (rolled back) before settle
-  // committed.
+  // The try ran in a transaction that returned an error, which rolls back
+  // what settle wrote. A worker that dies is the adapters' to test.
   let assert Error(lost) =
     world.in_tx(w, fn(tx) {
       let assert Ok(Open(a)) = decisions.attempt(desk(), tx, key:)
@@ -712,7 +707,7 @@ pub fn s10_a_crash_between_attempt_and_settle_keeps_the_number_test() {
   assert kinds(w) == ["expected"]
   let next = opened(attempt(w))
   assert decisions.attempt_number(next) == 1
-  // The crashed holder's attempt is the same number and still settles.
+  // The rolled-back holder's attempt is the same number and still settles.
   let after = opened(settle(w, lost, failed()))
   assert decisions.attempt_number(after) == 2
 }
@@ -839,8 +834,6 @@ pub fn s14_withdraw_admits_one_notice_and_ends_test() {
   invariants(w)
 }
 
-/// recommend_once on a withdrawn key follows settle's Recommend column: it
-/// records the late recommendation, started expired.
 /// A recommendation after a withdrawal comes from a try taken before it,
 /// and is kept late; `recommend_once` is no door to an expected key.
 pub fn s14_a_try_settled_after_a_withdrawal_is_kept_late_test() {

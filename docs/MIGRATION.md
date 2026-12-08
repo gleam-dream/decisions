@@ -5,7 +5,7 @@ it are too. An expectation now states how it ended: it is recommended, or it
 lapses, is superseded, withdrawn by the application, or given up with the
 failure (ADR-0092). It carries two deadlines, one that ends the expectation
 and one that bounds the decision (ADR-0093). A try is an attempt the record
-numbers, settled once per number by one rule table (ADR-0094), and the verbs
+numbers, settled by one rule table (ADR-0094), and the verbs
 it replaces are removed (ADR-0095). The integrations expose the core's types,
 so each accepts only core 0.6.
 
@@ -171,8 +171,9 @@ transaction commits.
 ### A failure is a settled try: `record_failure` becomes `attempt` and `settle`
 
 `record_failure` and `record_failure_with` are removed. A try is an
-`Attempt` the record numbers; `settle` records its outcome once per number,
-so a job delivered twice writes once (ADR-0094). A failure needs an
+`Attempt` the record numbers; `settle` records at most one failed attempt
+per number, so a job delivered twice records its failure once, and the
+first recommendation whatever its number (ADR-0094). A failure needs an
 expectation: `attempt` and `settle` on a key nothing expects are refused
 `NotExpected` (`Retry`).
 
@@ -285,8 +286,8 @@ model.repeat_may_differ(failure.cause)
   `Ended(cause: ending.ExpiryCause)`.
 - `isolated.recommend` and `recommend_when` work an expected key: they take
   the key's try before the model runs and settle it after, with `Recommend`
-  or `Failed`, so one job delivered to several workers settles one outcome
-  per try. Expect the key in the transaction that admits the job: a key
+  or `Failed`, so one job delivered to several workers records at most one
+  failure per try and one recommendation. Expect the key in the transaction that admits the job: a key
   nothing expects is refused `NotExpected` before the model runs. A key that
   ended answers `Ended(cause)` and runs no model. A precondition that says
   skip leaves the try unsettled. `in:` is now a transaction over the opaque

@@ -296,7 +296,7 @@
       [nothing, or not begun before its own deadline], [`recommend` or `recommend_once` with a proposal deadline already passed], [expired, deadline passed; no policy runs; one settlement notice], [`recommended`, `expired`],
       [not begun or lapsed before it began, its deadline passed], [`settle` with `Recommend`, from a try taken before], [expired, deadline passed; no policy runs; a settlement notice only when this write ends the record], [`expired` unless the record already holds it, then `recommended`],
       [withdrawn or given up before it began], [`settle` with `Recommend`, from a try taken before], [expired with that cause; no policy runs and no second notice], [`recommended`],
-      [not begun], [`happened` with a declared event about the subject], [superseded before it began, or deadline passed when its own deadline had passed; its wake-up is cancelled; `recommend_once` is then refused with `EndedBefore(Superseded(event))`, or recorded expired after a deadline], [`expired`],
+      [not begun], [`happened` with a declared event about the subject], [superseded before it began, or deadline passed when its own deadline had passed; its wake-up is cancelled; a try then settled answers `Ended(Superseded(event))`, or is recorded expired after a deadline; `recommend_once` is refused `KeyExpected` on a key that was expected, and `EndedBefore(Superseded(event))` on one that only holds failed attempts], [`expired`],
       [held], [`happened` with a declared event about the subject], [expired, superseded; the hold's wake-up is cancelled and nothing is released], [`expired`],
       [recommended or awaiting], [`happened` with a declared event about the subject], [expired, superseded; or deadline passed when already lapsed], [`expired`],
       [held], [`wake` at or after the hold's end], [released, or refused when the guard or the tool refuses], [`released` or `refused`],
@@ -338,7 +338,7 @@
       [*Refusal*], [*Returned when*], [*Disposition*], [*What the caller does*],
       [`UnknownOccurrence`], [No occurrence of this desk's point has the id; the id belongs to another point.], [Final], [Check the id and the desk.],
       [`NotRecommended(attempts)`], [The key holds only failed attempts.], [Final], [Decide on a retry from the attempts' failures.],
-      [`EndedBefore(cause)`], [`read` or a verb that needs an occurrence, on a key whose expectation ended before it began: lapsed at its own deadline by the store clock, superseded, withdrawn or given up, with the cause (#adr(92)); `recommend_once` on a superseded key. `recommend_once` records a late recommendation expired after any other ending, and `expect`, `attempt`, `settle` and `withdraw_expectation` answer `Ended(cause)` instead.], [Final], [Drop the trigger: nothing can be decided any more.],
+      [`EndedBefore(cause)`], [`read` or a verb that needs an occurrence, on a key whose expectation ended before it began: lapsed at its own deadline by the store clock, superseded, withdrawn or given up, with the cause (#adr(92)); `recommend_once` on a superseded key that was never expected. `expect`, `attempt`, `settle` and `withdraw_expectation` answer `Ended(cause)` instead, and `recommend_once` on a key that was expected is refused `KeyExpected` however it ended: a late recommendation comes only from `settle`.], [Final], [Drop the trigger: nothing can be decided any more.],
       [`NotExpected`], [`attempt`, `settle` or `withdraw_expectation` on a key nothing expects: it holds nothing, or only failed attempts 0.5.0 wrote, which `expect` gives an expectation.], [Retry], [Deliver again after a backoff: the expectation may not have committed yet.],
       [`ExpectedOtherwise(trigger, subject)`], [`expect` on a key expected about another subject, or for another trigger while it is open; `settle` with a proposal about another subject.], [Final], [The key is someone else's: fix the key.],
       [`BadDeadline`], [`expect` with a deadline no store can hold, beyond the year 9999.], [Final], [Fix the deadline.],
@@ -408,7 +408,7 @@
       [`happened`], [Supersedes only what has released nothing and has not been superseded, so a repeated event finds nothing more.],
       [`expect`], [Records the expectation once; again only for an earlier deadline; on a key that ended or holds a recommendation it answers that and writes nothing.],
       [`attempt`, `withdraw_expectation`], [`attempt` writes nothing but a missing expiry; a second withdrawal answers `Ended(Withdrawn(reason))` and writes nothing.],
-      [`settle`], [The same try settled again writes nothing: its failure is already the record's, or the key moved on; the rule table answers where it stands.],
+      [`settle`], [A failure settled again with the same number writes nothing: its failure is already the record's, or the key moved on; the rule table answers where it stands. A recommendation is not judged by its number: the first one is kept from any holder, and a second answers it and writes nothing.],
       [`inform`], [A second answer from the same point is `NotConsulting`.],
       [`withdraw`, `review`], [A second call is `NotHeld` or `NotEligible`.],
       [`resume`, `read`], [Write nothing.],
@@ -516,7 +516,7 @@
     #given[A key expected with its own deadline, on a point that declares no validity or a longer one.]
     #when[The store clock reaches the deadline, before or after the recommendation.]
     #then[The record expires as deadline passed, by the wake-up or by the recommendation that comes after it.]
-    #then[A verdict is refused; a failed try or another expectation for the key answers `Ended(DeadlinePassed)`; nothing is written but the expiry.]
+    #then[A verdict is refused. Before the recommendation, a failed try or another expectation for the key answers `Ended(DeadlinePassed)`, and nothing is written but the expiry; after it, they answer `Recommended(occurrence)`, the occurrence expired, and write nothing.]
   ]
   #behavior(title: "A wake-up that arrives early says when to come back", area: "Time", level: "boundary")[
     #given[A held occurrence whose hold has not ended by the store clock.]

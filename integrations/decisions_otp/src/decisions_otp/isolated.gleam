@@ -8,8 +8,9 @@
 //// `recommend` is the whole step a worker takes for an expected key: take
 //// the key's next try (`decisions.attempt`) in one transaction, run the
 //// model isolated outside any transaction, and settle the try with what
-//// the model gave (`decisions.settle`) in another, so the record keeps one
-//// outcome per try however many workers a job was delivered to.
+//// the model gave (`decisions.settle`) in another, so however many workers
+//// a job was delivered to, the record keeps at most one failed attempt per
+//// try and one recommendation, the first whatever its try.
 ////
 //// ```gleam
 //// import decisions_otp/isolated
@@ -255,7 +256,10 @@ pub type Attempted(output) {
   /// an earlier delivery of the same key.
   Recommended(occurrence: Occurrence(output))
   /// The model failed; the try is settled `Failed`, and the record's failed
-  /// attempts are these, the earlier ones included. The expectation stays
+  /// attempts are these, the earlier ones included. `failure` is this
+  /// call's model's; `attempts` is the record's, which holds it unless
+  /// another holder of the same try recorded its own failure first, so the
+  /// entry for this try may be that holder's. The expectation stays
   /// open: whether and when to try again is the caller's (`attempts` counts
   /// the tries so far). `decisions/model.repeat_may_differ` says only
   /// whether the same call could answer differently.
@@ -301,7 +305,9 @@ pub opaque type Step(output) {
 /// gave (`decisions.settle`): `Recommend` with the proposal built from the
 /// request and the model's recommendation, or `Failed` with its failure.
 /// The try is taken before the model runs, so two workers handed one job
-/// take the same number and the record keeps one outcome for it.
+/// take the same number: the record keeps at most one failed attempt for
+/// it, and the first recommendation whatever its number, so one holder's
+/// failure and another's recommendation may both be kept.
 ///
 /// A key nothing expects is refused `NotExpected` before the model runs:
 /// expect it in the transaction that admits the trigger. A key already

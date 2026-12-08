@@ -338,9 +338,11 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
     == learning.Replay(tally: learning.nothing, unanswered: [])
 }
 
-/// A worker whose `recommend_once` meets `EndedBefore(Superseded)` drops the
-/// trigger as done, and the event says why.
-pub fn a_worker_drops_a_trigger_superseded_before_test() {
+/// A worker on an expected key that a newer event superseded before it was
+/// recommended: the shipped helper answers `Ended(Superseded)`, `work`
+/// acknowledges it with `Ok(Nil)`, and the trigger is done, neither dropped
+/// as refused nor set aside.
+pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.dropped", None), lab.asking("finance"))
   let about = Subject("person", "dr-1")
@@ -371,18 +373,20 @@ pub fn a_worker_drops_a_trigger_superseded_before_test() {
         _ -> Nil
       }
     })
+  let answered = process.new_subject()
   let work = fn(submitted: backlog.Submitted) {
-    store.transaction(s, lab.recommend(
-      desk,
-      _,
-      submitted.key,
-      about:,
-      output: "late",
-      by: Rules("r", "1"),
-      score: 0.5,
-    ))
-    |> result.replace(Nil)
-    |> result.map_error(decisions.DeskRefused)
+    let attempted =
+      isolated.recommend(
+        desk,
+        in: store.transaction(s, _),
+        request: isolated.Request(..request(submitted.key), about:),
+        model: sound(),
+      )
+    process.send(answered, attempted)
+    case attempted {
+      Ok(isolated.Ended(_)) -> Ok(Nil)
+      other -> Error(decisions.ApplicationFailed(string.inspect(other)))
+    }
   }
   let tree =
     lab.start_runtime(
@@ -395,13 +399,17 @@ pub fn a_worker_drops_a_trigger_superseded_before_test() {
         poll: duration.milliseconds(5),
       ),
     )
-  let assert Ok(metadata) = process.receive(dropped, 5000)
+  let assert Ok(attempted) = process.receive(answered, 5000)
+  let done =
+    lab.wait_until(
+      fn() { store.backlog(s).claim_trigger() == Ok(None) },
+      within: 2000,
+    )
   lab.stop_runtime(tree)
   let _ = sinal.detach(attachment)
-  assert metadata.occurrence == "dr-1"
-  assert metadata.queue == telemetry.TriggerQueue
-  assert string.contains(metadata.reason, "superseded")
-  assert store.backlog(s).claim_trigger() == Ok(None)
+  assert attempted == Ok(isolated.Ended(ending.Superseded("superseded")))
+  assert done
+  assert process.receive(dropped, 0) == Error(Nil)
   assert store.backlog(s).aside() == Ok([])
 }
 

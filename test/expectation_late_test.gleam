@@ -173,7 +173,6 @@ pub fn late_after_an_unwritten_lapse_is_inert_test() {
   late_is_inert(LapsedUnwritten)
 }
 
-/// recommend_once (not settle) brings the late output in the same way.
 /// `recommend_once` is no door to a key that gave up: it is refused and
 /// writes nothing. A late output comes only from a try held before.
 pub fn recommend_once_after_a_give_up_is_refused_test() {
@@ -646,10 +645,11 @@ pub fn give_up_on_a_legacy_undated_record_test() {
   invariants(w)
 }
 
-/// GaveUp on a legacy attempts-only record (0.5.0 `record_failure` on a
-/// never-expected key) ends it. `coverage` counts it nowhere: only an
-/// expected record counts by its ending.
-pub fn give_up_on_a_legacy_attempts_only_record_test() {
+/// A legacy attempts-only record (0.5.0 `record_failure` on a
+/// never-expected key) is not expected: `attempt` and `settle(GaveUp)`
+/// answer `NotExpected` and the record is unchanged. `coverage` counts it
+/// nowhere: only an expected record counts by its ending.
+pub fn a_give_up_on_a_legacy_attempts_only_record_is_not_expected_test() {
   let w = world.new()
   legacy(w, [#("attempt_failed", failed_json())])
   assert attempt(w) == Error(decisions.NotExpected)

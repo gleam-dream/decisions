@@ -1476,8 +1476,10 @@ or `Ended(cause)`. A worker tries with `decisions.attempt(key:)`, which gives
 the next numbered try, runs the model outside any transaction, and settles the
 try with `decisions.settle(attempt:, with:)`: `Recommend(proposal)`,
 `Failed(failure)` to try again later, or `GaveUp(failure)` to stop. The record
-keeps one outcome per try number, so a job delivered twice writes once, and
-the first recommendation stands whatever its number. An expectation ends
+keeps at most one failed attempt per try number, so a job delivered twice
+records its failure once, and at most one recommendation per key: the first
+stands whatever its number, even beside another holder's failure of the
+same number. An expectation ends
 exactly one way, and never implicitly:
 
 | How it ended | By                                                 | Then                                                                                                        |

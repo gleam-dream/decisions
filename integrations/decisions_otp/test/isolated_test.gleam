@@ -583,7 +583,8 @@ pub fn a_tool_that_reads_after_its_child_was_killed_counts_in_the_run_test() {
 /// One job delivered to two workers at once, both models failing: the
 /// record keeps one failed attempt for the one try, because each worker
 /// takes its try before its model runs and the second settles a stale
-/// number.
+/// number. Each model sends a subject of its own when it starts and fails
+/// only once the test, holding both, releases it.
 pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("lab.twice", None), lab.proceeding())
@@ -597,12 +598,12 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
       about: lab.ana,
     ))
   let ready = process.new_subject()
-  let go = process.new_subject()
   let finished = process.new_subject()
   let fails =
     model.new(fn(_, _) {
-      process.send(ready, Nil)
-      let _ = process.receive(go, 5000)
+      let release = process.new_subject()
+      process.send(ready, release)
+      let assert Ok(Nil) = process.receive(release, 5000)
       Error(model.failure(model.ProviderFailed("llm", "timed out")))
     })
   let request =
@@ -627,14 +628,19 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
     })
   })
   // Both models run before either settles.
-  let assert Ok(Nil) = process.receive(ready, 5000)
-  let assert Ok(Nil) = process.receive(ready, 5000)
-  process.send(go, Nil)
-  process.send(go, Nil)
+  let assert Ok(first) = process.receive(ready, 5000)
+  let assert Ok(second) = process.receive(ready, 5000)
+  process.send(first, Nil)
+  process.send(second, Nil)
   let assert Ok(Ok(_)) = process.receive(finished, 5000)
   let assert Ok(Ok(_)) = process.receive(finished, 5000)
   assert list.count(store.entries(s, key), fn(stored) {
       stored.kind == "attempt_failed"
     })
     == 1
+  // The failure kept is the models' own, not a broken barrier's.
+  let assert Ok(decisions.NotBegun(pending)) =
+    store.transaction(s, decisions.read_record(desk, _, key:))
+  let assert [failed] = pending.attempts
+  assert failed.failure.cause == model.ProviderFailed("llm", "timed out")
 }

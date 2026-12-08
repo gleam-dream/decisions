@@ -262,6 +262,9 @@ type State {
     seed: Int,
     last: Option(Op),
     clock: Int,
+    /// The decision deadline each key's expectations give, the earliest
+    /// they carry: observed apart from `recommend_by`, which folds it in.
+    decide: Dict(String, Timestamp),
     /// How often each kind of answer was seen, for the coverage test.
     seen: Dict(String, Int),
   )
@@ -433,11 +436,21 @@ fn cell(model: M, now: Timestamp, kind: Kind, number: Int) -> String {
     order.Eq -> "fresh"
     order.Gt -> "newer"
   }
+  // A proposal about another subject than the key's is refused, so it is
+  // a cell of its own and never fills a Recommend cell.
+  let subject = case model {
+    Empty -> None
+    MOpen(subject:, ..) | MEnded(subject:, ..) | MRec(subject:, ..) ->
+      Some(subject)
+  }
   let outcome = case kind {
     Fail -> "Failed"
     GiveUp -> "GaveUp"
-    Rec(subject) if subject == ana -> "Recommend"
-    Rec(_) -> "Recommend other"
+    Rec(proposed) ->
+      case subject {
+        Some(subject) if subject != proposed -> "Recommend other subject"
+        _ -> "Recommend"
+      }
   }
   "cell " <> state <> " x " <> outcome <> " x " <> class
 }
@@ -540,8 +553,26 @@ fn apply(state: State, op: Op) -> State {
             }
           }
       }
+      // The expectation is written, and its decision deadline kept, on a
+      // new key, and on an open key it does not refuse or find lapsed.
+      let written = case model {
+        Empty -> True
+        MOpen(subject: s, trigger: t, ..) ->
+          s == subject && t == trigger && !lapsed(model, now)
+        MRec(..) | MEnded(..) -> False
+      }
+      let decide = case written, decided {
+        True, Some(at) ->
+          dict.upsert(state.decide, key, fn(old) {
+            case old {
+              Some(old) -> earliest(old, minutes(at))
+              None -> minutes(at)
+            }
+          })
+        _, _ -> state.decide
+      }
       check_answer(state, key, expected, result)
-      note(state, "expect", expected)
+      note(State(..state, decide:), "expect", expected)
       |> set(key, after)
       |> keep(key, result)
     }
@@ -763,6 +794,10 @@ fn apply(state: State, op: Op) -> State {
     DeliverDue -> deliver_due(state)
 
     Happened(subject:) -> {
+      // Each key's time is read before the write, which is when the desk
+      // judged whether its record had lapsed.
+      let before =
+        dict.map_values(state.model, fn(key, _) { now_for(state, key) })
       let result =
         world.in_tx(w, decisions.happened(d, _, event, about: subject))
       let assert Ok(supersession) = result
@@ -779,7 +814,8 @@ fn apply(state: State, op: Op) -> State {
           let #(state, ended) = acc
           case model {
             MOpen(subject: s, trigger:, failures:, ..) if s == subject -> {
-              let cause = case lapsed(model, now_for(state, key)) {
+              let assert Ok(now) = dict.get(before, key)
+              let cause = case lapsed(model, now) {
                 True -> DeadlinePassed
                 False -> Superseded(event)
               }
@@ -882,17 +918,20 @@ fn invariants(state: State, keys: List(String)) -> Nil {
     let read = world.in_tx(w, decisions.read_record(desk(), _, key:))
     let notices =
       count(memory.notices(w.db), fn(notice) { notice.occurrence == key })
+    let decide = dict.get(state.decide, key) |> option.from_result
     let ok = case model, read {
       Empty, Error(decisions.UnknownOccurrence) -> kinds == []
       MOpen(due:, failures: f, ..), Ok(decisions.NotBegun(pending)) ->
         pending.ended == None
         && pending.recommend_by == Some(due)
+        && pending.decide_by == decide
         && list.length(pending.attempts) == f
         && failures == f
         && expiries == 0
         && notices == 0
       MEnded(cause:, failures: f, ..), Ok(decisions.NotBegun(pending)) ->
         pending.ended == Some(cause)
+        && pending.decide_by == decide
         && failures == f
         && expiries == 1
         // The ending is the last entry: nothing after it.
@@ -1030,6 +1069,7 @@ pub fn run(seed: Int) -> Dict(String, Int) {
       seed:,
       last: None,
       clock: 0,
+      decide: dict.new(),
       seen: dict.new(),
     )
   let #(state, _) =
@@ -1111,6 +1151,57 @@ pub fn s19_liveness_from_every_tenth_state_test() {
     let _ = run(9000 + i)
     Nil
   })
+}
+
+/// A repeated expect whose `recommend_by` is later but whose `decide_by` is
+/// earlier keeps the earlier of each: 15 and 120 from 15/240 then, a
+/// minute on, 20/120. A model that folded `decide_by` into `recommend_by`
+/// alone would not see the tighter decision deadline dropped.
+pub fn a_repeated_expect_keeps_each_earlier_deadline_test() {
+  let key = "prop:k1"
+  let state =
+    State(
+      w: world.new(),
+      model: dict.new(),
+      held: [],
+      log: [],
+      seed: 0,
+      last: None,
+      clock: 0,
+      decide: dict.new(),
+      seen: dict.new(),
+    )
+  let expect = fn(by, decided) {
+    Expect(key:, subject: ana, trigger: own_trigger(key), by:, decided:)
+  }
+  let state =
+    [
+      expect(AtMinute(15), Some(240)),
+      Clock(1),
+      expect(AtMinute(20), Some(120)),
+    ]
+    |> list.fold(state, fn(state, op) {
+      let state = apply(state, op)
+      invariants(state, [key])
+      state
+    })
+  let assert Ok(decisions.NotBegun(pending)) =
+    world.in_tx(state.w, decisions.read_record(desk(), _, key:))
+  assert pending.recommend_by == Some(minutes(15))
+  assert pending.decide_by == Some(minutes(120))
+}
+
+/// A rule-table cell is the key's state against the outcome: a
+/// recommendation about another subject than the key's is never counted
+/// as one the key could take, whichever subject the key is about.
+pub fn a_cell_compares_the_proposal_with_the_keys_subject_test() {
+  let open = fn(subject) { MOpen(subject, own_trigger("k"), minutes(15), 0) }
+  assert cell(open(bob), minutes(0), Rec(ana), 1)
+    == "cell open x Recommend other subject x fresh"
+  assert cell(open(bob), minutes(0), Rec(bob), 1)
+    == "cell open x Recommend x fresh"
+  assert cell(open(ana), minutes(0), Rec(bob), 1)
+    == "cell open x Recommend other subject x fresh"
 }
 
 /// The random walks reach every outcome the model names, and every cell of

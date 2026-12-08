@@ -6,7 +6,7 @@
 //// | --- | --- | --- | --- | --- |
 //// | sweeper | delivering due wake-ups, and delivering again at `until` a wake-up that arrived early | the batch of due wake-ups in hand | nothing: a wake-up leaves the backlog only in the transaction that acts on it, which the kill rolls back | the runtime's supervisor |
 //// | dispatcher | delivering each settlement to what follows it | the batch of notices in hand | nothing: a notice is marked delivered in the transaction that runs what follows | the runtime's supervisor |
-//// | worker (`workers` of them) | turning one trigger at a time into a recommendation | the trigger in hand | nothing: the claim dies with the worker and another takes the trigger; `recommend_once` makes a second delivery harmless | the runtime's supervisor |
+//// | worker (`workers` of them) | turning one trigger at a time into a recommendation | the trigger in hand | nothing: the claim dies with the worker and another takes the trigger; `settle` (or `recommend_once`, for a key nothing expects) makes a second delivery harmless | the runtime's supervisor |
 ////
 //// **Owning it.** `supervised(config)` is a child specification;
 //// `supervised_from(configure)` configures the runtime at every start,
@@ -136,10 +136,15 @@ pub opaque type Wired(tx) {
 ///   not wait for it; the follower's own work may still fail and is
 ///   handled like any other failure.
 ///
-/// A trigger whose `recommend_once` meets `EndedBefore(Superseded)`, or
-/// whose verb meets another `EndedBefore`, is another matter: return
-/// `DeskRefused(refusal)` from `work` and the trigger is dropped with the
-/// refusal as its reason.
+/// A trigger whose expected key ended, superseded or otherwise, is another
+/// matter. `work` takes the key's try with `decisions.attempt` and records
+/// the output with `decisions.settle` (or calls `isolated.recommend`, which
+/// does both); when either answers `Ended(cause)`, the trigger is done:
+/// return `Ok(Nil)`. `decisions.recommend_once` is for a key nothing
+/// expects; on an expected key it is refused `KeyExpected` and the trigger
+/// is set aside. A verb that meets `EndedBefore`, such as `recommend_once`
+/// on a superseded key nobody expected, returns `DeskRefused(refusal)` from
+/// `work`, and the trigger is dropped with the refusal as its reason.
 pub fn point(
   desk: Desk(o, k, tx),
   settled settled: fn(tx, Record(o)) -> Result(Nil, HandlerFailure),
@@ -169,9 +174,11 @@ pub type Config(tx) {
     /// Every point whose wake-ups and settlements the runtime delivers.
     points: List(Wired(tx)),
     /// How a trigger becomes a recommendation. It runs outside any
-    /// transaction, because a model is slow, and ends by calling
-    /// `decisions.recommend_once` with the trigger's key in a transaction
-    /// of its own. It is delivered at least once.
+    /// transaction, because a model is slow, and ends by settling the
+    /// trigger's expected key (`decisions.attempt` before the model,
+    /// `decisions.settle` after it, or `isolated.recommend`), or by calling
+    /// `decisions.recommend_once` on a key nothing expects, in a
+    /// transaction of its own. It is delivered at least once.
     work: fn(Submitted) -> Result(Nil, HandlerFailure),
     /// How many triggers are worked at once.
     workers: Int,
