@@ -9,8 +9,8 @@ import decisions/model
 import decisions/occurrence
 import decisions/store
 import decisions/vocabulary.{Trigger}
-import decisions/wire
 import decisions_postgres
+import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/order
@@ -18,6 +18,23 @@ import gleam/time/duration
 import gleam/time/timestamp
 import kit
 import pog
+
+/// The trigger each head keeps, `#("", "")` where it is unknown.
+fn triggers(env: kit.Env, ids: List(String)) -> List(#(String, String)) {
+  list.map(ids, fn(id) {
+    kit.scalar(
+      env.db,
+      "SELECT ARRAY[coalesce(trigger_kind, ''), coalesce(trigger_id, '')]
+         FROM decisions_occurrences WHERE id = $1",
+      [pog.text(id)],
+      decode.list(decode.string),
+    )
+    |> fn(pair) {
+      let assert [kind, id] = pair
+      #(kind, id)
+    }
+  })
+}
 
 /// Read the head of every id.
 fn heads(env: kit.Env, ids: List(String)) -> List(option.Option(store.Head)) {
@@ -27,21 +44,23 @@ fn heads(env: kit.Env, ids: List(String)) -> List(option.Option(store.Head)) {
   })
 }
 
-/// The three columns of every head unknown, as on a head written before
-/// migration 5.
+/// The columns migration 5 adds unknown on every head, as on a head
+/// written before it.
 fn forget_the_new_columns(env: kit.Env) -> Nil {
   let assert Ok(_) =
     pog.query(
       "UPDATE decisions_occurrences
-          SET ended = NULL, attempts = NULL, last_failure = NULL",
+          SET ended = NULL, attempts = NULL, last_failure = NULL,
+              trigger_kind = NULL, trigger_id = NULL",
     )
     |> pog.execute(env.db)
   Nil
 }
 
 /// Heads written before migration 5 get their ending, their failed
-/// attempts and their last failure from their entries, a batch at a time;
-/// every other column stays as it was, and a second run finds nothing.
+/// attempts, their last failure and their trigger from their entries, a
+/// batch at a time; every other column stays as it was, and a second run
+/// finds nothing.
 pub fn backfill_fills_every_head_written_before_version_5_test() {
   let #(name, store) = kit.store()
   use env <- kit.run_in_own_schema(name, store)
@@ -88,11 +107,16 @@ pub fn backfill_fills_every_head_written_before_version_5_test() {
     ))
   let ids = [expected, failed, withdrawn, recommended]
   let whole = heads(env, ids)
+  // The append wrote each record's trigger, from its first entry.
+  let written = triggers(env, ids)
+  assert list.take(written, 3) == list.repeat(#(trigger.kind, trigger.id), 3)
+  assert !list.contains(written, #("", ""))
   let assert [_, Some(failed_head), Some(withdrawn_head), _] = whole
   assert failed_head.attempts == 1
   assert withdrawn_head.ended
     == Some(ending.BeforeRecommendation(ending.Withdrawn("dropped")))
   forget_the_new_columns(env)
+  assert triggers(env, ids) == list.repeat(#("", ""), 4)
   let unknown = heads(env, ids)
   assert unknown != whole
   assert list.all(unknown, fn(head) {
@@ -105,26 +129,9 @@ pub fn backfill_fills_every_head_written_before_version_5_test() {
   assert decisions_postgres.backfill_heads(env.store, env.pool, batch: 3)
     == Ok(4)
   assert heads(env, ids) == whole
+  assert triggers(env, ids) == written
   assert decisions_postgres.backfill_heads(env.store, env.pool, batch: 3)
     == Ok(0)
-}
-
-/// A record of decisions 0.5 with no deadline, as the store holds it: its
-/// first entry `event`, its head the one the desk would write.
-fn legacy(
-  env: kit.Env,
-  key: String,
-  event: entry.Event(String),
-  at: timestamp.Timestamp,
-) -> Nil {
-  let written = entry.Entry(seq: 1, at:, event:)
-  let assert Ok(stored) = entry.to_stored(written, wire.text())
-  let assert Error(occurrence.NotYet(pending)) = occurrence.fold(key, [written])
-  let head = occurrence.pending_head(pending)
-  assert head.due == None
-  let port = decisions_postgres.port(env.store)
-  let assert Ok(Nil) = kit.within(env, port.append(_, key, head, [stored]))
-  Nil
 }
 
 fn record(
@@ -156,7 +163,7 @@ pub fn bound_legacy_gives_every_undated_record_the_deadline_test() {
   let first = Trigger("test", kit.tag("first"))
   let second = Trigger("test", kit.tag("second"))
   let bob = vocabulary.Subject(kind: "person", id: "bob")
-  legacy(
+  kit.legacy(
     env,
     attempts_only,
     entry.AttemptFailed(
@@ -167,7 +174,7 @@ pub fn bound_legacy_gives_every_undated_record_the_deadline_test() {
     ),
     at,
   )
-  legacy(
+  kit.legacy(
     env,
     undated,
     entry.Expected(
@@ -179,7 +186,7 @@ pub fn bound_legacy_gives_every_undated_record_the_deadline_test() {
     ),
     at,
   )
-  legacy(
+  kit.legacy(
     env,
     elsewhere,
     entry.Expected(
@@ -234,7 +241,7 @@ pub fn bound_legacy_past_the_deadline_ends_the_record_test() {
   let desk = kit.desk(env.store, spec)
   let at = kit.now(env)
   let key = kit.tag("old")
-  legacy(
+  kit.legacy(
     env,
     key,
     entry.AttemptFailed(

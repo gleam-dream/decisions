@@ -845,7 +845,8 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
 // -- Upgrading from decisions 0.5 ------------------------------------------------------
 
 /// Fill the heads written before migration 5: their ending, their failed
-/// attempts and their last failure, folded from their entries. Each batch
+/// attempts, their last failure and their trigger (which
+/// `queue.expectations` reads), folded from their entries. Each batch
 /// of at most `batch` heads is one transaction that locks each record as
 /// a verb does; every other column is left as it is. Returns how many
 /// heads it filled. Safe to run again, and beside nodes at work: a head a
@@ -853,7 +854,8 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
 ///
 /// This release reads and writes correctly without it, since a head's
 /// status is right either way; until it runs, a head written before
-/// migration 5 reads no ending, no failed attempts and no last failure.
+/// migration 5 reads no ending, no failed attempts and no last failure,
+/// and `queue.expectations` shows it with no trigger.
 /// Run it once after the nodes run this release (ADR 0096).
 ///
 /// A record whose entries do not decode or fold stops it with `Conflict`,
@@ -867,7 +869,8 @@ pub fn backfill_heads(
     use ids <- result.try(
       pog.query(
         "SELECT id FROM decisions_occurrences
-          WHERE attempts IS NULL AND id > $1 ORDER BY id LIMIT $2",
+          WHERE (attempts IS NULL OR trigger_kind IS NULL) AND id > $1
+          ORDER BY id LIMIT $2",
       )
       |> pog.parameter(pog.text(after))
       |> pog.parameter(pog.int(batch))
@@ -905,17 +908,23 @@ fn backfill_one(
     list.try_map(stored, entry.from_stored(_, any))
     |> result.map_error(unreadable),
   )
-  use head <- result.try(case occurrence.fold(id, entries) {
-    Ok(found) -> Ok(occurrence.head(found))
-    Error(occurrence.NotYet(pending)) -> Ok(occurrence.pending_head(pending))
+  use #(head, trigger) <- result.try(case occurrence.fold(id, entries) {
+    Ok(found) -> Ok(#(occurrence.head(found), found.trigger))
+    Error(occurrence.NotYet(pending)) ->
+      Ok(#(occurrence.pending_head(pending), pending.trigger))
     Error(occurrence.NoEntries) -> Error(unreadable("it holds no entries"))
     Error(occurrence.NoRecommendation) ->
       Error(unreadable("its entries are not a record"))
   })
   pog.query(
     "UPDATE decisions_occurrences
-        SET ended = $2, attempts = $3, last_failure = $4
-      WHERE id = $1 AND attempts IS NULL",
+        SET ended = CASE WHEN attempts IS NULL THEN $2 ELSE ended END,
+            last_failure = CASE WHEN attempts IS NULL THEN $4
+                                ELSE last_failure END,
+            attempts = coalesce(attempts, $3),
+            trigger_kind = coalesce(trigger_kind, $5),
+            trigger_id = coalesce(trigger_id, $6)
+      WHERE id = $1 AND (attempts IS NULL OR trigger_kind IS NULL)",
   )
   |> pog.parameter(pog.text(id))
   |> pog.parameter(pog.nullable(
@@ -927,6 +936,8 @@ fn backfill_one(
     fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
     head.last_failure,
   ))
+  |> pog.parameter(pog.text(trigger.kind))
+  |> pog.parameter(pog.text(trigger.id))
   |> pog.execute(tx)
   |> result.map(fn(returned) { returned.count })
   |> result.map_error(fn(error) {

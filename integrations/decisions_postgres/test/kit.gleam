@@ -4,6 +4,7 @@
 //// processes and the invariant checker.
 
 import decisions.{type Desk, type Gated, type Ordinary, type Released, Gated}
+import decisions/entry
 import decisions/model
 import decisions/occurrence
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
@@ -821,4 +822,22 @@ pub fn recommend_expected(
     Ok(decisions.Open(_)) -> Error(decisions.NotAwaiting)
     Error(refusal) -> Error(refusal)
   }
+}
+
+/// A record of decisions 0.5 with no deadline, as the store holds it: its
+/// first entry `event`, its head the one the desk would write.
+pub fn legacy(
+  env: Env,
+  key: String,
+  event: entry.Event(String),
+  at: timestamp.Timestamp,
+) -> Nil {
+  let written = entry.Entry(seq: 1, at:, event:)
+  let assert Ok(stored) = entry.to_stored(written, wire.text())
+  let assert Error(occurrence.NotYet(pending)) = occurrence.fold(key, [written])
+  let head = occurrence.pending_head(pending)
+  assert head.due == None
+  let port = decisions_postgres.port(env.store)
+  let assert Ok(Nil) = within(env, port.append(_, key, head, [stored]))
+  Nil
 }
