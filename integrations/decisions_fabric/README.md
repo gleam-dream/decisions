@@ -27,8 +27,8 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
 
 | Function                                                                      | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read(definition)`                                                            | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (decoded with the input codec, encoded again, every object's keys sorted).                                                                                                                                                                                                                                                                                  |
-| `argument(definition, input)`                                                 | The argument the record names a read of `definition` asked `input` by: the input encoded with the input codec, every object's keys sorted. The `Ref.id` to find one read by, without building the key yourself.                                                                                                                                                                                                                                                                                    |
+| `read(definition)`                                                            | A tool whose calls are reads, from its `tool.Definition`: its name, and its arguments compared as Fabric compares a `tool.read` tool's (`tool.read_key`).                                                                                                                                                                                                                                                                                                                                          |
+| `argument(definition, input)`                                                 | The argument the record names a read of `definition` asked `input` by: Fabric's `tool.read_key_of`. The `Ref.id` to find one read by, without building the key yourself.                                                                                                                                                                                                                                                                                                                           |
 | `answered(definition, by: sources)`                                           | The same tool bound with `tool.read` to answer from `decisions` `Sources`: it asks `sources.read` with the argument `read` names, and decodes the content with the output codec. A candidate agent built with it replays an exported example from `model.recorded`.                                                                                                                                                                                                                                |
 | `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`), and so is a list naming one tool twice (`ListedTwice`).                                                                                                                                                                                                                       |
 | `recommendation(received, output:, by:, signals:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to record: `Recommend` the output `output` decodes from how the run ended, with the signals `signals` computes from the reads received (each `#(Ref, content)`, in the order first received), the reads, and `RunAnswer(run)` or `RunAction(run, action)`; or `RecordFailure` with the cause the application chose, or for a contradicted run. An `Error` is `EvidenceFailed(read, reason)`. Safe to deliver again. |
@@ -38,7 +38,7 @@ What counts as a read:
 
 - A call of a listed tool whose result reached the model, with its content
   as recorded: `Succeeded`, whatever the tool's output codec reads today, or
-  `Reconciled` unless it is Fabric's form for a reconciled failure or note
+  `Reconciled` unless it is a reconciled failure or note
   (Fabric places a reconciliation's content in the transcript), once a model
   attempt was started with it
   (`action.id.turn < snapshot.turns_used`). Fabric commits the attempt
@@ -48,10 +48,9 @@ What counts as a read:
   ended before sending (cancelled, failed, handed over on an approval) never
   reached a model.
 - Not a reconciled failure or an unconfirmed note, which say there was no
-  answer, as a failed call does: Fabric writes them as `{"error": message}`
-  and `{"unconfirmed": note}`, and the package matches those exact shapes,
-  not the tool's codec, so a reconciliation recorded before a codec change
-  stays a read.
+  answer, as a failed call does: Fabric's `tool.reconciled` reads them as
+  `Failed` and `Unconfirmed` before the tool's codec, so a reconciliation
+  recorded before a codec change (`Unreadable`) stays a read.
 - After a change to a tool's output codec, a content recorded before it
   that the new codec does not decode is still a read, kept as evidence and
   handed to `signals` as recorded. A candidate replaying it cannot be given
