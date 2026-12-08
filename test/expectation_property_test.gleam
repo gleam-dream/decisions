@@ -773,6 +773,10 @@ fn apply(state: State, op: Op) -> State {
     DeliverDue -> deliver_due(state)
 
     Happened(subject:) -> {
+      // Each key's time is read before the write, which is when the desk
+      // judged whether its record had lapsed.
+      let before =
+        dict.map_values(state.model, fn(key, _) { now_for(state, key) })
       let result =
         world.in_tx(w, decisions.happened(d, _, event, about: subject))
       let assert Ok(supersession) = result
@@ -789,7 +793,8 @@ fn apply(state: State, op: Op) -> State {
           let #(state, ended) = acc
           case model {
             MOpen(subject: s, trigger:, failures:, ..) if s == subject -> {
-              let cause = case lapsed(model, now_for(state, key)) {
+              let assert Ok(now) = dict.get(before, key)
+              let cause = case lapsed(model, now) {
                 True -> DeadlinePassed
                 False -> Superseded(event)
               }
