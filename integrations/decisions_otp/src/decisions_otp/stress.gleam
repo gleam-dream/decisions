@@ -40,6 +40,7 @@
 
 import decisions.{type Desk, type Ordinary, type Refusal, Gated}
 import decisions/conformance.{type Adapter}
+import decisions/ending
 import decisions/entry
 import decisions/fact.{type Key}
 import decisions/model
@@ -1012,7 +1013,7 @@ fn held_superseded(target: Target(tx), load: Load) -> Result(Nil, String) {
         list.count(rows, fn(row) { string.starts_with(row, decisions_key(key)) })
       case final.status, sent {
         occurrence.Released(..), 1 -> Ok("released")
-        occurrence.Expired(vocabulary.Superseded(_)), 0 -> Ok("superseded")
+        occurrence.Expired(ending.Superseded(_)), 0 -> Ok("superseded")
         other, _ ->
           Error(
             key
@@ -1032,7 +1033,7 @@ fn held_superseded(target: Target(tx), load: Load) -> Result(Nil, String) {
 /// superseding event about the subject race. With `expect`, whichever
 /// comes first, nothing stale is left waiting: the recommendation came
 /// first and the event expired it, or the event came first and the late
-/// recommendation was refused with `SupersededBefore`. Then the same
+/// recommendation was refused with `EndedBefore(Superseded)`. Then the same
 /// sequence without `expect`, the event first: the late recommendation
 /// waits although a newer event superseded its subject. That is the
 /// window `expect` closes.
@@ -1079,7 +1080,9 @@ fn expect_closes_window(target: Target(tx), load: Load) -> Result(Nil, String) {
       use Nil <- result.try(
         list.try_each(raced, fn(outcome) {
           case outcome {
-            Ok(Nil) | Error(Refused(decisions.SupersededBefore(_))) -> Ok(Nil)
+            Ok(Nil)
+            | Error(Refused(decisions.EndedBefore(ending.Superseded(_)))) ->
+              Ok(Nil)
             Error(other) -> Error("a racer was told " <> said(other))
           }
         }),
@@ -1135,7 +1138,7 @@ fn expect_closes_window(target: Target(tx), load: Load) -> Result(Nil, String) {
 /// they meet at the subject lock `happened` takes. Afterwards exactly one
 /// key is pending; every other key was reported in a later admission's
 /// `not_begun`, and its `recommend_once` is refused with
-/// `SupersededBefore`. An admission refused as `Contended` is tried again;
+/// `EndedBefore(Superseded)`. An admission refused as `Contended` is tried again;
 /// any other failure fails the scenario. The lock's id holds no entries
 /// and is in neither `waiting` nor the heads.
 fn admissions(target: Target(tx), _load: Load) -> Result(Nil, String) {
@@ -1201,7 +1204,7 @@ fn admissions(target: Target(tx), _load: Load) -> Result(Nil, String) {
           score: 0.5,
         ))
       {
-        Error(Refused(decisions.SupersededBefore(_))) -> Ok(Nil)
+        Error(Refused(decisions.EndedBefore(ending.Superseded(_)))) -> Ok(Nil)
         other ->
           Error(key <> ": a late recommendation gave " <> string.inspect(other))
       }
@@ -1456,6 +1459,9 @@ fn head(target: Target(tx), name: String, status: store.Status) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
+    ended: None,
+    attempts: 0,
+    last_failure: None,
   )
 }
 
@@ -2449,7 +2455,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     |> result.map_error(said),
   )
   use Nil <- result.try(expect(
-    first.status == occurrence.Expired(vocabulary.DeadlinePassed)
+    first.status == occurrence.Expired(ending.DeadlinePassed)
       && first.policy_version == None
       && kinds(first) == ["expected", "expired", "recommended"],
     "the recommendation before the wake-up is " <> string.inspect(first.status),
@@ -2485,7 +2491,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
   ))
   use known <- result.try(read(again, replies, waiting))
   use Nil <- result.try(expect(
-    known.status == occurrence.Expired(vocabulary.DeadlinePassed)
+    known.status == occurrence.Expired(ending.DeadlinePassed)
       && known.valid_until == Some(deadline),
     "the waiting occurrence ended " <> string.inspect(known.status),
   ))
@@ -2504,8 +2510,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     },
   )
   use Nil <- result.try(case within(again, fail(replies, _, failing)) {
-    Error(Refused(decisions.DeadlinePassedBefore(at))) if at == deadline ->
-      Ok(Nil)
+    Error(Refused(decisions.EndedBefore(ending.DeadlinePassed))) -> Ok(Nil)
     other -> Error("a failure after the deadline: " <> string.inspect(other))
   })
   use recorded <- result.try(
@@ -2521,7 +2526,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     |> result.map_error(said),
   )
   use Nil <- result.try(expect(
-    recorded.status == occurrence.Expired(vocabulary.DeadlinePassed)
+    recorded.status == occurrence.Expired(ending.DeadlinePassed)
       && recorded.policy_version == None
       && kinds(recorded) == ["expected", "expired", "recommended"],
     "the late recommendation is " <> string.inspect(recorded.status),
@@ -2738,9 +2743,11 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
 fn handed(record: decisions.Record(String)) -> String {
   let cause = fn(cause) {
     case cause {
-      vocabulary.Superseded(_) -> "superseded"
-      vocabulary.DeadlinePassed -> "deadline passed"
-      vocabulary.Recalled -> "recalled"
+      ending.Superseded(_) -> "superseded"
+      ending.DeadlinePassed -> "deadline passed"
+      ending.Recalled -> "recalled"
+      ending.Withdrawn(_) -> "withdrawn"
+      ending.GaveUp(_) -> "gave up"
     }
   }
   case record {
@@ -2820,10 +2827,8 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
     |> result.map_error(decisions.DeskRefused)
     |> result.try(fn(attempted) {
       case attempted {
-        isolated.Recommended(_)
-        | isolated.Skipped(_)
-        | isolated.Superseded(_)
-        | isolated.Lapsed(_) -> Ok(Nil)
+        isolated.Recommended(_) | isolated.Skipped(_) | isolated.Ended(_) ->
+          Ok(Nil)
         isolated.Failed(failure:, ..) ->
           Error(decisions.ApplicationFailed(model.describe(failure.cause)))
       }

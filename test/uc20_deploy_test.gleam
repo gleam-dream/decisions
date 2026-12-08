@@ -2,13 +2,14 @@
 //// library did not already have.
 
 import decisions.{type Desk, type Ordinary, type Point, Gated}
+import decisions/ending.{Superseded}
 import decisions/fact.{type Key}
 import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{AnyoneHolding, Never, Proceed, When}
 import decisions/vocabulary.{
-  Approve, Manifest, Recommendation, Ref, RuleFired, Rules, Subject, Superseded,
-  Trigger, Validator,
+  Approve, Manifest, Recommendation, Ref, RuleFired, Rules, Subject, Trigger,
+  Validator,
 }
 import decisions/wire
 import gleam/int

@@ -136,8 +136,8 @@ pub opaque type Wired(tx) {
 ///   handled like any other failure.
 ///
 /// A trigger whose `recommend_once` or `record_failure` meets
-/// `SupersededBefore`, or whose `record_failure` meets
-/// `DeadlinePassedBefore`, is another matter: return
+/// `EndedBefore(Superseded)`, or whose `record_failure` meets
+/// `EndedBefore(DeadlinePassed)`, is another matter: return
 /// `DeskRefused(refusal)` from `work` and the trigger is dropped with the
 /// refusal as its reason.
 pub fn point(

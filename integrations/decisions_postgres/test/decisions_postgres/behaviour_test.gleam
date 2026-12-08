@@ -6,6 +6,7 @@
 //// store.
 
 import decisions
+import decisions/ending
 import decisions/entry
 import decisions/model
 import decisions/occurrence
@@ -221,7 +222,7 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
       key: late,
       proposal: kit.proposal(spec.name, kit.ana),
     ))
-  assert recorded.status == occurrence.Expired(vocabulary.DeadlinePassed)
+  assert recorded.status == occurrence.Expired(ending.DeadlinePassed)
   assert recorded.valid_until == Some(deadline)
   assert kinds(recorded) == ["expected", "expired", "recommended"]
   // Refused in a transaction that commits anyway, as a caller that treats
@@ -230,9 +231,8 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
     kit.tx(env, decisions.read_record(late_desk, _, key: failing))
   }
   let before = read()
-  let assert Ok(Error(decisions.DeadlinePassedBefore(at))) =
+  let assert Ok(Error(decisions.EndedBefore(ending.DeadlinePassed))) =
     kit.tx(env, fn(tx) { Ok(fail(late_desk, tx)) })
-  assert at == deadline
   assert read() == before
   assert kit.effects_of(env.db, late) == 0
   kit.check(env, [late_desk])
@@ -254,7 +254,7 @@ pub fn grind_delivers_a_record_s_own_deadline_test() {
   let assert [#("succeeded", 1)] = kit.finished_jobs(env, "decisions.wake")
   let assert Ok(decisions.NotBegun(pending)) =
     kit.tx(env, decisions.read_record(desk, _, key:))
-  assert pending.ended == Some(vocabulary.DeadlinePassed)
+  assert pending.ended == Some(ending.DeadlinePassed)
   kit.check(env, [desk])
 }
 
@@ -311,7 +311,7 @@ pub fn a_wake_up_racing_a_late_recommendation_leaves_one_notice_test() {
   list.each(keys, fn(key) {
     let assert Ok(known) =
       kit.tx(env, decisions.read(late_desk, _, occurrence: key))
-    assert known.status == occurrence.Expired(vocabulary.DeadlinePassed)
+    assert known.status == occurrence.Expired(ending.DeadlinePassed)
     assert kinds(known) == ["expected", "expired", "recommended"]
     assert list.count(notices, fn(notice) { notice.occurrence == key }) == 1
   })
@@ -517,6 +517,9 @@ pub fn the_transaction_helper_classifies_failures_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
+      ended: None,
+      attempts: 0,
+      last_failure: None,
     )
   let first = [
     store.Stored(

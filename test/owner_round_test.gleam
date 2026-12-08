@@ -2,6 +2,7 @@
 //// superseded, work in flight expected, and four tracker frictions.
 
 import decisions.{type Desk, type Ordinary, Gated}
+import decisions/ending.{Superseded}
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
 import decisions/model
@@ -10,8 +11,8 @@ import decisions/policy.{AnyoneHolding, Ask, Never, Proceed}
 import decisions/store
 import decisions/testing
 import decisions/vocabulary.{
-  Agent, Approve, Manifest, Recommendation, Ref, RuleFired, Subject, Superseded,
-  Trigger, Validator,
+  Agent, Approve, Manifest, Recommendation, Ref, RuleFired, Subject, Trigger,
+  Validator,
 }
 import decisions/wire
 import gleam/json
@@ -272,10 +273,10 @@ pub fn an_expected_key_superseded_while_the_model_runs_is_refused_test() {
   // The model for req-1 finishes: refused, nothing written or released.
   let before = memory.entries(db, "owner:req-1")
   assert commit(db, d, "owner:req-1") |> result.replace(Nil)
-    == Error(decisions.SupersededBefore("newer_request"))
+    == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
   assert memory.entries(db, "owner:req-1") == before
   assert world.all(db, "paid") == []
-  assert decisions.disposition(decisions.SupersededBefore("x"))
+  assert decisions.disposition(decisions.EndedBefore(ending.Superseded("x")))
     == decisions.Final
   let assert Ok(head) = list.key_find(memory.heads(db), "owner:req-1")
   assert head.status == store.Expired
@@ -314,9 +315,9 @@ pub fn a_failed_attempt_in_between_changes_nothing_test() {
       failure: model.failure(model.Raised("again")),
     ))
     |> result.replace(Nil)
-    == Error(decisions.SupersededBefore("newer_request"))
+    == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
   assert commit(db, d, "owner:req-3") |> result.replace(Nil)
-    == Error(decisions.SupersededBefore("newer_request"))
+    == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
   audit(db, d)
 }
 
@@ -345,9 +346,12 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
   assert learning.coverage([read("owner:req-4"), read("owner:req-5")])
     == learning.Coverage(
       expected: 2,
+      recommended_in_time: 1,
       superseded_before: 0,
       lapsed_before: 0,
       still_expected: 1,
+      withdrawn_before: 0,
+      gave_up_before: 0,
     )
   audit(db, d)
 }

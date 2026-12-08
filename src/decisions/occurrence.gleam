@@ -34,16 +34,16 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import decisions/ending.{type ExpiryCause}
 import decisions/entry.{type Entry, type Event}
 import decisions/item_policy
 import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
 import decisions/vocabulary.{
-  type Assessment, type Effect, type ExpiryCause, type Facts, type Item,
-  type Manifest, type Parent, type Reason, type Recommendation, type Ref,
-  type Subject, type Surface, type Trigger, type Verdict, Approve, Correct,
-  Reject,
+  type Assessment, type Effect, type Facts, type Item, type Manifest,
+  type Parent, type Reason, type Recommendation, type Ref, type Subject,
+  type Surface, type Trigger, type Verdict, Approve, Correct, Reject,
 }
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -144,15 +144,22 @@ pub type Pending {
     id: String,
     point: String,
     subject: Subject,
+    /// The trigger of the record's first entry.
+    trigger: Trigger,
     /// When the record was first written.
     since: Timestamp,
     /// `decisions.expect` or `decisions.expect_until` recorded that a
     /// recommendation is expected.
     expected: Bool,
     attempts: List(Attempt),
-    /// The record's own deadline: the earliest its expectations carry
-    /// (`decisions.expect_until`), `None` when none does.
-    valid_until: Option(Timestamp),
+    /// The instant by which a recommendation must exist: the earliest
+    /// `recommend_by` the record's expectations carry. The record lapses
+    /// at it. `None` when none carries one.
+    recommend_by: Option(Timestamp),
+    /// The decision deadline the expectations give the occurrence that
+    /// follows: the earliest `decide_by` they carry, `None` when none
+    /// does. On an expectation 0.5.0 wrote it equals `recommend_by`.
+    decide_by: Option(Timestamp),
     ended: Option(ExpiryCause),
   )
 }
@@ -210,12 +217,11 @@ pub fn fold(
     ],
       _
     ->
-      case list.filter_map(prefix, expiry), prefix_deadline(prefix) {
-        // Nothing is recommended after a supersession. After the record's
-        // own deadline passed, a late recommendation is kept on the record
-        // and the occurrence starts expired. A record that ended by a
-        // deadline it never had was not written by the desk.
-        [vocabulary.DeadlinePassed], Some(_) ->
+      case late_start(prefix) {
+        // A recommendation after the expectation lapsed, was withdrawn or
+        // given up is kept on the record, and the occurrence starts
+        // expired with that cause: inert, nothing runs, shows or releases.
+        Ok(Some(cause)) ->
           Ok(apply_all(
             Occurrence(
               id:,
@@ -233,12 +239,12 @@ pub fn fold(
               policy_version: None,
               later: [],
               sampled: False,
-              status: Expired(vocabulary.DeadlinePassed),
+              status: Expired(cause),
             ),
             later,
           ))
-        [_, ..], _ -> Error(NoRecommendation)
-        [], _ ->
+        Error(Nil) -> Error(NoRecommendation)
+        Ok(None) ->
           Ok(apply_all(
             Occurrence(
               id:,
@@ -265,6 +271,41 @@ pub fn fold(
   }
 }
 
+/// How the expectation before a recommendation ended, when it did:
+/// `Ok(None)` when it did not, `Ok(Some(cause))` when it lapsed, was
+/// withdrawn or given up, after which a recommendation is still kept, and
+/// `Error(Nil)` when nothing may follow: a supersession, a recall, two
+/// endings, or a lapse by a deadline the record never had. The desk never
+/// writes those.
+fn late_start(prefix: List(Entry(o))) -> Result(Option(ExpiryCause), Nil) {
+  case list.filter_map(prefix, expiry) {
+    [] -> Ok(None)
+    [cause] ->
+      case cause, prefix_recommend_by(prefix) {
+        ending.DeadlinePassed, Some(_) -> Ok(Some(cause))
+        ending.DeadlinePassed, None -> Error(Nil)
+        ending.Withdrawn(_), _ | ending.GaveUp(_), _ -> Ok(Some(cause))
+        ending.Superseded(_), _ | ending.Recalled, _ -> Error(Nil)
+      }
+    [_, _, ..] -> Error(Nil)
+  }
+}
+
+/// How the expectation ended before the occurrence's recommendation, when
+/// it did: it lapsed, was withdrawn or given up, and the occurrence began
+/// expired with this cause. `None` for an occurrence recommended while
+/// its expectation was open, or never expected.
+pub fn ended_before(occurrence: Occurrence(o)) -> Option(ExpiryCause) {
+  list.take_while(occurrence.entries, fn(entry) {
+    case entry.event {
+      entry.Recommended(..) -> False
+      _ -> True
+    }
+  })
+  |> list.find_map(expiry)
+  |> option.from_result
+}
+
 fn expiry(entry: Entry(o)) -> Result(ExpiryCause, Nil) {
   case entry.event {
     entry.Expired(cause:) -> Ok(cause)
@@ -279,16 +320,18 @@ fn pending(
   attempts: List(Attempt),
 ) -> Result(Pending, Nil) {
   let names = case first.event {
-    entry.AttemptFailed(point:, subject:, ..)
-    | entry.Expected(point:, subject:, ..) -> Ok(#(point, subject))
+    entry.AttemptFailed(point:, subject:, trigger:, ..)
+    | entry.Expected(point:, subject:, trigger:, ..) ->
+      Ok(#(point, subject, trigger))
     _ -> Error(Nil)
   }
-  use #(point, subject) <- result.try(names)
+  use #(point, subject, trigger) <- result.try(names)
   let found =
     Pending(
       id:,
       point:,
       subject:,
+      trigger:,
       since: first.at,
       expected: list.any(prefix, fn(entry) {
         case entry.event {
@@ -297,23 +340,44 @@ fn pending(
         }
       }),
       attempts:,
-      valid_until: prefix_deadline(prefix),
+      recommend_by: prefix_recommend_by(prefix),
+      decide_by: prefix_decide_by(prefix),
       ended: list.find_map(prefix, expiry) |> option.from_result,
     )
   // A record ends by its deadline only when it has one; one that says
   // otherwise was not written by the desk.
-  case found.ended, found.valid_until {
-    Some(vocabulary.DeadlinePassed), None -> Error(Nil)
-    _, _ -> Ok(found)
+  // A record not begun is never recalled: only an occurrence is.
+  case found.ended, found.recommend_by {
+    Some(ending.DeadlinePassed), None | Some(ending.Recalled), _ -> Error(Nil)
+    Some(ending.DeadlinePassed), Some(_)
+    | Some(ending.Superseded(_)), _
+    | Some(ending.Withdrawn(_)), _
+    | Some(ending.GaveUp(_)), _
+    | None, _
+    -> Ok(found)
   }
 }
 
-/// The record's own deadline: the earliest its expectations carry.
-fn prefix_deadline(prefix: List(Entry(o))) -> Option(Timestamp) {
+/// The record's own deadline: the earliest `recommend_by` its expectations
+/// carry.
+fn prefix_recommend_by(prefix: List(Entry(o))) -> Option(Timestamp) {
   earliest(
     list.filter_map(prefix, fn(entry) {
       case entry.event {
-        entry.Expected(valid_until: Some(at), ..) -> Ok(at)
+        entry.Expected(recommend_by: Some(at), ..) -> Ok(at)
+        _ -> Error(Nil)
+      }
+    }),
+  )
+}
+
+/// The decision deadline the record's expectations carry: the earliest
+/// `decide_by`.
+fn prefix_decide_by(prefix: List(Entry(o))) -> Option(Timestamp) {
+  earliest(
+    list.filter_map(prefix, fn(entry) {
+      case entry.event {
+        entry.Expected(decide_by: Some(at), ..) -> Ok(at)
         _ -> Error(Nil)
       }
     }),
@@ -333,7 +397,7 @@ pub fn earliest(times: List(Timestamp)) -> Option(Timestamp) {
 /// attempted under it, whether or not the wake-up that expires it was
 /// delivered.
 pub fn pending_has_lapsed(pending: Pending, now: Timestamp) -> Bool {
-  case pending.valid_until, pending.ended {
+  case pending.recommend_by, pending.ended {
     Some(deadline), None -> timestamp.compare(now, deadline) != order.Lt
     _, _ -> False
   }
@@ -343,14 +407,14 @@ pub fn pending_has_lapsed(pending: Pending, now: Timestamp) -> Bool {
 /// not begun: its own deadline while it has not ended, none otherwise.
 pub fn pending_wake_times(pending: Pending) -> List(Timestamp) {
   case pending.ended {
-    None -> option.values([pending.valid_until])
+    None -> option.values([pending.recommend_by])
     Some(_) -> []
   }
 }
 
 /// The head a store keeps beside a record that has not begun: `Pending`
 /// while it waits, due at its own deadline when it has one; `Expired` once
-/// a newer event superseded it or its deadline passed.
+/// it ended, with the ending.
 pub fn pending_head(pending: Pending) -> store.Head {
   store.Head(
     point: pending.point,
@@ -362,13 +426,34 @@ pub fn pending_head(pending: Pending) -> store.Head {
     awaiting: [],
     due: case pending.ended {
       Some(_) -> None
-      None -> pending.valid_until
+      None -> pending.recommend_by
     },
     arrived: pending.since,
     approved: [],
     may_not_decide: [],
     review_pending: False,
+    ended: option.map(pending.ended, ending.BeforeRecommendation),
+    attempts: list.length(pending.attempts),
+    last_failure: last_failure(pending.attempts),
   )
+}
+
+/// The cause of the last failed attempt.
+fn last_failure(attempts: List(Attempt)) -> Option(model.Cause) {
+  list.last(attempts)
+  |> result.map(fn(attempt) { attempt.failure.cause })
+  |> option.from_result
+}
+
+/// How an expired occurrence ended, as its head keeps it: its expectation
+/// ended before the recommendation, and it began expired with that cause;
+/// or it expired itself after it began.
+fn ended(occurrence: Occurrence(o)) -> Option(ending.Ending) {
+  case occurrence.status, ended_before(occurrence) {
+    Expired(cause:), Some(_) -> Some(ending.BeforeRecommendation(cause:))
+    Expired(cause:), None -> Some(ending.AfterRecommendation(cause:))
+    _, _ -> None
+  }
 }
 
 /// Whether the recommendation was expected first (`decisions.expect` or
@@ -588,6 +673,9 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
       True, Released(..) -> reviews(occurrence) == []
       _, _ -> False
     },
+    ended: ended(occurrence),
+    attempts: list.length(occurrence.attempts),
+    last_failure: last_failure(occurrence.attempts),
   )
 }
 

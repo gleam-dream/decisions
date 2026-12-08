@@ -23,6 +23,9 @@ fn first(env: kit.Env) -> String {
       approved: [],
       may_not_decide: [],
       review_pending: False,
+      ended: None,
+      attempts: 0,
+      last_failure: None,
     )
   let port = decisions_postgres.port(env.store)
   let assert Ok(Nil) =

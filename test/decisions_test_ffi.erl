@@ -10,7 +10,8 @@
     new_counter/0,
     next/1,
     in_another_process/1,
-    all_at_once/2
+    all_at_once/2,
+    read_file/1
 ]).
 
 %% A counter every process can bump.
@@ -62,3 +63,10 @@ unstash() -> get(decisions_test_stash).
 %% The bytes a copy of the term takes when sent to another process: the
 %% flat size, which does not keep sharing, times the word size.
 copied_bytes(Term) -> erts_debug:flat_size(Term) * erlang:system_info(wordsize).
+
+%% A file of text, as {ok, Binary} or {error, nil}.
+read_file(Path) ->
+    case file:read_file(Path) of
+        {ok, Text} -> {ok, Text};
+        {error, _} -> {error, nil}
+    end.

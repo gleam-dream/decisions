@@ -3,12 +3,13 @@
 //// arrive twice or late.
 
 import decisions.{type Desk, type Ordinary}
+import decisions/ending.{DeadlinePassed}
 import decisions/memory.{type Tx}
 import decisions/model
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding}
 import decisions/view
-import decisions/vocabulary.{DeadlinePassed, Validator}
+import decisions/vocabulary.{Validator}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/result

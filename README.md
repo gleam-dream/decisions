@@ -1469,11 +1469,11 @@ first's expectation. In the other order two admissions can deadlock; the store
 refuses one with `Contended`, and it is delivered again. A transaction that
 calls `expect` without `happened` takes no subject lock.
 
-| The trigger was                            | Then                                 | Result                                                                                                                                                                                                      |
-| ------------------------------------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Expected, and nothing newer happened       | `recommend_once`                     | The occurrence begins as usual                                                                                                                                                                              |
-| Expected, and a newer event happened first | `recommend_once` or `record_failure` | Refused with `SupersededBefore(event)`; nothing is written. If the key's own deadline (`expect_until`) had already passed when the event happened, it expired at its deadline instead: see the next section |
-| Never expected                             | `recommend_once` after `happened`    | The occurrence begins; nothing supersedes it                                                                                                                                                                |
+| The trigger was                            | Then                                 | Result                                                                                                                                                                                                             |
+| ------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Expected, and nothing newer happened       | `recommend_once`                     | The occurrence begins as usual                                                                                                                                                                                     |
+| Expected, and a newer event happened first | `recommend_once` or `record_failure` | Refused with `EndedBefore(Superseded(event))`; nothing is written. If the key's own deadline (`expect_until`) had already passed when the event happened, it expired at its deadline instead: see the next section |
+| Never expected                             | `recommend_once` after `happened`    | The occurrence begins; nothing supersedes it                                                                                                                                                                       |
 
 In the example below a statement line is expected when it arrives, and a
 corrected statement for the same company later supersedes it. A statement line
@@ -1568,15 +1568,15 @@ expectation's deadline and the proposal's; a deadline never moves later. One
 wake-up expires the occurrence at it, with cause `DeadlinePassed`, decided by
 the store clock whether or not the wake-up was delivered on time.
 
-| At or after the deadline                                                                                                                 | Result                                                                                                                                                                                                                   |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Once recommended: a verdict, a showing, a note                                                                                           | Refused with `NotAwaiting`, as for a point's validity                                                                                                                                                                    |
-| The wake-up, nothing recommended yet                                                                                                     | The record expires with `DeadlinePassed`; one settlement notice; `wake` answers `LapsedBefore(pending)`                                                                                                                  |
-| `happened` with a declared event, nothing recommended yet                                                                                | The record expires with `DeadlinePassed` rather than superseded, and is reported in `not_begun`; a later recommendation is recorded expired                                                                              |
-| `record_failure(_with)`, `expect`, `expect_until`, `read`, `open` and the other verbs that need an occurrence, before any recommendation | Refused with `DeadlinePassedBefore(deadline)`; nothing written                                                                                                                                                           |
-| `expect` or `expect_until` delivered again after the deadline                                                                            | `DeadlinePassedBefore`; an `expect_until` whose deadline had already passed answers `Ok(Nil)` the first time, the record written expired. Treat the refusal as done, not a failure, so the admitting transaction commits |
-| `recommend_once`                                                                                                                         | Recorded and expired at once; no policy runs, nothing is shown.                                                                                                                                                          |
-| A key expected with `expect` alone                                                                                                       | No deadline until it is recommended                                                                                                                                                                                      |
+| At or after the deadline                                                                                                                 | Result                                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Once recommended: a verdict, a showing, a note                                                                                           | Refused with `NotAwaiting`, as for a point's validity                                                                                                                                                                           |
+| The wake-up, nothing recommended yet                                                                                                     | The record expires with `DeadlinePassed`; one settlement notice; `wake` answers `LapsedBefore(pending)`                                                                                                                         |
+| `happened` with a declared event, nothing recommended yet                                                                                | The record expires with `DeadlinePassed` rather than superseded, and is reported in `not_begun`; a later recommendation is recorded expired                                                                                     |
+| `record_failure(_with)`, `expect`, `expect_until`, `read`, `open` and the other verbs that need an occurrence, before any recommendation | Refused with `EndedBefore(DeadlinePassed)`; nothing written                                                                                                                                                                     |
+| `expect` or `expect_until` delivered again after the deadline                                                                            | `EndedBefore(DeadlinePassed)`; an `expect_until` whose deadline had already passed answers `Ok(Nil)` the first time, the record written expired. Treat the refusal as done, not a failure, so the admitting transaction commits |
+| `recommend_once`                                                                                                                         | Recorded and expired at once; no policy runs, nothing is shown.                                                                                                                                                                 |
+| A key expected with `expect` alone                                                                                                       | No deadline until it is recommended                                                                                                                                                                                             |
 
 A deadline ends the wait for a decision, not a hold: an output accepted
 before the deadline and held is still released when its hold ends, as with a
@@ -1587,14 +1587,16 @@ A record admits one settlement notice, from whichever write ended it, and
 both runtimes hand it to the point's follower. What the follower reads
 depends on when the notice is delivered: before a late recommendation
 commits, `decisions.read_record` answers `NotBegun` with the deadline as
-its cause (`decisions.read` refuses with `DeadlinePassedBefore`); after, it
+its cause (`decisions.read` refuses with `EndedBefore(DeadlinePassed)`); after, it
 answers `Begun` with the expired occurrence. A later recommendation admits
 no second notice. Read late outputs from the records, not from the notices.
 
 The record not begun is due at its deadline: `decisions_postgres/queue.pending`
 reports it in `due`.
 
-**Upgrading.** `entry.Expected` and `occurrence.Pending` gain `valid_until`,
+**Upgrading to 0.1.0**, from the versions before it, as it was then (0.6 changes these names again: see
+[the migration guide](docs/MIGRATION.md)). `entry.Expected` and
+`occurrence.Pending` gained `valid_until`,
 `Pending.superseded` is now `ended`, and `learning.Coverage` gains
 `lapsed_before`: patterns that name every field, and constructors, add them.
 `decisions.Woken` gains `LapsedBefore` and `isolated.Attempted` gains

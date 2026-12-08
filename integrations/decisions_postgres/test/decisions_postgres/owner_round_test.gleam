@@ -3,11 +3,12 @@
 //// superseded before its recommendation is refused at `recommend_once`
 //// and nothing is written; `expect` commits with the application's own
 //// row and job; pending records are found by one query and kept out of
-//// every validator's queue; a follower that meets `SupersededBefore` ends
+//// every validator's queue; a follower that meets `EndedBefore(Superseded)` ends
 //// its job as done; and `refusing` joins a PostgreSQL transaction to a
 //// verb-shaped helper.
 
 import decisions
+import decisions/ending
 import decisions/occurrence
 import decisions/policy.{Never, Proceed}
 import decisions/store
@@ -155,7 +156,7 @@ pub fn expect_commits_with_the_application_row_and_job_test() {
 
 /// An expected key superseded while the model runs: `happened` reports it
 /// as not begun, and the late `recommend_once` is refused with
-/// `SupersededBefore` and writes nothing.
+/// `EndedBefore(Superseded)` and writes nothing.
 pub fn an_expected_key_superseded_is_refused_at_recommend_once_test() {
   let #(name, store) = kit.store()
   let spec =
@@ -182,7 +183,9 @@ pub fn an_expected_key_superseded_is_refused_at_recommend_once_test() {
   assert superseded.not_begun == [key]
   let port = decisions_postgres.port(store)
   let assert Ok(before) = kit.within(env, port.load(_, key))
-  let assert Error(decisions_postgres.Refused(decisions.SupersededBefore(_))) =
+  let assert Error(decisions_postgres.Refused(decisions.EndedBefore(ending.Superseded(
+    _,
+  )))) =
     kit.tx(env, decisions.recommend_once(
       desk,
       _,
@@ -240,7 +243,7 @@ pub fn pending_records_are_found_and_kept_out_of_queues_test() {
   kit.check(env, [desk])
 }
 
-/// A follower whose verb is refused with `SupersededBefore` has nothing
+/// A follower whose verb is refused with `EndedBefore(Superseded)` has nothing
 /// left to do: `handling` says `Drop`, and the notice ends delivered.
 pub fn a_follower_that_meets_superseded_before_ends_done_test() {
   let #(name, store) = kit.store()
@@ -338,7 +341,7 @@ pub fn refusing_keeps_refusals_and_store_classifications_test() {
 
 /// A record superseded before it began still settles, so its point's
 /// follower is handed its notice like any other. A follower that reads it
-/// is refused with `SupersededBefore`; `handling` says `Drop`, so the
+/// is refused with `EndedBefore(Superseded)`; `handling` says `Drop`, so the
 /// notice ends delivered and the job succeeds. Nothing is set aside.
 pub fn a_notice_for_a_record_that_never_began_ends_done_test() {
   let #(name, store) = kit.store()
@@ -368,7 +371,7 @@ pub fn a_notice_for_a_record_that_never_began_ends_done_test() {
   let assert Ok(superseded) =
     kit.tx(env, decisions.happened(desk, _, "closed", about:))
   assert superseded.not_begun == [key]
-  let assert Ok(Error(decisions.SupersededBefore(_))) =
+  let assert Ok(Error(decisions.EndedBefore(ending.Superseded(_)))) =
     process.receive(seen, 10_000)
   let assert [#("succeeded", 1)] =
     kit.finished_jobs(env, "decisions.settlement")

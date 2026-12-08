@@ -31,6 +31,8 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import decisions/ending.{type Ending}
+import decisions/model.{type Cause}
 import decisions/vocabulary.{type Ref, type Stop, type Subject}
 import gleam/option.{type Option}
 import gleam/time/timestamp.{type Timestamp}
@@ -79,6 +81,23 @@ pub type Head {
     may_not_decide: List(String),
     /// Sampled, released, and not yet reviewed.
     review_pending: Bool,
+    /// How the record ended by expiry: `Some` exactly when the status is
+    /// `Expired`, so a store's reads tell a lapse, a withdrawal, a give-up,
+    /// a supersession and an occurrence's own expiry apart without
+    /// decoding an entry. One exception, as for `attempts` and
+    /// `last_failure`: a PostgreSQL head written before its migration 5,
+    /// or since by a node of the previous release, reads `None`, `0` and
+    /// `None` until a node of this release writes its record again or the
+    /// head is backfilled (ADR 0092). Its status is right whatever these
+    /// three say.
+    ended: Option(Ending),
+    /// The failed attempts on the record. They all come before the
+    /// recommendation, so the count stops growing once it exists. `0` on
+    /// a head `ended` describes as unknown.
+    attempts: Int,
+    /// The cause of the last failed attempt, `None` when there is none or
+    /// on a head `ended` describes as unknown.
+    last_failure: Option(Cause),
   )
 }
 

@@ -7,6 +7,7 @@
 
 import decisions.{type Bundled, type Desk, type Ordinary, Gated}
 import decisions/bundle.{type Bundle}
+import decisions/ending
 import decisions/entry
 import decisions/fact
 import decisions/item_policy
@@ -462,7 +463,7 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
       _,
       id <> "/refund/1",
     ))
-  assert recalled.status == occurrence.Expired(vocabulary.Recalled)
+  assert recalled.status == occurrence.Expired(ending.Recalled)
   assert decisions.return_of(recalled) == None
   invariants(env, desk)
 }
@@ -573,7 +574,7 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
   case order.status {
     // The recall won: the delegate was expired with the bundle.
     occurrence.Rejected(..) -> {
-      assert judged.status == occurrence.Expired(vocabulary.Recalled)
+      assert judged.status == occurrence.Expired(ending.Recalled)
     }
     // The return won: the bundle holds it and waits for its wake-up.
     _ -> {

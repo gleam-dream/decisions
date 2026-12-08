@@ -33,6 +33,7 @@
 //// Target-independent: builds for Erlang (an ETS table) and JavaScript (a
 //// `Map`).
 
+import decisions/ending
 import decisions/model.{type Evidence, Evidence}
 import decisions/store.{
   type Head, type Inspection, type Notice, type Port, type StoreError,
@@ -446,6 +447,9 @@ fn head_to_json(head: Head) -> Json {
     #("approved", json.array(head.approved, json.string)),
     #("may_not_decide", json.array(head.may_not_decide, json.string)),
     #("review_pending", json.bool(head.review_pending)),
+    #("ended", wire.optional(head.ended, ending.to_json)),
+    #("attempts", json.int(head.attempts)),
+    #("last_failure", wire.optional(head.last_failure, model.cause_to_json)),
   ])
 }
 
@@ -468,6 +472,12 @@ fn head_decoder() -> Decoder(Head) {
     decode.list(decode.string),
   )
   use review_pending <- decode.field("review_pending", decode.bool)
+  use ended <- decode.field("ended", decode.optional(ending.decoder()))
+  use attempts <- decode.field("attempts", decode.int)
+  use last_failure <- decode.field(
+    "last_failure",
+    decode.optional(model.cause_decoder()),
+  )
   decode.success(Head(
     point:,
     subject:,
@@ -478,6 +488,9 @@ fn head_decoder() -> Decoder(Head) {
     approved:,
     may_not_decide:,
     review_pending:,
+    ended:,
+    attempts:,
+    last_failure:,
   ))
 }
 
