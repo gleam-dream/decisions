@@ -312,29 +312,35 @@ Ok(isolated.Ended(_cause)) -> done()
 
 ### Upgrade in this order
 
-1. **Migrate** (`decisions_postgres.migrate`, or the shipped
-   `priv/migrations` file of version 5). From the commit on, every 0.5.0
-   node fails: its load and append raise SQLSTATE 55000 naming the upgrade,
-   so it neither reads nor writes, and its Grind jobs fail and are retried.
-2. **Start the 0.6.0 nodes.** They take the retried jobs. A 0.6.0 node
-   against a schema not yet migrated fails every verb with a `Conflict`
-   that says to run `decisions_postgres.migrate`.
-3. **Run `backfill_heads(store, db, batch:)`** once, until it returns. It
+1. **Stop every 0.5.0 node.** From migration 5 on, a 0.5.0 node fails: its
+   load and append raise SQLSTATE 55000 naming the upgrade, so it neither
+   reads nor writes. One left running fails every delivery it takes, and a
+   wake-up or notice delivered again past the store's snooze limit is set
+   aside, which `sweep` does not bring back.
+2. **Migrate** (`decisions_postgres.migrate`, or the shipped
+   `priv/migrations` file of version 5). The jobs admitted before wait in
+   Grind.
+3. **Start the 0.6.0 nodes.** They deliver the waiting jobs. Do not start
+   one before migrating: against an older schema every verb fails with a
+   `Conflict` that says to run `decisions_postgres.migrate`, and a delivery
+   that fails on its last attempt is set aside.
+4. **Run `backfill_heads(store, db, batch:)`** once, until it returns. It
    fills the ending, failed attempts and last failure of every head written
    before the migration, from its entries, one transaction per batch, and
    returns how many it filled. 0.6.0 is correct without it, since a head's
    status is always right; until it runs, `decisions_postgres.head`,
    `Inspection.head` and the queue reads show no ending, no attempts and no
    last failure on those heads, and `queue.expectations` no trigger. A second run fills none.
-4. **Run `bound_legacy(db, desk, recommend_by:, batch:)`** once per point.
+5. **Run `bound_legacy(db, desk, recommend_by:, batch:)`** once per point.
    It gives every record of the point that has not begun and has no
    deadline (one 0.5.0 left holding failed attempts only, or expected with
    no deadline) the deadline you pass, by `expect` with the record's own
-   trigger and subject, and returns how many it bounded. `Within(span)`
-   counts from the moment `bound_legacy` runs, not from when each record
-   began, so `Within` never ends a record at once; `At` does when it is
-   already past. **A deadline already past ends every such record at
-   once** as `Ended(DeadlinePassed)`, each with its notice: one run can end
+   trigger and subject, and returns how many it bounded. A record dated
+   or ended since it was selected is left as it is. `Within(span)` counts
+   from the moment `bound_legacy` runs, not from when each record began, so
+   a positive span never ends a record at once. **A deadline already past,
+   an `At` before now or a `Within` of zero or less, ends every such record
+   at once** as `Ended(DeadlinePassed)`, each with its notice: one run can end
    many old keys together. Until it runs, such records have no deadline,
    never lapse, and appear last in `queue.expectations`, with no deadline.
 
@@ -352,11 +358,11 @@ you migrate if you may need to go back.
   holding JSON, as entries do (`jsonb` refuses U+0000, which a failure's
   reason may hold), and `attempts` as a nullable `integer`. All of its
   columns have no default, so it is a catalog change that reads and rewrites no row; a
-  head written before it holds `NULL` in all three, which is what
+  head written before it holds `NULL` in them, which is what
   `backfill_heads` looks for.
-- It adds `trigger_kind` and `trigger_id`, the trigger of the record's
-  first entry, which the append writes on a record's first write and only
-  `queue.expectations` reads, and the partial index
+- It adds `first_trigger`, the trigger of the record's first entry as JSON
+  text, so it holds whatever the trigger holds, which the append writes on a
+  record's first write and only `queue.expectations` reads, and the partial index
   `decisions_occurrences_expectations` over the records not begun, by
   deadline. Building the index reads `decisions_occurrences` once inside
   the step.
@@ -365,8 +371,7 @@ you migrate if you may need to go back.
   with its key, subject, trigger, deadline, failed attempts and last
   failure.
 - It renames version 1's `decisions_load` to `decisions_load_v5` and adds
-  `decisions_append_v5`, the append of eighteen arguments that writes the
-  three columns; 0.6.0 calls only these. The old `decisions_load` and the
+  `decisions_append_v5`, the append that writes them; 0.6.0 calls only these. The old `decisions_load` and the
   old fifteen-argument `decisions_append` become stubs that raise SQLSTATE 55000. No 0.5.0 node writes after the migration, so every head written
   after it is whole.
 - Once it holds the migration's advisory lock, the step waits at most five

@@ -222,12 +222,14 @@ such as `decisions.report`, the application's own writes, a follow-up
 ## Upgrading to decisions 0.6
 
 - Follow the `decisions_postgres` part of the migration guide
-  (`docs/MIGRATION.md`), in its order: `migrate`, start the new nodes,
-  `backfill_heads(store, db, batch:)`, then `bound_legacy(db, desk,
-recommend_by:, batch:)` for each point.
+  (`docs/MIGRATION.md`), in its order: stop every node of the release
+  before, `migrate`, start the new nodes, `backfill_heads(store, db,
+batch:)`, then `bound_legacy(db, desk, recommend_by:, batch:)` for each
+  point.
 - Migration 5 is the fence: from its commit a node of the release before
-  fails with SQLSTATE 55000 and neither reads nor writes, so upgrade every
-  node right after it. It has no way down; take a backup first.
+  fails with SQLSTATE 55000 and neither reads nor writes, and a delivery it
+  keeps failing is set aside past the snooze limit, so stop those nodes
+  first. It has no way down; take a backup first.
 
 ## Upgrading to 0.6.0
 
