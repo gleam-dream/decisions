@@ -170,7 +170,9 @@ transaction commits.
 
 `record_failure` and `record_failure_with` are removed. A try is an
 `Attempt` the record numbers; `settle` records at most one failed attempt
-per number, so a job delivered twice records its failure once, and the
+per number, so two deliveries of a job that hold the same number record
+their failure once (a delivery that takes its try after a failure
+committed holds the next number and records the next attempt), and the
 first recommendation whatever its number (ADR-0094). A failure needs an
 expectation: `attempt` and `settle` on a key nothing expects are refused
 `NotExpected` (`Retry`).
@@ -284,8 +286,9 @@ model.repeat_may_differ(failure.cause)
   `Ended(cause: ending.ExpiryCause)`.
 - `isolated.recommend` and `recommend_when` work an expected key: they take
   the key's try before the model runs and settle it after, with `Recommend`
-  or `Failed`, so one job delivered to several workers records at most one
-  failure per try and one recommendation. Expect the key in the transaction that admits the job: a key
+  or `Failed`, so workers handed one job at once record at most one
+  failure per try and one recommendation; a delivery that comes after a
+  failure committed takes the next try. Expect the key in the transaction that admits the job: a key
   nothing expects is refused `NotExpected` before the model runs. A key that
   ended answers `Ended(cause)` and runs no model. A precondition that says
   skip leaves the try unsettled. `in:` is now a transaction over the opaque

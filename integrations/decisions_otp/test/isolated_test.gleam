@@ -644,3 +644,47 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
   let assert [failed] = pending.attempts
   assert failed.failure.cause == model.ProviderFailed("llm", "timed out")
 }
+
+/// One job delivered again after its first delivery's failure committed:
+/// the second delivery takes the next try, so its failure is recorded as
+/// the second attempt. Only holders of one number share a failure.
+pub fn a_job_delivered_again_after_its_failure_records_the_next_attempt_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("lab.again", None), lab.proceeding())
+  let key = "m-again"
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key:,
+      trigger: Trigger("lab", key),
+      about: lab.ana,
+    ))
+  let fails =
+    model.new(fn(_, _) {
+      Error(model.failure(model.ProviderFailed("llm", "timed out")))
+    })
+  let request =
+    isolated.Request(
+      source: "isolated_test",
+      key:,
+      trigger: Trigger("lab", key),
+      about: lab.ana,
+      context: context(),
+      sources: model.recorded(context: [], reads: []),
+    )
+  let deliver = fn() {
+    isolated.recommend(
+      desk,
+      in: store.transaction(s, _),
+      request:,
+      model: fails,
+    )
+  }
+  let assert Ok(isolated.Failed(attempts: [_], ..)) = deliver()
+  let assert Ok(isolated.Failed(attempts: [_, _], ..)) = deliver()
+  assert list.count(store.entries(s, key), fn(stored) {
+      stored.kind == "attempt_failed"
+    })
+    == 2
+}
