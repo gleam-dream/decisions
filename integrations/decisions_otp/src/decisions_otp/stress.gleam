@@ -3792,11 +3792,20 @@ fn ex_b2(answers: List(Answer), audited: Audited) -> Int {
   list.count(answers, fn(answer) {
     case answer {
       #("recommend", Ok(decisions.Recommended(known))) ->
-        Some(known.id) != audited.id
+        !the_records(known, audited)
       #("recommend", _) -> True
       _ -> False
     }
   })
+}
+
+/// Whether a verb answered the recommendation the record holds: its id,
+/// which is the key and so the same for every recommendation of it, and
+/// its output, which tells one holder's recommendation from another's.
+/// Not the whole occurrence, whose later entries may differ.
+fn the_records(known: occurrence.Occurrence(String), audited: Audited) -> Bool {
+  Some(known.id) == audited.id
+  && Some(known.recommendation.output) == audited.output
 }
 
 /// B3 of round 1: a give-up that left the key open (a stale give-up
@@ -3835,7 +3844,7 @@ fn ex_agrees(
     "recommend", _ | "gave up", Ok(decisions.Open(_)) -> Ok(Nil)
     _, Error(_) -> wrong()
     _, Ok(decisions.Recommended(known)) ->
-      case Some(known.id) == audited.id {
+      case the_records(known, audited) {
         True -> Ok(Nil)
         False -> wrong()
       }
@@ -3976,11 +3985,18 @@ fn s21_one_number(target: Target(tx), load: Load) -> Result(Nil, String) {
         })
       use audited <- result.try(ex_audit(target, desk, key))
       use Nil <- result.try(list.try_each(answers, ex_agrees(key, audited, _)))
+      let offered =
+        list.filter_map(jobs, fn(pair) {
+          case pair.0 % 2 {
+            0 -> Ok("out-" <> int.to_string(pair.0))
+            _ -> Error(Nil)
+          }
+        })
       use Nil <- result.try(expect(
         audited.fate == RecommendedOnTime
           && { audited.failed == rounds || audited.failed == number }
           && case audited.output {
-          Some(output) -> string.starts_with(output, "out-")
+          Some(output) -> list.contains(offered, output)
           None -> False
         },
         key <> " after the mixed round: " <> string.inspect(audited),
