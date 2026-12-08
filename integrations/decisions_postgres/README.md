@@ -120,20 +120,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 GRANT SELECT, INSERT ON decisions_entries TO app_role;
 ```
 
-The functions `decisions_load`, `decisions_append`, `decisions_at` and
+The functions `decisions_load_v5`, `decisions_append_v5`, `decisions_at` and
 `decisions_ms` are executable by every role unless the schema's owner revoked
 that from `PUBLIC`.
 
 ## What the database guarantees
 
-| Guarantee                                                     | Mechanism                                                                                                                          |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Two deliveries of one trigger admit one occurrence            | `decisions_load` locks the head row, or takes an advisory lock on an id that has no row yet (the absence lock), then reads entries |
-| A tool that writes and then refuses or raises leaves nothing  | `atomically` is a savepoint                                                                                                        |
-| At most one release per occurrence                            | Unique index `decisions_entries_one_release`                                                                                       |
-| Entries are never changed and follow each other without a gap | Trigger `decisions_entries_append_only`; foreign key `decisions_entries_no_gap`                                                    |
-| One settlement notice per occurrence                          | Unique constraint `decisions_settled_once`                                                                                         |
-| The store clock                                               | `clock_timestamp()` at the moment of the call, never `now()`, truncated to the millisecond                                         |
+| Guarantee                                                     | Mechanism                                                                                                                             |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Two deliveries of one trigger admit one occurrence            | `decisions_load_v5` locks the head row, or takes an advisory lock on an id that has no row yet (the absence lock), then reads entries |
+| A tool that writes and then refuses or raises leaves nothing  | `atomically` is a savepoint                                                                                                           |
+| At most one release per occurrence                            | Unique index `decisions_entries_one_release`                                                                                          |
+| Entries are never changed and follow each other without a gap | Trigger `decisions_entries_append_only`; foreign key `decisions_entries_no_gap`                                                       |
+| One settlement notice per occurrence                          | Unique constraint `decisions_settled_once`                                                                                            |
+| The store clock                                               | `clock_timestamp()` at the moment of the call, never `now()`, truncated to the millisecond                                            |
 
 The port reports an integrity violation (SQLSTATE class 23) as `Conflict`; a
 deadlock, a serialization failure, a lock wait that timed out, a statement the
@@ -218,6 +218,16 @@ An application's own worker settles its abandoned jobs the same way with
 Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
+
+## Upgrading to decisions 0.6
+
+- Follow the `decisions_postgres` part of the migration guide
+  (`docs/MIGRATION.md`), in its order: `migrate`, start the new nodes,
+  `backfill_heads(store, db, batch:)`, then `bound_legacy(db, desk,
+recommend_by:, batch:)` for each point.
+- Migration 5 is the fence: from its commit a node of the release before
+  fails with SQLSTATE 55000 and neither reads nor writes, so upgrade every
+  node right after it. It has no way down; take a backup first.
 
 ## Upgrading to 0.6.0
 
@@ -355,7 +365,7 @@ setting aside and paging differ.
 | `decisions_wakes`                                                                                                                    | One row per pending wake-up; a delivered one is removed, a poisoned one set aside                                                                                                                                            | The wake-up worker; `decisions_wakes_pending` keeps one pending row per time |
 | `decisions_settled`                                                                                                                  | One settlement notice per occurrence (`decisions_settled_once`), delivered or set aside                                                                                                                                      | The settlement worker                                                        |
 | `decisions_settled_point (point, admitted_xid, id)`                                                                                  |                                                                                                                                                                                                                              | `queue.settled_since`                                                        |
-| `decisions_load(id)`, `decisions_append(...)`                                                                                        | The port's two hot statements, one round trip each                                                                                                                                                                           |                                                                              |
+| `decisions_load_v5(id)`, `decisions_append_v5(...)`                                                                                  | The port's two hot statements, one round trip each                                                                                                                                                                           |                                                                              |
 | `decisions_at(ms)`, `decisions_ms(at)`                                                                                               | Time as Unix milliseconds on the wire                                                                                                                                                                                        | Every query                                                                  |
 
 ## Tests

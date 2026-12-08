@@ -91,7 +91,7 @@
 //// an earlier admission `expect`ed. Under REPEATABLE READ or SERIALIZABLE
 //// the snapshot is the transaction's first, and the second of two
 //// admissions about one subject would miss the first. So `load`
-//// (`decisions_load`, which every verb reaches first) refuses a transaction
+//// (`decisions_load_v5`, which every verb reaches first) refuses a transaction
 //// at another level with `store.Conflict` naming the level, in the same
 //// statement, without a round trip of its own.
 ////
@@ -314,7 +314,7 @@ fn in_transaction(
 /// a verb, the application's own writes and the gated tool's commit or
 /// roll back together.
 ///
-/// - `load` is one statement (`decisions_load`): it locks the head row,
+/// - `load` is one statement (`decisions_load_v5`): it locks the head row,
 ///   or, when there is none, an advisory lock on the id and then the row
 ///   again, and reads the entries after the lock is held. An id with no
 ///   row, such as `decisions.subject_lock`, is locked and nothing is
@@ -322,15 +322,16 @@ fn in_transaction(
 ///   with `store.Conflict`. It first sets the
 ///   transaction's `lock_timeout` (`with_lock_timeout`, 4 s by default), so
 ///   a long lock wait ends as `store.Contended`.
-/// - `append` is one statement (`decisions_append`): the head, the entries,
+/// - `append` is one statement (`decisions_append_v5`): the head, the entries,
 ///   the queue rows and a `NOTIFY` on channel `decisions_changed`. The
 ///   database refuses a repeated sequence number, a gap and a second
 ///   release, which the port reports as `store.Conflict`. An occurrence id
 ///   or point name longer than `max_name_bytes` (255) is refused at once
 ///   with a `store.Conflict` that says so. With no entries, the head is
-///   replaced. It is the append of eighteen arguments that schema version
-///   5 defines, which also writes the head's ending, failed attempts and
-///   last failure: migrate before this release starts.
+///   replaced. It also writes the head's ending, failed attempts and
+///   last failure.
+/// - Both functions are schema version 5's: on an older schema every call
+///   is `store.Conflict` saying to run `migrate`.
 /// - `schedule` keeps the pending wake-ups whose time is still wanted,
 ///   removes the others, and admits a Grind job for each new one.
 /// - `settled` admits the notice, and a Grind job for it when the point
