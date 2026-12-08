@@ -4419,6 +4419,23 @@ fn s21_duplicated_deliveries(
   invariants(target, [desk])
 }
 
+/// Up to `count` subjects from `ready`, stopping at the first wait of ten
+/// seconds that brings none.
+fn gather(
+  ready: process.Subject(process.Subject(Bool)),
+  count: Int,
+  gates: List(process.Subject(Bool)),
+) -> List(process.Subject(Bool)) {
+  case count {
+    0 -> gates
+    _ ->
+      case process.receive(ready, 10_000) {
+        Ok(gate) -> gather(ready, count - 1, [gate, ..gates])
+        Error(Nil) -> gates
+      }
+  }
+}
+
 /// S21e: one job delivered to eight workers at once through the shipped
 /// helper, `isolated.recommend`, for three rounds whose models all fail,
 /// then a round whose models all answer. Every model starts only once all
@@ -4442,16 +4459,19 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
       use Nil <- result.try(
         list.try_each(numbers(1, rounds + 1), fn(round) {
           // A gate: each model sends its own subject and waits on it; the
-          // gate lets them all go once every worker's model has started.
+          // gate lets them all go once every worker's model has started,
+          // and reports how many had. A gate that gave up waiting holds
+          // every model back and fails the scenario below, outside the
+          // models, so a broken barrier is never taken for a model failure.
           let handoff = process.new_subject()
+          let started = process.new_subject()
           process.spawn(fn() {
             let ready = process.new_subject()
             process.send(handoff, ready)
-            let gates =
-              list.filter_map(numbers(1, workers), fn(_) {
-                process.receive(ready, 10_000)
-              })
-            list.each(gates, process.send(_, Nil))
+            let gates = gather(ready, workers, [])
+            let all = list.length(gates) == workers
+            list.each(gates, process.send(_, all))
+            process.send(started, list.length(gates))
           })
           let assert Ok(ready) = process.receive(handoff, 5000)
           let answers =
@@ -4460,8 +4480,8 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
                 model.new(fn(_, _) {
                   let gate = process.new_subject()
                   process.send(ready, gate)
-                  let _ = process.receive(gate, 10_000)
-                  case round > rounds {
+                  let released = process.receive(gate, 60_000) == Ok(True)
+                  case released && round > rounds {
                     True ->
                       Ok(Recommendation(
                         output: "out-" <> int.to_string(worker),
@@ -4490,6 +4510,23 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
                 model:,
               )
             })
+          use count <- result.try(
+            process.receive(started, 5000)
+            |> result.replace_error(
+              key <> ": the model-start gate never reported",
+            ),
+          )
+          use Nil <- result.try(expect(
+            count == workers,
+            key
+              <> " round "
+              <> int.to_string(round)
+              <> ": only "
+              <> int.to_string(count)
+              <> " of "
+              <> int.to_string(workers)
+              <> " models started before the gate gave up",
+          ))
           use answers <- result.try(
             list.try_map(answers, fn(answer) {
               answer |> result.map_error(decisions.describe)
