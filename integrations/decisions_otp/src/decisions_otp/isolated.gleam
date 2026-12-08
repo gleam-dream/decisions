@@ -9,8 +9,10 @@
 //// the key's next try (`decisions.attempt`) in one transaction, run the
 //// model isolated outside any transaction, and settle the try with what
 //// the model gave (`decisions.settle`) in another, so however many workers
-//// a job was delivered to, the record keeps at most one failed attempt per
-//// try and one recommendation, the first whatever its try.
+//// hold one try of a job, the record keeps at most one failed attempt for
+//// it, and one recommendation, the first whatever its try. A delivery that
+//// takes its try after a failure committed holds the next number, and its
+//// failure is recorded as the next attempt.
 ////
 //// ```gleam
 //// import decisions_otp/isolated
@@ -307,7 +309,9 @@ pub opaque type Step(output) {
 /// The try is taken before the model runs, so two workers handed one job
 /// take the same number: the record keeps at most one failed attempt for
 /// it, and the first recommendation whatever its number, so one holder's
-/// failure and another's recommendation may both be kept.
+/// failure and another's recommendation may both be kept. A delivery that
+/// takes its try after a failure committed holds the next number, and its
+/// failure is the next attempt.
 ///
 /// A key nothing expects is refused `NotExpected` before the model runs:
 /// expect it in the transaction that admits the trigger. A key already
