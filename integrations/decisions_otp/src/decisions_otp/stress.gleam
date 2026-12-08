@@ -2536,8 +2536,8 @@ fn b4(target: Target(tx), load: Load) -> Result(Nil, String) {
 /// it. The store restarts before the deadline, time passes it, and the
 /// runtime started over the restarted store expires what is still pending.
 /// Both late recommendations are recorded expired, each record has one
-/// settlement notice, a late failure writes nothing and answers how the
-/// key ended, and a verdict is refused.
+/// settlement notice, a failure of a try held from before the deadline
+/// writes nothing and answers how the key ended, and a verdict is refused.
 fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let replies =
     desk(target, point(unique(target, "own-deadline"), None), asking("finance"))
@@ -2580,8 +2580,11 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     })
     |> result.map_error(said),
   )
-  // The two late keys' tries are taken before the deadline; their models
-  // answer after it.
+  // The failing key's next try and the two late keys' tries are taken
+  // before the deadline; their models answer after it.
+  use failing_try <- result.try(
+    within(target, take_try(replies, _, failing)) |> result.map_error(said),
+  )
   use late_try <- result.try(
     within(target, take_try(replies, _, late)) |> result.map_error(said),
   )
@@ -2658,10 +2661,30 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
       other -> Error("a verdict after the deadline: " <> string.inspect(other))
     },
   )
-  use Nil <- result.try(case within(again, fail(replies, _, failing)) {
-    Ok(decisions.Ended(ending.DeadlinePassed)) -> Ok(Nil)
-    other -> Error("a failure after the deadline: " <> string.inspect(other))
-  })
+  let history = fn() {
+    transaction(again, fn(tx) {
+      again.adapter.port.load(tx, failing) |> store_text
+    })
+  }
+  use before <- result.try(history())
+  use Nil <- result.try(
+    case
+      within(again, decisions.settle(
+        replies,
+        _,
+        attempt: failing_try,
+        with: decisions.Failed(model.failure(model.Raised("still down"))),
+      ))
+    {
+      Ok(decisions.Ended(ending.DeadlinePassed)) -> Ok(Nil)
+      other -> Error("a failure after the deadline: " <> string.inspect(other))
+    },
+  )
+  use after <- result.try(history())
+  use Nil <- result.try(expect(
+    after == before && list.length(after) == 3,
+    "the late failure wrote: " <> string.inspect(after),
+  ))
   use recorded <- result.try(
     within(again, recommend_held(
       replies,
