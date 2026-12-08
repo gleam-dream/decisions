@@ -30,7 +30,7 @@
 //// | S21a | holders of one number race their settles: one failed attempt per number, numbered without gap or repeat, a good output never lost |
 //// | S21b | `withdraw_expectation` races `settle` (Recommend, Failed, GaveUp): one ending, one notice; a late output after it is kept and inert |
 //// | S21c | wake-ups race late settles, attempts and withdrawals at `recommend_by`: one expiry, one notice, a late output after it inert |
-//// | S21d | one job delivered to eight workers looping attempt and settle: one outcome per number, a single ending |
+//// | S21d | one job delivered to eight workers looping attempt and settle: at most one failed attempt per number, one recommendation, a single ending |
 //// | S21e | one job delivered to eight workers at once through `isolated.recommend`, every model started before any settles: one failed attempt per round, then one recommendation |
 ////
 //// A database adapter's test runs them like this:

@@ -1875,8 +1875,9 @@ pub type Standing(output) {
 /// The right to settle one numbered try (ADR 0094). Only `expect`,
 /// `attempt` and `settle` make one. It is a value, not a lease, and it is
 /// not stored: two holders of one number may both run, and the record
-/// keeps one outcome for the number. `settle` judges it against the record
-/// under its key as it is: a desk of another point refuses it
+/// keeps at most one failed attempt for the number; a recommendation is
+/// kept if it is the first, whatever its number. `settle` judges it against
+/// the record under its key as it is: a desk of another point refuses it
 /// `UnknownOccurrence`; a store where the key is not expected (another
 /// store, or the same after the `expect` that gave it rolled back) refuses
 /// it `NotExpected`; and where the key was expected again since, its number

@@ -408,7 +408,7 @@
       [`happened`], [Supersedes only what has released nothing and has not been superseded, so a repeated event finds nothing more.],
       [`expect`], [Records the expectation once; again only for an earlier deadline; on a key that ended or holds a recommendation it answers that and writes nothing.],
       [`attempt`, `withdraw_expectation`], [`attempt` writes nothing but a missing expiry; a second withdrawal answers `Ended(Withdrawn(reason))` and writes nothing.],
-      [`settle`], [The same try settled again writes nothing: its failure is already the record's, or the key moved on; the rule table answers where it stands.],
+      [`settle`], [A failure settled again with the same number writes nothing: its failure is already the record's, or the key moved on; the rule table answers where it stands. A recommendation is not judged by its number: the first one is kept from any holder, and a second answers it and writes nothing.],
       [`inform`], [A second answer from the same point is `NotConsulting`.],
       [`withdraw`, `review`], [A second call is `NotHeld` or `NotEligible`.],
       [`resume`, `read`], [Write nothing.],
