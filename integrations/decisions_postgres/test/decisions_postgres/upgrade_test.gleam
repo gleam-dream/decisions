@@ -274,6 +274,39 @@ pub fn bound_legacy_leaves_a_record_dated_since_its_selection_test() {
   assert record(env, desk, key) == dated
 }
 
+/// A record whose key is empty is filled and bounded like any other.
+pub fn backfill_and_bound_reach_the_empty_key_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let spec = kit.spec("empty_key")
+  let desk = kit.desk(env.store, spec)
+  let at = kit.now(env)
+  kit.legacy(
+    env,
+    "",
+    entry.AttemptFailed(
+      point: spec.name,
+      trigger: Trigger("test", kit.tag("trigger")),
+      subject: kit.ana,
+      failure: model.failure(model.Raised("down")),
+    ),
+    at,
+  )
+  let whole = heads(env, [""])
+  forget_the_new_columns(env)
+  assert decisions_postgres.backfill_heads(env.store, env.pool, batch: 10)
+    == Ok(1)
+  assert heads(env, [""]) == whole
+  assert decisions_postgres.bound_legacy(
+      env.pool,
+      desk,
+      recommend_by: decisions.Within(duration.hours(1)),
+      batch: 10,
+    )
+    == Ok(1)
+  assert record(env, desk, "").recommend_by != None
+}
+
 /// A deadline already past ends every undated record at once, as a lapse.
 pub fn bound_legacy_past_the_deadline_ends_the_record_test() {
   let #(name, store) = kit.store()

@@ -882,14 +882,15 @@ pub fn backfill_heads(
   db: Pool,
   batch batch: Int,
 ) -> Result(Int, Failure) {
-  each_batch(db, batch, "", 0, fn(tx, after) {
+  each_batch(db, batch, None, 0, fn(tx, after) {
     use ids <- result.try(
       pog.query(
         "SELECT id FROM decisions_occurrences
-          WHERE (attempts IS NULL OR first_trigger IS NULL) AND id > $1
+          WHERE (attempts IS NULL OR first_trigger IS NULL)
+            AND ($1::text IS NULL OR id > $1)
           ORDER BY id LIMIT $2",
       )
-      |> pog.parameter(pog.text(after))
+      |> pog.parameter(pog.nullable(pog.text, after))
       |> pog.parameter(pog.int(batch))
       |> pog.returning(decode.at([0], decode.string))
       |> sql.run(tx.connection)
@@ -981,15 +982,16 @@ pub fn bound_legacy(
   batch batch: Int,
 ) -> Result(Int, Failure) {
   let point = decisions.name(decisions.point_of(desk))
-  each_batch(db, batch, "", 0, fn(tx, after) {
+  each_batch(db, batch, None, 0, fn(tx, after) {
     use ids <- result.try(
       pog.query(
         "SELECT id FROM decisions_occurrences
-          WHERE point = $1 AND status = 'pending' AND due IS NULL AND id > $2
+          WHERE point = $1 AND status = 'pending' AND due IS NULL
+            AND ($2::text IS NULL OR id > $2)
           ORDER BY id LIMIT $3",
       )
       |> pog.parameter(pog.text(point))
-      |> pog.parameter(pog.text(after))
+      |> pog.parameter(pog.nullable(pog.text, after))
       |> pog.parameter(pog.int(batch))
       |> pog.returning(decode.at([0], decode.string))
       |> sql.run(tx.connection)
@@ -1023,13 +1025,15 @@ pub fn bound_legacy(
 }
 
 /// Run `body` over batches of ids in id order, one transaction each,
-/// until a batch is not full; the sum of what the batches counted.
+/// until a batch is not full; the sum of what the batches counted. The
+/// first batch has no cursor (`None`), so no id, the empty one included,
+/// is skipped; each later one starts after the last id of the one before.
 fn each_batch(
   db: Pool,
   batch: Int,
-  after: String,
+  after: Option(String),
   total: Int,
-  body: fn(Tx, String) -> Result(#(List(String), Int), Refusal),
+  body: fn(Tx, Option(String)) -> Result(#(List(String), Int), Refusal),
 ) -> Result(Int, Failure) {
   use #(ids, counted) <- result.try(transaction(db, body(_, after)))
   let total = total + counted
@@ -1037,7 +1041,7 @@ fn each_batch(
     Ok(last) if batch > 0 ->
       case list.length(ids) < batch {
         True -> Ok(total)
-        False -> each_batch(db, batch, last, total, body)
+        False -> each_batch(db, batch, Some(last), total, body)
       }
     _ -> Ok(total)
   }
