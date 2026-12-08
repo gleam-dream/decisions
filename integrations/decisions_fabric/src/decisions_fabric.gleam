@@ -44,10 +44,10 @@
 ////
 //// Each read is named as `decisions` names a read
 //// (`decisions/model.reference`): the tool's name, the call's arguments
-//// as Fabric compares them, and the digest of the result's text. So two
-//// spellings of one question are one read, and a call Fabric answered
-//// from an earlier one (`run.ActionRecord.recalled_from`) is that read
-//// again. Fabric guarantees one content per read for a tool bound with
+//// as Fabric compares them (`tool.read_key`), and the digest of the
+//// result's text. So two spellings of one question are one read, and a
+//// call Fabric answered from an earlier one
+//// (`run.ActionRecord.recalled_from`) is that read again. Fabric guarantees one content per read for a tool bound with
 //// `tool.read` in a run that only Fabric 0.8 or later touched; where the
 //// record still holds two contents for one read, the run's failure is
 //// `decisions/model.Contradicted`, and nothing is dropped or renamed.
@@ -65,9 +65,8 @@ import gleam/bool
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
 import json/blueprint/codec
-import json/blueprint/value.{type Value}
+import json/blueprint/value
 
 /// A tool whose calls are reads: its name, how the run compares its
 /// arguments, and how a replay checks that a recorded content is an output
@@ -81,24 +80,18 @@ pub opaque type Read {
 }
 
 /// The tool `definition` defines, as a read. Its calls are compared as
-/// Fabric compares the calls of a tool bound with `tool.read`: the
-/// arguments decoded with the definition's input codec and encoded again,
-/// with every object's keys sorted, so the order of keys and the spacing
-/// do not matter. That text is the read's argument.
+/// Fabric compares the calls of a tool bound with `tool.read`: a call's
+/// argument is its `tool.read_key`, so the order of keys and the spacing
+/// do not matter.
 ///
 /// List the tools bound with `tool.read`. A tool bound otherwise can be
 /// listed too; its calls are not recalled by Fabric, so a run that read
 /// one question twice while the source changed fails with `Contradicted`.
 pub fn read(definition: tool.Definition(input, output)) -> Read {
-  let input = tool.input_codec(definition)
   let output = tool.output_codec(definition)
   Read(
     name: tool.name(definition),
-    question: fn(arguments) {
-      codec.decode_json(input, arguments)
-      |> result.replace_error(Nil)
-      |> result.try(canonical_text(input, _))
-    },
+    question: tool.read_key(definition, _),
     decodes: fn(content) {
       codec.decode_json(output, content)
       |> result.replace(Nil)
@@ -121,11 +114,10 @@ pub fn answered(
   by sources: Sources,
 ) -> tool.Tool(context) {
   let name = tool.name(definition)
-  let input = tool.input_codec(definition)
   let output = tool.output_codec(definition)
   tool.read(definition, fn(_context, _call, value) {
     use argument <- result.try(
-      canonical_text(input, value)
+      tool.read_key_of(definition, value)
       |> result.replace_error("the arguments do not encode"),
     )
     use content <- result.try(
@@ -138,39 +130,16 @@ pub fn answered(
 }
 
 /// The argument a read of the tool `definition` defines, asked `input`,
-/// is named by: `input` encoded with the input codec, every object's keys
-/// sorted, as text. This is the `Ref.id` the record gives that read, so an
-/// application that needs one read, such as the order it is deciding on,
-/// finds it by this text and never builds it itself. `Error(Nil)` when the
+/// is named by: its `tool.read_key_of`. This is the `Ref.id` the record
+/// gives that read, so an application that needs one read, such as the
+/// order it is deciding on, finds it by this text and never builds it
+/// itself. `Error(Nil)` when the
 /// input codec does not encode `input`.
 pub fn argument(
   definition: tool.Definition(input, output),
   input: input,
 ) -> Result(String, Nil) {
-  canonical_text(tool.input_codec(definition), input)
-}
-
-fn canonical_text(
-  input: codec.Codec(input),
-  value: input,
-) -> Result(String, Nil) {
-  codec.encode(input, value)
-  |> result.replace_error(Nil)
-  |> result.map(fn(encoded) { value.to_string(canonical(encoded)) })
-}
-
-/// `item` with the members of every object sorted by key, as Fabric makes
-/// a read's arguments canonical before it compares them.
-fn canonical(item: Value) -> Value {
-  case item {
-    value.Object(members) ->
-      members
-      |> list.map(fn(member) { #(member.0, canonical(member.1)) })
-      |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-      |> value.Object
-    value.Array(items) -> value.Array(list.map(items, canonical))
-    other -> other
-  }
+  tool.read_key_of(definition, input)
 }
 
 /// What one finished run's model received from its reads, each with the
