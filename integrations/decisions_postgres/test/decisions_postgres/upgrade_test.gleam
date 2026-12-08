@@ -233,6 +233,47 @@ pub fn bound_legacy_gives_every_undated_record_the_deadline_test() {
     == Ok(0)
 }
 
+/// A record dated between the bound's selection and its lock is left as
+/// it is: here its head reads undated, as the selection saw it, while the
+/// record it locks has a deadline. A deadline already past does not end
+/// it.
+pub fn bound_legacy_leaves_a_record_dated_since_its_selection_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let spec = kit.spec("bound_dated")
+  let desk = kit.desk(env.store, spec)
+  let at = kit.now(env)
+  let key = kit.tag("dated_since")
+  let trigger = Trigger("test", kit.tag("trigger"))
+  kit.legacy(
+    env,
+    key,
+    entry.AttemptFailed(
+      point: spec.name,
+      trigger:,
+      subject: kit.ana,
+      failure: model.failure(model.Raised("down")),
+    ),
+    at,
+  )
+  let assert Ok(Nil) =
+    kit.tx(env, kit.expect(desk, _, key:, trigger:, about: kit.ana))
+  let dated = record(env, desk, key)
+  assert dated.recommend_by != None
+  let assert Ok(_) =
+    pog.query("UPDATE decisions_occurrences SET due = NULL WHERE id = $1")
+    |> pog.parameter(pog.text(key))
+    |> pog.execute(env.db)
+  assert decisions_postgres.bound_legacy(
+      env.pool,
+      desk,
+      recommend_by: decisions.At(timestamp.add(at, duration.minutes(-1))),
+      batch: 10,
+    )
+    == Ok(0)
+  assert record(env, desk, key) == dated
+}
+
 /// A deadline already past ends every undated record at once, as a lapse.
 pub fn bound_legacy_past_the_deadline_ends_the_record_test() {
   let #(name, store) = kit.store()

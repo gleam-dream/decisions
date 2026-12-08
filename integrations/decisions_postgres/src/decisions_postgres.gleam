@@ -999,6 +999,11 @@ pub fn bound_legacy(
       use record <- result.try(decisions.read_record(desk, tx, key:))
       case record {
         decisions.Begun(_) -> Ok(bounded)
+        // Dated or ended since it was selected: under the record's lock it
+        // is no longer one to bound.
+        decisions.NotBegun(occurrence.Pending(recommend_by: Some(_), ..))
+        | decisions.NotBegun(occurrence.Pending(ended: Some(_), ..)) ->
+          Ok(bounded)
         decisions.NotBegun(pending) ->
           decisions.expect(
             desk,
