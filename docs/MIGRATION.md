@@ -322,16 +322,18 @@ Ok(isolated.Ended(_cause)) -> done()
    returns how many it filled. 0.6.0 is correct without it, since a head's
    status is always right; until it runs, `decisions_postgres.head`,
    `Inspection.head` and the queue reads show no ending, no attempts and no
-   last failure on those heads. A second run fills none.
+   last failure on those heads, and `queue.expectations` no trigger. A second run fills none.
 4. **Run `bound_legacy(db, desk, recommend_by:, batch:)`** once per point.
    It gives every record of the point that has not begun and has no
    deadline (one 0.5.0 left holding failed attempts only, or expected with
    no deadline) the deadline you pass, by `expect` with the record's own
    trigger and subject, and returns how many it bounded. `Within(span)`
-   counts from the run. **A deadline already past ends every such record at
+   counts from the moment `bound_legacy` runs, not from when each record
+   began, so `Within` never ends a record at once; `At` does when it is
+   already past. **A deadline already past ends every such record at
    once** as `Ended(DeadlinePassed)`, each with its notice: one run can end
-   many old keys together. Until it runs, such records have no deadline
-   and never lapse.
+   many old keys together. Until it runs, such records have no deadline,
+   never lapse, and appear last in `queue.expectations`, with no deadline.
 
 ### Migration 5 cannot be undone
 
@@ -345,10 +347,20 @@ you migrate if you may need to go back.
 
 - It adds the head's `ended` and `last_failure` columns as nullable `text`
   holding JSON, as entries do (`jsonb` refuses U+0000, which a failure's
-  reason may hold), and `attempts` as a nullable `integer`. All three have
-  no default, so it is a catalog change that reads and rewrites no row; a
+  reason may hold), and `attempts` as a nullable `integer`. All of its
+  columns have no default, so it is a catalog change that reads and rewrites no row; a
   head written before it holds `NULL` in all three, which is what
   `backfill_heads` looks for.
+- It adds `trigger_kind` and `trigger_id`, the trigger of the record's
+  first entry, which the append writes on a record's first write and only
+  `queue.expectations` reads, and the partial index
+  `decisions_occurrences_expectations` over the records not begun, by
+  deadline. Building the index reads `decisions_occurrences` once inside
+  the step.
+- `queue.expectations(db, point:, limit:, after:)` lists a point's records
+  not begun from the head alone, the soonest `recommend_by` first, each
+  with its key, subject, trigger, deadline, failed attempts and last
+  failure.
 - It renames version 1's `decisions_load` to `decisions_load_v5` and adds
   `decisions_append_v5`, the append of eighteen arguments that writes the
   three columns; 0.6.0 calls only these. The old `decisions_load` and the
