@@ -262,6 +262,9 @@ type State {
     seed: Int,
     last: Option(Op),
     clock: Int,
+    /// The decision deadline each key's expectations give, the earliest
+    /// they carry: observed apart from `recommend_by`, which folds it in.
+    decide: Dict(String, Timestamp),
     /// How often each kind of answer was seen, for the coverage test.
     seen: Dict(String, Int),
   )
@@ -550,8 +553,26 @@ fn apply(state: State, op: Op) -> State {
             }
           }
       }
+      // The expectation is written, and its decision deadline kept, on a
+      // new key, and on an open key it does not refuse or find lapsed.
+      let written = case model {
+        Empty -> True
+        MOpen(subject: s, trigger: t, ..) ->
+          s == subject && t == trigger && !lapsed(model, now)
+        MRec(..) | MEnded(..) -> False
+      }
+      let decide = case written, decided {
+        True, Some(at) ->
+          dict.upsert(state.decide, key, fn(old) {
+            case old {
+              Some(old) -> earliest(old, minutes(at))
+              None -> minutes(at)
+            }
+          })
+        _, _ -> state.decide
+      }
       check_answer(state, key, expected, result)
-      note(state, "expect", expected)
+      note(State(..state, decide:), "expect", expected)
       |> set(key, after)
       |> keep(key, result)
     }
@@ -897,17 +918,20 @@ fn invariants(state: State, keys: List(String)) -> Nil {
     let read = world.in_tx(w, decisions.read_record(desk(), _, key:))
     let notices =
       count(memory.notices(w.db), fn(notice) { notice.occurrence == key })
+    let decide = dict.get(state.decide, key) |> option.from_result
     let ok = case model, read {
       Empty, Error(decisions.UnknownOccurrence) -> kinds == []
       MOpen(due:, failures: f, ..), Ok(decisions.NotBegun(pending)) ->
         pending.ended == None
         && pending.recommend_by == Some(due)
+        && pending.decide_by == decide
         && list.length(pending.attempts) == f
         && failures == f
         && expiries == 0
         && notices == 0
       MEnded(cause:, failures: f, ..), Ok(decisions.NotBegun(pending)) ->
         pending.ended == Some(cause)
+        && pending.decide_by == decide
         && failures == f
         && expiries == 1
         // The ending is the last entry: nothing after it.
@@ -1045,6 +1069,7 @@ pub fn run(seed: Int) -> Dict(String, Int) {
       seed:,
       last: None,
       clock: 0,
+      decide: dict.new(),
       seen: dict.new(),
     )
   let #(state, _) =
@@ -1126,6 +1151,44 @@ pub fn s19_liveness_from_every_tenth_state_test() {
     let _ = run(9000 + i)
     Nil
   })
+}
+
+/// A repeated expect whose `recommend_by` is later but whose `decide_by` is
+/// earlier keeps the earlier of each: 15 and 120 from 15/240 then, a
+/// minute on, 20/120. A model that folded `decide_by` into `recommend_by`
+/// alone would not see the tighter decision deadline dropped.
+pub fn a_repeated_expect_keeps_each_earlier_deadline_test() {
+  let key = "prop:k1"
+  let state =
+    State(
+      w: world.new(),
+      model: dict.new(),
+      held: [],
+      log: [],
+      seed: 0,
+      last: None,
+      clock: 0,
+      decide: dict.new(),
+      seen: dict.new(),
+    )
+  let expect = fn(by, decided) {
+    Expect(key:, subject: ana, trigger: own_trigger(key), by:, decided:)
+  }
+  let state =
+    [
+      expect(AtMinute(15), Some(240)),
+      Clock(1),
+      expect(AtMinute(20), Some(120)),
+    ]
+    |> list.fold(state, fn(state, op) {
+      let state = apply(state, op)
+      invariants(state, [key])
+      state
+    })
+  let assert Ok(decisions.NotBegun(pending)) =
+    world.in_tx(state.w, decisions.read_record(desk(), _, key:))
+  assert pending.recommend_by == Some(minutes(15))
+  assert pending.decide_by == Some(minutes(120))
 }
 
 /// A rule-table cell is the key's state against the outcome: a
