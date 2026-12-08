@@ -371,7 +371,7 @@ fn load(
   tx: pog.Connection,
   id: String,
 ) -> Result(List(Stored), StoreError) {
-  pog.query("SELECT seq, at_ms, kind, event FROM decisions_load($1, $2)")
+  pog.query("SELECT seq, at_ms, kind, event FROM decisions_load_v5($1, $2)")
   |> pog.parameter(pog.text(id))
   |> pog.parameter(pog.nullable(
     fn(timeout) {
@@ -420,7 +420,7 @@ fn append(
     False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
-        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+        "SELECT decisions_append_v5($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
       )
       |> pog.parameter(pog.text(id))
       |> pog.parameter(pog.text(head.point))
@@ -726,7 +726,11 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use may_not_decide <- decode.field(at + 8, decode.list(decode.string))
   use review_pending <- decode.field(at + 9, decode.bool)
   use ended <- decode.field(at + 10, json_column(ending.decoder()))
-  use attempts <- decode.field(at + 11, decode.int)
+  // NULL on a head written before migration 5, until `backfill_heads`.
+  use attempts <- decode.field(
+    at + 11,
+    decode.optional(decode.int) |> decode.map(option.unwrap(_, 0)),
+  )
   use last_failure <- decode.field(at + 12, json_column(model.cause_decoder()))
   decode.success(Head(
     point:,
