@@ -183,7 +183,7 @@ pub type Abstention {
 /// A record written before 0.5 can hold a read with two contents, as its
 /// run received it. The library reads such a record back as it was stored,
 /// so it folds and shows; `decisions.recommend`, `recommend_once` and
-/// `record_failure` refuse to write one, and the export refuses it
+/// `settle` refuse to write one, and the export refuses it
 /// (`learning.TwoContents`).
 pub opaque type Reads {
   Reads(received: List(Ref))

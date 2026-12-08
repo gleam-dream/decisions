@@ -92,9 +92,10 @@ pub type Status(output) {
 }
 
 /// A recommender's failed attempt under the occurrence's key, before its
-/// recommendation.
-pub type Attempt {
-  Attempt(
+/// recommendation: the record's, as `decisions.Attempt` is the right to
+/// settle one try.
+pub type FailedAttempt {
+  FailedAttempt(
     at: Timestamp,
     trigger: Trigger,
     /// Why, with the evidence stored about the attempt and the reads the
@@ -112,7 +113,7 @@ pub type Occurrence(output) {
     /// Every entry, failed attempts included, in sequence order.
     entries: List(Entry(output)),
     /// Failed attempts made before the recommendation.
-    attempts: List(Attempt),
+    attempts: List(FailedAttempt),
     trigger: Trigger,
     parent: Option(Parent),
     subject: Subject,
@@ -148,10 +149,10 @@ pub type Pending {
     trigger: Trigger,
     /// When the record was first written.
     since: Timestamp,
-    /// `decisions.expect` or `decisions.expect_until` recorded that a
+    /// `decisions.expect` recorded that a
     /// recommendation is expected.
     expected: Bool,
-    attempts: List(Attempt),
+    attempts: List(FailedAttempt),
     /// The instant by which a recommendation must exist: the earliest
     /// `recommend_by` the record's expectations carry. The record lapses
     /// at it. `None` when none carries one.
@@ -160,6 +161,9 @@ pub type Pending {
     /// follows: the earliest `decide_by` they carry, `None` when none
     /// does. On an expectation 0.5.0 wrote it equals `recommend_by`.
     decide_by: Option(Timestamp),
+    /// How the record ended before it began. A lapse happened at
+    /// `recommend_by`; its `expired` entry is stamped when the desk wrote
+    /// it, which may be later, when no wake-up came.
     ended: Option(ExpiryCause),
   )
 }
@@ -317,7 +321,7 @@ fn pending(
   id: String,
   first: Entry(o),
   prefix: List(Entry(o)),
-  attempts: List(Attempt),
+  attempts: List(FailedAttempt),
 ) -> Result(Pending, Nil) {
   let names = case first.event {
     entry.AttemptFailed(point:, subject:, trigger:, ..)
@@ -439,7 +443,7 @@ pub fn pending_head(pending: Pending) -> store.Head {
 }
 
 /// The cause of the last failed attempt.
-fn last_failure(attempts: List(Attempt)) -> Option(model.Cause) {
+fn last_failure(attempts: List(FailedAttempt)) -> Option(model.Cause) {
   list.last(attempts)
   |> result.map(fn(attempt) { attempt.failure.cause })
   |> option.from_result
@@ -456,8 +460,7 @@ fn ended(occurrence: Occurrence(o)) -> Option(ending.Ending) {
   }
 }
 
-/// Whether the recommendation was expected first (`decisions.expect` or
-/// `decisions.expect_until`).
+/// Whether the recommendation was expected first (`decisions.expect`).
 pub fn was_expected(occurrence: Occurrence(o)) -> Bool {
   list.any(occurrence.entries, fn(entry) {
     case entry.event {
@@ -467,10 +470,10 @@ pub fn was_expected(occurrence: Occurrence(o)) -> Bool {
   })
 }
 
-fn attempt(entry: Entry(o)) -> Result(Attempt, Nil) {
+fn attempt(entry: Entry(o)) -> Result(FailedAttempt, Nil) {
   case entry.event {
     entry.AttemptFailed(trigger:, failure:, ..) ->
-      Ok(Attempt(at: entry.at, trigger:, failure:))
+      Ok(FailedAttempt(at: entry.at, trigger:, failure:))
     _ -> Error(Nil)
   }
 }

@@ -964,29 +964,30 @@ pub fn a_hand_over_nobody_judged_comes_back_test() {
     == Error(decisions.ItemUnjudged("invoice"))
 }
 
-/// A delegate key whose expectation ended before the hand-over (it
-/// lapsed, was withdrawn or given up) still returns to its bundle when
-/// `take` records the hand-over there: the occurrence begins expired, and
-/// the bundle gets it back unjudged with how it ended, so it never waits
-/// for ever. The ending admitted the settlement notice; the return could
-/// not be sent then, as nothing had been handed over.
+/// A delegate key that ended before the hand-over, withdrawn or given up,
+/// still returns to its bundle when `take` records the hand-over there:
+/// the occurrence begins expired, and the bundle gets it back unjudged
+/// with how it ended, so it never waits for ever. The ending admitted the
+/// settlement notice; the return could not be sent then, as nothing had
+/// been handed over. No verb of this release ends such a key: an expected
+/// one refuses the hand-over (`KeyExpected`), so the records are written
+/// as a store could hold them, with failed attempts and no expectation.
 pub fn a_delegate_key_ended_before_the_hand_over_returns_test() {
+  let failure =
+    model.Failure(
+      cause: model.ProviderFailed("llm", "timed out"),
+      evidence: [],
+      reads: vocabulary.no_reads,
+    )
   let endings = [
-    #("order-140", None, "expired"),
     #(
       "order-141",
-      Some(ending.Withdrawn("customer left")),
+      ending.Withdrawn("customer left"),
       "withdrawn: customer left",
     ),
     #(
       "order-142",
-      Some(
-        ending.GaveUp(model.Failure(
-          cause: model.ProviderFailed("llm", "timed out"),
-          evidence: [],
-          reads: vocabulary.no_reads,
-        )),
-      ),
+      ending.GaveUp(failure),
       "gave up: the provider llm failed: timed out",
     ),
   ]
@@ -994,32 +995,15 @@ pub fn a_delegate_key_ended_before_the_hand_over_returns_test() {
     let #(order_key, cause, said) = case_
     let w = world.new()
     let key = order_key <> "/invoice/1"
-    let trigger = Trigger(kind: "hand_over", id: key)
-    let assert Ok(Nil) = case cause {
-      // Lapsed through the public verb: a deadline already past.
-      None ->
-        world.in_tx(w, decisions.expect_until(
-          review_desk(True),
-          _,
-          key:,
-          trigger:,
-          about: world.ana,
-          valid_until: world.t0(),
-        ))
-      Some(cause) -> {
-        written.write(w.db, key, [
-          entry.Expected(
-            point: "invoice-review",
-            trigger:,
-            subject: world.ana,
-            recommend_by: None,
-            decide_by: None,
-          ),
-          entry.Expired(cause),
-        ])
-        Ok(Nil)
-      }
-    }
+    written.write(w.db, key, [
+      entry.AttemptFailed(
+        point: "invoice-review",
+        trigger: Trigger(kind: "hand_over", id: key),
+        subject: world.ana,
+        failure:,
+      ),
+      entry.Expired(cause),
+    ])
     let d = order_desk(True)
     let _ = recommend(w, d, order_key, order_77())
     let taken = world.read(w, review_desk(True), key)
@@ -4136,4 +4120,59 @@ pub fn every_verb_works_on_a_04_record_with_two_contents_for_one_read_test() {
     world.in_tx(w, decisions.wake(d, _, occurrence: "order-07"))
   let assert occurrence.Expired(ending.DeadlinePassed) =
     world.read(w, d, "order-07").status
+}
+
+/// A hand-over's key belongs to the library: the expectation verbs refuse
+/// the key of a delegate occurrence (`ReservedParent`), and a hand-over
+/// whose key an application expected first is refused (`KeyExpected`), so
+/// no delegate begins on an expectation that could end without returning
+/// to its bundle.
+pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
+  let w = world.new()
+  let finance = review_desk(True)
+  let d =
+    order_desk_handing(fn(tx, h) {
+      decisions.take(finance, tx, h)
+      |> result.replace(Nil)
+      |> result.map_error(decisions.DeskRefused)
+    })
+  let _ = recommend(w, d, "order-136", reply_and_invoice())
+  let key = "order-136/invoice/1"
+  let reserved = Error(decisions.ReservedParent(bundle: "order-136"))
+  let expectation =
+    decisions.expectation(
+      trigger: vocabulary.Trigger("app", key),
+      about: world.clinica,
+      recommend_by: decisions.Within(duration.hours(1)),
+    )
+  assert world.in_tx(w, decisions.expect(finance, _, key:, expectation:))
+    == reserved
+  assert world.in_tx(w, decisions.attempt(finance, _, key:)) == reserved
+  assert world.in_tx(w, decisions.withdraw_expectation(
+      finance,
+      _,
+      key:,
+      reason: "mine",
+    ))
+    == reserved
+  // Expected before its hand-over, the key is refused to the hand-over.
+  let early = "order-140/invoice/1"
+  let assert Ok(_) =
+    world.in_tx(w, decisions.expect(
+      finance,
+      _,
+      key: early,
+      expectation: decisions.expectation(
+        trigger: vocabulary.Trigger("app", early),
+        about: world.clinica,
+        recommend_by: decisions.Within(duration.hours(1)),
+      ),
+    ))
+  assert world.in_tx(w, decisions.recommend_once(
+      d,
+      _,
+      key: "order-140",
+      proposal: proposal("order-140", reply_and_invoice()),
+    ))
+    == Error(decisions.KeyExpected)
 }

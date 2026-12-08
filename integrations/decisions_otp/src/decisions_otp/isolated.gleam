@@ -5,11 +5,12 @@
 //// and becomes `model.Deadline`. The caller is never taken down and never
 //// waits longer than the deadline and the time to kill.
 ////
-//// `recommend` is the whole step a worker takes for a trigger: run the
-//// model isolated, outside any transaction, then either recommend under
-//// the trigger's key, or record the failed attempt with
-//// `decisions.record_failure` in a transaction of its own, so the record
-//// shows that the trigger was tried and why it failed.
+//// `recommend` is the whole step a worker takes for an expected key: take
+//// the key's next try (`decisions.attempt`) in one transaction, run the
+//// model isolated outside any transaction, and settle the try with what
+//// the model gave (`decisions.settle`) in another, so however many workers
+//// a job was delivered to, the record keeps at most one failed attempt per
+//// try and one recommendation, the first whatever its try.
 ////
 //// ```gleam
 //// import decisions_otp/isolated
@@ -24,7 +25,7 @@ import decisions.{type Desk, type Refusal}
 import decisions/ending.{type ExpiryCause}
 import decisions/internal/carried
 import decisions/model.{type Failure, type Model, type Sources}
-import decisions/occurrence.{type Attempt, type Occurrence}
+import decisions/occurrence.{type FailedAttempt, type Occurrence}
 import decisions/store.{type StoreError}
 import decisions/vocabulary.{
   type Manifest, type Recommendation, type Subject, type Trigger,
@@ -254,22 +255,25 @@ pub type Attempted(output) {
   /// The model answered and the occurrence is on the record, now or from
   /// an earlier delivery of the same key.
   Recommended(occurrence: Occurrence(output))
-  /// The model failed; the attempt is on the record with every earlier
-  /// one. Decide on another try with `decisions/model.retryable` of its
-  /// cause.
-  Failed(failure: Failure, attempts: List(Attempt))
-  /// `recommend_when`'s precondition said to skip, inside the
-  /// recommending transaction: nothing was recommended or recorded. Skip
-  /// it for good.
+  /// The model failed; the try is settled `Failed`, and the record's failed
+  /// attempts are these, the earlier ones included. `failure` is this
+  /// call's model's; `attempts` is the record's, which holds it unless
+  /// another holder of the same try recorded its own failure first, so the
+  /// entry for this try may be that holder's. The expectation stays
+  /// open: whether and when to try again is the caller's (`attempts` counts
+  /// the tries so far). `decisions/model.repeat_may_differ` says only
+  /// whether the same call could answer differently.
+  Failed(failure: Failure, attempts: List(FailedAttempt))
+  /// `recommend_when`'s precondition said to skip, inside the settling
+  /// transaction: nothing was recommended or recorded, and the try was
+  /// left unsettled. Skip it for good, or withdraw the expectation.
   Skipped(reason: String)
   /// The key's expectation ended before anything was recommended, with
-  /// this cause: a newer event superseded it, and the recommendation or
-  /// the failed attempt was refused; or its own deadline passed, or it
-  /// was withdrawn or given up, and the model failed, so the failed
-  /// attempt was refused (`decisions.EndedBefore`). Nothing was written.
-  /// The trigger is done. A model that answers after the deadline is not
-  /// this: its recommendation is recorded and returned as `Recommended`,
-  /// with the occurrence already expired.
+  /// this cause, before the try was taken or before it was settled; a
+  /// failure after it writes nothing but a missing expiry. The trigger is
+  /// done. A model that answers after the expectation lapsed, was
+  /// withdrawn or given up is not this: its recommendation is kept and
+  /// returned as `Recommended`, with the occurrence already expired.
   Ended(cause: ExpiryCause)
 }
 
@@ -287,24 +291,39 @@ pub type Unmet {
   CouldNotCheck(error: StoreError)
 }
 
-/// Run `model` outside any transaction, then in a transaction of
-/// `transaction`: recommend under `request.key` with
-/// `decisions.recommend_once`, or record the failure with
-/// `decisions.record_failure`. A `Deadline` or a `Raised` failure is
-/// reported as `[decisions, model, failed]`. The caller isolates the model
-/// with `model` first; `recommend` runs whatever it is given.
+/// What one transaction of `recommend` hands the next: the try it took, or
+/// what the step came to. Opaque: a caller passes a transaction function
+/// such as `store.transaction(s, _)` and never builds one.
+pub opaque type Step(output) {
+  Took(attempt: decisions.Attempt)
+  Came(to: Attempted(output))
+}
+
+/// One try of the expected key `request.key`: in a transaction of
+/// `transaction`, take the key's next try (`decisions.attempt`); run
+/// `model` outside any transaction; in another, settle the try with what it
+/// gave (`decisions.settle`): `Recommend` with the proposal built from the
+/// request and the model's recommendation, or `Failed` with its failure.
+/// The try is taken before the model runs, so two workers handed one job
+/// take the same number: the record keeps at most one failed attempt for
+/// it, and the first recommendation whatever its number, so one holder's
+/// failure and another's recommendation may both be kept.
 ///
-/// After the key's own deadline (`decisions.expect_until`), a failed
-/// model is `Ended(DeadlinePassed)` and nothing is written, and a model that
-/// answered is `Recommended` with an occurrence that is already expired.
+/// A key nothing expects is refused `NotExpected` before the model runs:
+/// expect it in the transaction that admits the trigger. A key already
+/// recommended, or whose expectation ended, answers `Recommended` or
+/// `Ended(cause)` and runs nothing. A `Deadline` or a `Raised` failure is
+/// reported as `[decisions, model, failed]`. The caller isolates the model
+/// with `model` first; `recommend` runs whatever it is given. A model that
+/// answers after the expectation ended is `Recommended` with an occurrence
+/// already expired; one that fails then answers `Ended(cause)`.
 ///
 /// `transaction` runs its body in one transaction and commits on `Ok`,
-/// such as `store.transaction(s, _)`. Safe to repeat: a key already
-/// recommended is found, not recommended again.
+/// such as `store.transaction(s, _)`. Safe to repeat.
 pub fn recommend(
   desk: Desk(o, k, tx),
-  in transaction: fn(fn(tx) -> Result(Attempted(o), Refusal)) ->
-    Result(Attempted(o), Refusal),
+  in transaction: fn(fn(tx) -> Result(Step(o), Refusal)) ->
+    Result(Step(o), Refusal),
   request request: Request,
   model chosen: Model(o),
 ) -> Result(Attempted(o), Refusal) {
@@ -313,25 +332,23 @@ pub fn recommend(
   })
 }
 
-/// `recommend`, with a precondition checked **inside the recommending
+/// `recommend`, with a precondition checked **inside the settling
 /// transaction**, after the model answered and before anything is
 /// written. `holds` returns `Ok(Nil)` to go ahead, `Error(Skip(reason))`
-/// to skip the trigger for good (the result is `Ok(Skipped(reason))`), or
-/// `Error(CouldNotCheck(error))` when the store failed while it checked
-/// (the result is `Error(StoreFailed(error))`, retried as that error's
-/// disposition says). A failed model is recorded as by `recommend`,
-/// without the check.
+/// to skip the trigger for good (the result is `Ok(Skipped(reason))`, and
+/// the try is left unsettled), or `Error(CouldNotCheck(error))` when the
+/// store failed while it checked (the result is `Error(StoreFailed(error))`,
+/// retried as that error's disposition says). A failed model is settled as
+/// by `recommend`, without the check.
 ///
 /// **To close the superseding window, use `decisions.expect`, not this.**
-/// Call `happened` and then `expect` for the key in the transaction that
-/// receives the trigger: a newer event then supersedes the key before it is
-/// recommended, and the late recommendation comes back as
-/// `Ok(Ended(Superseded(event)))`. `recommend_when` remains the right tool for a
-/// precondition that is not "a newer trigger arrived", such as "the
-/// customer still has an open account" or "the feature is still switched
-/// on". Such a check closes a race only when it **locks what it reads**
-/// and whoever changes it takes the same lock, for example with
-/// `decisions_otp/store.lock`:
+/// A newer event supersedes an expected key before it is recommended, and
+/// the late recommendation comes back as `Ok(Ended(Superseded(event)))`.
+/// `recommend_when` remains the right tool for a precondition that is not
+/// "a newer trigger arrived", such as "the customer still has an open
+/// account" or "the feature is still switched on". Such a check closes a
+/// race only when it **locks what it reads** and whoever changes it takes
+/// the same lock, for example with `decisions_otp/store.lock`:
 ///
 /// ```gleam
 /// holds: fn(tx) {
@@ -346,69 +363,95 @@ pub fn recommend(
 /// ```
 pub fn recommend_when(
   desk: Desk(o, k, tx),
-  in transaction: fn(fn(tx) -> Result(Attempted(o), Refusal)) ->
-    Result(Attempted(o), Refusal),
+  in transaction: fn(fn(tx) -> Result(Step(o), Refusal)) ->
+    Result(Step(o), Refusal),
   request request: Request,
   model chosen: Model(o),
   holds holds: fn(tx) -> Result(Nil, Unmet),
 ) -> Result(Attempted(o), Refusal) {
-  let started = monotonic_us()
-  case model.run(chosen, request.context, request.sources) {
-    Ok(recommendation) ->
-      transaction(fn(tx) {
-        use <- check(holds(tx))
-        decisions.recommend_once(
-          desk,
-          tx,
-          key: request.key,
-          proposal: decisions.proposal(
+  let key = request.key
+  use taken <- result.try(
+    transaction(fn(tx) {
+      decisions.attempt(desk, tx, key:) |> result.map(step_of)
+    }),
+  )
+  case taken {
+    Came(to:) -> Ok(to)
+    Took(attempt:) -> {
+      let started = monotonic_us()
+      let outcome = case model.run(chosen, request.context, request.sources) {
+        Ok(recommendation) ->
+          decisions.Recommend(decisions.proposal(
             trigger: request.trigger,
             about: request.about,
             context: request.context,
             recommending: recommendation,
-          ),
-        )
-        |> result.map(Recommended)
-        |> superseded
-      })
-    Error(failure) -> {
-      report(desk, request, failure, started)
-      transaction(fn(tx) {
-        decisions.record_failure(
-          desk,
-          tx,
-          key: request.key,
-          trigger: request.trigger,
-          about: request.about,
-          failure:,
-        )
-        |> result.map(Failed(failure, _))
-        |> superseded
-      })
+          ))
+        Error(failure) -> {
+          report(desk, request, failure, started)
+          decisions.Failed(failure)
+        }
+      }
+      use settled <- result.map(
+        transaction(fn(tx) {
+          use Nil <- skipped(case outcome {
+            decisions.Recommend(_) -> held(holds(tx))
+            decisions.Failed(_) | decisions.GaveUp(_) -> Ok(Nil)
+          })
+          use standing <- result.try(decisions.settle(
+            desk,
+            tx,
+            attempt:,
+            with: outcome,
+          ))
+          case standing, outcome {
+            decisions.Open(_), decisions.Failed(failure) ->
+              case decisions.read_record(desk, tx, key:) {
+                Ok(decisions.NotBegun(pending)) ->
+                  Ok(Came(Failed(failure, pending.attempts)))
+                Ok(decisions.Begun(occurrence)) ->
+                  Ok(Came(Recommended(occurrence)))
+                Error(refusal) -> Error(refusal)
+              }
+            _, _ -> Ok(step_of(standing))
+          }
+        }),
+      )
+      case settled {
+        Came(to:) -> to
+        // Only the first transaction takes a try.
+        Took(_) -> Skipped("the try was not settled")
+      }
     }
   }
 }
 
-fn check(
-  held: Result(Nil, Unmet),
-  then: fn() -> Result(Attempted(o), Refusal),
-) -> Result(Attempted(o), Refusal) {
-  case held {
-    Ok(Nil) -> then()
-    Error(Skip(reason:)) -> Ok(Skipped(reason))
-    Error(CouldNotCheck(error:)) -> Error(decisions.StoreFailed(error))
+/// What a standing comes to: the try to run, or the answer.
+fn step_of(standing: decisions.Standing(o)) -> Step(o) {
+  case standing {
+    decisions.Open(attempt) -> Took(attempt:)
+    decisions.Recommended(occurrence) -> Came(Recommended(occurrence))
+    decisions.Ended(cause) -> Came(Ended(cause))
   }
 }
 
-/// A key superseded, or lapsed by its own deadline, before it was
-/// recommended wrote nothing and is done:
-/// say so in the result rather than as a refusal.
-fn superseded(
-  attempted: Result(Attempted(o), Refusal),
-) -> Result(Attempted(o), Refusal) {
-  case attempted {
-    Error(decisions.EndedBefore(cause:)) -> Ok(Ended(cause))
-    other -> other
+/// The precondition's answer: go ahead, skip (an answer of its own), or a
+/// store failure (a refusal).
+fn held(held: Result(Nil, Unmet)) -> Result(Nil, Result(Step(o), Refusal)) {
+  case held {
+    Ok(Nil) -> Ok(Nil)
+    Error(Skip(reason:)) -> Error(Ok(Came(Skipped(reason))))
+    Error(CouldNotCheck(error:)) -> Error(Error(decisions.StoreFailed(error)))
+  }
+}
+
+fn skipped(
+  checked: Result(Nil, Result(Step(o), Refusal)),
+  then: fn(Nil) -> Result(Step(o), Refusal),
+) -> Result(Step(o), Refusal) {
+  case checked {
+    Ok(Nil) -> then(Nil)
+    Error(answer) -> answer
   }
 }
 

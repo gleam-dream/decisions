@@ -1,0 +1,140 @@
+//// The head says how a record ended and how many attempts failed, for
+//// every ending the verbs write (ADR 0092).
+
+import decisions
+import decisions/ending.{
+  AfterRecommendation, BeforeRecommendation, DeadlinePassed, GaveUp, Superseded,
+  Withdrawn,
+}
+import decisions/memory.{type Memory}
+import decisions/model
+import decisions/store
+import decisions/vocabulary
+import gleam/list
+import gleam/option.{Some}
+import gleam/time/duration
+import gleam/time/timestamp
+import support/legacy as written
+
+fn store() -> Memory {
+  let memory = memory.new()
+  memory.set_clock(memory, written.t0())
+  memory
+}
+
+fn run(memory: Memory, body: fn(memory.Tx) -> Result(a, e)) -> a {
+  let assert Ok(value) = memory.transaction(memory, body)
+  value
+}
+
+fn head(memory: Memory, key: String) -> store.Head {
+  let assert Ok(head) = list.key_find(memory.heads(memory), key)
+  head
+}
+
+fn deliver_wakes(memory: Memory) -> Int {
+  let desk = written.desk()
+  let due = memory.take_due(memory)
+  list.each(due, fn(wake) {
+    let _ = run(memory, decisions.wake(desk, _, occurrence: wake.occurrence))
+    Nil
+  })
+  list.length(due)
+}
+
+fn expect(memory: Memory, key: String, within: duration.Duration) -> Nil {
+  let _ =
+    run(memory, decisions.expect(
+      written.desk(),
+      _,
+      key:,
+      expectation: written.expectation(key, decisions.Within(within)),
+    ))
+  Nil
+}
+
+pub fn every_ending_is_on_the_head_test() {
+  let memory = store()
+  let desk = written.desk()
+  let hour = duration.hours(1)
+  list.each(
+    ["withdrawn", "gave-up", "lapsed", "superseded", "late", "own"],
+    expect(memory, _, hour),
+  )
+  let _ =
+    run(memory, decisions.withdraw_expectation(
+      desk,
+      _,
+      key: "withdrawn",
+      reason: "no longer needed",
+    ))
+  // A try held before the withdrawal, whose model answers after it.
+  let assert decisions.Open(late_try) =
+    run(memory, decisions.attempt(desk, _, key: "late"))
+  let _ =
+    run(memory, decisions.withdraw_expectation(
+      desk,
+      _,
+      key: "late",
+      reason: "too slow",
+    ))
+  let assert decisions.Open(attempt) =
+    run(memory, decisions.attempt(desk, _, key: "gave-up"))
+  let _ =
+    run(memory, decisions.settle(
+      desk,
+      _,
+      attempt:,
+      with: decisions.GaveUp(model.failure(model.Declined("no"))),
+    ))
+  let _ =
+    run(memory, decisions.happened(
+      desk,
+      _,
+      "superseded",
+      about: vocabulary.Subject("person", "superseded"),
+    ))
+  // Recommended in time, with a validity of ten minutes nobody decides in.
+  let assert decisions.Open(attempt) =
+    run(memory, decisions.attempt(desk, _, key: "own"))
+  let _ =
+    run(memory, decisions.settle(
+      desk,
+      _,
+      attempt:,
+      with: decisions.Recommend(decisions.valid_until(
+        written.proposal("own"),
+        at: timestamp.add(written.t0(), duration.minutes(10)),
+      )),
+    ))
+  // A recommendation after the withdrawal is kept and starts expired.
+  let assert decisions.Ended(_) =
+    run(memory, decisions.attempt(desk, _, key: "late"))
+  let _ =
+    run(memory, decisions.settle(
+      desk,
+      _,
+      attempt: late_try,
+      with: decisions.Recommend(written.proposal("late")),
+    ))
+  memory.advance(memory, duration.hours(2))
+  assert deliver_wakes(memory) == 2
+
+  assert head(memory, "withdrawn").ended
+    == Some(BeforeRecommendation(Withdrawn("no longer needed")))
+  assert head(memory, "gave-up").ended
+    == Some(BeforeRecommendation(GaveUp(model.failure(model.Declined("no")))))
+  assert head(memory, "gave-up").attempts == 1
+  assert head(memory, "gave-up").last_failure == Some(model.Declined("no"))
+  assert head(memory, "lapsed").ended
+    == Some(BeforeRecommendation(DeadlinePassed))
+  let assert Some(BeforeRecommendation(Superseded(_))) =
+    head(memory, "superseded").ended
+  assert head(memory, "late").ended
+    == Some(BeforeRecommendation(Withdrawn("too slow")))
+  assert head(memory, "own").ended == Some(AfterRecommendation(DeadlinePassed))
+  assert list.all(
+    ["withdrawn", "gave-up", "lapsed", "superseded", "late", "own"],
+    fn(key) { head(memory, key).status == store.Expired },
+  )
+}

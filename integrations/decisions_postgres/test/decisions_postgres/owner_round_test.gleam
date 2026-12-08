@@ -1,6 +1,6 @@
 //// The owner's round against the database: a held occurrence superseded
 //// releases nothing and its later wake-up does nothing; an expected key
-//// superseded before its recommendation is refused at `recommend_once`
+//// superseded before its recommendation is refused at its try
 //// and nothing is written; `expect` commits with the application's own
 //// row and job; pending records are found by one query and kept out of
 //// every validator's queue; a follower that meets `EndedBefore(Superseded)` ends
@@ -97,13 +97,7 @@ pub fn expect_commits_with_the_application_row_and_job_test() {
   let receive = fn(key, commit) {
     kit.own(env, fn(tx) {
       use Nil <- result.try(
-        decisions.expect(
-          desk,
-          tx,
-          key:,
-          trigger: Trigger("message", key),
-          about:,
-        )
+        kit.expect(desk, tx, key:, trigger: Trigger("message", key), about:)
         |> result.map_error(decisions.describe),
       )
       let assert Ok(_) =
@@ -136,7 +130,7 @@ pub fn expect_commits_with_the_application_row_and_job_test() {
   assert list.length(kit.jobs(env, "test.trigger")) == 1
   // Safe to repeat.
   let assert Ok(Nil) =
-    kit.tx(env, decisions.expect(
+    kit.tx(env, kit.expect(
       desk,
       _,
       key: kept,
@@ -155,9 +149,9 @@ pub fn expect_commits_with_the_application_row_and_job_test() {
 }
 
 /// An expected key superseded while the model runs: `happened` reports it
-/// as not begun, and the late `recommend_once` is refused with
-/// `EndedBefore(Superseded)` and writes nothing.
-pub fn an_expected_key_superseded_is_refused_at_recommend_once_test() {
+/// as not begun, and the try that follows answers that it ended
+/// superseded and writes nothing.
+pub fn an_expected_key_superseded_is_refused_at_its_try_test() {
   let #(name, store) = kit.store()
   let spec =
     kit.Spec(
@@ -170,7 +164,7 @@ pub fn an_expected_key_superseded_is_refused_at_recommend_once_test() {
   let about = subject()
   let key = kit.tag("key")
   let assert Ok(Nil) =
-    kit.tx(env, decisions.expect(
+    kit.tx(env, kit.expect(
       desk,
       _,
       key:,
@@ -186,7 +180,7 @@ pub fn an_expected_key_superseded_is_refused_at_recommend_once_test() {
   let assert Error(decisions_postgres.Refused(decisions.EndedBefore(ending.Superseded(
     _,
   )))) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_expected(
       desk,
       _,
       key:,
@@ -210,7 +204,7 @@ pub fn pending_records_are_found_and_kept_out_of_queues_test() {
     list.map(kit.int_range(3), fn(_) {
       let key = kit.tag("expected")
       let assert Ok(Nil) =
-        kit.tx(env, decisions.expect(
+        kit.tx(env, kit.expect(
           desk,
           _,
           key:,
@@ -258,7 +252,7 @@ pub fn a_follower_that_meets_superseded_before_ends_done_test() {
   let about = subject()
   let next_key = kit.tag("next")
   let follower = #(spec.name, fn(tx, _id) {
-    decisions.recommend_once(
+    kit.recommend_expected(
       next_desk,
       tx,
       key: next_key,
@@ -269,7 +263,7 @@ pub fn a_follower_that_meets_superseded_before_ends_done_test() {
   })
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(Nil) =
-    kit.tx(env, decisions.expect(
+    kit.tx(env, kit.expect(
       next_desk,
       _,
       key: next_key,
@@ -361,7 +355,7 @@ pub fn a_notice_for_a_record_that_never_began_ends_done_test() {
   let about = subject()
   let key = kit.tag("never")
   let assert Ok(Nil) =
-    kit.tx(env, decisions.expect(
+    kit.tx(env, kit.expect(
       desk,
       _,
       key:,
@@ -430,7 +424,7 @@ pub fn every_notice_reaches_the_follower_as_not_begun_test() {
     |> timestamp.add(duration.seconds(2))
   let assert Ok(Nil) =
     kit.tx(env, fn(tx) {
-      use Nil <- result.try(decisions.expect(
+      use Nil <- result.try(kit.expect(
         desk,
         tx,
         key: superseded,
@@ -443,13 +437,13 @@ pub fn every_notice_reaches_the_follower_as_not_begun_test() {
         "closed",
         about: Subject("person", superseded),
       ))
-      decisions.expect_until(
+      kit.expect_by(
         desk,
         tx,
         key: lapsed,
         trigger: Trigger("message", lapsed),
         about: Subject("person", lapsed),
-        valid_until: deadline,
+        by: deadline,
       )
     })
   let assert True =

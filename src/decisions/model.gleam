@@ -67,28 +67,28 @@ import gleam/string
 import gleam/time/duration.{type Duration}
 
 /// Why a model has no recommendation, or a source no answer. A caller
-/// decides on a retry from the variant, never from text; `retryable` says
-/// which ones a retry can help.
+/// decides from the variant, never from text; `repeat_may_differ` says
+/// which ones a repeated call can answer differently.
 pub type Cause {
   /// The record holds no answer for this read or reference. Under replay
-  /// the example is unanswerable; a retry cannot help.
+  /// the example is unanswerable; repeating the call cannot help.
   NotRecorded(read: String, argument: String)
-  /// A source failed to answer a read or resolve a reference. A retry may
-  /// help.
+  /// A source failed to answer a read or resolve a reference. Repeating the call
+  /// may answer differently.
   ReadFailed(read: String, argument: String, reason: String)
-  /// The model did not answer within its deadline. A retry may help.
+  /// The model did not answer within its deadline. Repeating the call may answer differently.
   Deadline(after: Duration)
-  /// The model raised. A retry may help.
+  /// The model raised. Repeating the call may answer differently.
   Raised(reason: String)
   /// The model's provider could not be reached or answered with an error:
-  /// a transport failure, a timeout at the provider, a 5xx. A retry may
-  /// help.
+  /// a transport failure, a timeout at the provider, a 5xx. Repeating the call
+  /// may answer differently.
   ProviderFailed(provider: String, reason: String)
   /// The model answered with something that does not decode as the
-  /// output. A retry may help.
+  /// output. Repeating the call may answer differently.
   Undecodable(reason: String)
-  /// The model declined to recommend, or no stage of a cascade answered. A
-  /// retry with the same context cannot help.
+  /// The model declined to recommend, or no stage of a cascade answered. Repeating
+  /// the call cannot help.
   Declined(reason: String)
   /// The reads of one run give the read `read(argument)` two contents: a
   /// model reported, or named without observing it, a read the run answered
@@ -96,7 +96,7 @@ pub type Cause {
   /// received it from two worlds, such as through sources of its own in a
   /// run inside the run; or named a read the run never answered at two
   /// revisions. No replay could give each reader what it received, so
-  /// the run fails and keeps no reads. `retryable` says no: a retry of a
+  /// the run fails and keeps no reads. `repeat_may_differ` says no: a retry of a
   /// non-deterministic agent may well come back clean, but the cause is in
   /// how the model reads or reports, which a retry leaves as it is, and
   /// retrying would hide it.
@@ -112,13 +112,13 @@ pub type Failure {
     /// Why. Decide on it, and on nothing else.
     cause: Cause,
     /// Evidence the model stored about the failure, such as the provider
-    /// exchange that did not decode. `decisions.record_failure` records it
-    /// on the failed attempt.
+    /// exchange that did not decode. `decisions.settle` records it on the
+    /// failed attempt.
     evidence: List(Ref),
     /// The reads the model received before it failed, each once, in the
     /// order received. `run` sets them for an observed model; a reporting
-    /// model names its own. `decisions.record_failure` records them on the
-    /// failed attempt, apart from the evidence.
+    /// model names its own. `decisions.settle` records them on the failed
+    /// attempt, apart from the evidence.
     reads: Reads,
   )
 }
@@ -128,9 +128,14 @@ pub fn failure(cause: Cause) -> Failure {
   Failure(cause:, evidence: [], reads: vocabulary.no_reads)
 }
 
-/// Whether trying the same model on the same context again can give a
-/// different answer.
-pub fn retryable(cause: Cause) -> Bool {
+/// Whether repeating the same call, the same model on the same context and
+/// sources, may give a different answer. Its scope is that one call. It
+/// says nothing about a fresh attempt, which may read another context or
+/// run another model, nor about the expectation: whether to try again,
+/// how often, and when to give up are the application's, and an
+/// expectation ends only when the application settles a try `GaveUp`,
+/// withdraws it, or its `recommend_by` passes (ADR 0095).
+pub fn repeat_may_differ(cause: Cause) -> Bool {
   case cause {
     ReadFailed(..)
     | ProviderFailed(..)

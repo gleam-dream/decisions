@@ -1,5 +1,5 @@
 //// Which reads a point makes. A model that fails keeps the reads it
-//// received on its failure, and `record_failure` puts them on the failed
+//// received on its failure, and `settle` puts them on the failed
 //// attempt; `learning.read_tally` then counts, per read name, how often the
 //// point's examples made it and how each was judged. An application reads
 //// the tally to decide which reads to fetch before its model runs.
@@ -19,6 +19,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{None}
 import gleam/result
+import gleam/time/duration
 import gleam/time/timestamp
 
 /// A rule that reads the customer's balance and refunds the fee from it.
@@ -50,7 +51,9 @@ pub fn from_balance(provider_up: Bool) -> Model(Refund) {
 }
 
 /// Run the model for one fee and record what came of it: the failed
-/// attempt with what it read, or the recommendation.
+/// attempt with what it read, or the recommendation. The expectation and
+/// the try are taken in one transaction, the model runs outside any, and
+/// its outcome is settled in a second.
 pub fn attempt(
   store: Memory,
   fee: String,
@@ -58,31 +61,42 @@ pub fn attempt(
 ) -> Result(Nil, decisions.Refusal) {
   let context = Manifest(refs: [Ref("line", fee, "1")], renderer: "refund-1")
   let trigger = Trigger("line", fee)
-  case model.run(from_balance(provider_up), context, balances()) {
-    // The failure carries the reads the model received before it failed.
-    Error(failure) ->
-      memory.transaction(store, decisions.record_failure(
-        first_point.desk(),
-        _,
-        key: fee,
+  use standing <- result.try(
+    memory.transaction(store, decisions.expect(
+      first_point.desk(),
+      _,
+      key: fee,
+      expectation: decisions.expectation(
         trigger:,
         about: clinic.clinica_x,
-        failure:,
-      ))
-      |> result.replace(Nil)
-    Ok(recommendation) ->
-      memory.transaction(store, decisions.recommend_once(
+        recommend_by: decisions.Within(duration.hours(1)),
+      ),
+    )),
+  )
+  case standing {
+    decisions.Open(try) -> {
+      let outcome = case
+        model.run(from_balance(provider_up), context, balances())
+      {
+        // The failure carries the reads the model received before it failed.
+        Error(failure) -> decisions.Failed(failure)
+        Ok(recommendation) ->
+          decisions.Recommend(decisions.proposal(
+            trigger:,
+            about: clinic.clinica_x,
+            context:,
+            recommending: recommendation,
+          ))
+      }
+      memory.transaction(store, decisions.settle(
         first_point.desk(),
         _,
-        key: fee,
-        proposal: decisions.proposal(
-          trigger:,
-          about: clinic.clinica_x,
-          context:,
-          recommending: recommendation,
-        ),
+        attempt: try,
+        with: outcome,
       ))
       |> result.replace(Nil)
+    }
+    decisions.Recommended(_) | decisions.Ended(_) -> Ok(Nil)
   }
 }
 

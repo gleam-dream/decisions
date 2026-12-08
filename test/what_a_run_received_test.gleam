@@ -25,6 +25,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import json/blueprint/codec as blueprint
+import support/expecting
 import support/held
 import support/policies
 import support/world
@@ -75,6 +76,27 @@ fn desk() -> Desk(String, Ordinary, Tx) {
   )
 }
 
+/// `recommend`, for a key that is expected: one try, settled.
+fn recommend_expected(
+  w: world.World,
+  key: String,
+  recommendation: Recommendation(String),
+) -> occurrence.Occurrence(String) {
+  let assert Ok(recommended) =
+    world.in_tx(w, expecting.recommend(
+      desk(),
+      _,
+      key:,
+      proposal: decisions.proposal(
+        trigger: Trigger("probe", key),
+        about: world.clinica,
+        context: context(),
+        recommending: recommendation,
+      ),
+    ))
+  recommended
+}
+
 fn recommend(
   w: world.World,
   key: String,
@@ -97,14 +119,17 @@ fn recommend(
 
 fn fail(w: world.World, key: String, failure: model.Failure) -> Nil {
   let assert Ok(_) =
-    world.in_tx(w, decisions.record_failure(
-      desk(),
-      _,
-      key:,
-      trigger: Trigger("probe", key),
-      about: world.clinica,
-      failure:,
-    ))
+    world.in_tx(w, fn(tx) {
+      let assert Ok(_) =
+        expecting.expect_for_a_day(
+          desk(),
+          tx,
+          key:,
+          trigger: Trigger("probe", key),
+          about: world.clinica,
+        )
+      expecting.fail(desk(), tx, key:, failure:)
+    })
   Nil
 }
 
@@ -121,7 +146,7 @@ pub fn a_failed_run_keeps_the_reads_it_received_test() {
   assert failure.cause == model.Undecodable("not json")
   assert failure.reads
     == held.reads([read("balance", "a"), read("ledger", "b")])
-  assert model.retryable(failure.cause)
+  assert model.repeat_may_differ(failure.cause)
   assert model.describe(failure.cause) == "the answer does not decode: not json"
 
   // The attempt keeps the reads apart from the evidence, through the store.
@@ -992,7 +1017,7 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
     ),
   )
   let _ =
-    recommend(
+    recommend_expected(
       w,
       "o1",
       answer("x", [
@@ -1183,17 +1208,27 @@ pub fn two_contents_for_one_read_are_refused_at_write_test() {
     == Error(decisions.ContradictoryReads(
       vocabulary.TwoContents(..conflict, first: one, second: two),
     ))
-  assert world.in_tx(w, decisions.record_failure(
-      desk(),
-      _,
-      key: "k-two",
-      trigger: Trigger("probe", "k-two"),
-      about: world.clinica,
-      failure: model.Failure(
-        ..model.failure(model.Undecodable("x")),
-        reads: stored,
-      ),
-    ))
+  // A failed try with such reads is refused too, and the transaction that
+  // expected the key rolls back with it.
+  assert world.in_tx(w, fn(tx) {
+      let assert Ok(_) =
+        expecting.expect_for_a_day(
+          desk(),
+          tx,
+          key: "k-two",
+          trigger: Trigger("probe", "k-two"),
+          about: world.clinica,
+        )
+      expecting.fail(
+        desk(),
+        tx,
+        key: "k-two",
+        failure: model.Failure(
+          ..model.failure(model.Undecodable("x")),
+          reads: stored,
+        ),
+      )
+    })
     == Error(decisions.ContradictoryReads(conflict))
   // Nothing was written.
   let assert Error(decisions.UnknownOccurrence) =

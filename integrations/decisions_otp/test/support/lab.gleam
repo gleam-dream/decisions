@@ -19,6 +19,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/time/duration.{type Duration}
+import gleam/time/timestamp.{type Timestamp}
 import support/policies
 
 pub const ana = Subject(kind: "person", id: "ana")
@@ -142,11 +143,8 @@ pub fn recommend(
   by by: Recommender,
   score value: Float,
 ) -> Result(Occurrence(String), decisions.Refusal) {
-  decisions.recommend_once(
-    desk,
-    tx,
-    key:,
-    proposal: decisions.proposal(
+  let proposal =
+    decisions.proposal(
       trigger: Trigger(kind: "lab", id: key),
       about:,
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "lab-1"),
@@ -157,8 +155,27 @@ pub fn recommend(
         signals: [fact.set(score(), value)],
         reads: vocabulary.no_reads,
       ),
-    ),
-  )
+    )
+  // An expected key is recommended by settling its try; any other key
+  // with `recommend_once`.
+  let standing = case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(try)) ->
+      decisions.settle(
+        desk,
+        tx,
+        attempt: try,
+        with: decisions.Recommend(proposal),
+      )
+    other -> other
+  }
+  case standing {
+    Error(decisions.NotExpected) ->
+      decisions.recommend_once(desk, tx, key:, proposal:)
+    Ok(decisions.Recommended(known)) -> Ok(known)
+    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
+    Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
+    Error(refusal) -> Error(refusal)
+  }
 }
 
 pub fn open_and_decide(
@@ -238,4 +255,49 @@ pub fn stop_runtime(supervisor: Pid) -> Nil {
 pub fn reads(refs: List(vocabulary.Ref)) -> vocabulary.Reads {
   let assert Ok(reads) = vocabulary.reads(refs)
   reads
+}
+
+/// `decisions.expect`, due within a day; nothing is decided by it.
+pub fn expect(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  trigger trigger: vocabulary.Trigger,
+  about subject: vocabulary.Subject,
+) -> Result(Nil, decisions.Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger:,
+      about: subject,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+  )
+  |> result.replace(Nil)
+}
+
+/// `decisions.expect` with one deadline that ends the expectation and
+/// bounds the decision.
+pub fn expect_by(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  trigger trigger: vocabulary.Trigger,
+  about subject: vocabulary.Subject,
+  by deadline: Timestamp,
+) -> Result(Nil, decisions.Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger:,
+      about: subject,
+      recommend_by: decisions.At(deadline),
+    )
+      |> decisions.decided_by(at: deadline),
+  )
+  |> result.replace(Nil)
 }

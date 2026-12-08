@@ -15,6 +15,7 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
+import support/expecting
 import support/legacy
 
 const point = "replies"
@@ -198,7 +199,7 @@ pub fn a_deadline_0_5_0_wrote_ends_the_expectation_and_bounds_the_decision_test(
   assert pending.decide_by == Some(due)
   memory.advance(memory, duration.minutes(5))
   let assert Ok(known) =
-    memory.transaction(memory, decisions.recommend_once(
+    memory.transaction(memory, expecting.recommend(
       desk,
       _,
       key: "legacy-until",
@@ -244,7 +245,7 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
   assert occurrence.pending_head(pending).due == Some(recommend_by)
   memory.advance(memory, duration.minutes(14))
   let assert Ok(known) =
-    memory.transaction(memory, decisions.recommend_once(
+    memory.transaction(memory, expecting.recommend(
       desk,
       _,
       key: "split",

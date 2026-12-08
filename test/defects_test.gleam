@@ -19,6 +19,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
+import support/expecting
 import support/held
 import support/policies
 import support/refund.{Refund}
@@ -442,12 +443,12 @@ pub fn defect_10_a_raising_model_is_contained_test() {
 
 /// A structured failure: a caller decides on a retry without reading text.
 pub fn failures_say_whether_a_retry_can_help_test() {
-  assert model.retryable(model.Raised("x"))
-  assert model.retryable(model.Deadline(duration.seconds(30)))
-  assert model.retryable(model.Undecodable("x"))
-  assert model.retryable(model.ReadFailed("balance", "x", "timeout"))
-  assert !model.retryable(model.Declined("no stage answered"))
-  assert !model.retryable(model.NotRecorded("balance", "x"))
+  assert model.repeat_may_differ(model.Raised("x"))
+  assert model.repeat_may_differ(model.Deadline(duration.seconds(30)))
+  assert model.repeat_may_differ(model.Undecodable("x"))
+  assert model.repeat_may_differ(model.ReadFailed("balance", "x", "timeout"))
+  assert !model.repeat_may_differ(model.Declined("no stage answered"))
+  assert !model.repeat_may_differ(model.NotRecorded("balance", "x"))
   let empty = model.cascade([])
   assert model.run(empty, Manifest([], "r"), model.recorded([], []))
     == Error(model.failure(model.Declined("no stage of the cascade answered")))
@@ -458,26 +459,34 @@ pub fn failures_say_whether_a_retry_can_help_test() {
 pub fn a_failed_attempt_is_on_the_record_test() {
   let w = world.new()
   let desk = refund.desk(ask())
-  let attempt = fn(cause) {
-    world.in_tx(w, decisions.record_failure(
+  let assert Ok(_) =
+    world.in_tx(w, expecting.expect_for_a_day(
       desk,
       _,
       key: "refund-11",
       trigger: Trigger("ticket", "t11"),
       about: world.clinica,
+    ))
+  let attempt = fn(cause) {
+    world.in_tx(w, expecting.fail(
+      desk,
+      _,
+      key: "refund-11",
       failure: model.failure(cause),
     ))
   }
-  let assert Ok([_]) = attempt(model.Deadline(duration.seconds(30)))
-  let assert Ok([_, second]) = attempt(model.Raised("crashed"))
-  assert second.failure == model.failure(model.Raised("crashed"))
-  let assert Error(decisions.NotRecommended([_, _])) =
+  let assert Ok(after_one) = attempt(model.Deadline(duration.seconds(30)))
+  assert expecting.next(after_one) == 2
+  let assert Ok(after_two) = attempt(model.Raised("crashed"))
+  assert expecting.next(after_two) == 3
+  let assert Error(decisions.NotRecommended([_, second])) =
     world.in_tx(w, decisions.read(desk, _, occurrence: "refund-11"))
+  assert second.failure == model.failure(model.Raised("crashed"))
   let assert Ok(head) = list.key_find(memory.heads(w.db), "refund-11")
   assert head.status == store.Pending
 
   let assert Ok(recommended) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, expecting.recommend(
       desk,
       _,
       key: "refund-11",
@@ -497,9 +506,9 @@ pub fn a_failed_attempt_is_on_the_record_test() {
   assert list.map(recommended.attempts, fn(a) { a.failure.cause })
     == [model.Deadline(duration.seconds(30)), model.Raised("crashed")]
   let assert occurrence.Awaiting(_) = recommended.status
-  assert list.map(recommended.entries, fn(e) { e.seq }) == [1, 2, 3, 4]
+  assert list.map(recommended.entries, fn(e) { e.seq }) == [1, 2, 3, 4, 5]
 
   // Once something is recommended, a late failure is not recorded.
-  let assert Ok([_, _]) = attempt(model.Raised("late"))
-  assert list.length(memory.entries(w.db, "refund-11")) == 4
+  let assert Ok(decisions.Recommended(_)) = attempt(model.Raised("late"))
+  assert list.length(memory.entries(w.db, "refund-11")) == 5
 }

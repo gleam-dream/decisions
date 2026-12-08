@@ -296,6 +296,14 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
       let _ = sources.read("customer", "ana")
       Error(model.failure(model.Undecodable("not json")))
     })
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key: "m-reads",
+      trigger: Trigger("lab", "m-reads"),
+      about: lab.ana,
+    ))
   let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =
     isolated.recommend(
       desk,
@@ -344,6 +352,14 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
       process.sleep_forever()
       Error(model.failure(model.Declined("unreachable")))
     })
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key: "m-1",
+      trigger: Trigger("lab", "m-1"),
+      about: lab.ana,
+    ))
   let assert Ok(isolated.Failed(
     failure: model.Failure(cause: model.Deadline(_), ..),
     attempts: [_],
@@ -562,4 +578,69 @@ pub fn a_tool_that_reads_after_its_child_was_killed_counts_in_the_run_test() {
     })
   let assert Ok(recommendation) = model.run(outer, context(), sources)
   assert vocabulary.received(recommendation.reads) == [ledger]
+}
+
+/// One job delivered to two workers at once, both models failing: the
+/// record keeps one failed attempt for the one try, because each worker
+/// takes its try before its model runs and the second settles a stale
+/// number. Each model sends a subject of its own when it starts and fails
+/// only once the test, holding both, releases it.
+pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("lab.twice", None), lab.proceeding())
+  let key = "m-twice"
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key:,
+      trigger: Trigger("lab", key),
+      about: lab.ana,
+    ))
+  let ready = process.new_subject()
+  let finished = process.new_subject()
+  let fails =
+    model.new(fn(_, _) {
+      let release = process.new_subject()
+      process.send(ready, release)
+      let assert Ok(Nil) = process.receive(release, 5000)
+      Error(model.failure(model.ProviderFailed("llm", "timed out")))
+    })
+  let request =
+    isolated.Request(
+      source: "isolated_test",
+      key:,
+      trigger: Trigger("lab", key),
+      about: lab.ana,
+      context: context(),
+      sources: model.recorded(context: [], reads: []),
+    )
+  list.each([1, 2], fn(_) {
+    process.spawn(fn() {
+      let outcome =
+        isolated.recommend(
+          desk,
+          in: store.transaction(s, _),
+          request:,
+          model: fails,
+        )
+      process.send(finished, outcome)
+    })
+  })
+  // Both models run before either settles.
+  let assert Ok(first) = process.receive(ready, 5000)
+  let assert Ok(second) = process.receive(ready, 5000)
+  process.send(first, Nil)
+  process.send(second, Nil)
+  let assert Ok(Ok(_)) = process.receive(finished, 5000)
+  let assert Ok(Ok(_)) = process.receive(finished, 5000)
+  assert list.count(store.entries(s, key), fn(stored) {
+      stored.kind == "attempt_failed"
+    })
+    == 1
+  // The failure kept is the models' own, not a broken barrier's.
+  let assert Ok(decisions.NotBegun(pending)) =
+    store.transaction(s, decisions.read_record(desk, _, key:))
+  let assert [failed] = pending.attempts
+  assert failed.failure.cause == model.ProviderFailed("llm", "timed out")
 }

@@ -6,7 +6,7 @@
 //// | --- | --- | --- | --- | --- |
 //// | sweeper | delivering due wake-ups, and delivering again at `until` a wake-up that arrived early | the batch of due wake-ups in hand | nothing: a wake-up leaves the backlog only in the transaction that acts on it, which the kill rolls back | the runtime's supervisor |
 //// | dispatcher | delivering each settlement to what follows it | the batch of notices in hand | nothing: a notice is marked delivered in the transaction that runs what follows | the runtime's supervisor |
-//// | worker (`workers` of them) | turning one trigger at a time into a recommendation | the trigger in hand | nothing: the claim dies with the worker and another takes the trigger; `recommend_once` makes a second delivery harmless | the runtime's supervisor |
+//// | worker (`workers` of them) | turning one trigger at a time into a recommendation | the trigger in hand | nothing: the claim dies with the worker and another takes the trigger; `settle` (or `recommend_once`, for a key nothing expects) makes a second delivery harmless | the runtime's supervisor |
 ////
 //// **Owning it.** `supervised(config)` is a child specification;
 //// `supervised_from(configure)` configures the runtime at every start,
@@ -51,8 +51,8 @@
 //// | `handling` | Example | What the runtime does |
 //// | --- | --- | --- |
 //// | `Redeliver` | `DeskRefused(StoreFailed(Contended(..)))` or `StoreFailed(Unavailable(..))`; a failed backlog call or commit, or a commit whose outcome is unknown | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0 |
-//// | `Backoff` | `ApplicationFailed(reason)` or a handler that raises; `DeskRefused` of `StoreFailed(Conflict(..))`, `NoPolicy`, `ConsultFailed` (such as a policy step that consults a point the desk has no handler for) or `ToolUnsure` | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
-//// | `SetAside` | `DeskRefused` of `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable` or `KeyTaken` | sets the job aside at once |
+//// | `Backoff` | `ApplicationFailed(reason)` or a handler that raises; `DeskRefused` of `StoreFailed(Conflict(..))`, `NoPolicy`, `ConsultFailed` (such as a policy step that consults a point the desk has no handler for), `ToolUnsure` or `NotExpected` (a try before its expectation committed) | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
+//// | `SetAside` | `DeskRefused` of `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` or `KeyExpected` | sets the job aside at once |
 //// | `Drop` | `DeskRefused(UnknownOccurrence)`, `NotAwaiting` and every other refusal | removes the job as done; reported by `[decisions, job, dropped]` |
 ////
 //// A job set aside leaves its queue and stays readable
@@ -128,18 +128,23 @@ pub opaque type Wired(tx) {
 ///   own deadline and was then recommended late is handed over this way,
 ///   expired with `DeadlinePassed`.
 /// - `NotBegun(pending)`: the record ended before it began, superseded by
-///   a newer event or lapsed at its own deadline (`decisions.expect_until`);
+///   a newer event, lapsed at its own deadline (its `recommend_by`),
+///   withdrawn or given up;
 ///   the cause is in `pending.ended`. Its outcome is final: a superseded
 ///   record never begins, and a lapsed one may still receive a late
 ///   recommendation, recorded expired, which admits no second notice. Do
 ///   not wait for it; the follower's own work may still fail and is
 ///   handled like any other failure.
 ///
-/// A trigger whose `recommend_once` or `record_failure` meets
-/// `EndedBefore(Superseded)`, or whose `record_failure` meets
-/// `EndedBefore(DeadlinePassed)`, is another matter: return
-/// `DeskRefused(refusal)` from `work` and the trigger is dropped with the
-/// refusal as its reason.
+/// A trigger whose expected key ended, superseded or otherwise, is another
+/// matter. `work` takes the key's try with `decisions.attempt` and records
+/// the output with `decisions.settle` (or calls `isolated.recommend`, which
+/// does both); when either answers `Ended(cause)`, the trigger is done:
+/// return `Ok(Nil)`. `decisions.recommend_once` is for a key nothing
+/// expects; on an expected key it is refused `KeyExpected` and the trigger
+/// is set aside. A verb that meets `EndedBefore`, such as `recommend_once`
+/// on a superseded key nobody expected, returns `DeskRefused(refusal)` from
+/// `work`, and the trigger is dropped with the refusal as its reason.
 pub fn point(
   desk: Desk(o, k, tx),
   settled settled: fn(tx, Record(o)) -> Result(Nil, HandlerFailure),
@@ -169,9 +174,11 @@ pub type Config(tx) {
     /// Every point whose wake-ups and settlements the runtime delivers.
     points: List(Wired(tx)),
     /// How a trigger becomes a recommendation. It runs outside any
-    /// transaction, because a model is slow, and ends by calling
-    /// `decisions.recommend_once` with the trigger's key in a transaction
-    /// of its own. It is delivered at least once.
+    /// transaction, because a model is slow, and ends by settling the
+    /// trigger's expected key (`decisions.attempt` before the model,
+    /// `decisions.settle` after it, or `isolated.recommend`), or by calling
+    /// `decisions.recommend_once` on a key nothing expects, in a
+    /// transaction of its own. It is delivered at least once.
     work: fn(Submitted) -> Result(Nil, HandlerFailure),
     /// How many triggers are worked at once.
     workers: Int,

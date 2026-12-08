@@ -7,10 +7,12 @@ Recorded on 2026-12-06. Supersedes the expectation's deadline of [ADR-0054](0054
 ## Decision
 
 - An expectation carries two instants. **`recommend_by`** is when a recommendation must exist under the key: the record not begun is due at it and lapses at it, by the store clock, whether or not its wake-up is delivered. **`decide_by`** is the decision deadline it gives the occurrence that follows; it is one bound of the effective deadline, with the point's validity counted from the recommendation and the proposal's `valid_until`. `recommend_by` ends the expectation only: an occurrence recommended before it is not expired by it.
-- The application sets `recommend_by` on every expectation (`decisions.expectation(.., recommend_by:)`, `Within(duration)` on the store clock or `At(instant)`) and `decide_by` only when it wants one (`decisions.decided_by`). An expectation without `decide_by` does not bound the decision.
+- The application sets `recommend_by` on every expectation (`decisions.expectation(.., recommend_by:)`, `Within(duration)` on the store clock or `At(instant)`) and `decide_by` only when it wants one (`decisions.decided_by`; given twice, the earlier instant is kept, as a deadline only moves earlier). An expectation without `decide_by` does not bound the decision.
 - The `expected` entry stores each deadline as a member of its own. Preservation: when the two coincide the entry is written byte for byte as 0.5.0 wrote its one deadline, and every entry 0.5.0 wrote is read as 0.5.0 read it and written back unchanged. Exclusivity: the one-deadline member and the two-deadline members never appear together, a member is present or absent and never null, no deadline is past the year 9999, and a decision deadline needs a recommend-by deadline and is never earlier than it (`decided_by` brings `recommend_by` to it); an entry that breaks one of these does not decode and is not written. `decisions/entry` holds the codec and its member names.
 - An entry 0.5.0 wrote keeps both meanings: its `valid_until` is `recommend_by` and `decide_by` at once, and one without `valid_until` has neither, as before. The fold reads both from every entry, and the record's deadline of each kind is the earliest its expectations carry, so a later expectation only ever brings either earlier.
 - `occurrence.Pending` holds `recommend_by` and `decide_by` (formerly one `valid_until`) and the trigger of the record's first entry.
+
+- **Entries are stamped when the desk writes them, and the lapse instant is `recommend_by`.** An expiry written late, by the first verb that finds the record past its deadline because no wake-up came, carries the time it was written, as every entry does (ADR-0008): the record stays append-only truth and its times stay in order. When the expectation lapsed is `recommend_by`, on the record (`occurrence.Pending.recommend_by`); nothing reads the expiry's time as the lapse instant: the settlement notice carries no time, and coverage counts endings, not times.
 
 ## Why
 
@@ -24,8 +26,9 @@ Recorded on 2026-12-06. Supersedes the expectation's deadline of [ADR-0054](0054
 - **Preservation**: coinciding deadlines are written as 0.5.0 wrote them, and every entry and record Hex decisions 0.5.0 wrote is read, folded and written back unchanged: `test/stored_expectation_test.gleam`, over the rows in `fixtures/legacy_050`.
 - **Exclusivity and strict decoding**: the one-deadline and two-deadline members never together, no null member, no instant past the year 9999, a decision deadline never alone or earlier, and nothing refused on reading is written: `test/stored_expectation_test.gleam`.
 - **Both meanings of a 0.5.0 deadline**: `test/stored_expectation_test.gleam`.
-- **The lapse**: due and lapsed at `recommend_by` by the store clock, with or without the wake-up, and an occurrence recommended before it bounded by `decide_by` and not expired at `recommend_by`: `test/stored_expectation_test.gleam` and `test/deadline_per_occurrence_test.gleam`.
-- **The earliest deadline of each kind**: for a coinciding pair, `test/deadline_per_occurrence_test.gleam`. None for the two kinds apart.
+- **The lapse**: due and lapsed at `recommend_by` by the store clock, with or without the wake-up, and an occurrence recommended before it bounded by `decide_by` and not expired at `recommend_by`: `test/stored_expectation_test.gleam`, `test/deadline_per_occurrence_test.gleam` and `test/expectation_standing_test.gleam`.
+- **The earliest deadline of each kind**, for a coinciding pair and for the two apart, `decided_by` given twice included: `test/deadline_per_occurrence_test.gleam` and `test/expectation_standing_test.gleam`.
+- **Entries are stamped when written**, an expiry written late included, while the record keeps `recommend_by` as the lapse instant: `test/expectation_standing_test.gleam`.
 
 ## Alternatives
 

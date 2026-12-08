@@ -142,7 +142,27 @@ pub fn every_settlement_notice_reaches_the_follower_test() {
   run("every settlement notice reaches the follower")
 }
 
+pub fn s21a_holders_of_one_number_race_test() {
+  run("S21a ")
+}
+
+pub fn s21b_withdraw_races_settle_test() {
+  run("S21b ")
+}
+
+pub fn s21c_wake_races_late_settle_test() {
+  run("S21c ")
+}
+
+pub fn s21d_duplicated_deliveries_test() {
+  run("S21d ")
+}
+
+pub fn s21e_the_shipped_helper_test() {
+  run("S21e ")
+}
+
 /// Every scenario has a test above.
 pub fn every_scenario_is_run_test() {
-  assert list.length(stress.names()) == 25
+  assert list.length(stress.names()) == 30
 }

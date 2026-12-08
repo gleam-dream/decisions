@@ -25,8 +25,13 @@
 //// | B5 | a random child of the runtime killed every 50 ms while occurrences move; the triggers arrive in waves paced by the kills, so at least five children die while work is in flight at any load: all settle |
 //// | B6 | a record that no longer decodes is set aside at once; a settlement handler and a trigger that always fail are set aside after three attempts; the jobs behind them are delivered |
 //// | B7 | a model that raises and one that hangs: a typed failure within the deadline, on the record |
-//// | own deadline | four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure and a late verdict are refused |
+//// | own deadline | four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure writes nothing, a late verdict is refused |
 //// | every notice | a record superseded before it began, one lapsed at its own deadline, two lapsed and recommended late (before and after their wake-up), and one rejected: the runtime hands each settlement notice to the point's follower exactly once, none dropped or set aside |
+//// | S21a | holders of one number race their settles: one failed attempt per number, numbered without gap or repeat, a good output never lost |
+//// | S21b | `withdraw_expectation` races `settle` (Recommend, Failed, GaveUp): one ending, one notice; a late output after it is kept and inert; trials in a set order make the recommendation, the withdrawal and the give-up each come first |
+//// | S21c | wake-ups race late settles, attempts and withdrawals at `recommend_by`: one expiry, one notice, a late output after it inert |
+//// | S21d | one job delivered to eight workers looping attempt and settle: at most one failed attempt per number, one recommendation, a single ending |
+//// | S21e | one job delivered to eight workers at once through `isolated.recommend`, every model started before any settles: one failed attempt per round, then one recommendation |
 ////
 //// A database adapter's test runs them like this:
 ////
@@ -49,9 +54,9 @@ import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
 import decisions/store.{type Stored}
 import decisions/testing
 import decisions/vocabulary.{
-  type Recommender, type Subject, Approve, ApproveRejectOrCorrect, Correct,
-  Manifest, Person, Reason, Recommendation, Ref, Reject, Right, RuleFired, Rules,
-  Subject, Trigger, Validator,
+  type Recommender, type Subject, type Trigger, Approve, ApproveRejectOrCorrect,
+  Correct, Manifest, Person, Reason, Recommendation, Ref, Reject, Right,
+  RuleFired, Rules, Subject, Trigger, Validator,
 }
 import decisions/wire
 import decisions_otp/backlog.{type Backlog, type Submitted}
@@ -59,8 +64,10 @@ import decisions_otp/isolated
 import decisions_otp/runtime
 import decisions_otp/store as memory
 import decisions_otp/telemetry
+import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid}
 import gleam/int
+import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/order
@@ -219,6 +226,23 @@ pub fn scenarios() -> List(Scenario(tx)) {
       "every settlement notice reaches the follower, begun or not",
       every_notice,
     ),
+    Scenario("S21a holders of one number race their settles", s21_one_number),
+    Scenario(
+      "S21b withdraw_expectation races settle",
+      s21_withdraw_races_settle,
+    ),
+    Scenario(
+      "S21c wake-ups race late settles at recommend_by",
+      s21_wake_races_late_settle,
+    ),
+    Scenario(
+      "S21d one job delivered to eight workers",
+      s21_duplicated_deliveries,
+    ),
+    Scenario(
+      "S21e one job delivered to eight workers through isolated.recommend",
+      s21_shipped_helper,
+    ),
   ]
 }
 
@@ -375,6 +399,66 @@ pub fn transaction(
   |> result.replace_error("the transaction committed without an answer")
 }
 
+/// `decisions.expect` with the trigger the scenarios use, due within a
+/// day; nothing is decided by it.
+fn expect_for_a_day(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  trigger trigger: Trigger,
+  about subject: Subject,
+) -> Result(Nil, Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger:,
+      about: subject,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+  )
+  |> result.replace(Nil)
+}
+
+/// `decisions.expect` with one deadline that ends the expectation and
+/// bounds the decision, as a deadline of the occurrence's own.
+fn expect_by(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  about subject: Subject,
+  by deadline: timestamp.Timestamp,
+) -> Result(Nil, Refusal) {
+  decisions.expect(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger: Trigger("stress", key),
+      about: subject,
+      recommend_by: decisions.At(deadline),
+    )
+      |> decisions.decided_by(at: deadline),
+  )
+  |> result.replace(Nil)
+}
+
+/// The key's next try, failed: `attempt`, then `settle` with the failure.
+/// A key that is not open answers its standing, and nothing is written.
+fn fail_next(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  failure failure: model.Failure,
+) -> Result(decisions.Standing(o), Refusal) {
+  case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(try)) ->
+      decisions.settle(desk, tx, attempt: try, with: decisions.Failed(failure))
+    other -> other
+  }
+}
+
 fn said(said: Said) -> String {
   case said {
     Refused(refusal) -> "refused: " <> decisions.describe(refusal)
@@ -487,11 +571,8 @@ fn recommend(
   by by: Recommender,
   score value: Float,
 ) -> Result(occurrence.Occurrence(String), Refusal) {
-  decisions.recommend_once(
-    desk,
-    tx,
-    key:,
-    proposal: decisions.proposal(
+  let proposal =
+    decisions.proposal(
       trigger: Trigger(kind: "stress", id: key),
       about:,
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
@@ -502,8 +583,77 @@ fn recommend(
         signals: [fact.set(score(), value)],
         reads: vocabulary.no_reads,
       ),
-    ),
+    )
+  // An expected key is recommended by settling its try; any other key
+  // with `recommend_once`.
+  case decisions.attempt(desk, tx, key:) {
+    Error(decisions.NotExpected) ->
+      decisions.recommend_once(desk, tx, key:, proposal:)
+    Ok(decisions.Open(try)) ->
+      decisions.settle(
+        desk,
+        tx,
+        attempt: try,
+        with: decisions.Recommend(proposal),
+      )
+      |> result.try(recommended)
+    Ok(standing) -> recommended(standing)
+    Error(refusal) -> Error(refusal)
+  }
+}
+
+/// The key's next try, taken now: a model that answers after the
+/// expectation ended settles it later.
+fn take_try(
+  desk: Desk(String, Ordinary, tx),
+  tx: tx,
+  key: String,
+) -> Result(decisions.Attempt, Refusal) {
+  case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(try)) -> Ok(try)
+    Ok(_) -> Error(decisions.NotAwaiting)
+    Error(refusal) -> Error(refusal)
+  }
+}
+
+/// Settle a held try with a recommendation, as `recommend` builds one.
+fn recommend_held(
+  desk: Desk(String, Ordinary, tx),
+  tx: tx,
+  try: decisions.Attempt,
+  key: String,
+  about about: Subject,
+  output output: String,
+) -> Result(occurrence.Occurrence(String), Refusal) {
+  decisions.settle(
+    desk,
+    tx,
+    attempt: try,
+    with: decisions.Recommend(decisions.proposal(
+      trigger: Trigger(kind: "stress", id: key),
+      about:,
+      context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
+      recommending: Recommendation(
+        output:,
+        by: Rules("rules", "1"),
+        explanation: RuleFired("stress"),
+        signals: [fact.set(score(), 0.5)],
+        reads: vocabulary.no_reads,
+      ),
+    )),
   )
+  |> result.try(recommended)
+}
+
+/// The occurrence a standing holds, or the ending that refuses it.
+fn recommended(
+  standing: decisions.Standing(String),
+) -> Result(occurrence.Occurrence(String), Refusal) {
+  case standing {
+    decisions.Recommended(known) -> Ok(known)
+    decisions.Ended(cause) -> Error(decisions.EndedBefore(cause))
+    decisions.Open(_) -> Error(decisions.NotExpected)
+  }
 }
 
 fn open_and_decide(
@@ -1046,7 +1196,7 @@ fn expect_closes_window(target: Target(tx), load: Load) -> Result(Nil, String) {
       let key = unique(target, "expected-" <> int.to_string(trial))
       let about = Subject("person", key)
       use Nil <- result.try(
-        within(target, decisions.expect(
+        within(target, expect_for_a_day(
           desk,
           _,
           key:,
@@ -1264,7 +1414,7 @@ fn admit(
         None -> Nil
       }
       use done <- result.try(decisions.happened(desk, tx, "superseded", about:))
-      use Nil <- result.try(decisions.expect(
+      use Nil <- result.try(expect_for_a_day(
         desk,
         tx,
         key:,
@@ -2379,14 +2529,15 @@ fn b4(target: Target(tx), load: Load) -> Result(Nil, String) {
   invariants(target, [replies, refunds])
 }
 
-/// Four keys expected with one deadline of their own (`expect_until`): one
+/// Four keys expected with one deadline of their own (`expect`): one
 /// whose model keeps failing, one recommended and waiting for a verdict,
 /// one whose model answers after the deadline but before any wake-up is
 /// delivered, and one whose model answers only after its wake-up expired
 /// it. The store restarts before the deadline, time passes it, and the
 /// runtime started over the restarted store expires what is still pending.
 /// Both late recommendations are recorded expired, each record has one
-/// settlement notice, a late failure is refused, and a verdict is refused.
+/// settlement notice, a failure of a try held from before the deadline
+/// writes nothing and answers how the key ended, and a verdict is refused.
 fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let replies =
     desk(target, point(unique(target, "own-deadline"), None), asking("finance"))
@@ -2398,32 +2549,23 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     timestamp.add(target.backlog.now(), duration.minutes(1))
     |> wire.milliseconds
     |> wire.from_milliseconds
-  let expect_until = fn(desk, tx, key) {
-    decisions.expect_until(
-      desk,
-      tx,
-      key:,
-      trigger: Trigger("stress", key),
-      about: ana,
-      valid_until: deadline,
-    )
+  let expect_own = fn(desk, tx, key) {
+    expect_by(desk, tx, key:, about: ana, by: deadline)
   }
   let fail = fn(desk, tx, key) {
-    decisions.record_failure(
+    fail_next(
       desk,
       tx,
       key:,
-      trigger: Trigger("stress", key),
-      about: ana,
       failure: model.failure(model.Raised("the provider is down")),
     )
   }
   use Nil <- result.try(
     within(target, fn(tx) {
-      use Nil <- result.try(expect_until(replies, tx, failing))
-      use Nil <- result.try(expect_until(replies, tx, waiting))
-      use Nil <- result.try(expect_until(replies, tx, late))
-      use Nil <- result.try(expect_until(replies, tx, late_first))
+      use Nil <- result.try(expect_own(replies, tx, failing))
+      use Nil <- result.try(expect_own(replies, tx, waiting))
+      use Nil <- result.try(expect_own(replies, tx, late))
+      use Nil <- result.try(expect_own(replies, tx, late_first))
       use _ <- result.try(fail(replies, tx, failing))
       recommend(
         replies,
@@ -2438,19 +2580,29 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     })
     |> result.map_error(said),
   )
+  // The failing key's next try and the two late keys' tries are taken
+  // before the deadline; their models answer after it.
+  use failing_try <- result.try(
+    within(target, take_try(replies, _, failing)) |> result.map_error(said),
+  )
+  use late_try <- result.try(
+    within(target, take_try(replies, _, late)) |> result.map_error(said),
+  )
+  use late_first_try <- result.try(
+    within(target, take_try(replies, _, late_first)) |> result.map_error(said),
+  )
   use again <- result.try(target.restart())
   let replies = rebuilt_asking(again, replies)
   again.advance(duration.minutes(2))
   // Past the deadline, before any runtime delivers a wake-up.
   use first <- result.try(
-    within(again, recommend(
+    within(again, recommend_held(
       replies,
       _,
+      late_first_try,
       late_first,
       about: ana,
       output: "tarde",
-      by: Rules("rules", "1"),
-      score: 0.5,
     ))
     |> result.map_error(said),
   )
@@ -2509,19 +2661,38 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
       other -> Error("a verdict after the deadline: " <> string.inspect(other))
     },
   )
-  use Nil <- result.try(case within(again, fail(replies, _, failing)) {
-    Error(Refused(decisions.EndedBefore(ending.DeadlinePassed))) -> Ok(Nil)
-    other -> Error("a failure after the deadline: " <> string.inspect(other))
-  })
+  let history = fn() {
+    transaction(again, fn(tx) {
+      again.adapter.port.load(tx, failing) |> store_text
+    })
+  }
+  use before <- result.try(history())
+  use Nil <- result.try(
+    case
+      within(again, decisions.settle(
+        replies,
+        _,
+        attempt: failing_try,
+        with: decisions.Failed(model.failure(model.Raised("still down"))),
+      ))
+    {
+      Ok(decisions.Ended(ending.DeadlinePassed)) -> Ok(Nil)
+      other -> Error("a failure after the deadline: " <> string.inspect(other))
+    },
+  )
+  use after <- result.try(history())
+  use Nil <- result.try(expect(
+    after == before && list.length(after) == 3,
+    "the late failure wrote: " <> string.inspect(after),
+  ))
   use recorded <- result.try(
-    within(again, recommend(
+    within(again, recommend_held(
       replies,
       _,
+      late_try,
       late,
       about: ana,
       output: "tarde",
-      by: Rules("rules", "1"),
-      score: 0.5,
     ))
     |> result.map_error(said),
   )
@@ -2581,18 +2752,11 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
     |> wire.milliseconds
     |> wire.from_milliseconds
   let expect_by = fn(tx, id) {
-    decisions.expect_until(
-      desk,
-      tx,
-      key: id,
-      trigger: Trigger("stress", id),
-      about: about(id),
-      valid_until: deadline,
-    )
+    expect_by(desk, tx, key: id, about: about(id), by: deadline)
   }
   use Nil <- result.try(
     within(target, fn(tx) {
-      use Nil <- result.try(decisions.expect(
+      use Nil <- result.try(expect_for_a_day(
         desk,
         tx,
         key: superseded,
@@ -2628,6 +2792,12 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
     })
     |> result.map_error(said),
   )
+  use late_try <- result.try(
+    within(target, take_try(desk, _, late)) |> result.map_error(said),
+  )
+  use woken_try <- result.try(
+    within(target, take_try(desk, _, woken)) |> result.map_error(said),
+  )
   // Past the deadline, the late key is recommended before any wake-up; the
   // woken key is expired by its wake-up first, which admits its notice
   // while it has not begun, and recommended after: its notice is read at
@@ -2638,26 +2808,24 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
     |> result.map_error(said),
   )
   use _ <- result.try(
-    within(target, recommend(
+    within(target, recommend_held(
       desk,
       _,
+      woken_try,
       woken,
       about: about(woken),
       output: "tarde",
-      by: Rules("rules", "1"),
-      score: 0.5,
     ))
     |> result.map_error(said),
   )
   use _ <- result.try(
-    within(target, recommend(
+    within(target, recommend_held(
       desk,
       _,
+      late_try,
       late,
       about: about(late),
       output: "tarde",
-      by: Rules("rules", "1"),
-      score: 0.5,
     ))
     |> result.map_error(said),
   )
@@ -2852,16 +3020,24 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
   let submit = fn(batch: List(Int)) {
     transaction(target, fn(tx) {
       list.try_each(batch, fn(n) {
-        target.backlog.submit(
-          tx,
-          prefix <> "-" <> int.to_string(n),
-          case n % 3 {
-            0 -> "auto"
-            1 -> "held"
-            _ -> "ask"
-          },
+        let key = prefix <> "-" <> int.to_string(n)
+        let #(chosen, payload) = case n % 3 {
+          0 -> #(automatic, "auto")
+          1 -> #(held, "held")
+          _ -> #(asked, "ask")
+        }
+        // The trigger is expected with its job, so the worker settles a try.
+        use Nil <- result.try(
+          expect_for_a_day(
+            chosen,
+            tx,
+            key:,
+            trigger: Trigger("stress", key),
+            about: ana,
+          )
+          |> result.map_error(decisions.describe),
         )
-        |> store_text
+        target.backlog.submit(tx, key, payload) |> store_text
       })
     })
   }
@@ -2979,8 +3155,8 @@ fn await_kill(kills: process.Subject(Nil)) -> Result(Nil, String) {
 
 fn within_attempted(
   target: Target(tx),
-  body: fn(tx) -> Result(isolated.Attempted(String), Refusal),
-) -> Result(isolated.Attempted(String), Refusal) {
+  body: fn(tx) -> Result(a, Refusal),
+) -> Result(a, Refusal) {
   case within(target, body) {
     Ok(value) -> Ok(value)
     Error(Refused(refusal)) -> Error(refusal)
@@ -3211,6 +3387,17 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
         vocabulary.no_reads,
       ))
     })
+  // A failure is settled as a try of the key's expectation.
+  use Nil <- result.try(
+    within(target, expect_for_a_day(
+      desk,
+      _,
+      key:,
+      trigger: Trigger("stress", key),
+      about: ana,
+    ))
+    |> result.map_error(said),
+  )
   let run = fn(chosen, ms) {
     isolated.recommend(
       desk,
@@ -3279,4 +3466,1170 @@ fn stop_text(stop: vocabulary.Stop) -> String {
     vocabulary.Refuse(reason:) | vocabulary.Unsure(reason:) -> reason
     vocabulary.Contended(detail:) -> detail
   }
+}
+
+// -- S21: expectations under real races ------------------------------------------
+//
+// Every failure a scenario settles is marked with the worker and the number
+// of the Attempt it settles ("w3 #2"), so the record itself shows which
+// holder wrote each `attempt_failed`: the i-th must carry "#i".
+
+fn ex_expectation(
+  key: String,
+  by: decisions.Deadline,
+) -> decisions.Expectation {
+  decisions.expectation(
+    trigger: Trigger(kind: "stress", id: key),
+    about: ana,
+    recommend_by: by,
+  )
+}
+
+fn ex_proposal(key: String, output: String) -> decisions.Proposal(String) {
+  decisions.proposal(
+    trigger: Trigger(kind: "stress", id: key),
+    about: ana,
+    context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
+    recommending: Recommendation(
+      output:,
+      by: Rules("rules", "1"),
+      explanation: RuleFired("stress"),
+      signals: [fact.set(score(), 0.5)],
+      reads: vocabulary.no_reads,
+    ),
+  )
+}
+
+fn ex_failure(worker: Int, number: Int) -> model.Failure {
+  model.failure(model.Raised(
+    "w" <> int.to_string(worker) <> " #" <> int.to_string(number),
+  ))
+}
+
+fn ex_expect(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  key: String,
+  by: decisions.Deadline,
+) -> Result(decisions.Standing(String), String) {
+  within(target, decisions.expect(
+    desk,
+    _,
+    key:,
+    expectation: ex_expectation(key, by),
+  ))
+  |> result.map_error(said)
+}
+
+fn ex_attempt(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  key: String,
+) -> Result(decisions.Standing(String), Said) {
+  within(target, decisions.attempt(desk, _, key:))
+}
+
+fn ex_settle(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  attempt: decisions.Attempt,
+  outcome: decisions.Outcome(String),
+) -> Result(decisions.Standing(String), Said) {
+  within(target, decisions.settle(desk, _, attempt:, with: outcome))
+}
+
+fn ex_withdraw(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  key: String,
+  reason: String,
+) -> Result(decisions.Standing(String), Said) {
+  within(target, decisions.withdraw_expectation(desk, _, key:, reason:))
+}
+
+fn ex_open(
+  standing: Result(decisions.Standing(String), a),
+  number: Int,
+) -> Result(decisions.Attempt, String) {
+  case standing {
+    Ok(decisions.Open(attempt)) ->
+      case decisions.attempt_number(attempt) == number {
+        True -> Ok(attempt)
+        False ->
+          Error(
+            "expected attempt "
+            <> int.to_string(number)
+            <> ", got "
+            <> int.to_string(decisions.attempt_number(attempt)),
+          )
+      }
+    other -> Error("expected Open, got " <> string.inspect(other))
+  }
+}
+
+/// How a record under a key ended, as the audit read it.
+type Fate {
+  StillOpen
+  RecommendedOnTime
+  /// Recommended after the expectation ended (after a lapse, a
+  /// withdrawal or a give-up); the occurrence starts `Expired(cause)`.
+  RecommendedLate(ending.ExpiryCause)
+  EndedFirst(ending.ExpiryCause)
+}
+
+type Audited {
+  Audited(
+    fate: Fate,
+    failed: Int,
+    /// Who wrote each `attempt_failed`, in order ("w3 #2").
+    marks: List(String),
+    output: Option(String),
+    occurrence_status: Option(String),
+    /// The id of the one recommended occurrence, if any.
+    id: Option(String),
+  )
+}
+
+fn fate_cause(fate: Fate) -> Option(ending.ExpiryCause) {
+  case fate {
+    RecommendedLate(cause) | EndedFirst(cause) -> Some(cause)
+    StillOpen | RecommendedOnTime -> None
+  }
+}
+
+fn fate_name(fate: Fate) -> String {
+  let cause = fn(cause) {
+    case cause {
+      ending.DeadlinePassed -> "deadline"
+      ending.Withdrawn(_) -> "withdrawn"
+      ending.GaveUp(_) -> "gave_up"
+      ending.Superseded(_) -> "superseded"
+      ending.Recalled -> "recalled"
+    }
+  }
+  case fate {
+    StillOpen -> "open"
+    RecommendedOnTime -> "recommended_on_time"
+    RecommendedLate(c) -> "late_after_" <> cause(c)
+    EndedFirst(c) -> "ended_" <> cause(c)
+  }
+}
+
+/// Read a key's record through the port and check what S21 claims of any
+/// record under the settle rules: every entry decodes and the record folds;
+/// the i-th `attempt_failed` was written by a holder of Attempt i; at most
+/// one ending, the last entry before the recommendation; only a lapse, a
+/// withdrawal or a give-up is followed by anything, and then only by the
+/// late recommendation, whose occurrence starts `Expired(that cause)`; at
+/// most one `recommended` entry; at most one settlement notice, and
+/// exactly one once the record ended or its occurrence started expired; a
+/// wake-up is pending exactly while the record is open with a deadline.
+fn ex_audit(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  key: String,
+) -> Result(Audited, String) {
+  use stored <- result.try(load_entries(target, key))
+  use entries <- result.try(
+    list.try_map(stored, entry.from_stored(_, wire.text()))
+    |> result.map_error(fn(reason) { key <> " does not decode: " <> reason }),
+  )
+  use record <- result.try(
+    transaction(target, fn(tx) {
+      decisions.read_record(desk, tx, key:)
+      |> result.map_error(fn(refusal) {
+        key <> " does not fold: " <> decisions.describe(refusal)
+      })
+    }),
+  )
+  use #(notices, wakes) <- result.try(
+    transaction(target, fn(tx) {
+      use notices <- result.try(
+        target.adapter.inspect.notices(tx) |> store_text,
+      )
+      use wakes <- result.try(target.adapter.inspect.wakes(tx) |> store_text)
+      Ok(#(notices, wakes))
+    }),
+  )
+  let noticed =
+    list.count(notices, fn(notice: store.Notice) { notice.occurrence == key })
+  let waking =
+    list.count(wakes, fn(wake: store.Wake) { wake.occurrence == key })
+  let marks =
+    list.filter_map(entries, fn(e: entry.Entry(String)) {
+      case e.event {
+        entry.AttemptFailed(failure:, ..) ->
+          case failure.cause {
+            model.Raised(reason) -> Ok(reason)
+            other -> Ok(string.inspect(other))
+          }
+        _ -> Error(Nil)
+      }
+    })
+  use Nil <- result.try(
+    list.index_map(marks, fn(mark, index) { #(mark, index + 1) })
+    |> list.try_each(fn(pair) {
+      expect(
+        string.ends_with(pair.0, " #" <> int.to_string(pair.1)),
+        key
+          <> ": attempt_failed number "
+          <> int.to_string(pair.1)
+          <> " was written by "
+          <> pair.0
+          <> "; all: "
+          <> string.inspect(marks),
+      )
+    }),
+  )
+  let kinds =
+    list.map(entries, fn(e: entry.Entry(String)) { entry.kind(e.event) })
+  let #(before, after) =
+    list.split_while(entries, fn(e: entry.Entry(String)) {
+      entry.kind(e.event) != "recommended"
+    })
+  let causes =
+    list.filter_map(before, fn(e: entry.Entry(String)) {
+      case e.event {
+        entry.Expired(cause) -> Ok(cause)
+        _ -> Error(Nil)
+      }
+    })
+  let last_kind =
+    list.last(before)
+    |> result.map(fn(e: entry.Entry(String)) { entry.kind(e.event) })
+  let late_allowed = fn(cause) {
+    case cause {
+      ending.DeadlinePassed | ending.Withdrawn(_) | ending.GaveUp(_) -> True
+      ending.Superseded(_) | ending.Recalled -> False
+    }
+  }
+  use ended <- result.try(case causes, after {
+    [], _ -> Ok(None)
+    [cause], [] if last_kind == Ok("expired") -> Ok(Some(cause))
+    [cause], [_, ..] if last_kind == Ok("expired") ->
+      case late_allowed(cause) {
+        True -> Ok(Some(cause))
+        False -> Error(key <> ": recommended after " <> string.inspect(cause))
+      }
+    _, _ -> Error(key <> ": endings out of place: " <> string.inspect(kinds))
+  })
+  use Nil <- result.try(expect(
+    list.count(kinds, fn(kind) { kind == "recommended" }) <= 1,
+    key <> ": two recommendations: " <> string.inspect(kinds),
+  ))
+  use #(fate, output, status, id) <- result.try(case record, ended {
+    decisions.NotBegun(_), None -> Ok(#(StillOpen, None, None, None))
+    decisions.NotBegun(_), Some(cause) ->
+      Ok(#(EndedFirst(cause), None, None, None))
+    decisions.Begun(known), None ->
+      Ok(#(
+        RecommendedOnTime,
+        Some(known.recommendation.output),
+        Some(occurrence.status_name(known.status)),
+        Some(known.id),
+      ))
+    decisions.Begun(known), Some(cause) ->
+      case known.status == occurrence.Expired(cause) {
+        True ->
+          Ok(#(
+            RecommendedLate(cause),
+            Some(known.recommendation.output),
+            Some(occurrence.status_name(known.status)),
+            Some(known.id),
+          ))
+        False ->
+          Error(
+            key
+            <> ": recommended after "
+            <> string.inspect(cause)
+            <> " but its status is "
+            <> occurrence.status_name(known.status),
+          )
+      }
+  })
+  let notice_due = case fate {
+    EndedFirst(_) | RecommendedLate(_) -> True
+    StillOpen | RecommendedOnTime -> False
+  }
+  use Nil <- result.try(expect(
+    noticed
+      == case notice_due {
+      True -> 1
+      False -> 0
+    },
+    key
+      <> ": "
+      <> int.to_string(noticed)
+      <> " settlement notices for "
+      <> string.inspect(kinds),
+  ))
+  use Nil <- result.try(expect(
+    { fate == StillOpen } == { waking == 1 } && waking <= 1,
+    key
+      <> ": "
+      <> int.to_string(waking)
+      <> " wake-ups pending for "
+      <> string.inspect(kinds),
+  ))
+  Ok(Audited(
+    fate:,
+    failed: list.length(marks),
+    marks:,
+    output:,
+    occurrence_status: status,
+    id:,
+  ))
+}
+
+/// One racer's answer: what it did ("recommend", "failed", "gave up",
+/// "withdraw", "attempt") and the standing it was answered.
+type Answer =
+  #(String, Result(decisions.Standing(String), String))
+
+/// B2 of round 1: a recommendation that was settled and is not the one on
+/// the record (lost to a give-up or a withdrawal before it). always 0.
+fn ex_b2(answers: List(Answer), audited: Audited) -> Int {
+  list.count(answers, fn(answer) {
+    case answer {
+      #("recommend", Ok(decisions.Recommended(known))) ->
+        !the_records(known, audited)
+      #("recommend", _) -> True
+      _ -> False
+    }
+  })
+}
+
+/// Whether a verb answered the recommendation the record holds: its id,
+/// which is the key and so the same for every recommendation of it, and
+/// its output, which tells one holder's recommendation from another's.
+/// Not the whole occurrence, whose later entries may differ.
+fn the_records(known: occurrence.Occurrence(String), audited: Audited) -> Bool {
+  Some(known.id) == audited.id
+  && Some(known.recommendation.output) == audited.output
+}
+
+/// B3 of round 1: a give-up that left the key open (a stale give-up
+/// dropped). a give-up always ends an open key.
+fn ex_b3(answers: List(Answer)) -> Int {
+  list.count(answers, fn(answer) {
+    case answer {
+      #("gave up", Ok(decisions.Open(_))) -> True
+      _ -> False
+    }
+  })
+}
+
+/// Every other answer agrees with the one ending the record holds: the
+/// recommended occurrence is the record's, an ending is the record's, and
+/// only a failure or an attempt answers Open.
+fn ex_agrees(
+  key: String,
+  audited: Audited,
+  answer: Answer,
+) -> Result(Nil, String) {
+  let #(kind, standing) = answer
+  let wrong = fn() {
+    Error(
+      key
+      <> ": "
+      <> kind
+      <> " answered "
+      <> string.inspect(standing)
+      <> " but the record ended "
+      <> string.inspect(audited),
+    )
+  }
+  case kind, standing {
+    // Counted by ex_b2 and ex_b3.
+    "recommend", _ | "gave up", Ok(decisions.Open(_)) -> Ok(Nil)
+    _, Error(_) -> wrong()
+    _, Ok(decisions.Recommended(known)) ->
+      case the_records(known, audited) {
+        True -> Ok(Nil)
+        False -> wrong()
+      }
+    _, Ok(decisions.Ended(cause)) ->
+      case Some(cause) == fate_cause(audited.fate) {
+        True -> Ok(Nil)
+        False -> wrong()
+      }
+    "failed", Ok(decisions.Open(_)) | "attempt", Ok(decisions.Open(_)) ->
+      Ok(Nil)
+    _, Ok(decisions.Open(_)) -> wrong()
+  }
+}
+
+/// Counts of what the trials came to, printed as one `TALLY` line per
+/// run so that repeated runs can be summed; B2 and B3 are always present.
+fn ex_tally(name: String, tags: List(List(String))) -> Dict(String, Int) {
+  let counts =
+    list.fold(
+      list.flatten(tags),
+      dict.from_list([#("B2", 0), #("B3", 0)]),
+      fn(counts, tag) {
+        dict.upsert(counts, tag, fn(n) { option.unwrap(n, 0) + 1 })
+      },
+    )
+  let line =
+    dict.to_list(counts)
+    |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+    |> list.map(fn(pair) { pair.0 <> "=" <> int.to_string(pair.1) })
+    |> string.join(" ")
+  io.println(
+    "TALLY "
+    <> name
+    <> " trials="
+    <> int.to_string(list.length(tags))
+    <> " "
+    <> line,
+  )
+  counts
+}
+
+fn ex_no_breaks(
+  name: String,
+  counts: Dict(String, Int),
+) -> Result(Nil, String) {
+  let b2 = dict.get(counts, "B2") |> result.unwrap(0)
+  let b3 = dict.get(counts, "B3") |> result.unwrap(0)
+  expect(
+    b2 == 0 && b3 == 0,
+    name
+      <> ": B2 (a settled recommendation not on the record) = "
+      <> int.to_string(b2)
+      <> ", B3 (a give-up that left the key open) = "
+      <> int.to_string(b3),
+  )
+}
+
+fn repeat(tag: String, times: Int) -> List(String) {
+  list.repeat(tag, times)
+}
+
+/// S21a: N holders of one number all fail it; then N holders of the next
+/// number mix failures and recommendations.
+fn s21_one_number(target: Target(tx), load: Load) -> Result(Nil, String) {
+  let desk =
+    desk(target, point(unique(target, "s21-number"), None), asking("finance"))
+  let racers = 16
+  let rounds = 4
+  let trials = int.max(2, load.a1_trials / 4)
+  use tags <- result.try(
+    list.try_map(numbers(1, trials), fn(_trial) {
+      let key = unique(target, "number")
+      use first <- result.try(ex_expect(
+        target,
+        desk,
+        key,
+        decisions.Within(duration.minutes(30)),
+      ))
+      use _ <- result.try(ex_open(Ok(first), 1))
+      use Nil <- result.try(
+        list.try_each(numbers(1, rounds), fn(round) {
+          let held =
+            race(numbers(1, racers), fn(_) { ex_attempt(target, desk, key) })
+          use held <- result.try(list.try_map(held, ex_open(_, round)))
+          let settled =
+            race(list.index_map(held, fn(a, i) { #(i + 1, a) }), fn(pair) {
+              ex_settle(
+                target,
+                desk,
+                pair.1,
+                decisions.Failed(ex_failure(pair.0, round)),
+              )
+            })
+          use _ <- result.try(list.try_map(settled, ex_open(_, round + 1)))
+          use audited <- result.try(ex_audit(target, desk, key))
+          expect(
+            audited.failed == round && audited.fate == StillOpen,
+            key
+              <> " after round "
+              <> int.to_string(round)
+              <> ": "
+              <> string.inspect(audited),
+          )
+        }),
+      )
+      let number = rounds + 1
+      let held =
+        race(numbers(1, racers), fn(_) { ex_attempt(target, desk, key) })
+      use held <- result.try(list.try_map(held, ex_open(_, number)))
+      let jobs = list.index_map(held, fn(a, i) { #(i + 1, a) })
+      let answers =
+        race(jobs, fn(pair) {
+          case pair.0 % 2 {
+            0 -> #(
+              "recommend",
+              ex_settle(
+                target,
+                desk,
+                pair.1,
+                decisions.Recommend(ex_proposal(
+                  key,
+                  "out-" <> int.to_string(pair.0),
+                )),
+              )
+                |> result.map_error(said),
+            )
+            _ -> #(
+              "failed",
+              ex_settle(
+                target,
+                desk,
+                pair.1,
+                decisions.Failed(ex_failure(pair.0, number)),
+              )
+                |> result.map_error(said),
+            )
+          }
+        })
+      use audited <- result.try(ex_audit(target, desk, key))
+      use Nil <- result.try(list.try_each(answers, ex_agrees(key, audited, _)))
+      let offered =
+        list.filter_map(jobs, fn(pair) {
+          case pair.0 % 2 {
+            0 -> Ok("out-" <> int.to_string(pair.0))
+            _ -> Error(Nil)
+          }
+        })
+      use Nil <- result.try(expect(
+        audited.fate == RecommendedOnTime
+          && { audited.failed == rounds || audited.failed == number }
+          && case audited.output {
+          Some(output) -> list.contains(offered, output)
+          None -> False
+        },
+        key <> " after the mixed round: " <> string.inspect(audited),
+      ))
+      Ok(
+        list.flatten([
+          [fate_name(audited.fate)],
+          case audited.failed == number {
+            True -> ["failure_of_5_before_the_recommendation"]
+            False -> []
+          },
+          repeat("B2", ex_b2(answers, audited)),
+        ]),
+      )
+    }),
+  )
+  use Nil <- result.try(ex_no_breaks("S21a", ex_tally("S21a", tags)))
+  invariants(target, [desk])
+}
+
+/// S21b: withdraw_expectation races settle(Recommend | Failed | GaveUp) and
+/// attempt, all holders of attempt 1. whoever wins, the recommendation
+/// is on the record (on time, or late after the withdrawal or the
+/// give-up); a give-up ends the key whether it is fresh or stale. Which
+/// racer takes the key's lock first is up to the scheduler, so the
+/// shuffled trials check what holds whatever the order, and three trials
+/// in a set order make each order happen: the recommendation first, the
+/// withdrawal first and the give-up first.
+fn s21_withdraw_races_settle(
+  target: Target(tx),
+  load: Load,
+) -> Result(Nil, String) {
+  let desk =
+    desk(target, point(unique(target, "s21-withdraw"), None), asking("finance"))
+  let trials = int.max(4, load.a3_trials / 4)
+  let act = fn(key, attempt, racer) {
+    let #(kind, i) = racer
+    let answer = case kind {
+      "withdraw" ->
+        ex_withdraw(target, desk, key, "reason " <> int.to_string(i))
+      "recommend" ->
+        ex_settle(
+          target,
+          desk,
+          attempt,
+          decisions.Recommend(ex_proposal(key, "out-" <> int.to_string(i))),
+        )
+      "failed" ->
+        ex_settle(target, desk, attempt, decisions.Failed(ex_failure(i, 1)))
+      "gave up" ->
+        ex_settle(
+          target,
+          desk,
+          attempt,
+          decisions.GaveUp(ex_failure(100 + i, 1)),
+        )
+      _ -> ex_attempt(target, desk, key)
+    }
+    #(kind, result.map_error(answer, said))
+  }
+  use Nil <- result.try(
+    list.try_each(
+      [
+        #([#("recommend", 1), #("withdraw", 1)], "recommended_on_time"),
+        #([#("withdraw", 1), #("recommend", 1)], "late_after_withdrawn"),
+        #([#("gave up", 1), #("recommend", 1)], "late_after_gave_up"),
+      ],
+      fn(trial) {
+        let #(order, fate) = trial
+        let key = unique(target, "withdraw-in-order")
+        use first <- result.try(ex_expect(
+          target,
+          desk,
+          key,
+          decisions.Within(duration.minutes(30)),
+        ))
+        use attempt <- result.try(ex_open(Ok(first), 1))
+        let answers = list.map(order, act(key, attempt, _))
+        use audited <- result.try(ex_audit(target, desk, key))
+        use Nil <- result.try(
+          list.try_each(answers, ex_agrees(key, audited, _)),
+        )
+        expect(
+          fate_name(audited.fate) == fate,
+          key
+            <> " in the order "
+            <> string.inspect(order)
+            <> ", not "
+            <> fate
+            <> ": "
+            <> string.inspect(audited),
+        )
+      },
+    ),
+  )
+  use tags <- result.try(
+    list.try_map(numbers(1, trials), fn(_trial) {
+      let key = unique(target, "withdraw")
+      use first <- result.try(ex_expect(
+        target,
+        desk,
+        key,
+        decisions.Within(duration.minutes(30)),
+      ))
+      use attempt <- result.try(ex_open(Ok(first), 1))
+      let racers =
+        list.flatten([
+          list.map(numbers(1, 4), fn(i) { #("withdraw", i) }),
+          list.map(numbers(1, 4), fn(i) { #("recommend", i) }),
+          list.map(numbers(1, 4), fn(i) { #("failed", i) }),
+          list.map(numbers(1, 2), fn(i) { #("gave up", i) }),
+          list.map(numbers(1, 2), fn(i) { #("attempt", i) }),
+        ])
+      let answers = race(racers, act(key, attempt, _))
+      use audited <- result.try(ex_audit(target, desk, key))
+      use Nil <- result.try(expect(
+        audited.failed <= 1,
+        key <> ": " <> string.inspect(audited),
+      ))
+      use Nil <- result.try(list.try_each(answers, ex_agrees(key, audited, _)))
+      let gave_up_by_racer =
+        list.any(audited.marks, string.starts_with(_, "w10"))
+      Ok(
+        list.flatten([
+          [fate_name(audited.fate)],
+          // The give-up's Attempt 1 was stale: a failure of 1 came first,
+          // and the give-up still ended the key (round 1's B3 dropped it).
+          case fate_cause(audited.fate), gave_up_by_racer {
+            Some(ending.GaveUp(_)), False -> ["stale_gave_up_ended_the_key"]
+            Some(ending.GaveUp(_)), True -> ["fresh_gave_up_ended_the_key"]
+            _, _ -> []
+          },
+          repeat("B2", ex_b2(answers, audited)),
+          repeat("B3", ex_b3(answers)),
+        ]),
+      )
+    }),
+  )
+  use Nil <- result.try(ex_no_breaks("S21b", ex_tally("S21b", tags)))
+  invariants(target, [desk])
+}
+
+/// S21c: at recommend_by, wake-ups race late settles, attempts and
+/// withdrawals. On even trials the clock passes recommend_by before the
+/// race; on odd ones a racer moves it during the race.
+fn s21_wake_races_late_settle(
+  target: Target(tx),
+  load: Load,
+) -> Result(Nil, String) {
+  let desk =
+    desk(target, point(unique(target, "s21-wake"), None), asking("finance"))
+  let trials = int.max(4, load.a3_trials / 4)
+  use tags <- result.try(
+    list.try_map(numbers(1, trials), fn(trial) {
+      let key = unique(target, "wake")
+      let deadline =
+        timestamp.add(target.backlog.now(), duration.minutes(1))
+        |> wire.milliseconds
+        |> wire.from_milliseconds
+      use first <- result.try(ex_expect(
+        target,
+        desk,
+        key,
+        decisions.At(deadline),
+      ))
+      use attempt <- result.try(ex_open(Ok(first), 1))
+      let before = trial % 2 == 0
+      case before {
+        True -> target.advance(duration.minutes(1))
+        False -> Nil
+      }
+      let racers =
+        list.flatten([
+          list.map(numbers(1, 4), fn(i) { #("wake", i) }),
+          list.map(numbers(1, 4), fn(i) { #("recommend", i) }),
+          list.map(numbers(1, 4), fn(i) { #("failed", i) }),
+          list.map(numbers(1, 2), fn(i) { #("attempt", i) }),
+          list.map(numbers(1, 2), fn(i) { #("withdraw", i) }),
+          case before {
+            True -> []
+            False -> [#("advance", 0)]
+          },
+        ])
+      let raced =
+        race(racers, fn(racer) {
+          let #(kind, i) = racer
+          case kind {
+            "wake" ->
+              Error(
+                within(target, decisions.wake(desk, _, occurrence: key))
+                |> result.map(fn(_) { Nil })
+                |> result.map_error(said),
+              )
+            "advance" -> {
+              // After a moment, so that settles land on both sides of it.
+              process.sleep(int.random(4))
+              target.advance(duration.minutes(1))
+              Error(Ok(Nil))
+            }
+            _ -> {
+              let answer = case kind {
+                "recommend" ->
+                  ex_settle(
+                    target,
+                    desk,
+                    attempt,
+                    decisions.Recommend(ex_proposal(
+                      key,
+                      "out-" <> int.to_string(i),
+                    )),
+                  )
+                "failed" ->
+                  ex_settle(
+                    target,
+                    desk,
+                    attempt,
+                    decisions.Failed(ex_failure(i, 1)),
+                  )
+                "withdraw" -> ex_withdraw(target, desk, key, "reason")
+                _ -> ex_attempt(target, desk, key)
+              }
+              Ok(#(kind, result.map_error(answer, said)))
+            }
+          }
+        })
+      use Nil <- result.try(
+        list.try_each(raced, fn(one) {
+          case one {
+            Error(Error(reason)) -> Error(key <> ": wake failed: " <> reason)
+            _ -> Ok(Nil)
+          }
+        }),
+      )
+      let answers = result.values(raced)
+      // Deliver what is still due, as a runtime would.
+      use _ <- result.try(
+        within(target, decisions.wake(desk, _, occurrence: key))
+        |> result.map_error(said),
+      )
+      use audited <- result.try(ex_audit(target, desk, key))
+      use Nil <- result.try(list.try_each(answers, ex_agrees(key, audited, _)))
+      use Nil <- result.try(case before {
+        // The deadline passed before anything: one expiry, no failure
+        // recorded, the late recommendation recorded expired after it.
+        True ->
+          expect(
+            audited.failed == 0
+              && audited.fate == RecommendedLate(ending.DeadlinePassed),
+            key <> " (lapsed before the race): " <> string.inspect(audited),
+          )
+        False ->
+          expect(
+            audited.failed <= 1
+              && case audited.fate {
+              RecommendedOnTime -> audited.occurrence_status == Some("awaiting")
+              RecommendedLate(ending.DeadlinePassed)
+              | RecommendedLate(ending.Withdrawn(_)) ->
+                audited.occurrence_status == Some("expired")
+              _ -> False
+            },
+            key <> " (clock moved in the race): " <> string.inspect(audited),
+          )
+      })
+      Ok(
+        list.flatten([
+          [
+            case before {
+              True -> "lapsed_first:"
+              False -> "clock_in_race:"
+            }
+            <> fate_name(audited.fate),
+          ],
+          repeat("B2", ex_b2(answers, audited)),
+        ]),
+      )
+    }),
+  )
+  use Nil <- result.try(ex_no_breaks("S21c", ex_tally("S21c", tags)))
+  invariants(target, [desk])
+}
+
+/// One delivery of a job: attempt, run the model, settle, and again while
+/// the answer is Open. A delivery is lost now and then between attempt and
+/// settle, as a worker killed while its model runs. At number `goal` it
+/// recommends (or gives up); below it, it fails. Returns every settle's
+/// answer.
+fn ex_deliver(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  key: String,
+  worker: Int,
+  goal: Int,
+  give_up: Bool,
+  steps: Int,
+  answers: List(Answer),
+) -> Result(List(Answer), String) {
+  use <- bool_guard(
+    steps > 400,
+    Error("w" <> int.to_string(worker) <> " never finished"),
+  )
+  case ex_attempt(target, desk, key) {
+    Ok(decisions.Open(attempt)) -> {
+      let number = decisions.attempt_number(attempt)
+      process.sleep(int.random(3))
+      case int.random(8) == 0 {
+        True ->
+          ex_deliver(
+            target,
+            desk,
+            key,
+            worker,
+            goal,
+            give_up,
+            steps + 1,
+            answers,
+          )
+        False -> {
+          let #(kind, outcome) = case number >= goal, give_up {
+            True, False -> #(
+              "recommend",
+              decisions.Recommend(ex_proposal(key, "w" <> int.to_string(worker))),
+            )
+            True, True -> #(
+              "gave up",
+              decisions.GaveUp(ex_failure(worker, number)),
+            )
+            False, _ -> #(
+              "failed",
+              decisions.Failed(ex_failure(worker, number)),
+            )
+          }
+          let answer =
+            ex_settle(target, desk, attempt, outcome) |> result.map_error(said)
+          let answers = [#(kind, answer), ..answers]
+          case answer {
+            Ok(decisions.Open(_)) ->
+              ex_deliver(
+                target,
+                desk,
+                key,
+                worker,
+                goal,
+                give_up,
+                steps + 1,
+                answers,
+              )
+            Ok(_) -> Ok(answers)
+            Error(reason) -> Error(reason)
+          }
+        }
+      }
+    }
+    Ok(_) -> Ok(answers)
+    Error(said_) -> Error(said(said_))
+  }
+}
+
+/// The quitter of S21d: takes an attempt, lets the others run on for a
+/// moment (so its Attempt is often stale by then), and gives up with it.
+fn ex_quit(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  key: String,
+) -> Result(List(Answer), String) {
+  case ex_attempt(target, desk, key) {
+    Ok(decisions.Open(attempt)) -> {
+      process.sleep(int.random(12))
+      let number = decisions.attempt_number(attempt)
+      let answer =
+        ex_settle(
+          target,
+          desk,
+          attempt,
+          decisions.GaveUp(ex_failure(0, number)),
+        )
+        |> result.map_error(said)
+      Ok([#("gave up", answer)])
+    }
+    Ok(_) -> Ok([])
+    Error(said_) -> Error(said(said_))
+  }
+}
+
+fn bool_guard(condition: Bool, otherwise: a, body: fn() -> a) -> a {
+  case condition {
+    True -> otherwise
+    False -> body()
+  }
+}
+
+/// S21d: the same job delivered to eight workers at once, each looping
+/// attempt -> settle until the key is no longer open. A third of the
+/// trials give up at the goal; a third have a quitter that gives up with
+/// an Attempt it took early (often stale), racing the others' failures and
+/// recommendation; a third recommend at the goal.
+fn s21_duplicated_deliveries(
+  target: Target(tx),
+  load: Load,
+) -> Result(Nil, String) {
+  let desk =
+    desk(
+      target,
+      point(unique(target, "s21-deliveries"), None),
+      asking("finance"),
+    )
+  let workers = 8
+  let goal = 6
+  use tags <- result.try(
+    list.try_map(numbers(1, load.a1_trials), fn(trial) {
+      let key = unique(target, "job")
+      let variant = trial % 3
+      use _ <- result.try(ex_expect(
+        target,
+        desk,
+        key,
+        decisions.Within(duration.minutes(30)),
+      ))
+      let finished =
+        race(numbers(1, workers), fn(worker) {
+          case variant, worker {
+            1, 1 -> ex_quit(target, desk, key)
+            _, _ ->
+              ex_deliver(target, desk, key, worker, goal, variant == 0, 0, [])
+          }
+        })
+      use answers <- result.try(list.try_map(finished, fn(r) { r }))
+      let answers = list.flatten(answers)
+      use audited <- result.try(ex_audit(target, desk, key))
+      use Nil <- result.try(list.try_each(answers, ex_agrees(key, audited, _)))
+      use Nil <- result.try(case variant {
+        0 ->
+          expect(
+            audited.failed == goal
+              && case audited.fate {
+              EndedFirst(ending.GaveUp(_)) -> True
+              _ -> False
+            },
+            key <> " (give up at the goal): " <> string.inspect(audited),
+          )
+        1 ->
+          expect(
+            case audited.fate {
+              RecommendedOnTime -> audited.failed == goal - 1
+              EndedFirst(ending.GaveUp(_))
+              | RecommendedLate(ending.GaveUp(_)) -> audited.failed <= goal
+              _ -> False
+            },
+            key <> " (a quitter): " <> string.inspect(audited),
+          )
+        _ ->
+          expect(
+            audited.failed == goal - 1 && audited.fate == RecommendedOnTime,
+            key <> " (recommend at the goal): " <> string.inspect(audited),
+          )
+      })
+      let quitter_wrote = list.any(audited.marks, string.starts_with(_, "w0 "))
+      Ok(
+        list.flatten([
+          [
+            case variant {
+              0 -> "give_up_at_goal:"
+              1 -> "quitter:"
+              _ -> "recommend_at_goal:"
+            }
+            <> fate_name(audited.fate),
+          ],
+          case variant, fate_cause(audited.fate), quitter_wrote {
+            1, Some(ending.GaveUp(_)), False -> [
+              "quitter:stale_gave_up_ended_the_key",
+            ]
+            1, Some(ending.GaveUp(_)), True -> [
+              "quitter:fresh_gave_up_ended_the_key",
+            ]
+            _, _, _ -> []
+          },
+          repeat("B2", ex_b2(answers, audited)),
+          repeat("B3", ex_b3(answers)),
+        ]),
+      )
+    }),
+  )
+  use Nil <- result.try(ex_no_breaks("S21d", ex_tally("S21d", tags)))
+  invariants(target, [desk])
+}
+
+/// Up to `count` subjects from `ready`, stopping at the first wait of ten
+/// seconds that brings none.
+fn gather(
+  ready: process.Subject(process.Subject(Bool)),
+  count: Int,
+  gates: List(process.Subject(Bool)),
+) -> List(process.Subject(Bool)) {
+  case count {
+    0 -> gates
+    _ ->
+      case process.receive(ready, 10_000) {
+        Ok(gate) -> gather(ready, count - 1, [gate, ..gates])
+        Error(Nil) -> gates
+      }
+  }
+}
+
+/// S21e: one job delivered to eight workers at once through the shipped
+/// helper, `isolated.recommend`, for three rounds whose models all fail,
+/// then a round whose models all answer. Every model starts only once all
+/// eight have taken their try, so each round's workers hold one number:
+/// one failed attempt per round, then one recommendation.
+fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
+  let desk =
+    desk(target, point(unique(target, "s21-helper"), None), asking("finance"))
+  let workers = 8
+  let rounds = 3
+  let trials = int.max(2, load.a1_trials / 8)
+  use Nil <- result.try(
+    list.try_each(numbers(1, trials), fn(_trial) {
+      let key = unique(target, "helper")
+      use _ <- result.try(ex_expect(
+        target,
+        desk,
+        key,
+        decisions.Within(duration.minutes(30)),
+      ))
+      use Nil <- result.try(
+        list.try_each(numbers(1, rounds + 1), fn(round) {
+          // A gate: each model sends its own subject and waits on it; the
+          // gate lets them all go once every worker's model has started,
+          // and reports how many had. A gate that gave up waiting holds
+          // every model back and fails the scenario below, outside the
+          // models, so a broken barrier is never taken for a model failure.
+          let handoff = process.new_subject()
+          let started = process.new_subject()
+          process.spawn(fn() {
+            let ready = process.new_subject()
+            process.send(handoff, ready)
+            let gates = gather(ready, workers, [])
+            let all = list.length(gates) == workers
+            list.each(gates, process.send(_, all))
+            process.send(started, list.length(gates))
+          })
+          let assert Ok(ready) = process.receive(handoff, 5000)
+          let answers =
+            race(numbers(1, workers), fn(worker) {
+              let model =
+                model.new(fn(_, _) {
+                  let gate = process.new_subject()
+                  process.send(ready, gate)
+                  let released = process.receive(gate, 60_000) == Ok(True)
+                  case released && round > rounds {
+                    True ->
+                      Ok(Recommendation(
+                        output: "out-" <> int.to_string(worker),
+                        by: Rules("rules", "1"),
+                        explanation: RuleFired("stress"),
+                        signals: [fact.set(score(), 0.5)],
+                        reads: vocabulary.no_reads,
+                      ))
+                    False -> Error(ex_failure(worker, round))
+                  }
+                })
+              isolated.recommend(
+                desk,
+                in: within_attempted(target, _),
+                request: isolated.Request(
+                  source: "stress",
+                  key:,
+                  trigger: Trigger(kind: "stress", id: key),
+                  about: ana,
+                  context: Manifest(
+                    refs: [Ref("input", key, "1")],
+                    renderer: "stress-1",
+                  ),
+                  sources: model.recorded(context: [], reads: []),
+                ),
+                model:,
+              )
+            })
+          use count <- result.try(
+            process.receive(started, 5000)
+            |> result.replace_error(
+              key <> ": the model-start gate never reported",
+            ),
+          )
+          use Nil <- result.try(expect(
+            count == workers,
+            key
+              <> " round "
+              <> int.to_string(round)
+              <> ": only "
+              <> int.to_string(count)
+              <> " of "
+              <> int.to_string(workers)
+              <> " models started before the gate gave up",
+          ))
+          use answers <- result.try(
+            list.try_map(answers, fn(answer) {
+              answer |> result.map_error(decisions.describe)
+            }),
+          )
+          use audited <- result.try(ex_audit(target, desk, key))
+          case round > rounds {
+            False ->
+              expect(
+                audited.failed == round
+                  && audited.fate == StillOpen
+                  && list.all(answers, fn(answer) {
+                  case answer {
+                    isolated.Failed(..) -> True
+                    _ -> False
+                  }
+                }),
+                key
+                  <> " after failing round "
+                  <> int.to_string(round)
+                  <> ": "
+                  <> string.inspect(audited),
+              )
+            True ->
+              expect(
+                audited.failed == rounds
+                  && audited.fate == RecommendedOnTime
+                  && list.all(answers, fn(answer) {
+                  case answer {
+                    isolated.Recommended(_) -> True
+                    _ -> False
+                  }
+                }),
+                key <> " after the answering round: " <> string.inspect(audited),
+              )
+          }
+        }),
+      )
+      Ok(Nil)
+    }),
+  )
+  invariants(target, [desk])
 }

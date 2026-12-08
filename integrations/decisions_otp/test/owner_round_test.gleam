@@ -22,7 +22,7 @@ import decisions_otp/telemetry
 import gleam/erlang/process
 import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration
@@ -42,15 +42,11 @@ fn request(key: String) -> isolated.Request {
 }
 
 fn sound() -> model.Model(String) {
-  model.new(fn(_, _) {
-    Ok(Recommendation(
-      "ok",
-      Rules("r", "1"),
-      RuleFired("r"),
-      [],
-      vocabulary.no_reads,
-    ))
-  })
+  model.new(fn(_, _) { Ok(answer()) })
+}
+
+fn answer() -> vocabulary.Recommendation(String) {
+  Recommendation("ok", Rules("r", "1"), RuleFired("r"), [], vocabulary.no_reads)
 }
 
 fn calls(counter: store.Store, name: String) -> Int {
@@ -63,6 +59,8 @@ fn calls(counter: store.Store, name: String) -> Int {
 pub fn a_precondition_says_skip_or_could_not_check_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.skip", None), lab.asking("finance"))
+  expect(s, desk, "k-1")
+  expect(s, desk, "k-2")
   let assert Ok(isolated.Skipped("a later trigger arrived")) =
     isolated.recommend_when(
       desk,
@@ -81,8 +79,25 @@ pub fn a_precondition_says_skip_or_could_not_check_test() {
         Error(isolated.CouldNotCheck(port_types.Contended("busy")))
       },
     )
-  // Neither wrote anything.
-  assert store.occurrences_of(s, "owner.skip", after: None, limit: 10).ids == []
+  // Neither wrote anything after its expectation.
+  assert list.map(["k-1", "k-2"], fn(key) {
+      list.map(store.entries(s, key), fn(stored) { stored.kind })
+    })
+    == [["expected"], ["expected"]]
+}
+
+/// `decisions.expect` for `key`, due within a day, about the request's
+/// subject.
+fn expect(s: store.Store, desk, key: String) -> Nil {
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key:,
+      trigger: Trigger("lab", key),
+      about: Subject("person", key),
+    ))
+  Nil
 }
 
 /// Issue 01, in the runtime: a precondition that could not check is
@@ -114,6 +129,8 @@ pub fn the_runtime_retries_a_precondition_that_could_not_check_test() {
       Error(refusal) -> Error(decisions.DeskRefused(refusal))
     }
   }
+  expect(s, desk, "check-1")
+  expect(s, desk, "skip-1")
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
       use Nil <- result.try(store.backlog(s).submit(tx, "check-1", ""))
@@ -129,8 +146,8 @@ pub fn the_runtime_retries_a_precondition_that_could_not_check_test() {
     )
   assert lab.wait_until(
     fn() {
-      store.occurrences_of(s, "owner.check", after: None, limit: 10).ids
-      == ["check-1"]
+      list.map(store.entries(s, "check-1"), fn(stored) { stored.kind })
+      |> list.contains("recommended")
       && store.backlog(s).claim_trigger() == Ok(None)
     },
     within: 5000,
@@ -155,6 +172,14 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
         reads: vocabulary.no_reads,
       ))
     })
+  let assert Ok(Nil) =
+    store.transaction(s, lab.expect(
+      desk,
+      _,
+      key: "ev-1",
+      trigger: Trigger("lab", "ev-1"),
+      about: Subject("person", "ev-1"),
+    ))
   let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =
     isolated.recommend(
       desk,
@@ -180,7 +205,7 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
   let desk = lab.desk(lab.point("owner.expect", None), lab.asking("finance"))
   let about = Subject("person", "ex-1")
   let assert Ok(Nil) =
-    store.transaction(s, decisions.expect(
+    store.transaction(s, lab.expect(
       desk,
       _,
       key: "ex-1",
@@ -199,9 +224,10 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
   assert store.queue(s, "finance") == []
 }
 
-/// `expect_until` with `isolated.recommend`: after the key's own deadline a
-/// failed model is `Ended(DeadlinePassed)` and nothing is written; a model that answers
-/// late is recorded, already expired.
+/// An expectation with its own deadline, and `isolated.recommend`: after
+/// the deadline a failed model is `Ended(DeadlinePassed)`, and only the
+/// missing expiry is written, never the failure; a model that answers late
+/// is recorded, already expired.
 pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
   let s = lab.start()
   let desk =
@@ -212,37 +238,50 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
     |> wire.from_milliseconds
   list.each(["od-1", "od-2"], fn(key) {
     let assert Ok(Nil) =
-      store.transaction(s, decisions.expect_until(
+      store.transaction(s, lab.expect_by(
         desk,
         _,
         key:,
         trigger: Trigger("lab", key),
         about: Subject("person", key),
-        valid_until: deadline,
+        by: deadline,
       ))
   })
-  store.advance(s, duration.minutes(2))
-  let before = store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
-  let failing =
-    model.new(fn(_, _) { Error(model.failure(model.Raised("down"))) })
-  let assert Ok(isolated.Ended(ending.DeadlinePassed)) =
-    isolated.recommend(
-      desk,
-      in: store.transaction(s, _),
-      request: request("od-1"),
-      model: failing,
-    )
-  // Nothing was written for the late failure.
-  assert store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
-    == before
+  // A model whose try was taken before the deadline and that answers after
+  // it: its recommendation is kept, already expired.
   let assert Ok(isolated.Recommended(late)) =
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
       request: request("od-2"),
-      model: sound(),
+      model: model.new(fn(_, _) {
+        store.advance(s, duration.minutes(2))
+        Ok(answer())
+      }),
     )
   assert late.status == occurrence.Expired(ending.DeadlinePassed)
+  // Past the deadline the try is never taken, so no model runs: only the
+  // expiry the lost wake-up would have written; no failure.
+  let before = store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
+  let ran = process.new_subject()
+  let watched =
+    model.new(fn(_, _) {
+      process.send(ran, Nil)
+      Error(model.failure(model.Raised("down")))
+    })
+  let assert Ok(isolated.Ended(ending.DeadlinePassed)) =
+    isolated.recommend(
+      desk,
+      in: store.transaction(s, _),
+      request: request("od-1"),
+      model: watched,
+    )
+  assert process.receive(ran, 0) == Error(Nil)
+  let assert Ok(decisions.NotBegun(was)) = before
+  assert store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
+    == Ok(decisions.NotBegun(
+      occurrence.Pending(..was, ended: Some(ending.DeadlinePassed)),
+    ))
   assert store.queue(s, "finance") == []
 }
 
@@ -258,23 +297,27 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
     |> wire.milliseconds
     |> wire.from_milliseconds
   let assert Ok(Nil) =
-    store.transaction(s, decisions.expect_until(
+    store.transaction(s, lab.expect_by(
       desk,
       _,
       key: "lr-1",
       trigger: Trigger("lab", "lr-1"),
       about: Subject("person", "lr-1"),
-      valid_until: deadline,
+      by: deadline,
     ))
-  store.advance(s, duration.minutes(2))
-  let assert Ok(decisions.LapsedBefore(_)) =
-    store.transaction(s, decisions.wake(desk, _, occurrence: "lr-1"))
+  // The try is taken before the deadline; the wake-up expires the record
+  // while the model runs, and the model answers after it.
   let assert Ok(isolated.Recommended(late)) =
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
       request: request("lr-1"),
-      model: sound(),
+      model: model.new(fn(_, _) {
+        store.advance(s, duration.minutes(2))
+        let assert Ok(decisions.LapsedBefore(_)) =
+          store.transaction(s, decisions.wake(desk, _, occurrence: "lr-1"))
+        Ok(answer())
+      }),
     )
   let assert ["expected", "expired", "recommended"] =
     list.map(late.entries, fn(e) { entry.kind(e.event) })
@@ -295,16 +338,18 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
     == learning.Replay(tally: learning.nothing, unanswered: [])
 }
 
-/// A worker whose `recommend_once` meets `EndedBefore(Superseded)` drops the
-/// trigger as done, and the event says why.
-pub fn a_worker_drops_a_trigger_superseded_before_test() {
+/// A worker on an expected key that a newer event superseded before it was
+/// recommended: the shipped helper answers `Ended(Superseded)`, `work`
+/// acknowledges it with `Ok(Nil)`, and the trigger is done, neither dropped
+/// as refused nor set aside.
+pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.dropped", None), lab.asking("finance"))
   let about = Subject("person", "dr-1")
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
       use Nil <- result.try(
-        decisions.expect(
+        lab.expect(
           desk,
           tx,
           key: "dr-1",
@@ -328,18 +373,20 @@ pub fn a_worker_drops_a_trigger_superseded_before_test() {
         _ -> Nil
       }
     })
+  let answered = process.new_subject()
   let work = fn(submitted: backlog.Submitted) {
-    store.transaction(s, lab.recommend(
-      desk,
-      _,
-      submitted.key,
-      about:,
-      output: "late",
-      by: Rules("r", "1"),
-      score: 0.5,
-    ))
-    |> result.replace(Nil)
-    |> result.map_error(decisions.DeskRefused)
+    let attempted =
+      isolated.recommend(
+        desk,
+        in: store.transaction(s, _),
+        request: isolated.Request(..request(submitted.key), about:),
+        model: sound(),
+      )
+    process.send(answered, attempted)
+    case attempted {
+      Ok(isolated.Ended(_)) -> Ok(Nil)
+      other -> Error(decisions.ApplicationFailed(string.inspect(other)))
+    }
   }
   let tree =
     lab.start_runtime(
@@ -352,13 +399,17 @@ pub fn a_worker_drops_a_trigger_superseded_before_test() {
         poll: duration.milliseconds(5),
       ),
     )
-  let assert Ok(metadata) = process.receive(dropped, 5000)
+  let assert Ok(attempted) = process.receive(answered, 5000)
+  let done =
+    lab.wait_until(
+      fn() { store.backlog(s).claim_trigger() == Ok(None) },
+      within: 2000,
+    )
   lab.stop_runtime(tree)
   let _ = sinal.detach(attachment)
-  assert metadata.occurrence == "dr-1"
-  assert metadata.queue == telemetry.TriggerQueue
-  assert string.contains(metadata.reason, "superseded")
-  assert store.backlog(s).claim_trigger() == Ok(None)
+  assert attempted == Ok(isolated.Ended(ending.Superseded("superseded")))
+  assert done
+  assert process.receive(dropped, 0) == Error(Nil)
   assert store.backlog(s).aside() == Ok([])
 }
 

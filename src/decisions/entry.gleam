@@ -50,8 +50,8 @@ pub type Entry(output) {
 /// What happened.
 pub type Event(output) {
   /// A recommender failed under this key before any recommendation
-  /// existed. Appended by `decisions.record_failure`, in a transaction of
-  /// its own.
+  /// existed. Appended by `decisions.settle` (`Failed` or `GaveUp`, from
+  /// a fresh try), and written so by 0.5.0's `record_failure`.
   AttemptFailed(
     point: String,
     trigger: Trigger,

@@ -21,6 +21,7 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
+import support/expecting
 import support/policies
 import support/world
 
@@ -234,17 +235,18 @@ pub fn a_released_occurrence_is_not_superseded_test() {
 // -- 4. Work in flight is expected ---------------------------------------------------
 
 fn admit(db: Memory, d, key: String) {
-  memory.transaction(db, decisions.expect(
+  memory.transaction(db, expecting.expect_for_a_day(
     d,
     _,
     key:,
     trigger: Trigger("request", key),
     about: subject,
   ))
+  |> result.replace(Nil)
 }
 
 fn commit(db: Memory, d, key: String) {
-  memory.transaction(db, decisions.recommend_once(
+  memory.transaction(db, expecting.recommend(
     d,
     _,
     key:,
@@ -295,27 +297,22 @@ pub fn a_failed_attempt_in_between_changes_nothing_test() {
       ),
     )
   let assert Ok(Nil) = admit(db, d, "owner:req-3")
-  let assert Ok([_]) =
-    memory.transaction(db, decisions.record_failure(
+  let assert Ok(decisions.Open(_)) =
+    memory.transaction(db, expecting.fail(
       d,
       _,
       key: "owner:req-3",
-      trigger: Trigger("request", "req-3"),
-      about: subject,
       failure: model.failure(model.Raised("crash")),
     ))
   let assert Ok(decisions.Supersession(not_begun: ["owner:req-3"], ..)) =
     supersede(db, d)
-  assert memory.transaction(db, decisions.record_failure(
+  assert memory.transaction(db, expecting.fail(
       d,
       _,
       key: "owner:req-3",
-      trigger: Trigger("request", "req-3"),
-      about: subject,
       failure: model.failure(model.Raised("again")),
     ))
-    |> result.replace(Nil)
-    == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
+    == Ok(decisions.Ended(ending.Superseded("newer_request")))
   assert commit(db, d, "owner:req-3") |> result.replace(Nil)
     == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
   audit(db, d)
@@ -431,14 +428,11 @@ pub fn a_model_failure_carries_its_evidence_onto_the_attempt_test() {
       evidence: [exchange],
       reads: vocabulary.no_reads,
     )
-  let assert Ok([attempt]) =
-    memory.transaction(db, decisions.record_failure(
-      d,
-      _,
-      key: "owner:req-9",
-      trigger: Trigger("request", "req-9"),
-      about: subject,
-      failure:,
-    ))
+  let assert Ok(Nil) = admit(db, d, "owner:req-9")
+  let assert Ok(decisions.Open(_)) =
+    memory.transaction(db, expecting.fail(d, _, key: "owner:req-9", failure:))
+  let assert Ok(decisions.NotBegun(pending)) =
+    memory.transaction(db, decisions.read_record(d, _, key: "owner:req-9"))
+  let assert [attempt] = pending.attempts
   assert attempt.failure == failure
 }

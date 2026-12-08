@@ -44,11 +44,11 @@
 //// The verbs, grouped by who calls them:
 ////
 //// - Whoever admits a trigger: `happened` for what the trigger reports,
-////   then `expect` (or `expect_until`, with the occurrence's own
-////   deadline), in the transaction that receives it, before the
-////   recommender runs. `happened` locks the point and subject first, so
+////   then `expect` (with the instant a recommendation must exist by), in
+////   the transaction that receives it, before the recommender runs. `happened` locks the point and subject first, so
 ////   two admissions about one subject run one after the other.
-//// - A recommender: `recommend`, `recommend_once`, `record_failure`.
+//// - A recommender: `recommend` or `recommend_once`; or, on an expected
+////   key, `attempt` and `settle`, and `withdraw_expectation` to end it.
 //// - A validator: `open`, `resume` (with a `Ticket`), `expand`, `note`,
 ////   `decide`, `review`, `withdraw`, `record_refusal`. On a bundle point
 ////   (`bundle_point`), `decide_bundle`, `reject_bundle`, `review_bundle`
@@ -71,9 +71,10 @@
 //// Every verb loads the occurrence first, which locks it, then reads the
 //// store's clock, so entries are stored in time order. A verb that returns
 //// `Error` has written nothing the caller must keep: roll the transaction
-//// back. The two exceptions to "nothing is kept" are recorded on purpose
-//// by `record_failure` and `record_refusal`, each in a transaction of its
-//// own.
+//// back. A try's failure is kept by `settle`, which runs in whatever
+//// transaction the caller gives it, apart from the one the try ran in; a
+//// refused verdict is kept by `record_refusal`, in a transaction of its
+//// own after the refused one rolled back.
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
@@ -83,7 +84,7 @@ import decisions/entry.{type Entry, type Event}
 import decisions/fact.{type Key, type Kind}
 import decisions/item_policy.{type ItemPolicy}
 import decisions/model.{type Failure}
-import decisions/occurrence.{type Attempt, type Decider, type Occurrence}
+import decisions/occurrence.{type Decider, type Occurrence}
 import decisions/policy.{type Eligible, type Fault, type Policy, type Sample}
 import decisions/store.{type Port, type StoreError}
 import decisions/vocabulary.{
@@ -1184,8 +1185,8 @@ pub fn hanging_from(proposal: Proposal(o), parent: Parent) -> Proposal(o) {
 /// The occurrence's own deadline, an instant the application knows, such
 /// as the end of a service window. The deadline written on the
 /// recommendation is the earliest of this, the point's validity counted
-/// from the recommendation, and the deadline the key's expectation carries
-/// (`expect_until`): a proposal brings a deadline earlier, never later.
+/// from the recommendation, and the decision deadline the key's expectation
+/// carries (`decided_by`): a proposal brings a deadline earlier, never later.
 /// When it has already passed, the recommendation is recorded and expires
 /// at once. The instant is kept in whole milliseconds, rounded down.
 pub fn valid_until(
@@ -1204,7 +1205,7 @@ pub type Refusal {
   UnknownOccurrence
   /// The key was tried and nothing was recommended yet; these are the
   /// failed attempts.
-  NotRecommended(attempts: List(Attempt))
+  NotRecommended(attempts: List(occurrence.FailedAttempt))
   /// The occurrence is not waiting for this: it settled, or its deadline
   /// passed, or it waits for a consulted point.
   NotAwaiting
@@ -1307,16 +1308,38 @@ pub type Refusal {
   /// `recommend_once` does not, except after a supersession: it records
   /// the late recommendation expired. A runtime drops the job as done.
   EndedBefore(cause: ending.ExpiryCause)
-  /// `recommend_once` or `record_failure` was given a key that an
+  /// `recommend_once` on a key that has an expectation, open or ended: such
+  /// a key is recommended only by settling its try (`attempt`, `settle`),
+  /// which checks the proposal against the expectation. Nothing was
+  /// written. The job is set aside: the caller uses the wrong verb, and
+  /// the trigger still waits for its try.
+  KeyExpected
+  /// `attempt`, `settle` or `withdraw_expectation` on a key nothing
+  /// expects: it holds nothing, or only failed attempts 0.5.0 wrote, which
+  /// `expect` gives an expectation. Its expectation may not be visible yet
+  /// (its transaction has not committed), so a runtime delivers the job
+  /// again after a backoff, and sets it aside once the attempts are used.
+  NotExpected
+  /// `expect` on a key expected about another subject, or, while it is
+  /// open, for another trigger; or `settle` with a proposal about another
+  /// subject than the expectation's. These are the key's. Nothing was
+  /// written.
+  ExpectedOtherwise(trigger: Trigger, subject: Subject)
+  /// A deadline no store can hold: beyond the year 9999. Nothing was
+  /// written.
+  BadDeadline
+  /// `recommend_once`, `expect` or `settle` was given a key that an
   /// occurrence of another point already holds. Keys are one namespace
   /// across every point of a store. `take` refuses with it a key whose
   /// occurrence is not the hand-over's own.
   KeyTaken(point: String)
   /// `recommend` or `recommend_once` was given a proposal that hangs from
   /// a bundle (`vocabulary.ParentBundle`): the parent of a delegate
-  /// occurrence, which only `take` recommends.
+  /// occurrence, which only `take` recommends. `expect`, `attempt`,
+  /// `settle` and `withdraw_expectation` refuse a delegate occurrence's key
+  /// the same way: it belongs to its hand-over.
   ReservedParent(bundle: String)
-  /// `recommend`, `recommend_once` or `record_failure` was given reads
+  /// `recommend`, `recommend_once` or `settle` was given reads
   /// that give one read two contents: on the recommendation, across it and
   /// the reads of the cascade stages that abstained before it, or on the
   /// failure. No run makes such reads, and no replay could give each reader
@@ -1429,7 +1452,8 @@ pub type Disposition {
 /// | `StoreFailed(Contended)`, `StoreFailed(Unavailable)` | `Transient` | Nothing written, or the outcome is unknown; another try is the remedy |
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
 /// | `NoPolicy`, `ConsultFailed`, `HandOverFailed`, `ReturnFailed`, `RecallFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec or the key; the occurrence or its trigger still waits |
+/// | `NotExpected` | `Retry` | The expectation's transaction may not have committed yet; a key that is never expected is set aside once the attempts are used |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken`, `KeyExpected` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec, the key or the verb; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {
@@ -1441,14 +1465,16 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | HandOverFailed(..)
     | ReturnFailed(_)
     | RecallFailed(..)
-    | ToolUnsure(_) -> Retry
+    | ToolUnsure(_)
+    | NotExpected -> Retry
     Unreadable(_)
     | Unpublishable(_)
     | InvalidFacts(_)
     | ContradictoryReads(_)
     | Unencodable(_)
     | KeyTaken(_)
-    | ReservedParent(_) -> Poisoned
+    | ReservedParent(_)
+    | KeyExpected -> Poisoned
     UnknownOccurrence
     | NotRecommended(_)
     | NotAwaiting
@@ -1469,6 +1495,8 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | ReasonGivenTwice(_)
     | ReasonMissing(_)
     | EndedBefore(_)
+    | ExpectedOtherwise(..)
+    | BadDeadline
     | ToolRefused(..)
     | PolicyDenies(..)
     | ItemUnjudged(_)
@@ -1572,6 +1600,12 @@ pub fn describe(refusal: Refusal) -> String {
       "only a hand-over hangs an occurrence from the bundle " <> bundle
     EndedBefore(cause:) ->
       "ended before it was recommended: " <> ending.describe(cause)
+    NotExpected -> "nothing is expected under this key"
+    KeyExpected ->
+      "the key is expected: settle its try instead of recommending it"
+    ExpectedOtherwise(..) ->
+      "the key is expected for another trigger or about another subject"
+    BadDeadline -> "the deadline is beyond what a store can hold"
     NoPolicy(reason:) -> "the policy could not be read: " <> reason
     Unpublishable(faults:) ->
       "the policy cannot be used: "
@@ -1633,27 +1667,28 @@ fn own_parent(proposal: Proposal(o)) -> Result(Nil, Refusal) {
 /// point of a store: a key another point's occurrence holds is refused
 /// with `KeyTaken`, so prefix keys with something the point owns.
 ///
-/// An expectation (`expect`) and failed attempts recorded under the key
-/// stay at the start of the record. A key that a newer event superseded
-/// before it was recommended is refused with `EndedBefore(Superseded(event))`, and
-/// nothing is written, shown or released: the work in flight is moot.
+/// It is for a key nothing expects. A key that has an expectation
+/// (`expect`), open or ended, is refused `KeyExpected` and nothing is
+/// written: take its try with `attempt` before the model runs and record
+/// the output with `settle(attempt:, with: Recommend(proposal))`, which
+/// keeps the key's deadlines and a late output. Failed attempts 0.5.0 wrote
+/// under a key nobody expected stay at the start of the record. Such a key
+/// that a newer event superseded before it was recommended is refused with
+/// `EndedBefore(Superseded(event))`, and nothing is written, shown or
+/// released: the work in flight is moot.
 ///
 /// **Deadlines.** The deadline written on the recommendation is the
-/// earliest of the point's validity counted from now, the deadline the
-/// key's expectations carry (`expect_until`) and the proposal's
-/// (`valid_until`). When the occurrence's own deadline (the key's or the
-/// proposal's) has already passed by the store clock, the recommendation
-/// is recorded and the occurrence expires at once with
-/// `DeadlinePassed`: no policy runs and nothing is shown or released, and
-/// the expired occurrence is returned, so the late output stays on the
-/// record. That holds whether or not the wake-up that expires the key was
-/// delivered first; when it was not, the expiry is written before the
-/// recommendation, so the record has one shape either way.
+/// earliest of the point's validity counted from now and the proposal's
+/// (`valid_until`). When the proposal's has already passed by the store
+/// clock, the recommendation is recorded and the occurrence expires at
+/// once with `DeadlinePassed`: no policy runs and nothing is shown or
+/// released, and the expired occurrence is returned.
 ///
 /// **The superseding window.** `happened` supersedes what the record holds
-/// when it runs. Call `expect` with this key in the transaction that
-/// receives the trigger, and the record holds it while the model works;
-/// the window stays open only for a key that was not expected first.
+/// when it runs, and until the recommendation the record holds nothing
+/// under this key. A trigger whose key must be superseded while the model
+/// works is expected in the transaction that receives it and settled
+/// through `attempt` and `settle`.
 pub fn recommend_once(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -1676,6 +1711,10 @@ fn recommend_keyed(
   case occurrence.fold(key, entries) {
     Ok(found) -> mine(desk, found)
     Error(occurrence.NoEntries) -> begin(desk, tx, key, proposal, [], None, now)
+    // A key that has an expectation is recommended only by settling its
+    // try (ADR 0095).
+    Error(occurrence.NotYet(occurrence.Pending(expected: True, ..))) ->
+      Error(KeyExpected)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended {
         Some(ending.Superseded(_) as cause) -> Error(EndedBefore(cause))
@@ -1686,121 +1725,6 @@ fn recommend_keyed(
         | None -> begin(desk, tx, key, proposal, entries, Some(pending), now)
       }
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
-  }
-}
-
-/// Record, in the transaction that receives a trigger, that a
-/// recommendation is expected under `key` about `subject`. From then on
-/// the record holds the key, so `happened` for a newer event about the
-/// subject supersedes it like any waiting occurrence, and the
-/// `recommend_once` that follows for this key is refused with
-/// `EndedBefore(Superseded)`. Call it in the same transaction as the `happened`
-/// that the trigger itself reports, **after** that `happened`, and in the
-/// transaction that admits the job that will recommend, so the expectation
-/// and the job exist together or not at all.
-///
-/// `happened` takes the subject lock and then the records' locks; `expect`
-/// before `happened` would take a record's lock first, which could
-/// deadlock with a transaction that keeps that order, and the `happened`
-/// would supersede the key just expected. `expect` takes no subject lock
-/// itself: what orders two admissions about one subject is the `happened`
-/// each runs first.
-///
-/// Safe to repeat: an expected key is recorded once. On a key that already
-/// holds a recommendation it does nothing; on a key another point holds it
-/// is refused with `KeyTaken`; on a key already superseded it is refused
-/// with `EndedBefore(Superseded)`, and on one whose own deadline passed with
-/// `EndedBefore(DeadlinePassed)`. An expectation made with `expect` has no
-/// deadline: a record that stays expected (its worker died for good) keeps
-/// the head status `Pending` and its arrival time, which a queue or an
-/// operator can ask for. To give it one, use `expect_until`.
-pub fn expect(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  key key: String,
-  trigger trigger: Trigger,
-  about subject: Subject,
-) -> Result(Nil, Refusal) {
-  expect_with(desk, tx, key, trigger, subject, None)
-}
-
-/// `expect`, with the occurrence's own deadline: an instant the
-/// application knows when it admits the trigger, such as the end of a
-/// service window. It is written on the `expected` entry, in whole
-/// milliseconds rounded down, and the record is due at it: its head's due
-/// time is the deadline and a wake-up is scheduled for it.
-///
-/// At or after the deadline by the store clock the record is lapsed,
-/// whether or not that wake-up was delivered: `wake` expires it with
-/// `DeadlinePassed` and admits its settlement notice, and `expect`,
-/// `expect_until`, `record_failure`, `record_failure_with`, `read` and
-/// every verb that needs an occurrence are refused with
-/// `EndedBefore(DeadlinePassed)` and write nothing. A recommendation that comes
-/// after is still recorded, and starts expired (`recommend_once`). The
-/// deadline the recommendation carries is the earliest of this one, the
-/// point's validity and the proposal's.
-///
-/// Repeated with an earlier deadline, it appends another expectation and
-/// the earliest counts; with an equal or later one it writes nothing: a
-/// deadline never moves later. On a key that already holds a
-/// recommendation it does nothing. When the deadline has already passed,
-/// the expectation is written with its expiry at once, so the transaction
-/// that received the trigger can still commit.
-pub fn expect_until(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  key key: String,
-  trigger trigger: Trigger,
-  about subject: Subject,
-  valid_until deadline: Timestamp,
-) -> Result(Nil, Refusal) {
-  expect_with(
-    desk,
-    tx,
-    key,
-    trigger,
-    subject,
-    Some(whole_milliseconds(deadline)),
-  )
-}
-
-fn expect_with(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  key: String,
-  trigger: Trigger,
-  subject: Subject,
-  deadline: Option(Timestamp),
-) -> Result(Nil, Refusal) {
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
-  let expected =
-    entry.Expected(
-      point: desk.point.name,
-      trigger:,
-      subject:,
-      recommend_by: deadline,
-      decide_by: deadline,
-    )
-  case occurrence.fold(key, entries) {
-    Ok(found) -> mine(desk, found) |> result.replace(Nil)
-    Error(occurrence.NoRecommendation) -> Error(not_a_record())
-    Error(occurrence.NotYet(pending)) -> {
-      use Nil <- result.try(still_open(pending, now))
-      let earlier = case deadline, pending.recommend_by {
-        Some(new), Some(old) -> timestamp.compare(new, old) == order.Lt
-        Some(_), None -> True
-        None, _ -> False
-      }
-      case pending.expected && !earlier {
-        True -> Ok(Nil)
-        False ->
-          write_pending(desk, tx, key, entries, Some(pending), expected, now)
-          |> result.replace(Nil)
-      }
-    }
-    Error(occurrence.NoEntries) ->
-      write_pending(desk, tx, key, entries, None, expected, now)
-      |> result.replace(Nil)
   }
 }
 
@@ -1817,28 +1741,28 @@ fn still_open(
   }
 }
 
-/// Append one entry to a record that has not begun, with its head. When
-/// the entry leaves the record lapsed (an expectation whose deadline has
-/// already passed), its expiry is appended with it. The record's wake-up
-/// follows its deadline, and its settlement notice is admitted when it
-/// ends now.
+/// Append entries to a record that has not begun, with its head. When
+/// they leave the record lapsed (an expectation whose deadline has
+/// already passed), its expiry is appended with them. The record's
+/// wake-up follows its deadline, and its settlement notice is admitted
+/// when it ends now.
 fn write_pending(
   desk: Desk(o, k, tx),
   tx: tx,
   key: String,
   entries: List(Entry(o)),
   before: Option(occurrence.Pending),
-  event: Event(o),
+  events: List(Event(o)),
   now: Timestamp,
 ) -> Result(occurrence.Pending, Refusal) {
-  let added = pending_entries(entries, [event], now)
+  let added = pending_entries(entries, events, now)
   let added = case occurrence.fold(key, list.append(entries, added)) {
     Error(occurrence.NotYet(pending)) ->
       case occurrence.pending_has_lapsed(pending, now) {
         True ->
           pending_entries(
             entries,
-            [event, entry.Expired(ending.DeadlinePassed)],
+            list.append(events, [entry.Expired(ending.DeadlinePassed)]),
             now,
           )
         False -> added
@@ -1886,86 +1810,445 @@ fn pending_entries(
   })
 }
 
-/// Record that a recommender failed under `key` before anything was
-/// recommended. Call it in a transaction of its own, after the one the
-/// attempt ran in rolled back, so the record shows that the trigger was
-/// tried and why it failed. Returns every failed attempt so far, from
-/// which a caller decides on another try (see `model.retryable`). When
-/// the key already holds a recommendation, nothing is written. When a
-/// newer event superseded the key before it was recommended, nothing is
-/// written and the result is `Error(EndedBefore(Superseded(event)))`: do not try
-/// again. When the key's own deadline (`expect_until`) has passed by the
-/// store clock, nothing is written and the result is
-/// `Error(EndedBefore(DeadlinePassed))`: do not try again either.
-///
-/// Each call records one attempt, so repeating a call records the attempt
-/// again: two attempts that failed alike look the same, and the desk
-/// cannot tell a second attempt from a repeated call. After an
-/// `Unavailable` outcome, read the record first (`read` returns
-/// `NotRecommended(attempts)`) and call again only if the attempt is not
-/// there.
-///
-/// The record lives under whatever `key` you give, before any occurrence
-/// exists, so give the key `recommend_once` will use for the same trigger:
-/// then the attempts and the recommendation that follows share one record.
-/// The failure is recorded whole: its cause, the evidence it names, and
-/// the reads the model received before it failed, which `model.run` puts
-/// on it, so the attempt says what it had.
-pub fn record_failure(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  key key: String,
-  trigger trigger: Trigger,
-  about subject: Subject,
-  failure failure: Failure,
-) -> Result(List(Attempt), Refusal) {
-  record_failure_with(
-    desk,
-    tx,
-    key:,
-    trigger:,
-    about: subject,
-    failure:,
-    evidence: [],
+// -- Expectations ----------------------------------------------------------------
+
+/// When a recommendation must exist by: a span counted on the store clock
+/// when `expect` runs, read after the key's lock, or an instant.
+pub type Deadline {
+  Within(Duration)
+  At(Timestamp)
+}
+
+/// A promise that a recommendation for a key will exist by an instant
+/// (ADR 0092). `expectation` is the only constructor, so there is no
+/// expectation without an end.
+pub opaque type Expectation {
+  Expectation(
+    trigger: Trigger,
+    subject: Subject,
+    recommend_by: Deadline,
+    decide_by: Option(Timestamp),
   )
 }
 
-/// `record_failure`, pointing at evidence the application stored about
-/// the attempt, such as a provider exchange that did not decode. It is
-/// recorded before the evidence the failure names itself.
-pub fn record_failure_with(
+/// An expectation that a recommendation about `subject`, for `trigger`,
+/// exists by `recommend_by`. At it, by the store clock, the expectation
+/// lapses (`DeadlinePassed`), whether or not its wake-up is delivered.
+/// It ends the expectation only: the decision of an occurrence recommended
+/// in time is bounded by the point's validity, the proposal's deadline
+/// and `decided_by`, never by this (ADR 0093).
+pub fn expectation(
+  trigger trigger: Trigger,
+  about subject: Subject,
+  recommend_by recommend_by: Deadline,
+) -> Expectation {
+  Expectation(trigger:, subject:, recommend_by:, decide_by: None)
+}
+
+/// The decision deadline the occurrence that follows is given: one bound
+/// of its effective deadline, with the point's validity counted from the
+/// recommendation and the proposal's own. A `recommend_by` later than it
+/// is brought to it, since nothing recommended after it could be decided.
+/// Kept in whole milliseconds, rounded down; `expect` refuses one no
+/// store can hold (`BadDeadline`). Given twice, the earlier instant is
+/// kept: a deadline only moves earlier.
+pub fn decided_by(expectation: Expectation, at at: Timestamp) -> Expectation {
+  let at = whole_milliseconds(at)
+  let decide_by =
+    occurrence.earliest(option.values([Some(at), expectation.decide_by]))
+  Expectation(..expectation, decide_by:)
+}
+
+/// Where an expectation stands: open, recommended or ended.
+pub type Standing(output) {
+  /// Nothing is recommended and nothing ended the expectation: the bearer
+  /// may try, as this numbered attempt.
+  Open(Attempt)
+  /// The recommendation exists, and this is the first and only one. It
+  /// began expired when it came after a lapse, a withdrawal or a give-up:
+  /// read its status. Nothing is recommended after a supersession.
+  Recommended(Occurrence(output))
+  /// The expectation ended before anything was recommended, with this
+  /// cause.
+  Ended(ending.ExpiryCause)
+}
+
+/// The right to settle one numbered try (ADR 0094). Only `expect`,
+/// `attempt` and `settle` make one. It is a value, not a lease, and it is
+/// not stored: two holders of one number may both run, and the record
+/// keeps at most one failed attempt for the number; a recommendation is
+/// kept if it is the first, whatever its number. `settle` judges it against
+/// the record under its key as it is: a desk of another point refuses it
+/// `UnknownOccurrence`; a store where the key is not expected (another
+/// store, or the same after the `expect` that gave it rolled back) refuses
+/// it `NotExpected`; and where the key was expected again since, its number
+/// is fresh or stale against that record like any other.
+pub opaque type Attempt {
+  Attempt(
+    point: String,
+    key: String,
+    number: Int,
+    recommend_by: Option(Timestamp),
+  )
+}
+
+/// The try's number: one more than the failed attempts on the record when
+/// it was made.
+pub fn attempt_number(attempt: Attempt) -> Int {
+  attempt.number
+}
+
+/// When the try's expectation lapses: its `recommend_by` as the store
+/// resolved it. `None` only on a record 0.5.0 wrote without a deadline.
+pub fn attempt_due(attempt: Attempt) -> Option(Timestamp) {
+  attempt.recommend_by
+}
+
+/// What a try came to.
+pub type Outcome(output) {
+  /// It recommended this proposal.
+  Recommend(Proposal(output))
+  /// It failed, and the application may try again: the failure is history
+  /// and ends nothing.
+  Failed(Failure)
+  /// It failed, and the application will not try again: the expectation
+  /// ends `GaveUp` with this failure, kept on the ending whether or not the
+  /// try was fresh. Use it when a try that holds an `Attempt` fails and is
+  /// the last one; use `withdraw_expectation` to stop without a try, such
+  /// as when the trigger no longer matters. A caller holding a failure who
+  /// withdraws instead loses it: the withdrawal keeps only its reason.
+  GaveUp(Failure)
+}
+
+/// Expect a recommendation under `key`, in the transaction that receives
+/// the trigger, and say where it stands, so the receiving transaction can
+/// run the first try itself (`Open(attempt)`, numbered 1 on a new key).
+/// From then on `happened` for a newer event about the subject supersedes
+/// the record before it begins. Call it after the `happened` the trigger
+/// itself reports, and in the transaction that admits the job that will
+/// try, so the expectation and the job exist together or not at all.
+///
+/// `Within(span)` is counted on the store clock read after the key's lock.
+/// The expectation is written with its expiry at once when `recommend_by`
+/// has already passed, and answers `Ended(DeadlinePassed)`, so the
+/// receiving transaction still commits. A deadline no store can hold
+/// (beyond the year 9999) is refused `BadDeadline`.
+///
+/// Safe to repeat. Again with the same trigger and subject it writes
+/// nothing unless it brings a deadline earlier: a deadline never moves
+/// later, and a later one is ignored. A key that already ended answers
+/// `Ended(cause)`, and one already recommended answers
+/// `Recommended(first)`, writing nothing, whatever the trigger. Another
+/// subject is refused `ExpectedOtherwise` in every state, and another
+/// trigger while the key is open: one key is one trigger about one
+/// subject.
+pub fn expect(
   desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
-  trigger trigger: Trigger,
-  about subject: Subject,
-  failure failure: Failure,
-  evidence evidence: List(Ref),
-) -> Result(List(Attempt), Refusal) {
-  use Nil <- result.try(one_content_each([failure.reads]))
+  expectation expectation: Expectation,
+) -> Result(Standing(o), Refusal) {
   use #(entries, now) <- result.try(fetch(desk, tx, key))
-  let attempt =
-    entry.AttemptFailed(
-      point: desk.point.name,
-      trigger:,
-      subject:,
-      failure: model.Failure(
-        ..failure,
-        evidence: list.append(evidence, failure.evidence),
-      ),
-    )
-  case occurrence.fold(key, entries) {
-    Ok(found) -> mine(desk, found) |> result.map(fn(found) { found.attempts })
-    Error(occurrence.NoRecommendation) -> Error(not_a_record())
-    Error(occurrence.NotYet(pending)) -> {
-      use Nil <- result.try(still_open(pending, now))
-      write_pending(desk, tx, key, entries, Some(pending), attempt, now)
-      |> result.map(fn(pending) { pending.attempts })
-    }
-    Error(occurrence.NoEntries) ->
-      write_pending(desk, tx, key, entries, None, attempt, now)
-      |> result.map(fn(pending) { pending.attempts })
+  let by = case expectation.recommend_by {
+    Within(span) -> timestamp.add(now, span)
+    At(at) -> at
   }
+  let by =
+    occurrence.earliest(option.values([Some(by), expectation.decide_by]))
+    |> option.unwrap(by)
+    |> whole_milliseconds
+  use Nil <- result.try(check(
+    holdable(by) && option.map(expectation.decide_by, holdable) != Some(False),
+    BadDeadline,
+  ))
+  let expected =
+    entry.Expected(
+      point: desk.point.name,
+      trigger: expectation.trigger,
+      subject: expectation.subject,
+      recommend_by: Some(by),
+      decide_by: expectation.decide_by,
+    )
+  let otherwise = fn(trigger, subject) {
+    Error(ExpectedOtherwise(trigger:, subject:))
+  }
+  case occurrence.fold(key, entries) {
+    Ok(found) -> {
+      use found <- result.try(mine(desk, found))
+      use Nil <- result.try(not_handed_over(found))
+      case found.subject == expectation.subject {
+        True -> Ok(Recommended(found))
+        False -> otherwise(found.trigger, found.subject)
+      }
+    }
+    Error(occurrence.NoRecommendation) -> Error(not_a_record())
+    Error(occurrence.NoEntries) ->
+      write_pending(desk, tx, key, entries, None, [expected], now)
+      |> result.map(standing_of(key, _))
+    Error(occurrence.NotYet(pending)) ->
+      case
+        pending.subject == expectation.subject,
+        pending.ended,
+        pending.trigger == expectation.trigger
+      {
+        False, _, _ -> otherwise(pending.trigger, pending.subject)
+        True, Some(cause), _ -> Ok(Ended(cause))
+        True, None, same_trigger ->
+          case occurrence.pending_has_lapsed(pending, now), same_trigger {
+            // Ended by time, whatever the trigger: the expiry is written.
+            True, _ -> lapse(desk, tx, key, entries, pending, now)
+            False, False -> otherwise(pending.trigger, pending.subject)
+            False, True ->
+              case
+                pending.expected
+                && !earlier(Some(by), pending.recommend_by)
+                && !earlier(expectation.decide_by, pending.decide_by)
+              {
+                True -> Ok(standing_of(key, pending))
+                False ->
+                  write_pending(
+                    desk,
+                    tx,
+                    key,
+                    entries,
+                    Some(pending),
+                    [expected],
+                    now,
+                  )
+                  |> result.map(standing_of(key, _))
+              }
+          }
+      }
+  }
+}
+
+/// Whether `new` is a deadline earlier than `old`: any deadline is earlier
+/// than none.
+fn earlier(new: Option(Timestamp), old: Option(Timestamp)) -> Bool {
+  case new, old {
+    Some(new), Some(old) -> timestamp.compare(new, old) == order.Lt
+    Some(_), None -> True
+    None, _ -> False
+  }
+}
+
+/// Where the key's expectation stands, and the next try when it is open,
+/// numbered one more than the failed attempts on the record. It writes
+/// nothing, except the expiry of a record whose `recommend_by` passed and
+/// whose expiry is not written yet (its wake-up is late or was lost),
+/// with its settlement notice. A key nothing expects is refused
+/// `NotExpected`: its expectation may not have committed yet.
+pub fn attempt(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+) -> Result(Standing(o), Refusal) {
+  use #(entries, now) <- result.try(fetch(desk, tx, key))
+  case occurrence.fold(key, entries) {
+    Ok(found) ->
+      mine(desk, found)
+      |> result.try(fn(found) {
+        not_handed_over(found) |> result.replace(Recommended(found))
+      })
+    Error(occurrence.NoEntries) -> Error(NotExpected)
+    Error(occurrence.NoRecommendation) -> Error(not_a_record())
+    // A record that only holds failed attempts 0.5.0 wrote is not expected.
+    Error(occurrence.NotYet(occurrence.Pending(expected: False, ..))) ->
+      Error(NotExpected)
+    Error(occurrence.NotYet(pending)) ->
+      case pending.ended, occurrence.pending_has_lapsed(pending, now) {
+        Some(cause), _ -> Ok(Ended(cause))
+        None, True -> lapse(desk, tx, key, entries, pending, now)
+        None, False -> Ok(standing_of(key, pending))
+      }
+  }
+}
+
+/// Settle a try under the record's lock, against the record as it is
+/// (ADR 0094). The count is the failed attempts on the record; the try is
+/// fresh when its number is the count plus one, stale otherwise (an older
+/// try, or a newer one from a transaction that rolled back).
+///
+/// | The key | `Recommend` | `Failed` | `GaveUp` |
+/// | --- | --- | --- | --- |
+/// | open | recorded, the policy runs: `Recommended` | fresh: the attempt is written, `Open(count + 2)`; stale: nothing, `Open(count + 1)` | fresh: the attempt and the ending; stale: the ending only; `Ended(GaveUp(failure))`, one notice |
+/// | open, `recommend_by` passed, expiry not written | the expiry, then the recommendation, which starts `Expired(DeadlinePassed)` | the expiry: `Ended(DeadlinePassed)` | the same |
+/// | lapsed, withdrawn or given up | recorded, starts `Expired(cause)`: no policy, no second notice | nothing: `Ended(cause)` | nothing |
+/// | superseded | nothing: `Ended(Superseded(event))` | nothing | nothing |
+/// | recommended | nothing: `Recommended(the first)` | nothing | nothing |
+///
+/// The number never matters for `Recommend`: the first recommendation is
+/// the only one, and one that comes after the expectation ended is inert.
+/// A proposal about another subject than the expectation's is refused
+/// `ExpectedOtherwise`; its trigger is the occurrence's own. An attempt
+/// of another point is refused `UnknownOccurrence`.
+pub fn settle(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  attempt attempt: Attempt,
+  with outcome: Outcome(o),
+) -> Result(Standing(o), Refusal) {
+  use Nil <- result.try(check(
+    attempt.point == desk.point.name,
+    UnknownOccurrence,
+  ))
+  use Nil <- result.try(case outcome {
+    Recommend(proposal) -> own_proposal(proposal)
+    Failed(failure) | GaveUp(failure) -> one_content_each([failure.reads])
+  })
+  let key = attempt.key
+  use #(entries, now) <- result.try(fetch(desk, tx, key))
+  case occurrence.fold(key, entries) {
+    Ok(found) ->
+      mine(desk, found)
+      |> result.try(fn(found) {
+        not_handed_over(found) |> result.replace(Recommended(found))
+      })
+    Error(occurrence.NoEntries) -> Error(NotExpected)
+    Error(occurrence.NoRecommendation) -> Error(not_a_record())
+    // A record that only holds failed attempts 0.5.0 wrote is not expected.
+    Error(occurrence.NotYet(occurrence.Pending(expected: False, ..))) ->
+      Error(NotExpected)
+    Error(occurrence.NotYet(pending)) -> {
+      let fresh = list.length(pending.attempts) + 1 == attempt.number
+      let failed = fn(failure) {
+        entry.AttemptFailed(
+          point: desk.point.name,
+          trigger: pending.trigger,
+          subject: pending.subject,
+          failure:,
+        )
+      }
+      let write = fn(events) {
+        write_pending(desk, tx, key, entries, Some(pending), events, now)
+        |> result.map(standing_of(key, _))
+      }
+      case outcome, pending.ended, occurrence.pending_has_lapsed(pending, now) {
+        _, Some(ending.Superseded(_) as cause), _ -> Ok(Ended(cause))
+        Recommend(proposal), _, _ ->
+          case proposal.subject == pending.subject {
+            False ->
+              Error(ExpectedOtherwise(
+                trigger: pending.trigger,
+                subject: pending.subject,
+              ))
+            True ->
+              begin(desk, tx, key, proposal, entries, Some(pending), now)
+              |> result.map(Recommended)
+          }
+        _, Some(cause), _ -> Ok(Ended(cause))
+        _, None, True -> lapse(desk, tx, key, entries, pending, now)
+        Failed(failure), None, False ->
+          case fresh {
+            True -> write([failed(failure)])
+            False -> Ok(standing_of(key, pending))
+          }
+        GaveUp(failure), None, False ->
+          case fresh {
+            True ->
+              write([failed(failure), entry.Expired(ending.GaveUp(failure))])
+            False -> write([entry.Expired(ending.GaveUp(failure))])
+          }
+      }
+    }
+  }
+}
+
+/// End the key's expectation now, with the application's reason, and
+/// admit its settlement notice: `Ended(Withdrawn(reason))`. It needs no
+/// `Attempt` and keeps no failure: to stop after a try that failed, settle
+/// that try `GaveUp(failure)` instead, so the record says why. A
+/// recommendation that comes after is kept and starts expired, as after a
+/// lapse. A key already recommended or ended answers its standing and
+/// writes nothing; one whose `recommend_by` passed lapses instead. A key
+/// nothing expects is refused `NotExpected`. (`withdraw` takes back a held
+/// occurrence.)
+pub fn withdraw_expectation(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  reason reason: String,
+) -> Result(Standing(o), Refusal) {
+  use #(entries, now) <- result.try(fetch(desk, tx, key))
+  case occurrence.fold(key, entries) {
+    Ok(found) ->
+      mine(desk, found)
+      |> result.try(fn(found) {
+        not_handed_over(found) |> result.replace(Recommended(found))
+      })
+    Error(occurrence.NoEntries) -> Error(NotExpected)
+    Error(occurrence.NoRecommendation) -> Error(not_a_record())
+    // A record that only holds failed attempts 0.5.0 wrote is not expected.
+    Error(occurrence.NotYet(occurrence.Pending(expected: False, ..))) ->
+      Error(NotExpected)
+    Error(occurrence.NotYet(pending)) ->
+      case pending.ended, occurrence.pending_has_lapsed(pending, now) {
+        Some(cause), _ -> Ok(Ended(cause))
+        None, True -> lapse(desk, tx, key, entries, pending, now)
+        None, False ->
+          write_pending(
+            desk,
+            tx,
+            key,
+            entries,
+            Some(pending),
+            [entry.Expired(ending.Withdrawn(reason:))],
+            now,
+          )
+          |> result.map(standing_of(key, _))
+      }
+  }
+}
+
+/// A delegate occurrence's key belongs to its hand-over: only `take`
+/// recommends it, and no expectation is the application's to keep there.
+fn not_handed_over(found: Occurrence(o)) -> Result(Nil, Refusal) {
+  case found.parent {
+    Some(vocabulary.ParentBundle(id:)) -> Error(ReservedParent(bundle: id))
+    Some(vocabulary.ParentRun(_))
+    | Some(vocabulary.ParentOccurrence(_))
+    | None -> Ok(Nil)
+  }
+}
+
+/// Write the expiry of a record whose `recommend_by` passed.
+fn lapse(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key: String,
+  entries: List(Entry(o)),
+  pending: occurrence.Pending,
+  now: Timestamp,
+) -> Result(Standing(o), Refusal) {
+  write_pending(
+    desk,
+    tx,
+    key,
+    entries,
+    Some(pending),
+    [entry.Expired(ending.DeadlinePassed)],
+    now,
+  )
+  |> result.map(standing_of(key, _))
+}
+
+fn standing_of(key: String, pending: occurrence.Pending) -> Standing(o) {
+  case pending.ended {
+    Some(cause) -> Ended(cause)
+    None ->
+      Open(Attempt(
+        point: pending.point,
+        key:,
+        number: list.length(pending.attempts) + 1,
+        recommend_by: pending.recommend_by,
+      ))
+  }
+}
+
+/// Whether a store can hold the instant: before the end of the year 9999.
+fn holdable(at: Timestamp) -> Bool {
+  let #(seconds, _) = timestamp.to_unix_seconds_and_nanoseconds(at)
+  seconds < 253_402_300_800
 }
 
 /// `Ok(Nil)` when the reads, taken together, give each read one content;
@@ -2088,7 +2371,7 @@ fn begin(
         _, True ->
           add(draft, entry.Expired(ending.DeadlinePassed))
           |> save(desk, tx, _)
-        _, False -> settle(desk, tx, draft)
+        _, False -> run_policy(desk, tx, draft)
       }
     }
     Error(_) -> Error(not_a_record())
@@ -3521,7 +3804,7 @@ pub type Supersession(output) {
 /// - a record that has not begun (`expect`ed, or holding only failed
 ///   attempts): its `recommend_once` is then refused, so the work in
 ///   flight for an older trigger never shows or releases anything; one
-///   whose own deadline (`expect_until`) had already passed expires as
+///   whose own deadline (its `recommend_by`) had already passed expires as
 ///   `DeadlinePassed` instead, and its wake-up is cancelled;
 /// - an undecided occurrence; one whose validity had already passed
 ///   expires as `DeadlinePassed`, which is what ended it;
@@ -3659,7 +3942,7 @@ fn supersede(
         id,
         entries,
         Some(pending),
-        entry.Expired(cause),
+        [entry.Expired(cause)],
         now,
       )
       |> result.replace(SupersededRecord)
@@ -3710,7 +3993,7 @@ pub fn inform(
           }
         })
       use Nil <- result.try(check(faults == [], InvalidFacts(faults)))
-      settle(desk, tx, add(draft, entry.Informed(from:, facts:)))
+      run_policy(desk, tx, add(draft, entry.Informed(from:, facts:)))
     }
     _ -> Error(NotConsulting)
   }
@@ -3901,14 +4184,14 @@ pub type Woken(output) {
   /// Nothing is pending: the occurrence settled, or it waits for no time.
   /// A wake-up delivered again is harmless.
   NothingDue
-  /// A record that had not begun reached its own deadline (`expect_until`)
+  /// A record that had not begun reached its own deadline (its `recommend_by`)
   /// and expired with `DeadlinePassed`; this is the record now.
   LapsedBefore(pending: occurrence.Pending)
 }
 
 /// A wake-up for an occurrence: a hold ended, the validity passed, or
 /// waiting changed what the policy says; or for a record not begun whose
-/// own deadline (`expect_until`) passed, which then expires
+/// own deadline (its `recommend_by`) passed, which then expires
 /// (`LapsedBefore`). A release checks the guard, the
 /// release check and the tool again against the world as it is now; a
 /// `Refuse` ends the occurrence `Refused`, an `Unsure` fails the wake-up
@@ -3958,7 +4241,7 @@ fn wake_pending(
         id,
         entries,
         Some(pending),
-        entry.Expired(ending.DeadlinePassed),
+        [entry.Expired(ending.DeadlinePassed)],
         now,
       )
       |> result.map(LapsedBefore)
@@ -4416,7 +4699,7 @@ fn waited_minutes(current: Occurrence(o), now: Timestamp) -> Int {
 }
 
 /// Read the policy over everything it may read, and act on its answer.
-fn settle(
+fn run_policy(
   desk: Desk(o, k, tx),
   tx: tx,
   draft: Draft(o),

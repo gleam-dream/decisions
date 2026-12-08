@@ -12,6 +12,7 @@ import decisions/wire
 import gleam/list
 import gleam/result
 import gleam/string
+import support/expecting
 import support/policies
 import support/world
 
@@ -84,8 +85,8 @@ fn seeded() -> Memory {
       key: "reply:m1",
       proposal: proposal("m1"),
     ))
-  let assert Ok(Nil) =
-    memory.transaction(db, decisions.expect(
+  let assert Ok(_) =
+    memory.transaction(db, expecting.expect_for_a_day(
       d,
       _,
       key: "reply:m2",
@@ -182,8 +183,8 @@ pub fn happened_loads_each_record_once_test() {
         proposal: proposal(key),
       ))
   })
-  let assert Ok(Nil) =
-    memory.transaction(db, decisions.expect(
+  let assert Ok(_) =
+    memory.transaction(db, expecting.expect_for_a_day(
       d,
       _,
       key: "reply:e",
