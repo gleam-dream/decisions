@@ -691,11 +691,11 @@ pub fn s09_gave_up_beside_a_good_output_keeps_it_late_test() {
 
 // -- S10 -----------------------------------------------------------------------
 
-pub fn s10_a_crash_between_attempt_and_settle_keeps_the_number_test() {
+pub fn s10_a_rolled_back_settle_keeps_the_number_test() {
   let w = world.new()
   let _ = open15(w)
-  // The try ran in a transaction that crashed (rolled back) before settle
-  // committed.
+  // The try ran in a transaction that returned an error, which rolls back
+  // what settle wrote. A worker that dies is the adapters' to test.
   let assert Error(lost) =
     world.in_tx(w, fn(tx) {
       let assert Ok(Open(a)) = decisions.attempt(desk(), tx, key:)
@@ -707,7 +707,7 @@ pub fn s10_a_crash_between_attempt_and_settle_keeps_the_number_test() {
   assert kinds(w) == ["expected"]
   let next = opened(attempt(w))
   assert decisions.attempt_number(next) == 1
-  // The crashed holder's attempt is the same number and still settles.
+  // The rolled-back holder's attempt is the same number and still settles.
   let after = opened(settle(w, lost, failed()))
   assert decisions.attempt_number(after) == 2
 }
