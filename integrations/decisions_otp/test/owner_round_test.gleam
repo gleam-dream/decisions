@@ -407,6 +407,11 @@ pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
         _ -> Nil
       }
     })
+  let worked = process.new_subject()
+  let worked_attachment =
+    sinal.observe(telemetry.trigger_worked(), fn(_, about) {
+      process.send(worked, about.occurrence)
+    })
   let answered = process.new_subject()
   let work = fn(submitted: backlog.Submitted) {
     let attempted =
@@ -434,17 +439,17 @@ pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
       ),
     )
   let assert Ok(attempted) = process.receive(answered, 5000)
-  let done =
-    lab.wait_until(
-      fn() { store.backlog(s).claim_trigger() == Ok(None) },
-      within: 2000,
-    )
+  // The worker finished the trigger: wait for it before stopping the
+  // runtime, which could otherwise kill the worker while it holds the claim.
+  let assert Ok("dr-1") = process.receive(worked, 5000)
   lab.stop_runtime(tree)
   let _ = sinal.detach(attachment)
+  let _ = sinal.detach(worked_attachment)
   assert attempted == Ok(isolated.Ended(ending.Superseded("superseded")))
-  assert done
   assert process.receive(dropped, 0) == Error(Nil)
   assert store.backlog(s).aside() == Ok([])
+  // With no worker left, nothing holds a claim: no trigger remains.
+  assert store.backlog(s).claim_trigger() == Ok(None)
 }
 
 /// Issue 16. One worker, one trigger that keeps ending `Redeliver`: the
