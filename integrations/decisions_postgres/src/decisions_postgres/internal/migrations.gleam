@@ -20,7 +20,7 @@
 //// | 2 | The bundle columns of a head, their check and index, and a `decisions_append` that writes them |
 //// | 3 | Removes what version 2 added: since core 0.4 a bundle is one occurrence, and no head has one |
 //// | 4 | The entry kinds of the bundle's hand-over: `decisions_entries_kind` admits `handed_over` and `returned` |
-//// | 5 | The head's `ended`, `attempts`, `last_failure`, `trigger_kind` and `trigger_id`; `decisions_load_v5` and `decisions_append_v5`, the only load and append this release calls; version 1's `decisions_load` and `decisions_append` made to raise SQLSTATE 55000, the fence that stops a node of the release before. It has no way down |
+//// | 5 | The head's `ended`, `attempts`, `last_failure`, `trigger_kind` and `trigger_id`, and the index of the records not begun by deadline; `decisions_load_v5` and `decisions_append_v5`, the only load and append this release calls; version 1's `decisions_load` and `decisions_append` made to raise SQLSTATE 55000, the fence that stops a node of the release before. It has no way down |
 
 import gleam/list
 import gleam/string
@@ -116,6 +116,12 @@ const drop_bundle_columns =
 /// fills the others).
 const add_ending_columns =
   "ALTER TABLE decisions_occurrences ADD COLUMN ended text, ADD COLUMN attempts integer, ADD COLUMN last_failure text, ADD COLUMN trigger_kind text, ADD COLUMN trigger_id text"
+
+/// The records not begun of a point, soonest deadline first, none last:
+/// `queue.expectations`. Building it reads the table once, inside the
+/// step's lock.
+const add_expectations_index =
+  "CREATE INDEX decisions_occurrences_expectations ON decisions_occurrences (point, (coalesce(due, 'infinity'::timestamptz)), id) WHERE status = 'pending'"
 
 /// The append of eighteen arguments: version 1's, writing the three
 /// columns too, and on the record's first write the trigger of its first
@@ -301,7 +307,8 @@ pub fn all() -> List(Migration) {
     // when the status is `expired`), how many attempts failed and the last
     // one's cause, so that a store's reads tell the endings apart without
     // decoding an entry (ADR 0092), and the trigger of its first entry, for
-    // `queue.expectations`. Five columns added as a catalog change, and an append of eighteen arguments that writes them.
+    // `queue.expectations`. Five columns added as a catalog change, one
+    // partial index, and an append of eighteen arguments that writes them.
     //
     // The fence comes with the columns (ADR 0096): version 1's load is
     // renamed to the name only this release calls, and its old load and
@@ -318,6 +325,7 @@ pub fn all() -> List(Migration) {
         lock,
         step_lock_timeout,
         add_ending_columns,
+        add_expectations_index,
         add_ending_append,
         rename_load,
         fence_load,

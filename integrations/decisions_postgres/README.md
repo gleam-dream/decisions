@@ -307,7 +307,14 @@ A record is `pending` when a trigger was expected (`decisions.expect`) or
 only failed attempts are recorded. It is never in a validator's queue
 (`page`, `page_at`); `queue.counts` reports it under `store.Pending`, and
 `queue.pending(db, point:, limit:, after:)` lists the records still
-expected, the oldest first, with the time each began (`arrived`). The port's
+expected, the oldest first, with the time each began (`arrived`).
+`queue.expectations(db, point:, limit:, after:)` lists the same records by
+deadline, the soonest first and those with none last, each with its key,
+subject, trigger, `recommend_by`, failed attempts and last failure, from the
+head alone. Records decisions 0.5 left with failed attempts only, or expected
+with no deadline, appear with no deadline until `bound_legacy` runs for the
+point; a head written before migration 5 shows no trigger, no attempts and no
+last failure until `backfill_heads` fills it. The port's
 `waiting` returns pending, recommended, awaiting and held records, so a newer
 event supersedes each of them.
 
@@ -354,6 +361,7 @@ setting aside and paging differ.
 | `decisions_occurrences_review_all (arrived, id) WHERE review_pending`                                                                |                                                                                                                                                                                                                              | `queue.review_queue_all`                                                     |
 | `decisions_occurrences_point (point, id)`                                                                                            |                                                                                                                                                                                                                              | `queue.occurrences_of`                                                       |
 | `decisions_occurrences_pending (point, arrived, id) WHERE status = 'pending'`                                                        |                                                                                                                                                                                                                              | `queue.pending`: the triggers still expected, oldest first                   |
+| `decisions_occurrences_expectations (point, coalesce(due, 'infinity'), id) WHERE status = 'pending'`                                 |                                                                                                                                                                                                                              | `queue.pending`: the triggers still expected, oldest first                   |
 | `decisions_occurrences_set_aside (set_aside_at, id) WHERE set_aside_at IS NOT NULL`                                                  |                                                                                                                                                                                                                              | `queue.set_aside`                                                            |
 | `decisions_entries`                                                                                                                  | The append-only record: `(occurrence_id, seq)` primary key, `at`, `kind` (check `decisions_entries_kind`), the event's JSON text                                                                                             | `load`                                                                       |
 | `decisions_entries_no_gap`                                                                                                           | Foreign key from entry `n` to entry `n - 1`                                                                                                                                                                                  | Refuses a gap                                                                |
