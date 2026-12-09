@@ -171,20 +171,13 @@ pub fn point(
       )
       settled(tx, record) |> result.map_error(from_handler)
     },
+    // Another point's key is refused `KeyTaken`; a key begun, ended,
+    // unreadable or holding nothing is answered without a write. Each
+    // leaves the record as it is (`abandoned`).
     abandon: fn(tx, key, reason) {
-      case decisions.read_record(desk, tx, key:) {
-        // `attempt` does not ask whose a record not begun is: only this
-        // point's own key is abandoned by it.
-        Ok(decisions.NotBegun(pending))
-          if pending.point == name && pending.ended == None
-        ->
-          decisions.abandon(desk, tx, key:, reason:)
-          |> result.replace(Nil)
-          |> abandoned
-        Error(decisions.StoreFailed(_) as refusal) -> Error(refused(refusal))
-        // Begun, ended, another point's, unreadable, or no record at all.
-        _ -> Ok(Nil)
-      }
+      decisions.abandon(desk, tx, key:, reason:)
+      |> result.replace(Nil)
+      |> abandoned
     },
   )
 }
