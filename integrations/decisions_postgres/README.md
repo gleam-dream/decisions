@@ -3,7 +3,7 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** the next decisions_postgres requires decisions 0.6 and ships
+> **Breaking:** decisions_postgres 0.7.0 requires decisions 0.6 and ships
 > one baseline migration with no upgrade path: migrate a fresh schema. See
 > the
 > [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-06).
@@ -23,8 +23,8 @@ The `pog` and `pgo` ranges must equal Grind's.
 
 ```toml
 [dependencies]
-decisions = ">= 0.5.0 and < 0.6.0"
-decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.6.0", path = "integrations/decisions_postgres" }
+decisions = ">= 0.6.0 and < 0.7.0"
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.7.0", path = "integrations/decisions_postgres" }
 grind = ">= 0.3.0 and < 0.4.0"
 pog = ">= 4.1.0 and < 4.2.0"
 pgo = ">= 0.20.0 and < 0.21.0"
@@ -286,13 +286,17 @@ decisions_postgres.transaction_with(pool, fn(tx) {
 // Error(OwnFailed(TriesAboveSnoozeLimit(tries:, limit:))): nothing committed.
 ```
 
-## Upgrading to decisions 0.6
+## Upgrading to 0.7.0
 
-0.6 ships one baseline migration and no upgrade path from an earlier
-schema: drain the old queues, stop the old nodes, keep the old schema or a
-dump for history, `migrate` a fresh schema and start the 0.6 nodes. The
-[migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md)
-gives each API change with before and after code.
+- Take decisions 0.6 (`decisions = ">= 0.6.0 and < 0.7.0"`) and follow its
+  part of the migration guide.
+- 0.7.0 ships one baseline migration, version 1, and no upgrade path from
+  an earlier schema: it reads no table that decisions_postgres 0.6.0 or
+  earlier wrote. Drain the old queues, stop the old nodes, keep the old
+  schema or a dump for history, `migrate` a fresh schema and start the 0.7.0
+  nodes. The
+  [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#upgrading-a-fresh-start-no-upgrade-path)
+  gives the steps, and each API change with before and after code.
 
 ## Pending records
 
