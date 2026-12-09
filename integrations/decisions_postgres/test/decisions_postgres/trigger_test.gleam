@@ -479,7 +479,7 @@ pub fn abandons_refused_until_the_attempts_run_out_leave_the_key_open_test() {
 
 /// When only the last counted attempt's abandon commits, the key's reason
 /// says what happened to the job, not that an abandon failed.
-pub fn the_last_counted_abandon_keeps_the_limit_s_reason_test() {
+pub fn an_abandon_committed_on_the_last_attempt_keeps_the_limit_reason_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_last_abandon"), policy: kit.proceed())
   let #(port, handed) =
