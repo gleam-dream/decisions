@@ -28,8 +28,7 @@ fn first(env: kit.Env) -> String {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      attempts: 0,
-      last_failure: None,
+      failures: None,
     )
   let port = decisions_postgres.port(env.store)
   let assert Ok(Nil) =
@@ -135,15 +134,19 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      attempts: 0,
-      last_failure: None,
+      failures: None,
     )
   let undue = kit.tag("undue")
   assert append_head(env, undue, Head(..pending, due: None))
     == "decisions_occurrences_pending_due"
   assert decisions_postgres.head(env.pool, undue) == Ok(None)
   let negative = kit.tag("negative")
-  assert append_head(env, negative, Head(..pending, attempts: -1))
+  let down = model.Raised("down")
+  assert append_head(
+      env,
+      negative,
+      Head(..pending, failures: Some(store.Failures(count: -1, last: down))),
+    )
     == "decisions_occurrences_attempts_check"
   assert decisions_postgres.head(env.pool, negative) == Ok(None)
   // The port cannot write an ending apart from an expired status, so the
@@ -165,15 +168,20 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
       ended,
     )
     == "decisions_occurrences_ended"
+  // Nor a count without a cause: the database refuses that too.
   let uncaused = kit.tag("uncaused")
-  assert append_head(env, uncaused, Head(..pending, attempts: 1))
+  assert append_head(env, uncaused, pending) == "accepted"
+  assert statement(
+      env,
+      "UPDATE decisions_occurrences SET attempts = 1 WHERE id = $1",
+      uncaused,
+    )
     == "decisions_occurrences_last_failure"
-  assert decisions_postgres.head(env.pool, uncaused) == Ok(None)
   let unattempted = kit.tag("unattempted")
   assert append_head(
       env,
       unattempted,
-      Head(..pending, last_failure: Some(model.Raised("down"))),
+      Head(..pending, failures: Some(store.Failures(count: 0, last: down))),
     )
     == "decisions_occurrences_last_failure"
   let valid = kit.tag("valid")

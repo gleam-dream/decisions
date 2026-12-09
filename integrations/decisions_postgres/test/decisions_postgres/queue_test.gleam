@@ -533,24 +533,21 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
         subject: kit.ana,
         trigger: Some(trigger),
         recommend_by: in_one_hour,
-        attempts: 1,
-        last_failure: Some(model.Raised("down")),
+        failures: Some(store.Failures(count: 1, last: model.Raised("down"))),
       ),
       queue.Expectation(
         key: later,
         subject: kit.ana,
         trigger: Some(trigger),
         recommend_by: in_two_hours,
-        attempts: 0,
-        last_failure: None,
+        failures: None,
       ),
       queue.Expectation(
         key: latest,
         subject: kit.ana,
         trigger: Some(trigger),
         recommend_by: timestamp.add(now, duration.hours(3)),
-        attempts: 0,
-        last_failure: None,
+        failures: None,
       ),
     ]
   let assert Ok(first) =

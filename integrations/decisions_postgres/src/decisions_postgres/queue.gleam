@@ -25,6 +25,7 @@ import decisions/store.{type Status}
 import decisions/vocabulary.{type Subject, type Trigger, type Validator, Subject}
 import decisions/wire
 import decisions_postgres.{type Pool}
+import decisions_postgres/internal/columns
 import decisions_postgres/internal/sql
 import gleam/dynamic/decode
 import gleam/int
@@ -343,9 +344,9 @@ pub type Expectation {
     trigger: Option(Trigger),
     /// When it lapses.
     recommend_by: Timestamp,
-    /// Its failed attempts, and the last one's cause.
-    attempts: Int,
-    last_failure: Option(model.Cause),
+    /// Its failed attempts, and the last one's cause; `None` when no
+    /// attempt failed.
+    failures: Option(store.Failures),
   )
 }
 
@@ -386,33 +387,18 @@ pub fn expectations(
     use key <- decode.field(0, decode.string)
     use kind <- decode.field(1, decode.string)
     use subject_id <- decode.field(2, decode.string)
-    use trigger <- decode.field(3, json_column(wire.trigger_decoder()))
+    use trigger <- decode.field(3, columns.json(wire.trigger_decoder()))
     use recommend_by <- decode.field(4, sql.time())
-    use attempts <- decode.field(5, decode.int)
-    use last_failure <- decode.field(6, json_column(model.cause_decoder()))
+    use failures <- decode.then(columns.failures(attempts: 5, last: 6))
     decode.success(Expectation(
       key:,
       subject: Subject(kind:, id: subject_id),
       trigger:,
       recommend_by:,
-      attempts:,
-      last_failure:,
+      failures:,
     ))
   })
   |> rows(db)
-}
-
-/// A nullable column of JSON text, decoded with `inner`.
-fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
-  use text <- decode.then(decode.optional(decode.string))
-  case text {
-    None -> decode.success(None)
-    Some(text) ->
-      case json.parse(text, inner) {
-        Ok(value) -> decode.success(Some(value))
-        Error(_) -> decode.failure(None, "a JSON column")
-      }
-  }
 }
 
 /// An occurrence that settled, and when its settlement was recorded.

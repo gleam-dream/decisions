@@ -274,8 +274,7 @@ pub fn each_check_catches_its_broken_adapter_test() {
                         approved: [],
                         may_not_decide: [],
                         review_pending: False,
-                        attempts: 0,
-                        last_failure: None,
+                        failures: None,
                       ),
                       [fake],
                     )
@@ -319,8 +318,15 @@ pub fn an_adapter_that_drops_how_a_record_ended_fails_the_head_check_test() {
         _ -> head
       }
     },
-    fn(head: store.Head) { store.Head(..head, attempts: 0) },
-    fn(head: store.Head) { store.Head(..head, last_failure: None) },
+    fn(head: store.Head) { store.Head(..head, failures: None) },
+    fn(head: store.Head) {
+      store.Head(
+        ..head,
+        failures: option.map(head.failures, fn(failures) {
+          store.Failures(..failures, count: failures.count + 1)
+        }),
+      )
+    },
   ]
   list.each(dropping, fn(drop) {
     let failing =

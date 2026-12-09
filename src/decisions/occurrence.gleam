@@ -421,15 +421,16 @@ pub fn pending_head(pending: Pending) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    attempts: list.length(pending.attempts),
-    last_failure: last_failure(pending.attempts),
+    failures: failures(pending.attempts),
   )
 }
 
 /// The cause of the last failed attempt.
-fn last_failure(attempts: List(FailedAttempt)) -> Option(model.Cause) {
+fn failures(attempts: List(FailedAttempt)) -> Option(store.Failures) {
   list.last(attempts)
-  |> result.map(fn(attempt) { attempt.failure.cause })
+  |> result.map(fn(last) {
+    store.Failures(count: list.length(attempts), last: last.failure.cause)
+  })
   |> option.from_result
 }
 
@@ -650,8 +651,7 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
       True, Released(..) -> reviews(occurrence) == []
       _, _ -> False
     },
-    attempts: list.length(occurrence.attempts),
-    last_failure: last_failure(occurrence.attempts),
+    failures: failures(occurrence.attempts),
   )
 }
 
