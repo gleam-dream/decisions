@@ -87,7 +87,7 @@ Hex later.
 
 ```toml
 [dependencies]
-decisions = ">= 0.5.0 and < 0.6.0"
+decisions = ">= 0.6.0 and < 0.7.0"
 
 # Processes: the in-memory store, the supervised runtime, isolated model calls.
 decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.5.0", path = "integrations/decisions_otp" }
@@ -1720,7 +1720,7 @@ no second notice. Read late outputs from the records, not from the notices.
 The record not begun is due at its `recommend_by`:
 `decisions_postgres/queue.pending` reports it in `due`. See
 [ADR 0093](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0093-an-expectation-has-two-deadlines.md#adr-0093)
-and [the migration guide](docs/MIGRATION.md) for what changed in 0.6.
+and [the migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-06) for what changed in 0.6.
 
 <!-- prettier-ignore-start -->
 
