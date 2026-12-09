@@ -6,6 +6,7 @@ import decisions/ending
 import decisions/entry
 import decisions/memory
 import decisions/store.{type Stored, Stored}
+import decisions/tries
 import decisions/wire
 import gleam/list
 import gleam/option.{None}
@@ -29,8 +30,8 @@ fn within(minutes_: Int, n: Int) -> decisions.Expectation {
 }
 
 pub fn tries_below_one_are_refused_test() {
-  assert decisions.tries(0) == Error(decisions.TooFewTries(0))
-  assert decisions.tries(-3) == Error(decisions.TooFewTries(-3))
+  assert decisions.tries(0) == Error(tries.TooFewTries(0))
+  assert decisions.tries(-3) == Error(tries.TooFewTries(-3))
   let assert Ok(_) = decisions.tries(1)
 }
 
@@ -40,7 +41,7 @@ pub fn the_expectation_stores_its_tries_test() {
   let assert [stored] = world_entries(w)
   assert string.contains(stored.event, "\"tries\":3")
   let assert Ok(decisions.NotBegun(pending)) = read(w)
-  assert pending.tries == 3
+  assert pending.tries == proposing.tries(3)
 }
 
 pub fn a_repeated_expectation_keeps_the_first_tries_test() {
@@ -51,7 +52,7 @@ pub fn a_repeated_expectation_keeps_the_first_tries_test() {
   assert kinds(w) == ["expected", "expected"]
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.recommend_by == t(minutes(10))
-  assert pending.tries == 3
+  assert pending.tries == proposing.tries(3)
   // Every expected entry states the budget in force, not the one asked.
   assert list.all(world_entries(w), fn(stored) {
     string.contains(stored.event, "\"tries\":3")
@@ -127,7 +128,7 @@ pub fn an_expected_entry_without_tries_does_not_decode_test() {
         subject: ana,
         recommend_by: t(minutes(15)),
         decide_by: None,
-        tries: 2,
+        tries: proposing.tries(2),
       ),
     )
   let assert Ok(stored) = entry.to_stored(written, wire.text())

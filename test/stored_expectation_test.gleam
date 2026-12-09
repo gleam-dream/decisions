@@ -32,7 +32,7 @@ fn expected(
       subject: Subject("person", "k"),
       recommend_by:,
       decide_by:,
-      tries: 20,
+      tries: proposing.tries(20),
     ),
   )
 }
@@ -119,7 +119,7 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
           subject: Subject("person", "split"),
           recommend_by:,
           decide_by: Some(decide_by),
-          tries: 20,
+          tries: proposing.tries(20),
         )
       let entries = [entry.Entry(seq: 1, at: replies.t0(), event:)]
       let assert Error(occurrence.NotYet(pending)) =

@@ -26,6 +26,7 @@ import decisions/item_policy.{type Answer}
 import decisions/model.{type Failure, Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store.{type Stored, Stored}
+import decisions/tries.{type Tries} as budget
 import decisions/vocabulary.{
   type Assessment, type Effect, type Facts, type Item, type Manifest,
   type Parent, type Reason, type Recommendation, type Ref, type Subject,
@@ -81,7 +82,7 @@ pub type Event(output) {
     subject: Subject,
     recommend_by: Timestamp,
     decide_by: Option(Timestamp),
-    tries: Int,
+    tries: Tries,
   )
   /// The recommendation the occurrence began with. Its trigger and subject
   /// are its expectation's, the entry the record begins with.
@@ -502,7 +503,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
               #("subject", wire.subject(subject)),
             ],
             deadlines,
-            [#("tries", json.int(tries))],
+            [#("tries", json.int(budget.count(tries)))],
           ]),
         ),
       )
@@ -753,21 +754,22 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         None,
         decode.map(deadline_decoder(), Some),
       )
-      use tries <- decode.field("tries", decode.int)
-      let expected =
+      use count <- decode.field("tries", decode.int)
+      let expected = fn(tries) {
         Expected(point:, trigger:, subject:, recommend_by:, decide_by:, tries:)
-      case decide_by, tries >= 1 {
-        _, False -> decode.failure(expected, "at least one try")
-        Some(decide), True ->
+      }
+      case decide_by, budget.new(count) {
+        _, Error(_) -> decode.failure(expected(budget.one), "at least one try")
+        Some(decide), Ok(tries) ->
           case timestamp.compare(decide, recommend_by) {
             order.Lt ->
               decode.failure(
-                expected,
+                expected(tries),
                 "a decide_by no earlier than recommend_by",
               )
-            _ -> decode.success(expected)
+            _ -> decode.success(expected(tries))
           }
-        None, True -> decode.success(expected)
+        None, Ok(tries) -> decode.success(expected(tries))
       }
     }
     "informed" -> {

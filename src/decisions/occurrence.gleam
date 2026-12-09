@@ -41,6 +41,7 @@ import decisions/key.{type Key}
 import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
+import decisions/tries.{type Tries} as budget
 import decisions/vocabulary.{
   type Assessment, type Effect, type Facts, type Item, type Manifest,
   type Parent, type Reason, type Recommendation, type Ref, type Subject,
@@ -163,7 +164,7 @@ pub type Pending {
     decide_by: Option(Timestamp),
     /// How many tries may fail before the record ends `GaveUp`: its first
     /// expectation's (ADR 0100).
-    tries: Int,
+    tries: Tries,
     /// How the record ended before it began. A lapse happened at
     /// `recommend_by`; its `expired` entry is stamped when the desk wrote
     /// it, which may be later, when no wake-up came.

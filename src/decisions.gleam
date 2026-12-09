@@ -95,6 +95,7 @@ import decisions/model.{type Failure}
 import decisions/occurrence.{type Decider, type Occurrence}
 import decisions/policy.{type Eligible, type Fault, type Policy, type Sample}
 import decisions/store.{type Port, type StoreError}
+import decisions/tries as budget
 import decisions/vocabulary.{
   type Assessment, type Effect, type Fact, type Facts, type Item, type Manifest,
   type Parent, type Reason, type Recommendation, type Ref, type Stop,
@@ -1020,7 +1021,7 @@ pub fn take(
           trigger:,
           about: hand_over.subject,
           recommend_by: At(now),
-          tries: Tries(1),
+          tries: budget.one,
         ),
         now,
       ))
@@ -1887,24 +1888,18 @@ pub type Deadline {
   At(Timestamp)
 }
 
-/// How many tries an expectation allows (ADR 0100): at least one. `tries`
-/// is the only constructor.
-pub opaque type Tries {
-  Tries(count: Int)
-}
+/// How many tries an expectation allows (ADR 0100): at least one.
+/// `decisions/tries.Tries`; `tries` is the only constructor.
+pub type Tries =
+  budget.Tries
 
-/// Why `tries` refused a count.
-pub type TriesError {
-  /// An expectation needs at least one try.
-  TooFewTries(tries: Int)
-}
+/// Why `tries` refused a count: `decisions/tries.TriesError`.
+pub type TriesError =
+  budget.TriesError
 
 /// `count` tries, refused `TooFewTries` below one.
 pub fn tries(count: Int) -> Result(Tries, TriesError) {
-  case count >= 1 {
-    True -> Ok(Tries(count))
-    False -> Error(TooFewTries(count))
-  }
+  budget.new(count)
 }
 
 /// A promise that a recommendation for a key will exist by an instant
@@ -2071,7 +2066,7 @@ fn expected_event(
       subject: expectation.subject,
       recommend_by: by,
       decide_by: expectation.decide_by,
-      tries: expectation.tries.count,
+      tries: expectation.tries,
     ),
     by,
   ))
@@ -2251,7 +2246,7 @@ pub fn settle(
         _, Some(cause), _ -> Ok(Ended(cause))
         _, None, True -> lapse(desk, tx, key, entries, pending, now)
         Failed(failure), None, False ->
-          case fresh, attempt.number >= pending.tries {
+          case fresh, budget.is_last(pending.tries, attempt.number) {
             True, True ->
               write([failed(failure), entry.Expired(ending.GaveUp(failure))])
             True, False -> write([failed(failure)])
