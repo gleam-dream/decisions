@@ -19,10 +19,6 @@ converts one (ADR-0097). To move a deployment:
    deadline and never lapses: recommend it, or give it a deadline with
    `expect_until`; one already passed ends it at once. One left open stays
    `pending` in the old schema, and the 0.6 store does not know its key.
-   To still get its recommendation, admit it again on 0.6 as any trigger
-   is admitted: `expect` the key and, in the same transaction, admit the
-   job that will try it. `expect` alone starts no work, and the key would
-   lapse unrecommended.
 2. Stop every 0.5 node.
 3. Keep the old PostgreSQL schema, or a dump of it, for the history.
 4. Run `decisions_postgres.migrate` on a fresh schema, with a
@@ -31,6 +27,10 @@ converts one (ADR-0097). To move a deployment:
    the old `decisions_schema_migrations` on its path takes it as its own and
    creates nothing.
 5. Start the 0.6 nodes.
+6. Admit again on 0.6 each key left open on 0.5 whose recommendation is
+   still wanted, as any trigger is admitted: `expect` the key and, in the
+   same transaction, admit the job that will try it. `expect` alone starts
+   no work, and the key would lapse unrecommended.
 
 decisions_otp's store is in memory: a node restarted on 0.6 starts empty.
 
