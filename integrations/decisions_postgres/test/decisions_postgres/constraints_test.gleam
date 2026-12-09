@@ -1,9 +1,13 @@
 //// The record's rules are the database's rules: SQL that bypasses the
 //// port cannot repeat a sequence number, leave a gap, release twice, store
 //// an unknown entry kind, or change or remove an entry, and the port
-//// cannot store a pending head without a due time or a head with fewer
-//// than no failed attempts.
+//// cannot store a pending head without a due time, a head with fewer
+//// than no failed attempts, an ending on a head that is not expired (or
+//// none on one that is), or a last failure without failed attempts (or
+//// failed attempts without one).
 
+import decisions/ending
+import decisions/model
 import decisions/store.{Head, Stored}
 import decisions/wire
 import decisions_postgres
@@ -145,6 +149,35 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
   assert append_head(env, negative, Head(..pending, attempts: -1))
     == "decisions_occurrences_attempts_check"
   assert decisions_postgres.head(env.pool, negative) == Ok(None)
+  let unended = kit.tag("unended")
+  assert append_head(
+      env,
+      unended,
+      Head(..pending, status: store.Expired, due: None),
+    )
+    == "decisions_occurrences_ended"
+  assert decisions_postgres.head(env.pool, unended) == Ok(None)
+  let stray = kit.tag("stray")
+  assert append_head(
+      env,
+      stray,
+      Head(
+        ..pending,
+        ended: Some(ending.BeforeRecommendation(ending.DeadlinePassed)),
+      ),
+    )
+    == "decisions_occurrences_ended"
+  let uncaused = kit.tag("uncaused")
+  assert append_head(env, uncaused, Head(..pending, attempts: 1))
+    == "decisions_occurrences_last_failure"
+  assert decisions_postgres.head(env.pool, uncaused) == Ok(None)
+  let unattempted = kit.tag("unattempted")
+  assert append_head(
+      env,
+      unattempted,
+      Head(..pending, last_failure: Some(model.Raised("down"))),
+    )
+    == "decisions_occurrences_last_failure"
   let valid = kit.tag("valid")
   assert append_head(env, valid, pending) == "accepted"
   assert decisions_postgres.head(env.pool, valid) == Ok(Some(pending))
