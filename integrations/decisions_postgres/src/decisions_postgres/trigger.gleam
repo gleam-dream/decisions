@@ -93,7 +93,8 @@ pub type SubmitRefusal {
   /// The expectation allows more tries than one above the triggers'
   /// snooze limit. Each failed try before the last is one delivery without
   /// an outcome (the last ends the key given up), so the limit would
-  /// abandon the key before its tries gave up. Nothing is written.
+  /// abandon the key before its tries gave up. Refused for a key newly
+  /// expected only; roll the transaction back, and nothing commits.
   TriesAboveSnoozeLimit(tries: Int, limit: Int)
 }
 
@@ -115,10 +116,12 @@ pub fn worker_id(desk: Desk(o, k, Tx)) -> String {
 ///
 /// An expectation whose tries exceed the snooze limit
 /// (`with_snooze_limit`) by more than one is refused
-/// `TriesAboveSnoozeLimit`, before anything is written: its failed tries
+/// `TriesAboveSnoozeLimit` when the key is newly expected, and nothing
+/// commits once the caller's transaction rolls back: its failed tries
 /// would reach the limit, and the key would end abandoned instead of given
 /// up. The last try's failure ends the key without a delivery again, so
-/// one try above the limit is admitted.
+/// one try above the limit is admitted. A key already expected answers
+/// where it stands, as below, even after the limit was lowered.
 ///
 /// Safe to repeat: a key already expected, recommended or ended gets no
 /// second job, and `expect` still applies an earlier deadline. A refusal
@@ -135,11 +138,13 @@ pub fn submit(
   payload payload: String,
 ) -> Result(Standing(o), SubmitRefusal) {
   let tries = tries.count(decisions.expectation_tries(expectation))
-  use <- bool.guard(
-    tries > triggers.snooze_limit + 1,
-    Error(TriesAboveSnoozeLimit(tries:, limit: triggers.snooze_limit)),
-  )
+  let limit = triggers.snooze_limit
+  let over = tries > limit + 1
+  // The limit is checked in `enqueue`, which `admit` runs only for a key
+  // newly expected: a repeat answers where the key stands, whatever the
+  // limit is now.
   decisions.admit(desk, tx, key:, expectation:, enqueue: fn() {
+    use <- bool.guard(over, Error(over_the_limit))
     job.new(definition(triggers, desk, never_runs), Submitted(key:, payload:))
     |> job.with_queue(triggers.queue)
     |> grind.submit_in(triggers.jobs, decisions_postgres.connection(tx), _)
@@ -151,8 +156,21 @@ pub fn submit(
       ))
     })
   })
-  |> result.map_error(Refused)
+  |> result.map_error(fn(refusal) {
+    case over && refusal == over_the_limit {
+      True -> TriesAboveSnoozeLimit(tries:, limit:)
+      False -> Refused(refusal)
+    }
+  })
 }
+
+/// What `enqueue` answers, inside `admit`, for the refusal `submit` gives
+/// as `TriesAboveSnoozeLimit`: only `enqueue` knows the key is newly
+/// expected, and `admit` passes its refusal through as it is.
+const over_the_limit =
+  decisions.StoreFailed(
+    store.Conflict("decisions_postgres/trigger: tries above the snooze limit"),
+  )
 
 /// The Grind worker that works `desk`'s triggers. Register it with
 /// `grind.with_worker` on every node that should work them, with the

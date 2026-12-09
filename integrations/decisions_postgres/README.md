@@ -255,7 +255,9 @@ the store refuses there is a counted failure instead, retried until it
 commits or the attempts run out. `submit`
 refuses an expectation whose tries exceed that limit by more than one (the
 last try's failure ends the key without a snooze),
-`TriesAboveSnoozeLimit(tries:, limit:)`, and writes nothing, so the limit
+`TriesAboveSnoozeLimit(tries:, limit:)`, for a key newly expected (a repeat
+answers where the key stands), and nothing commits once the transaction
+rolls back, so the limit
 never cuts a key's tries short; it answers a desk refusal as
 `Refused(refusal)`. A delivery whose lease keeps expiring is replayed 10 times,
 and then Grind's settlement abandons the key in Grind's own transaction.

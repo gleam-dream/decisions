@@ -563,9 +563,9 @@ let work = fn(submitted: backlog.Submitted) {
   store refuses at the snooze limit is a counted failure, retried, not a
   discarded job. `trigger.submit`
   answers `Result(Standing(o), trigger.SubmitRefusal)`: `Refused(refusal)`
-  for a desk refusal, and `TriesAboveSnoozeLimit(tries:, limit:)`, with
-  nothing written, for an expectation whose tries exceed the snooze limit
-  by more than one.
+  for a desk refusal, and `TriesAboveSnoozeLimit(tries:, limit:)` for a
+  key newly expected whose tries exceed the snooze limit by more than one;
+  roll the transaction back and nothing commits.
   `decisions.expectation_tries` reads an expectation's tries.
 
 ## decisions_fabric
