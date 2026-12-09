@@ -19,12 +19,12 @@
 //// | expect | a key expected with `decisions.expect`, raced by a slow model's recommendation and a superseding event: never a stale occurrence left waiting; the same sequence without `expect` leaves one, which is why the verb exists |
 //// | one key | concurrent `recommend_once` on one key: one occurrence, one effect |
 //// | clauses | a load of an absent or present id waits for the transaction that holds it (seen positively: the load returns after the holder is let go); uncommitted writes, wake-ups and notices are invisible, and a commit appears to a racing reader all at once; a process killed inside a transaction or a savepoint leaves nothing and releases its lock; concurrent `happened` and `decide` do not deadlock; wake-ups and notices survive a store restart, and so does every commit acknowledged while four processes commit through the restart; `now` is the wall clock at the moment of the call, so a transaction that stays open sees time move; `schedule` leaves alone a wake-up a delivery already took |
-//// | B1 | a worker killed during the model, and after the commit before acknowledging: one occurrence per trigger |
+//// | B1 | triggers admitted with `runtime.submit` and worked by `worker.work`, a worker killed during the model, and after the commit before acknowledging: one occurrence per trigger |
 //// | B2 | a process killed inside the verdict after the tool wrote: no write, the occurrence still waits, a second verdict succeeds once |
 //// | B4 | the runtime killed with holds pending and started again after they ended: each released once |
 //// | B5 | a random child of the runtime killed every 50 ms while occurrences move; the triggers arrive in waves paced by the kills, so at least five children die while work is in flight at any load: all settle |
 //// | B6 | a record that no longer decodes is set aside at once; a settlement handler and a trigger that always fail are set aside after three attempts; the jobs behind them are delivered |
-//// | B7 | a model that raises and one that hangs: a typed failure within the deadline, on the record |
+//// | B7 | a model that raises and one that hangs, run by `worker.work`: a typed failure within the deadline, settled as a try on the record |
 //// | own deadline | four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure writes nothing, a late verdict is refused |
 //// | every notice | a record superseded before it began, one lapsed at its own deadline, two lapsed and recommended late (before and after their wake-up), and one rejected: the runtime hands each settlement notice to the point's follower exactly once, none dropped or set aside |
 //// | S21a | holders of one number race their settles: one failed attempt per number, numbered without gap or repeat, a good output never lost |
@@ -64,6 +64,7 @@ import decisions_otp/isolated
 import decisions_otp/runtime
 import decisions_otp/store as memory
 import decisions_otp/telemetry
+import decisions_otp/worker
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid}
 import gleam/int
@@ -399,6 +400,16 @@ pub fn transaction(
   |> result.replace_error("the transaction committed without an answer")
 }
 
+/// The expectation the runtime scenarios admit a trigger with: about
+/// `ana`, due within a day.
+fn for_a_day(key: String) -> decisions.Expectation {
+  decisions.expectation(
+    trigger: Trigger("stress", key),
+    about: ana,
+    recommend_by: decisions.Within(duration.hours(24)),
+  )
+}
+
 /// `decisions.expect` with the trigger the scenarios use, due within a
 /// day; nothing is decided by it.
 fn expect_for_a_day(
@@ -571,19 +582,7 @@ fn recommend(
   by by: Recommender,
   score value: Float,
 ) -> Result(occurrence.Occurrence(String), Refusal) {
-  let proposal =
-    decisions.proposal(
-      trigger: Trigger(kind: "stress", id: key),
-      about:,
-      context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
-      recommending: Recommendation(
-        output:,
-        by:,
-        explanation: RuleFired("stress"),
-        signals: [fact.set(score(), value)],
-        reads: vocabulary.no_reads,
-      ),
-    )
+  let proposal = proposal_for(key, about:, output:, by:, score: value)
   // An expected key is recommended by settling its try; any other key
   // with `recommend_once`.
   case decisions.attempt(desk, tx, key:) {
@@ -600,6 +599,28 @@ fn recommend(
     Ok(standing) -> recommended(standing)
     Error(refusal) -> Error(refusal)
   }
+}
+
+/// The proposal the scenarios recommend for `key`.
+fn proposal_for(
+  key: String,
+  about about: Subject,
+  output output: String,
+  by by: Recommender,
+  score value: Float,
+) -> decisions.Proposal(String) {
+  decisions.proposal(
+    trigger: Trigger(kind: "stress", id: key),
+    about:,
+    context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
+    recommending: Recommendation(
+      output:,
+      by:,
+      explanation: RuleFired("stress"),
+      signals: [fact.set(score(), value)],
+      reads: vocabulary.no_reads,
+    ),
+  )
 }
 
 /// The key's next try, taken now: a model that answers after the
@@ -2255,41 +2276,59 @@ fn b1(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let keys =
     list.map(numbers(1, 20), fn(n) { unique(target, "t-" <> int.to_string(n)) })
   let assert [_, _, _, _, _, _, in_model, _, after_commit, ..] = keys
+  // Each trigger is worked by the thin worker; a kill during the try
+  // leaves the key open with the same try, and a kill after the settle
+  // committed leaves a trigger whose next delivery finds it recommended.
   let work = fn(submitted: Submitted) {
     let nth = attempt(target, submitted.key)
-    // The model: slow enough to be killed in.
-    process.sleep(3)
-    case submitted.payload, nth {
-      "dies_in_model", 1 -> kill_here(at: DuringModel)
-      _, _ -> Nil
-    }
-    let recommended =
-      within(target, recommend(
+    let worked =
+      worker.work(
         desk,
-        _,
-        submitted.key,
-        about: ana,
-        output: "done",
-        by: Rules("rules", "1"),
-        score: 1.0,
-      ))
+        in: within_attempted(target, _),
+        source: "stress",
+        key: submitted.key,
+        try: fn(_) {
+          // The model: slow enough to be killed in.
+          process.sleep(3)
+          case submitted.payload, nth {
+            "dies_in_model", 1 -> kill_here(at: DuringModel)
+            _, _ -> Nil
+          }
+          worker.Ran(
+            decisions.Recommend(proposal_for(
+              submitted.key,
+              about: ana,
+              output: "done",
+              by: Rules("rules", "1"),
+              score: 1.0,
+            )),
+          )
+        },
+      )
     case submitted.payload, nth {
       "dies_after_commit", 1 -> kill_here(at: AfterCommitBeforeAck)
       _, _ -> Nil
     }
-    recommended
-    |> result.replace(Nil)
-    |> result.map_error(fn(e) { decisions.ApplicationFailed(said(e)) })
+    worker.handled(worked)
   }
+  // Each trigger is admitted with its expectation.
   use Nil <- result.try(
     transaction(target, fn(tx) {
       list.try_each(keys, fn(key) {
-        target.backlog.submit(tx, key, case key {
-          _ if key == in_model -> "dies_in_model"
-          _ if key == after_commit -> "dies_after_commit"
-          _ -> "ordinary"
-        })
-        |> store_text
+        runtime.submit(
+          target.backlog,
+          tx,
+          desk,
+          key:,
+          expecting: for_a_day(key),
+          payload: case key {
+            _ if key == in_model -> "dies_in_model"
+            _ if key == after_commit -> "dies_after_commit"
+            _ -> "ordinary"
+          },
+        )
+        |> result.replace(Nil)
+        |> result.map_error(decisions.describe)
       })
     }),
   )
@@ -3362,15 +3401,6 @@ fn b6(target: Target(tx), _load: Load) -> Result(Nil, String) {
 fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let desk = desk(target, point(unique(target, "modelled"), None), proceeding())
   let key = unique(target, "modelled")
-  let request =
-    isolated.Request(
-      source: "stress",
-      key:,
-      trigger: Trigger("stress", key),
-      about: ana,
-      context: Manifest(refs: [], renderer: "stress-1"),
-      sources: model.recorded(context: [], reads: []),
-    )
   let raises = model.new(fn(_, _) { panic as "the model raised" })
   let hangs =
     model.new(fn(_, _) {
@@ -3387,44 +3417,81 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
         vocabulary.no_reads,
       ))
     })
-  // A failure is settled as a try of the key's expectation.
+  // The trigger is admitted with its expectation, so each failure is
+  // settled as a try of it.
   use Nil <- result.try(
-    within(target, expect_for_a_day(
-      desk,
-      _,
-      key:,
-      trigger: Trigger("stress", key),
-      about: ana,
-    ))
-    |> result.map_error(said),
+    transaction(target, fn(tx) {
+      runtime.submit(
+        target.backlog,
+        tx,
+        desk,
+        key:,
+        expecting: for_a_day(key),
+        payload: "",
+      )
+      |> result.replace(Nil)
+      |> result.map_error(decisions.describe)
+    }),
   )
+  // One delivery through the thin worker, the model isolated in the try.
   let run = fn(chosen, ms) {
-    isolated.recommend(
+    worker.work(
       desk,
       in: within_attempted(target, _),
-      request:,
-      model: isolated.model(
-        chosen,
-        within: duration.milliseconds(ms),
-        heap: stress_heap(),
-      ),
+      source: "stress",
+      key:,
+      try: fn(_) {
+        let guarded =
+          isolated.model(
+            chosen,
+            within: duration.milliseconds(ms),
+            heap: stress_heap(),
+          )
+        let context = Manifest(refs: [], renderer: "stress-1")
+        worker.Ran(case model.run(guarded, context, model.recorded([], [])) {
+          Ok(recommendation) ->
+            decisions.Recommend(decisions.proposal(
+              trigger: Trigger("stress", key),
+              about: ana,
+              context:,
+              recommending: recommendation,
+            ))
+          Error(failure) -> decisions.Failed(failure)
+        })
+      },
     )
   }
+  let attempts_on_record = fn() {
+    case within(target, decisions.read_record(desk, _, key:)) {
+      Ok(decisions.NotBegun(pending)) -> list.length(pending.attempts)
+      _ -> -1
+    }
+  }
   use Nil <- result.try(case run(raises, 1000) {
-    Ok(isolated.Failed(
-      failure: model.Failure(cause: model.Raised(_), ..),
-      attempts: [_],
-    )) -> Ok(Nil)
+    Ok(worker.Settled(
+      outcome: decisions.Failed(model.Failure(cause: model.Raised(_), ..)),
+      standing: decisions.Open(next),
+      ..,
+    )) ->
+      expect(
+        decisions.attempt_number(next) == 2 && attempts_on_record() == 1,
+        "a model that raised left " <> int.to_string(attempts_on_record()),
+      )
     other -> Error("a model that raises gave " <> string.inspect(other))
   })
   let started = monotonic_ms()
   let hung = run(hangs, 50)
   let took = monotonic_ms() - started
   use Nil <- result.try(case hung {
-    Ok(isolated.Failed(
-      failure: model.Failure(cause: model.Deadline(_), ..),
-      attempts: [_, _],
-    )) -> Ok(Nil)
+    Ok(worker.Settled(
+      outcome: decisions.Failed(model.Failure(cause: model.Deadline(_), ..)),
+      standing: decisions.Open(next),
+      ..,
+    )) ->
+      expect(
+        decisions.attempt_number(next) == 3 && attempts_on_record() == 2,
+        "a model that hung left " <> int.to_string(attempts_on_record()),
+      )
     other -> Error("a model that hangs gave " <> string.inspect(other))
   })
   use Nil <- result.try(expect(
@@ -3434,7 +3501,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
   // The caller is alive, and a sound model recommends under the same key
   // with both failed attempts kept at the start of the record.
   use Nil <- result.try(case run(sound, 1000) {
-    Ok(isolated.Recommended(known)) ->
+    Ok(worker.Settled(standing: decisions.Recommended(known), ..)) ->
       expect(
         list.length(known.attempts) == 2,
         int.to_string(list.length(known.attempts)) <> " attempts on the record",
