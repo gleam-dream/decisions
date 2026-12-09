@@ -24,6 +24,7 @@ import gleam/option.{None}
 import gleam/result
 import gleam/string
 import gleam/time/duration
+import json/blueprint/codec as blueprint
 import support/expecting
 import support/held
 import support/policies
@@ -216,7 +217,7 @@ pub fn a_reporting_model_reports_what_it_received_before_failing_test() {
   assert failure.reads == vocabulary.no_reads
 }
 
-pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
+pub fn a_failed_attempt_round_trips_and_needs_its_reads_test() {
   let failure =
     model.Failure(
       cause: model.Raised("x"),
@@ -281,6 +282,32 @@ pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
       wire.text(),
     )
     == Ok(attempt)
+
+  // An attempt stored without its reads does not decode: an empty list
+  // is written as one, and nothing stands in for a missing member.
+  let without_reads = fn(reads: List(#(String, json.Json))) {
+    json.object([
+      #("point", json.string("probe.reads")),
+      #("trigger", wire.trigger(Trigger("probe", "new"))),
+      #("subject", wire.subject(world.clinica)),
+      #("failure", model.cause_to_json(model.Declined("x"))),
+      #("evidence", json.preprocessed_array([])),
+      ..reads
+    ])
+    |> json.to_string
+  }
+  let stored = fn(event) {
+    entry.from_stored(
+      store.Stored(seq: 1, at: world.t0(), kind: "attempt_failed", event:),
+      wire.text(),
+    )
+  }
+  let assert Error(_) = stored(without_reads([]))
+  let assert Ok(entry.Entry(
+    event: entry.AttemptFailed(failure: model.Failure(reads:, ..), ..),
+    ..,
+  )) = stored(without_reads([#("reads", json.preprocessed_array([]))]))
+  assert reads == vocabulary.no_reads
 }
 
 // -- Each read is kept once ---------------------------------------------------------
@@ -1100,6 +1127,75 @@ pub fn an_archive_read_named_by_the_library_is_one_read_test() {
       ),
     )
   assert learning.reads(example) == [#(old, "5.1")]
+}
+
+pub fn a_card_with_one_read_of_two_contents_does_not_decode_test() {
+  // A card's reads, the answer's and each abstaining stage's, decode as
+  // `vocabulary.reads` builds them: one read at two revisions in either
+  // list is refused, and the card as rendered decodes.
+  let w = world.new()
+  let rate = fn(revision) { Ref("rate", "brl", revision) }
+  let ledger = fn(revision) { Ref("ledger", "b", revision) }
+  let _ =
+    recommend(
+      w,
+      "k-card",
+      Recommendation(
+        ..answer("x", [rate("1")]),
+        explanation: Cascaded(
+          first: Abstention(reads: held.reads([ledger("1")]), reason: "no rule"),
+          rest: [],
+          answer: RuleFired("probe"),
+        ),
+      ),
+    )
+  let assert Ok(card) =
+    world.in_tx(
+      w,
+      decisions.open(
+        desk(),
+        _,
+        occurrence: "k-card",
+        by: world.felipe,
+        latest: fn(ref) { ref.revision },
+      ),
+    )
+  let shown = view.of(card, content: fn(ref: Ref) { Ok(ref.revision) })
+  let assert Ok(document) = view.to_json(shown, wire.text())
+  let document = json.to_string(document)
+  let decoded = fn(text) {
+    blueprint.decode_json(view.codec(wire.text()), text)
+  }
+  assert decoded(document) == Ok(shown)
+  // The card renders the answer's reads itself, and the explanation, with
+  // each stage's reads, in the stored form, whose members are sorted.
+  let card_ref = fn(ref: Ref) {
+    [
+      #("kind", json.string(ref.kind)),
+      #("id", json.string(ref.id)),
+      #("revision", json.string(ref.revision)),
+    ]
+  }
+  let stored_ref = fn(ref: Ref) {
+    [
+      #("id", json.string(ref.id)),
+      #("kind", json.string(ref.kind)),
+      #("revision", json.string(ref.revision)),
+    ]
+  }
+  let twice = fn(of: fn(String) -> Ref, members) {
+    let listed = fn(refs) {
+      json.to_string(json.array(refs, fn(ref) { json.object(members(ref)) }))
+    }
+    let text =
+      string.replace(document, listed([of("1")]), listed([of("1"), of("2")]))
+    assert text != document
+    text
+  }
+  // The answer's reads.
+  let assert Error(_) = decoded(twice(rate, card_ref))
+  // The abstaining stage's reads.
+  let assert Error(_) = decoded(twice(ledger, stored_ref))
 }
 
 pub fn a_report_that_disagrees_with_what_the_run_answered_contradicts_test() {

@@ -17,10 +17,18 @@ core 0.6.
 converts one (ADR-0097). To move a deployment:
 
 1. Drain the 0.5 queues, and let the open expectations and occurrences
-   settle or expire.
+   settle or expire. An expectation made with 0.5's `expect` has no
+   deadline and never lapses: recommend it, or give it a deadline with
+   `expect_until`; one already passed ends it at once. One left open stays
+   `pending` in the old schema, and the 0.6 store does not know its key:
+   expect it again on 0.6 if it is still wanted.
 2. Stop every 0.5 node.
 3. Keep the old PostgreSQL schema, or a dump of it, for the history.
-4. Run `decisions_postgres.migrate` on a fresh schema.
+4. Run `decisions_postgres.migrate` on a fresh schema, with a
+   `search_path` that names it and not the old one, as every 0.6 connection
+   must: the tables are named without a schema, and a migration that finds
+   the old `decisions_schema_migrations` on its path takes it as its own and
+   creates nothing.
 5. Start the 0.6 nodes.
 
 decisions_otp's store is in memory: a node restarted on 0.6 starts empty.

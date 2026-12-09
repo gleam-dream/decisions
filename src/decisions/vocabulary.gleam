@@ -15,6 +15,7 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
@@ -198,18 +199,18 @@ pub const no_reads = Reads(received: [])
 /// contents, which no run receives: within one run a read answers with the
 /// content it gave first.
 pub fn reads(received: List(Ref)) -> Result(Reads, TwoContents) {
-  one_each(received, [], [])
+  one_each(received, dict.new(), [])
 }
 
 fn one_each(
   received: List(Ref),
-  seen: List(#(#(String, String), Ref)),
+  seen: Dict(#(String, String), Ref),
   kept: List(Ref),
 ) -> Result(Reads, TwoContents) {
   case received {
     [] -> Ok(Reads(received: list.reverse(kept)))
     [read, ..rest] ->
-      case list.key_find(seen, #(read.kind, read.id)) {
+      case dict.get(seen, #(read.kind, read.id)) {
         Ok(first) if first == read -> one_each(rest, seen, kept)
         Ok(first) ->
           Error(TwoContents(
@@ -219,7 +220,7 @@ fn one_each(
             second: read,
           ))
         Error(Nil) ->
-          one_each(rest, [#(#(read.kind, read.id), read), ..seen], [
+          one_each(rest, dict.insert(seen, #(read.kind, read.id), read), [
             read,
             ..kept
           ])
