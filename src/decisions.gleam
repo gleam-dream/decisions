@@ -2294,6 +2294,12 @@ pub fn settle(
 /// end the key, `GaveUp` with the last failure. When the queue gives up on
 /// the job for another reason, `abandon` the key with that reason, so it
 /// ends with one notice.
+///
+/// `work` is for a try that runs outside any transaction, such as a model
+/// call. A step whose output must be kept in the transaction that settles
+/// it (`decisions_fabric.outcome`, which keeps a run's reads as evidence)
+/// takes the try and settles it there itself, with `expect` or `attempt`
+/// and `settle`.
 pub fn work(
   desk: Desk(o, k, tx),
   in run: fn(fn(tx) -> Result(Standing(o), Refusal)) ->

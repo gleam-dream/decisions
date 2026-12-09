@@ -11,15 +11,20 @@
 //// let reads = [decisions_fabric.read(order_definition())]
 //// // Refused while the run may still read.
 //// use received <- result.try(decisions_fabric.received(snapshot, reads:))
-//// // As the key's try (`decisions.work`), in a transaction that keeps the
-//// // evidence:
+//// // In one transaction: take the key's try, keep the evidence, and
+//// // settle the try with the outcome.
+//// let assert Ok(decisions.Open(attempt)) = decisions.expect(desk, tx, key:, expectation:)
 //// use outcome <- result.try(decisions_fabric.outcome(received, output:, by:,
 ////   signals:, proposing: decisions.proposal(context:, recommending: _),
 ////   keeping: evidence, in: tx))
+//// decisions.settle(desk, tx, attempt:, with: outcome)
 //// ```
 ////
 //// The outcome is `Recommend`, or `Failed` with the run's failure; the
-//// expectation's tries say whether another run may follow.
+//// expectation's tries say whether another run may follow. This is a step
+//// of its own, not a `decisions.work` try: `work` runs its try outside any
+//// transaction, and the outcome must be settled in the transaction that
+//// kept its evidence, so nothing names evidence that was not kept.
 ////
 //// `output` decodes the point's output from how the run ended (its answer
 //// or its handed-over call), or gives the cause the application chose for
