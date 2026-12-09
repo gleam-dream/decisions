@@ -17,6 +17,7 @@ import decisions/vocabulary.{
   Ref, Reject, RuleFired, Rules, Trigger,
 }
 import decisions/wire
+import gleam/bit_array
 import gleam/int
 import gleam/json
 import gleam/list
@@ -668,7 +669,8 @@ pub fn an_abstention_keeps_a_bounded_reason_test() {
     model.run(model.cascade([wordy, answers()]), context(), sources())
   let assert [Abstention(reason:, ..)] =
     vocabulary.abstained(recommended.explanation)
-  assert string.byte_size(reason) <= model.max_reason_bytes
+  assert bit_array.byte_size(bit_array.from_string(reason))
+    <= model.max_reason_bytes
   assert string.ends_with(reason, "…")
   assert string.starts_with(reason, "ééé")
 

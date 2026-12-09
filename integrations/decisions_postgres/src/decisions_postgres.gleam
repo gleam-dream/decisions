@@ -126,6 +126,7 @@ import decisions_postgres/internal/columns
 import decisions_postgres/internal/migrations
 import decisions_postgres/internal/sql
 import decisions_postgres/telemetry
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -134,7 +135,6 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
 import grind
@@ -406,14 +406,14 @@ fn append(
     store.Conflict(
       what
       <> " is "
-      <> int.to_string(string.byte_size(value))
+      <> int.to_string(bit_array.byte_size(bit_array.from_string(value)))
       <> " bytes; the store keeps at most "
       <> int.to_string(key.max_bytes),
     )
   }
   // The id is a key, so never longer than a key may be.
   case
-    string.byte_size(head.point) > key.max_bytes,
+    bit_array.byte_size(bit_array.from_string(head.point)) > key.max_bytes,
     begins_untriggered(entries)
   {
     True, _ -> Error(too_long("the point name", head.point))

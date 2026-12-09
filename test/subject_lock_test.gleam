@@ -9,6 +9,7 @@ import decisions/vocabulary.{
   Agent, Manifest, Recommendation, RuleFired, Subject, Trigger,
 }
 import decisions/wire
+import gleam/bit_array
 import gleam/list
 import gleam/result
 import gleam/string
@@ -148,13 +149,13 @@ pub fn the_lock_id_is_bounded_test() {
   let id =
     decisions.subject_lock(point: long, subject: Subject(long, long <> "x"))
     |> decisions.key_to_string
-  assert string.byte_size(id) <= 255
+  assert bit_array.byte_size(bit_array.from_string(id)) <= 255
   assert string.starts_with(id, decisions.subject_lock_prefix)
-  assert string.byte_size(
+  assert bit_array.byte_size(bit_array.from_string(
       decisions.subject_lock(point: "", subject: Subject("", ""))
       |> decisions.key_to_string,
-    )
-    == string.byte_size(id)
+    ))
+    == bit_array.byte_size(bit_array.from_string(id))
 }
 
 pub fn points_and_subjects_give_different_lock_ids_test() {
