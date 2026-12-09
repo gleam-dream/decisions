@@ -25,6 +25,7 @@ import decisions/vocabulary.{
   RuleFired, Rules, Trigger, Validator,
 }
 import decisions/wire
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
@@ -2243,7 +2244,7 @@ pub fn a_delegate_key_is_bounded_whatever_it_names_test() {
   let _ = recommend(w, d, long, reply_and_invoice())
   let _ = recommend(w, d, other, reply_and_invoice())
   let assert [first, second] = world.all(w.db, "taken")
-  assert string.byte_size(first) <= 255
+  assert bit_array.byte_size(bit_array.from_string(first)) <= 255
   assert string.starts_with(first, "hand-over:")
   // Two hand-overs never share a key.
   assert first != second
