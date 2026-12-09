@@ -2673,7 +2673,7 @@ and [ADR-0091](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0091-
 | Only the executor receives a released output                         | The release check receives a `ToRelease` value no executor accepts; the compiler refuses the other way round            |
 | An approval counts only for the alternative that admits it           | Each verdict records the sets its validator held; eligibility is judged per alternative                                 |
 
-`decisions/testing.check` checks the eight invariants behind this table over
+`decisions/testing.check` checks the nine invariants behind this table over
 any store, and `decisions/conformance` runs twenty-three checks of the storage port
 against any adapter.
 

@@ -77,7 +77,7 @@
     [I9], [A record not begun holds no more failed attempts than its tries, and one that holds as many has ended given up with the last one's failure.], [Types: an expectation, its stored entry and a record not begun hold a `Tries`, at least one. Desk check: `settle` ends the key given up in the append that writes the failure of its last try (#adr(100)).],
   ))
   #points(
-    [`decisions/testing.check` checks all eight over any store through its inspection, after a race, a random walk, a kill or a restart. Its I3, I4 and I5 are stated above as the code checks them; #adr(12) records why I4 counts per standing output.],
+    [`decisions/testing.check` checks all nine over any store through its inspection, after a race, a random walk, a kill or a restart. Its I3, I4 and I5 are stated above as the code checks them; #adr(12) records why I4 counts per standing output.],
     [I1 bounds the database effect exactly. An effect outside the database is bounded by the release key: the outside system deduplicates by it, and an uncertain outcome is settled by looking the effect up by it (#adr(7)).],
   )
 ])
