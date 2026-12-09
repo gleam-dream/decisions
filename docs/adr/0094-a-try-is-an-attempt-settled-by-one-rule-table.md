@@ -2,6 +2,8 @@
 
 <a id="adr-0094"></a>
 
+Its subject check on `settle` and the hand-over's `KeyExpected` refusal are replaced by [ADR-0098](0098-a-key-has-one-door.md#adr-0098): a proposal names no subject, and a hand-over on an expected key is refused `KeyTaken`.
+
 Recorded on 2026-12-06. Supersedes the failed attempt of [ADR-0010](0010-keep-failed-attempts-and-rolled-back-refusals-on-the-record.md#adr-0010) and of [ADR-0027](0027-a-refusal-is-recorded-once-and-a-failed-attempt-once-per-call.md#adr-0027), and the signature of `expect` in [ADR-0050](0050-a-trigger-is-admitted-before-the-model-runs.md#adr-0050). Builds on [ADR-0092](0092-an-expectation-states-how-it-ended.md#adr-0092) and [ADR-0093](0093-an-expectation-has-two-deadlines.md#adr-0093).
 
 ## Decision

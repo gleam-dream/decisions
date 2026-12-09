@@ -6,8 +6,10 @@ lapses, is superseded, withdrawn by the application, or given up with the
 failure (ADR-0092). It carries two deadlines, one that ends the expectation
 and one that bounds the decision (ADR-0093). A try is an attempt the record
 numbers, settled by one rule table (ADR-0094), and the verbs
-it replaces are removed (ADR-0095). The integrations expose the core's types,
-so each accepts only core 0.6.
+it replaces are removed (ADR-0095). Every record begins with its
+expectation, and a key has one door, `recommend_once`, which takes a `Key`
+(ADR-0098). The integrations expose the core's types, so each accepts only
+core 0.6.
 
 ### Upgrading: a fresh start, no upgrade path
 
@@ -222,31 +224,94 @@ case decisions.attempt_number(attempt) >= budget {
 `attempt_due(attempt)` is when the expectation lapses, to plan a backoff
 within it.
 
-### An expected key has one door: `KeyExpected`
+### A key is a `decisions.Key`
 
-A key that has an expectation, open or ended, is recommended only by
-settling a try; `recommend_once` on it is refused `KeyExpected`
-(`Poisoned`: set the job aside, the trigger still waits). `recommend` and
-`recommend_once` on a key nothing expects are unchanged. A late
-recommendation, after a lapse, a withdrawal or a give-up, comes only from a
-try taken before the ending.
+Every verb that names a record by its key takes a `decisions.Key`:
+`recommend_once`, `expect`, `attempt`, `withdraw_expectation` and
+`read_record`. `decisions.key(text)` makes one, and refuses the empty
+text (`EmptyKey`), text over 255 bytes (`KeyTooLong(bytes:)`) and text
+that holds U+0000 (`KeyHoldsNul`): no store keeps such a key.
+`decisions.new_key(desk, tx)` takes a fresh one from the store, and
+`decisions.key_to_string` gives the text back. The verbs that name an
+occurrence by its id (`read`, `open`, `report`, ...) still take the id as
+text.
 
 ```gleam
-// Before: the job of an expected key
+// Before
+decisions.expect(desk, tx, key: message.id, expectation:)
+
+// After
+case decisions.key(message.id) {
+  Ok(key) -> decisions.expect(desk, tx, key:, expectation:)
+  Error(_) -> drop_the_message()
+}
+```
+
+`decisions.key(released)`, the idempotency key of a release, is
+`decisions.release_key(released)`.
+
+### One door per key: `recommend_once` writes the expectation
+
+`recommend` is removed, and `recommend_once` takes the key's expectation
+beside the proposal. On a key that holds nothing it writes the expectation
+and the recommendation in one append; on a key already expected it is that
+expectation's redelivery and settles the key's open try. It answers where
+the key stands (`Standing`) instead of the occurrence: `Recommended(first)`
+on a recommended key, whatever the proposal, `Ended(cause)` on a key that
+ended before anything was recommended, and `ExpectedOtherwise` for an
+expectation about another subject, or, while the key is open, for another
+trigger. `KeyExpected` is removed.
+
+A recommendation written in the same append as its expectation is never
+late: `recommend_once` on a new key records the occurrence even when the
+expectation's `recommend_by` has passed. A passed `decided_by` or
+`valid_until` still expires the occurrence at once.
+
+```gleam
+// Before
+decisions.recommend(desk, tx, proposal)
 decisions.recommend_once(desk, tx, key:, proposal:)
 
-// After: take the try, run the model, settle it
-let assert Ok(decisions.Open(attempt)) = decisions.attempt(desk, tx, key:)
-// ...
-decisions.settle(desk, tx, attempt:, with: decisions.Recommend(proposal))
+// After
+decisions.recommend_once(
+  desk, tx,
+  key: decisions.new_key(desk, tx),
+  expectation: decisions.expectation(
+    trigger:, about: subject, recommend_by: decisions.Within(duration.hours(1)),
+  ),
+  proposal:,
+)
 ```
+
+### A proposal names no trigger or subject
+
+`decisions.proposal(context:, recommending:)` takes the context and the
+recommendation only: the occurrence's trigger and subject are its
+expectation's. `settle` with `Recommend(proposal)` therefore refuses
+nothing for the proposal's subject; `ExpectedOtherwise` comes only from
+`expect` and `recommend_once`. The stored `recommended` entry no longer
+repeats the trigger and the subject.
+
+```gleam
+// Before
+decisions.proposal(trigger:, about: subject, context:, recommending:)
+
+// After
+decisions.proposal(context:, recommending:)
+```
+
+### Every record is expected
+
+Every record begins with its expectation, so `occurrence.was_expected` is
+removed, and `learning.coverage` counts every record in `expected`.
 
 ### A hand-over's key is not expected
 
 A delegate occurrence's key belongs to its hand-over: `expect`, `attempt`,
-`settle` and `withdraw_expectation` refuse it with `ReservedParent(bundle)`,
-and a hand-over whose key an application expected first is refused
-`KeyExpected`.
+`settle` and `withdraw_expectation` refuse it with `ReservedParent(bundle)`.
+`take` writes the delegate's expectation, due at once, with its
+recommendation, and a hand-over whose key already holds anything else, an
+application's expectation included, is refused `KeyTaken(point)`.
 
 ### An expectation can be withdrawn
 
@@ -288,6 +353,9 @@ model.repeat_may_differ(failure.cause)
   `attempt`, `settle` and `withdraw_expectation`, and S21e races one job
   through `isolated.recommend`. An adapter that runs the suite by index adds
   five.
+
+- `isolated.Request`'s `key` is a `decisions.Key`.
+- `runtime.point` sets a job aside whose occurrence id is not a key.
 
 ```gleam
 // Before
