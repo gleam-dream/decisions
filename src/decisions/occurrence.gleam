@@ -41,7 +41,7 @@ import decisions/key.{type Key}
 import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
-import decisions/tries.{type Tries} as budget
+import decisions/tries.{type Tries}
 import decisions/vocabulary.{
   type Assessment, type Effect, type Facts, type Item, type Manifest,
   type Parent, type Reason, type Recommendation, type Ref, type Subject,
