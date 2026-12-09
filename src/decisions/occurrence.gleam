@@ -173,8 +173,8 @@ pub type NotBegun {
   /// ended before it began.
   NotYet(pending: Pending)
   /// The entries before the recommendation do not begin with an
-  /// expectation, or no recommendation may follow how it ended. A store holding this was written by something other
-  /// than the desk.
+  /// expectation, or no recommendation may follow how it ended. A store
+  /// holding this was written by something other than the desk.
   NoRecommendation
 }
 
@@ -274,18 +274,16 @@ pub fn fold(
 /// How the expectation before a recommendation ended, when it did:
 /// `Ok(None)` when it did not, `Ok(Some(cause))` when it lapsed, was
 /// withdrawn or given up, after which a recommendation is still kept, and
-/// `Error(Nil)` when nothing may follow: a supersession, a recall, two
-/// endings, or a lapse by a deadline the record never had. The desk never
-/// writes those.
+/// `Error(Nil)` when nothing may follow: a supersession, a recall, or two
+/// endings. The desk never writes those.
 fn late_start(prefix: List(Entry(o))) -> Result(Option(ExpiryCause), Nil) {
   case list.filter_map(prefix, expiry) {
     [] -> Ok(None)
     [cause] ->
-      case cause, prefix_recommend_by(prefix) {
-        ending.DeadlinePassed, Some(_) -> Ok(Some(cause))
-        ending.DeadlinePassed, None -> Error(Nil)
-        ending.Withdrawn(_), _ | ending.GaveUp(_), _ -> Ok(Some(cause))
-        ending.Superseded(_), _ | ending.Recalled, _ -> Error(Nil)
+      case cause {
+        ending.DeadlinePassed | ending.Withdrawn(_) | ending.GaveUp(_) ->
+          Ok(Some(cause))
+        ending.Superseded(_) | ending.Recalled -> Error(Nil)
       }
     [_, _, ..] -> Error(Nil)
   }
@@ -329,8 +327,7 @@ fn pending(
           trigger:,
           since: first.at,
           attempts:,
-          recommend_by: prefix_recommend_by(prefix)
-            |> option.unwrap(recommend_by),
+          recommend_by: prefix_recommend_by(recommend_by, prefix),
           decide_by: prefix_decide_by(prefix),
           ended: list.find_map(prefix, expiry) |> option.from_result,
         )
@@ -345,16 +342,18 @@ fn pending(
 }
 
 /// The record's own deadline: the earliest `recommend_by` its expectations
-/// carry.
-fn prefix_recommend_by(prefix: List(Entry(o))) -> Option(Timestamp) {
-  earliest(
-    list.filter_map(prefix, fn(entry) {
-      case entry.event {
-        entry.Expected(recommend_by: at, ..) -> Ok(at)
-        _ -> Error(Nil)
-      }
-    }),
-  )
+/// carry, the first one's `first` among them.
+fn prefix_recommend_by(first: Timestamp, prefix: List(Entry(o))) -> Timestamp {
+  list.fold(prefix, first, fn(earliest, entry) {
+    case entry.event {
+      entry.Expected(recommend_by: at, ..) ->
+        case timestamp.compare(at, earliest) {
+          order.Lt -> at
+          _ -> earliest
+        }
+      _ -> earliest
+    }
+  })
 }
 
 /// The decision deadline the record's expectations carry: the earliest
@@ -399,8 +398,8 @@ pub fn pending_wake_times(pending: Pending) -> List(Timestamp) {
 }
 
 /// The head a store keeps beside a record that has not begun: `Pending`
-/// while it waits, due at its own deadline when it has one; `Expired` once
-/// it ended, with the ending.
+/// while it waits, due at its `recommend_by`; `Expired` once it ended,
+/// with the ending.
 pub fn pending_head(pending: Pending) -> store.Head {
   store.Head(
     point: pending.point,

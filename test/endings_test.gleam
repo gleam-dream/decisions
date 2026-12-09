@@ -17,24 +17,24 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/time/duration
 import gleam/time/timestamp
-import support/mixed
 import support/proposing
+import support/replies
 import support/written
 
 fn fresh() -> Memory {
   let memory = memory.new()
-  memory.set_clock(memory, mixed.t0())
+  memory.set_clock(memory, replies.t0())
   memory
 }
 
 fn in15() -> timestamp.Timestamp {
-  timestamp.add(mixed.t0(), duration.minutes(15))
+  timestamp.add(replies.t0(), duration.minutes(15))
 }
 
 fn read_record(memory: Memory, key: String) -> decisions.Record(String) {
   let assert Ok(record) =
     memory.transaction(memory, decisions.read_record(
-      mixed.desk(),
+      replies.desk(),
       _,
       key: proposing.key_of(key),
     ))
@@ -78,7 +78,7 @@ pub fn the_new_endings_are_stored_with_what_they_carry_test() {
   let entry =
     entry.Entry(
       seq: 2,
-      at: mixed.t0(),
+      at: replies.t0(),
       event: entry.Expired(ending.GaveUp(give_up())),
     )
   let assert Ok(stored) = entry.to_stored(entry, wire.text())
@@ -102,7 +102,7 @@ pub fn a_withdrawn_expectation_ends_with_its_reason_test() {
   assert occurrence.pending_head(pending).due == None
   assert occurrence.pending_wake_times(pending) == []
   assert memory.transaction(memory, decisions.read(
-      mixed.desk(),
+      replies.desk(),
       _,
       occurrence: "w",
     ))
@@ -135,7 +135,11 @@ pub fn read_on_a_key_given_up_refuses_it_as_given_up_test() {
     entry.Expired(ending.GaveUp(give_up())),
   ])
   let refusal =
-    memory.transaction(memory, decisions.read(mixed.desk(), _, occurrence: "g"))
+    memory.transaction(memory, decisions.read(
+      replies.desk(),
+      _,
+      occurrence: "g",
+    ))
   assert refusal == Error(decisions.EndedBefore(ending.GaveUp(give_up())))
   let assert Error(ended) = refusal
   assert decisions.disposition(ended) == decisions.Final
@@ -173,16 +177,39 @@ pub fn a_late_recommendation_begins_expired_with_the_ending_before_it_test() {
 pub fn nothing_follows_a_supersession_test() {
   list.each([ending.Superseded("newer"), ending.Recalled], fn(cause) {
     let entries = [
-      entry.Entry(seq: 1, at: mixed.t0(), event: written.expected("s", in15())),
-      entry.Entry(seq: 2, at: mixed.t0(), event: entry.Expired(cause)),
+      entry.Entry(
+        seq: 1,
+        at: replies.t0(),
+        event: written.expected("s", in15()),
+      ),
+      entry.Entry(seq: 2, at: replies.t0(), event: entry.Expired(cause)),
       entry.Entry(
         seq: 3,
-        at: mixed.t0(),
+        at: replies.t0(),
         event: written.recommended("s", Some(in15())),
       ),
     ]
     assert occurrence.fold("s", entries) == Error(occurrence.NoRecommendation)
   })
+}
+
+/// A record begins with its expectation: a failed attempt or an ending
+/// first, with or without a recommendation after it, does not fold.
+pub fn a_record_begins_with_its_expectation_test() {
+  let entry = fn(seq, event) { entry.Entry(seq:, at: replies.t0(), event:) }
+  let failed = written.failed("f", give_up())
+  let lapsed = entry.Expired(ending.DeadlinePassed)
+  let recommended = written.recommended("f", Some(in15()))
+  list.each(
+    [
+      [entry(1, failed)],
+      [entry(1, failed), entry(2, recommended)],
+      [entry(1, lapsed), entry(2, recommended)],
+    ],
+    fn(entries) {
+      assert occurrence.fold("f", entries) == Error(occurrence.NoRecommendation)
+    },
+  )
 }
 
 /// `recommend_once` on a key whose expectation was withdrawn writes
@@ -194,10 +221,10 @@ pub fn recommend_once_after_a_withdrawal_writes_nothing_test() {
     entry.Expired(ending.Withdrawn("customer left")),
   ])
   assert memory.transaction(memory, proposing.recommend_once(
-      mixed.desk(),
+      replies.desk(),
       _,
       key: "w",
-      proposal: mixed.proposal("w"),
+      proposal: replies.proposal("w"),
     ))
     == Error(decisions.EndedBefore(ending.Withdrawn("customer left")))
 }
@@ -300,11 +327,15 @@ pub fn a_delegate_ended_before_it_began_returns_to_its_bundle_test() {
     let assert entry.Recommended(..) as recommended =
       written.recommended("d", Some(in15()))
     let entries = [
-      entry.Entry(seq: 1, at: mixed.t0(), event: written.expected("d", in15())),
-      entry.Entry(seq: 2, at: mixed.t0(), event: entry.Expired(cause)),
+      entry.Entry(
+        seq: 1,
+        at: replies.t0(),
+        event: written.expected("d", in15()),
+      ),
+      entry.Entry(seq: 2, at: replies.t0(), event: entry.Expired(cause)),
       entry.Entry(
         seq: 3,
-        at: mixed.t0(),
+        at: replies.t0(),
         event: entry.Recommended(
           ..recommended,
           parent: Some(vocabulary.ParentBundle("bundle-1")),
@@ -348,8 +379,8 @@ pub fn an_ending_holds_only_a_cause_its_stage_admits_test() {
     let assert Error(_) = decoded(ending)
   })
   let entries = [
-    entry.Entry(seq: 1, at: mixed.t0(), event: written.expected("r", in15())),
-    entry.Entry(seq: 2, at: mixed.t0(), event: entry.Expired(ending.Recalled)),
+    entry.Entry(seq: 1, at: replies.t0(), event: written.expected("r", in15())),
+    entry.Entry(seq: 2, at: replies.t0(), event: entry.Expired(ending.Recalled)),
   ]
   assert occurrence.fold("r", entries) == Error(occurrence.NoRecommendation)
 }

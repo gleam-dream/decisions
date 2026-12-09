@@ -13,6 +13,8 @@ import decisions_postgres
 import decisions_postgres/internal/migrations
 import decisions_postgres/queue
 import gleam/dynamic/decode
+import gleam/erlang/process
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -90,11 +92,44 @@ pub fn migrate_again_and_at_once_applies_each_step_once_test() {
   let versions =
     kit.scalar(
       env.db,
-      "SELECT array_agg(version ORDER BY version) FROM decisions_schema_migrations",
+      "SELECT array_agg(version ORDER BY version) FROM decisions_postgres_migrations",
       [],
       decode.list(decode.int),
     )
   assert versions == [1]
+}
+
+/// A schema an earlier release made, still on the `search_path`, makes the
+/// baseline fail at once: its version table is not the one this release
+/// reads, so the baseline runs and meets the old tables.
+pub fn a_schema_of_an_earlier_release_on_the_path_fails_the_migration_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let old = "old_" <> int.to_string(kit.unique())
+  list.each(
+    [
+      "CREATE SCHEMA " <> old,
+      "CREATE TABLE "
+        <> old
+        <> ".decisions_postgres_migrations (version integer PRIMARY KEY)",
+      "INSERT INTO "
+        <> old
+        <> ".decisions_postgres_migrations VALUES (1), (2), (3), (4), (5)",
+      "CREATE TABLE " <> old <> ".decisions_occurrences (id text PRIMARY KEY)",
+    ],
+    fn(sql) {
+      let assert Ok(_) = pog.query(sql) |> pog.execute(env.db)
+    },
+  )
+  let config =
+    kit.pool_config(1) |> pog.connection_parameter("search_path", old)
+  let assert Ok(started) = pog.start(config)
+  let migrated =
+    decisions_postgres.migrate(decisions_postgres.pool(config.pool_name))
+  process.unlink(started.pid)
+  process.kill(started.pid)
+  let assert Error(decisions_postgres.MigrationFailed(reason)) = migrated
+  assert string.contains(reason, "decisions_occurrences")
 }
 
 /// Whatever an entry can store, the head can store and read back the same:

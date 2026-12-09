@@ -10,8 +10,8 @@ import gleam/list
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
-import support/mixed
 import support/proposing
+import support/replies
 
 fn kinds(memory: memory.Memory, key: String) -> List(String) {
   memory.entries(memory, key) |> list.map(fn(stored) { stored.kind })
@@ -19,7 +19,7 @@ fn kinds(memory: memory.Memory, key: String) -> List(String) {
 
 fn fresh() -> memory.Memory {
   let memory = memory.new()
-  memory.set_clock(memory, mixed.t0())
+  memory.set_clock(memory, replies.t0())
   memory
 }
 
@@ -29,11 +29,11 @@ fn once(
   by: decisions.Deadline,
 ) -> Result(decisions.Standing(String), decisions.Refusal) {
   memory.transaction(memory, decisions.recommend_once(
-    mixed.desk(),
+    replies.desk(),
     _,
     key: proposing.key_of(key),
-    expectation: mixed.expectation(key, by),
-    proposal: proposing.bare(mixed.proposal(key)),
+    expectation: replies.expectation(key, by),
+    proposal: proposing.bare(replies.proposal(key)),
   ))
 }
 
@@ -52,10 +52,10 @@ pub fn recommend_once_on_an_expected_key_recommends_it_test() {
   let memory = fresh()
   let assert Ok(decisions.Open(_)) =
     memory.transaction(memory, decisions.expect(
-      mixed.desk(),
+      replies.desk(),
       _,
       key: proposing.key_of("open"),
-      expectation: mixed.expectation(
+      expectation: replies.expectation(
         "open",
         decisions.Within(duration.hours(1)),
       ),
@@ -81,7 +81,7 @@ pub fn recommend_once_again_writes_nothing_test() {
 /// never late, even when the expectation's `recommend_by` has passed.
 pub fn a_recommendation_written_with_its_expectation_is_never_late_test() {
   let memory = fresh()
-  let past = timestamp.add(mixed.t0(), duration.hours(-1))
+  let past = timestamp.add(replies.t0(), duration.hours(-1))
   let assert Ok(decisions.Recommended(made)) =
     once(memory, "past", decisions.At(past))
   let assert ["expected", "recommended", ..rest] = kinds(memory, "past")
@@ -101,7 +101,7 @@ pub fn the_stored_recommendation_repeats_no_trigger_or_subject_test() {
     |> list.find(fn(stored) { stored.kind == "recommended" })
   assert !string.contains(recommended.event, "\"trigger\"")
   assert !string.contains(recommended.event, "\"subject\"")
-  let proposed = mixed.proposal("plain")
+  let proposed = replies.proposal("plain")
   assert made.trigger == proposed.trigger
   assert made.subject == proposed.about
 }
@@ -123,8 +123,8 @@ pub fn new_key_takes_a_fresh_key_test() {
   let assert Ok(#(one, two)) =
     memory.transaction(memory, fn(tx) {
       Ok(#(
-        decisions.new_key(mixed.desk(), tx),
-        decisions.new_key(mixed.desk(), tx),
+        decisions.new_key(replies.desk(), tx),
+        decisions.new_key(replies.desk(), tx),
       ))
     })
   assert one != two

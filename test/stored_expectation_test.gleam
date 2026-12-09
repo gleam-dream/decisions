@@ -14,8 +14,8 @@ import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
 import support/expecting
-import support/mixed
 import support/proposing
+import support/replies
 
 const point = "replies"
 
@@ -25,10 +25,10 @@ fn expected(
 ) -> entry.Entry(String) {
   entry.Entry(
     seq: 1,
-    at: mixed.t0(),
+    at: replies.t0(),
     event: entry.Expected(
       point:,
-      trigger: Trigger("mixed", "k"),
+      trigger: Trigger("replies", "k"),
       subject: Subject("person", "k"),
       recommend_by:,
       decide_by:,
@@ -43,14 +43,14 @@ fn stored_text(entry: entry.Entry(String)) -> String {
 
 fn decoded(text: String) -> Result(entry.Entry(String), Nil) {
   entry.from_stored(
-    Stored(seq: 1, at: mixed.t0(), kind: "expected", event: text),
+    Stored(seq: 1, at: replies.t0(), kind: "expected", event: text),
     wire.text(),
   )
   |> result.replace_error(Nil)
 }
 
 const head_of_text =
-  "{\"point\":\"replies\",\"trigger\":{\"kind\":\"mixed\",\"id\":\"k\"},\"subject\":{\"kind\":\"person\",\"id\":\"k\"}"
+  "{\"point\":\"replies\",\"trigger\":{\"kind\":\"replies\",\"id\":\"k\"},\"subject\":{\"kind\":\"person\",\"id\":\"k\"}"
 
 fn at(ms: Int) -> timestamp.Timestamp {
   wire.from_milliseconds(ms)
@@ -105,8 +105,8 @@ pub fn an_expectation_without_recommend_by_does_not_decode_test() {
 /// and the occurrence recommended before it is decided by `decide_by`.
 pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test() {
   let memory = memory.new()
-  memory.set_clock(memory, mixed.t0())
-  let desk = mixed.desk()
+  memory.set_clock(memory, replies.t0())
+  let desk = replies.desk()
   let recommend_by = at(1_800_000_900_000)
   let decide_by = at(1_800_014_400_000)
   let assert Ok(Nil) =
@@ -114,12 +114,12 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
       let event =
         entry.Expected(
           point:,
-          trigger: Trigger("mixed", "split"),
+          trigger: Trigger("replies", "split"),
           subject: Subject("person", "split"),
           recommend_by:,
           decide_by: Some(decide_by),
         )
-      let entries = [entry.Entry(seq: 1, at: mixed.t0(), event:)]
+      let entries = [entry.Entry(seq: 1, at: replies.t0(), event:)]
       let assert Error(occurrence.NotYet(pending)) =
         occurrence.fold("split", entries)
       let assert Ok(stored) =
@@ -146,7 +146,7 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
       desk,
       _,
       key: "split",
-      proposal: mixed.proposal("split"),
+      proposal: replies.proposal("split"),
     ))
   assert known.valid_until == Some(decide_by)
   assert known.status != occurrence.Expired(ending.DeadlinePassed)
