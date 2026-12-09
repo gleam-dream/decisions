@@ -1129,6 +1129,122 @@ pub fn an_archive_read_named_by_the_library_is_one_read_test() {
   assert learning.reads(example) == [#(old, "5.1")]
 }
 
+pub fn a_record_whose_own_reads_disagree_is_corrupt_test() {
+  // The store refuses to write one read under two references, so a record
+  // that holds it was not written by the library: its abstaining stage
+  // received the rate at one revision and its answer at another. The
+  // export refuses the record, whatever the archive says.
+  let one = Ref("rate", "brl", "1")
+  let two = Ref("rate", "brl", "2")
+  let w = world.new()
+  let _ = recommend(w, "k-corrupt", answer("x", [two]))
+  let stored = world.read(w, desk(), "k-corrupt")
+  let corrupt =
+    occurrence.Occurrence(
+      ..stored,
+      entries: list.map(stored.entries, fn(item) {
+        case item.event {
+          entry.Recommended(
+            point:,
+            parent:,
+            requester:,
+            context:,
+            recommendation:,
+            valid_until:,
+          ) ->
+            entry.Entry(
+              ..item,
+              event: entry.Recommended(
+                point:,
+                parent:,
+                requester:,
+                context:,
+                valid_until:,
+                recommendation: Recommendation(
+                  ..recommendation,
+                  explanation: Cascaded(
+                    first: Abstention(reads: held.reads([one]), reason: "no"),
+                    rest: [],
+                    answer: RuleFired("probe"),
+                  ),
+                ),
+              ),
+            )
+          _ -> item
+        }
+      }),
+    )
+  let content = fn(ref: Ref) { Ok(ref.revision) }
+  assert learning.example(
+      corrupt,
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { [] },
+        content:,
+      ),
+    )
+    == Error(learning.CorruptRecord(
+      name: "rate",
+      argument: "brl",
+      first: one,
+      second: two,
+    ))
+}
+
+pub fn an_archive_that_disagrees_with_the_record_is_refused_test() {
+  // The record holds the rate at revision 1. An archive that names the
+  // read at revision 2 contradicts it, and one that names a reference it
+  // cannot resolve cannot say it agrees: both are the archive's fault, not
+  // the record's.
+  let one = Ref("rate", "brl", "1")
+  let two = Ref("rate", "brl", "2")
+  let lost = Ref("rate", "brl", "lost")
+  let w = world.new()
+  let _ = recommend(w, "k-archive", answer("x", [one]))
+  let content = fn(ref: Ref) {
+    case ref == lost {
+      True -> Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
+      False -> Ok(ref.revision)
+    }
+  }
+  let export = fn(named) {
+    learning.example(
+      world.read(w, desk(), "k-archive"),
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { named },
+        content:,
+      ),
+    )
+  }
+  assert export([two])
+    == Error(learning.ArchiveDisagrees(
+      name: "rate",
+      argument: "brl",
+      kept: one,
+      archive: two,
+    ))
+  assert export([lost])
+    == Error(learning.ArchiveDisagrees(
+      name: "rate",
+      argument: "brl",
+      kept: one,
+      archive: lost,
+    ))
+  // The archive contradicting itself, on a read the record does not hold,
+  // is the archive's fault too.
+  let ledger = fn(revision) { Ref("ledger", "b", revision) }
+  assert export([ledger("1"), ledger("2")])
+    == Error(learning.ArchiveDisagrees(
+      name: "ledger",
+      argument: "b",
+      kept: ledger("1"),
+      archive: ledger("2"),
+    ))
+}
+
 pub fn a_card_with_one_read_of_two_contents_does_not_decode_test() {
   // A card's reads, the answer's and each abstaining stage's, decode as
   // `vocabulary.reads` builds them: one read at two revisions in either
