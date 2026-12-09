@@ -234,6 +234,7 @@ pub fn submit_refuses_tries_above_the_snooze_limit_test() {
       key: kit.key_of("k-over"),
     ))
     == Error(decisions.UnknownOccurrence)
+  kit.check(env, [desk])
 }
 
 /// One try more than the snooze limit is admitted: the last try's failure
@@ -473,6 +474,7 @@ pub fn abandons_refused_until_the_attempts_run_out_leave_the_key_open_test() {
     standing(env, desk, "k-open")
   // At the limit on both counted attempts, and once more on the last.
   assert count(abandons) == 3
+  kit.check(env, [desk])
 }
 
 /// When only the last counted attempt's abandon commits, the key's reason
