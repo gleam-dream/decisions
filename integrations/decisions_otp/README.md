@@ -80,7 +80,9 @@ worker.handled`: the try runs outside any transaction and answers
 `Stop(reason)` (the expectation is withdrawn). `isolated.recommend` takes the
 same path with an isolated model. A trigger set aside withdraws its key's
 open expectation in the same transaction. `store.expectations` lists a
-point's records that have not begun, soonest deadline first.
+point's records that have not begun, soonest deadline first, and
+`store.bound_legacy` gives the records decisions 0.5 left undated a
+deadline.
 
 ## The two adapters compared
 

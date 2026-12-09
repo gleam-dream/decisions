@@ -315,6 +315,19 @@ try:)` is one delivery of an expected key, taking its try, running the
   such trigger again with `runtime.submit`: its key is expected, a key that
   holds 0.5's failed attempts keeps them and its next try follows them, and
   no second job is queued for a key already expected.
+- Then run `store.bound_legacy(store, desk, recommend_by:, batch:)` once
+  per point for the rest: every record 0.5 left undated (failed attempts
+  only, or expected with no deadline) is expected again with its own
+  trigger and subject and the deadline you choose, as
+  `decisions_postgres.bound_legacy` does. `Within(span)` counts from the
+  run; a deadline already past ends them all at once, each with its notice.
+  It returns how many it bounded, skips a record dated or ended since it
+  was selected, and is safe to run again.
+- A Grind job that carries an expected key (the recipe in
+  `decisions_postgres`'s worker test) withdraws the key's open expectation
+  before every discard: a `SetAside` or `Drop` refusal, the snooze limit, a
+  `Backoff` on the last attempt. A worker that mapped `SetAside` straight to
+  `worker.Discarded` withdraws first, as the recipe does.
 - A trigger set aside withdraws its key's open expectation in the same
   transaction, with the reason `"set aside: "` and the job's reason: the
   record ends now, `Withdrawn`, with its notice, where it used to lapse at
