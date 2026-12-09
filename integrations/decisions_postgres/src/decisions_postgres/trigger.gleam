@@ -3,9 +3,9 @@
 //// caller's transaction, once; `worker` runs `decisions.work` with the
 //// application's try for each job. Every trigger worked has an
 //// expectation, and every expectation has its end: a try that fails is
-//// delivered again, and a job set aside abandons its key, with the reason,
-//// so the expectation ends now, with its notice, instead of lapsing
-//// silently at `recommend_by`.
+//// delivered again until the expectation's tries give up, and a job set
+//// aside abandons its key, with the reason, so the expectation ends now,
+//// with its notice, instead of lapsing silently at `recommend_by`.
 ////
 //// ```gleam
 //// // Where the trigger arrives, in the transaction that learnt of it:
@@ -55,10 +55,13 @@ pub fn with_queue(triggers: Triggers, queue: String) -> Triggers {
 }
 
 /// How many counted attempts a trigger's job gets before it is set aside
-/// and its key abandoned; 20 unless set, at least 1. A try that fails, or
-/// raises, and a refusal `decisions.handling` says `Backoff` for, each
-/// count one. Grind records a job's attempt limit when the job is
-/// admitted, so set it on the triggers that `submit` admits with.
+/// and its key abandoned; 20 unless set, at least 1. A try that raises,
+/// and a refusal `decisions.handling` says `Backoff` for, each count one.
+/// A try that fails is not counted: it is delivered again after a backoff
+/// (one second, doubled after each failure, at most 64), and the
+/// expectation's tries end the key, given up with the last failure. Grind
+/// records a job's attempt limit when the job is admitted, so set it on
+/// the triggers that `submit` admits with.
 pub fn with_attempts(triggers: Triggers, attempts: Int) -> Triggers {
   Triggers(..triggers, attempts: int.max(1, attempts))
 }
@@ -115,9 +118,12 @@ pub fn submit(
 ///   newer event that superseded it, its `recommend_by` passed): the job
 ///   succeeds. A job delivered again after that finds the key where it
 ///   left it, and does nothing.
-/// - The try failed (its failure is on the record), or raised: the
-///   attempt is counted and retried with Grind's backoff (the registered
-///   worker's retry policy).
+/// - The try failed (its failure is on the record): the job is snoozed,
+///   one second after the first failure, doubled after each, at most 64,
+///   and not counted; the expectation's tries end the key, given up with
+///   the last failure, and the delivery after that succeeds.
+/// - The try raised: the attempt is counted and retried with Grind's
+///   backoff (the registered worker's retry policy).
 /// - A refusal is acted on by `decisions.handling`: `Redeliver` snoozes
 ///   the job for 2 seconds without counting; `Backoff` counts; `Drop`
 ///   ends it succeeded; `SetAside` sets it aside at once.
@@ -213,16 +219,15 @@ fn deliver(
     Ok(Ok(decisions.Recommended(_))) -> worker.Succeeded("recommended")
     Ok(Ok(decisions.Ended(cause))) ->
       worker.Succeeded("ended: " <> ending.describe(cause))
-    Ok(Ok(decisions.Open(next))) ->
-      counted(
-        desk,
-        pool,
-        submitted,
-        "the try failed; try "
-          <> int.to_string(decisions.attempt_number(next))
-          <> " is open",
-        last,
+    // Not counted against the job's attempts: the expectation's tries
+    // end the key, given up with the last failure.
+    Ok(Ok(decisions.Open(next))) -> {
+      let number = decisions.attempt_number(next)
+      worker.Snoozed(
+        after: again_after(number - 1),
+        reason: "the try failed; try " <> int.to_string(number) <> " is open",
       )
+    }
     Error(raised) ->
       counted(desk, pool, submitted, "the try raised: " <> raised, last)
     Ok(Error(refusal)) -> {
@@ -238,6 +243,19 @@ fn deliver(
         }
       }
     }
+  }
+}
+
+/// How long a trigger waits after `failures` failed tries: one second,
+/// doubled after each, at most 64.
+fn again_after(failures: Int) -> duration.Duration {
+  duration.seconds(int.min(64, power_of_two(int.max(0, failures - 1))))
+}
+
+fn power_of_two(n: Int) -> Int {
+  case n {
+    0 -> 1
+    _ -> 2 * power_of_two(n - 1)
   }
 }
 
