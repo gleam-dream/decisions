@@ -107,8 +107,11 @@ the year 9999, no `decide_by` earlier than `recommend_by`.
 
 `store.Status.Expired` carries how the record ended, `Expired(ending)`,
 and `store.Head` gains `failures: Option(store.Failures)`: the failed
-attempts and the last one's cause as one value, `Failures(count:, last:)`,
-`None` when no attempt failed (`store.failed_attempts` gives the count).
+attempts and the last one's cause as one value, `None` when no attempt
+failed (`store.failed_attempts` gives the count). `Failures` is opaque:
+`store.failures(count:, last:)` makes one and refuses a count below one,
+and `store.failure_count` and `store.last_failure` read it, so no store
+can be handed a head that counts no failure beside a cause.
 `decisions_postgres/queue.Expectation` holds the same `failures` in place
 of `attempts` and `last_failure`. The ending is
 `BeforeRecommendation(cause)` when the expectation ended and

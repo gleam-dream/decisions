@@ -21,6 +21,10 @@ pub fn json(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
   }
 }
 
+fn refused() -> decode.Decoder(Option(store.Failures)) {
+  decode.failure(None, "failed attempts with the last one's cause")
+}
+
 /// A head's failed attempts from its `attempts` column at `attempts` and
 /// its `last_failure` column at `last`: none with no count and no cause,
 /// and a count of at least one with its cause. Any other pair is refused.
@@ -32,9 +36,12 @@ pub fn failures(
   use cause <- decode.field(last, json(model.cause_decoder()))
   case count, cause {
     0, None -> decode.success(None)
-    count, Some(last) if count > 0 ->
-      decode.success(Some(store.Failures(count:, last:)))
-    _, _ -> decode.failure(None, "failed attempts with the last one's cause")
+    count, Some(last) ->
+      case store.failures(count:, last:) {
+        Ok(failures) -> decode.success(Some(failures))
+        Error(Nil) -> refused()
+      }
+    _, None -> refused()
   }
 }
 

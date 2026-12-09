@@ -503,7 +503,7 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: ["bia"],
       may_not_decide: ["felipe", "bia"],
       review_pending: False,
-      failures: Some(store.Failures(
+      failures: option.from_result(store.failures(
         count: 2,
         last: model.ProviderFailed("llm", "timed out"),
       )),
@@ -599,7 +599,10 @@ fn pending_due(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      failures: Some(store.Failures(count: 1, last: model.Raised("down"))),
+      failures: option.from_result(store.failures(
+        count: 1,
+        last: model.Raised("down"),
+      )),
     )
   use Nil <- result.try(
     within(adapter, fn(tx) {

@@ -569,7 +569,10 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
         subject: kit.ana,
         trigger:,
         recommend_by: in_one_hour,
-        failures: Some(store.Failures(count: 1, last: model.Raised("down"))),
+        failures: option.from_result(store.failures(
+          count: 1,
+          last: model.Raised("down"),
+        )),
       ),
       queue.Expectation(
         key: kit.key_of(later),

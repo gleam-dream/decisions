@@ -327,8 +327,12 @@ pub fn an_adapter_that_drops_how_a_record_ended_fails_the_head_check_test() {
     fn(head: store.Head) {
       store.Head(
         ..head,
-        failures: option.map(head.failures, fn(failures) {
-          store.Failures(..failures, count: failures.count + 1)
+        failures: option.then(head.failures, fn(failures) {
+          store.failures(
+            count: store.failure_count(failures) + 1,
+            last: store.last_failure(failures),
+          )
+          |> option.from_result
         }),
       )
     },

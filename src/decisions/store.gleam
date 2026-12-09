@@ -92,9 +92,29 @@ pub type Head {
 
 /// The failed attempts on a record that has any: how many, at least one,
 /// and the cause of the last. One value, so a head cannot hold a count
-/// without a cause or a cause without a count.
-pub type Failures {
+/// without a cause or a cause without a count, and opaque, so it cannot
+/// count none: every store keeps the same heads.
+pub opaque type Failures {
   Failures(count: Int, last: Cause)
+}
+
+/// Failed attempts: `count` of them, the last failed with `last`. Refused
+/// for a count below one: a record with no failed attempt has none.
+pub fn failures(count count: Int, last last: Cause) -> Result(Failures, Nil) {
+  case count >= 1 {
+    True -> Ok(Failures(count:, last:))
+    False -> Error(Nil)
+  }
+}
+
+/// How many attempts failed: at least one.
+pub fn failure_count(failures: Failures) -> Int {
+  failures.count
+}
+
+/// The cause of the last failed attempt.
+pub fn last_failure(failures: Failures) -> Cause {
+  failures.last
 }
 
 /// How many attempts failed: 0 when none did.
