@@ -24,6 +24,12 @@ pub fn pool(name: process.Name(pog.Message)) -> Pool {
   Pool(pog.named_connection(name))
 }
 
+/// The pool behind a connection that is one: a Grind worker's
+/// (`worker.connection`), never a transaction's.
+pub fn pool_of(connection: pog.Connection) -> Pool {
+  Pool(connection)
+}
+
 /// The pool's connection, for a statement that commits by itself or for
 /// `pog.transaction`.
 pub fn pool_connection(pool: Pool) -> pog.Connection {

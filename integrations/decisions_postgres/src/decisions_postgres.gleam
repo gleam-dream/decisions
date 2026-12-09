@@ -1005,14 +1005,13 @@ pub fn transaction_with(
 }
 
 /// `transaction` in the shape of a verb: its failure is a `Refusal`, as
-/// `decisions_otp/isolated.recommend` and `recommend_when` want for their
-/// `in:`. A refusal the body returns is returned as it is (its
+/// `decisions.work` wants for its `in:`. A refusal the body returns is returned as it is (its
 /// transaction rolled back); a failure of the transaction itself becomes
 /// `StoreFailed` with its classification kept: contention stays
 /// `Contended`, a lost connection or an unknown commit stays `Unavailable`.
 ///
 /// ```gleam
-/// isolated.recommend_when(desk, in: decisions_postgres.refusing(db, _), ..)
+/// decisions.work(desk, in: decisions_postgres.refusing(db, _), key:, try:)
 /// ```
 pub fn refusing(
   db: Pool,
