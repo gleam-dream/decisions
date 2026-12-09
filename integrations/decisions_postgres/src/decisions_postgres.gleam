@@ -122,6 +122,7 @@ import decisions/vocabulary.{
   type Ref, type Stop, type Subject, type Verdict, Subject,
 }
 import decisions/wire
+import decisions_postgres/internal/columns
 import decisions_postgres/internal/migrations
 import decisions_postgres/internal/sql
 import decisions_postgres/telemetry
@@ -328,9 +329,9 @@ fn in_transaction(
 /// - `append` is one statement (`decisions_append`): the head, the entries,
 ///   the queue rows and a `NOTIFY` on channel `decisions_changed`. The
 ///   database refuses a repeated sequence number, a gap and a second
-///   release, which the port reports as `store.Conflict`. An occurrence id
-///   or point name longer than `decisions/key.max_bytes` (255), the
-///   longest key, is refused at once with a `store.Conflict` that says so,
+///   release, which the port reports as `store.Conflict`. A point name
+///   longer than `decisions/key.max_bytes` (255), the longest key, is
+///   refused at once with a `store.Conflict` that says so,
 ///   so that the `NOTIFY` payload, which PostgreSQL limits to 8 000 bytes,
 ///   stays bounded; so is a first entry that holds no trigger, since every
 ///   record begins with its expectation. With no entries, the head is
@@ -410,16 +411,15 @@ fn append(
       <> int.to_string(key.max_bytes),
     )
   }
+  // The id is a key, so never longer than a key may be.
   case
-    string.byte_size(id) > key.max_bytes,
     string.byte_size(head.point) > key.max_bytes,
     begins_untriggered(entries)
   {
-    True, _, _ -> Error(too_long("the occurrence id", id))
-    _, True, _ -> Error(too_long("the point name", head.point))
-    _, _, True ->
+    True, _ -> Error(too_long("the point name", head.point))
+    _, True ->
       Error(store.Conflict("the record's first entry holds no trigger"))
-    False, False, False ->
+    False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
         "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
@@ -443,10 +443,12 @@ fn append(
         fn(ended) { pog.text(json.to_string(ending.to_json(ended))) },
         store.ending_of(head.status),
       ))
-      |> pog.parameter(pog.int(head.attempts))
+      |> pog.parameter(pog.int(store.failed_attempts(head.failures)))
       |> pog.parameter(pog.nullable(
-        fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
-        head.last_failure,
+        fn(failures: store.Failures) {
+          pog.text(json.to_string(model.cause_to_json(failures.last)))
+        },
+        head.failures,
       ))
       |> pog.parameter(pog.nullable(
         pog.text,
@@ -758,17 +760,14 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use point <- decode.field(at, decode.string)
   use kind <- decode.field(at + 1, decode.string)
   use id <- decode.field(at + 2, decode.string)
-  use name <- decode.field(at + 3, decode.string)
   use awaiting <- decode.field(at + 4, decode.list(decode.string))
   use due <- decode.field(at + 5, decode.optional(sql.time()))
   use arrived <- decode.field(at + 6, sql.time())
   use approved <- decode.field(at + 7, decode.list(decode.string))
   use may_not_decide <- decode.field(at + 8, decode.list(decode.string))
   use review_pending <- decode.field(at + 9, decode.bool)
-  use ended <- decode.field(at + 10, json_column(ending.decoder()))
-  use status <- decode.then(status_of(name, ended))
-  use attempts <- decode.field(at + 11, decode.int)
-  use last_failure <- decode.field(at + 12, json_column(model.cause_decoder()))
+  use status <- decode.then(columns.status(name: at + 3, ended: at + 10))
+  use failures <- decode.then(columns.failures(attempts: at + 11, last: at + 12))
   decode.success(Head(
     point:,
     subject: Subject(kind:, id:),
@@ -779,44 +778,8 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
     approved:,
     may_not_decide:,
     review_pending:,
-    attempts:,
-    last_failure:,
+    failures:,
   ))
-}
-
-/// A nullable column of JSON text, decoded with `inner`.
-fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
-  use text <- decode.then(decode.optional(decode.string))
-  case text {
-    None -> decode.success(None)
-    Some(text) ->
-      case json.parse(text, inner) {
-        Ok(value) -> decode.success(Some(value))
-        Error(_) -> decode.failure(None, "a JSON column")
-      }
-  }
-}
-
-/// A head's status from its `status` column at `name` and its `ended`
-/// column at `ended`: an expired status with its ending, any other
-/// without one.
-pub fn status_decoder(
-  name name: Int,
-  ended ended: Int,
-) -> decode.Decoder(store.Status) {
-  use name <- decode.field(name, decode.string)
-  use ended <- decode.field(ended, json_column(ending.decoder()))
-  status_of(name, ended)
-}
-
-fn status_of(
-  name: String,
-  ended: Option(ending.Ending),
-) -> decode.Decoder(store.Status) {
-  case store.status_of(name, ended:) {
-    Ok(status) -> decode.success(status)
-    Error(Nil) -> decode.failure(store.Pending, "a head status with its ending")
-  }
 }
 
 // -- Migrations ------------------------------------------------------------------------

@@ -8,6 +8,7 @@ import gleam/erlang/process
 import gleam/option.{None}
 import gleam/order
 import gleam/otp/static_supervisor as supervisor
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import support/lab
@@ -52,31 +53,26 @@ pub fn ids_are_not_reused_after_a_supervised_restart_test() {
 
 fn recommend(desk, tx) {
   let assert Ok(key) = decisions.new_key(desk, tx)
-  case
-    decisions.recommend_once(
-      desk,
-      tx,
-      key:,
-      expectation: decisions.expectation(
-        trigger: vocabulary.Trigger("lab", "ids"),
-        about: lab.ana,
-        recommend_by: decisions.Within(duration.hours(24)),
-        tries: lab.tries(20),
+  decisions.recommend_once(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger: vocabulary.Trigger("lab", "ids"),
+      about: lab.ana,
+      recommend_by: decisions.Within(duration.hours(24)),
+      tries: lab.tries(20),
+    ),
+    proposal: decisions.proposal(
+      context: vocabulary.Manifest(refs: [], renderer: "lab-1"),
+      recommending: vocabulary.Recommendation(
+        output: "pay",
+        by: Rules("rules", "1"),
+        explanation: vocabulary.RuleFired("lab"),
+        signals: [],
+        reads: vocabulary.no_reads,
       ),
-      proposal: decisions.proposal(
-        context: vocabulary.Manifest(refs: [], renderer: "lab-1"),
-        recommending: vocabulary.Recommendation(
-          output: "pay",
-          by: Rules("rules", "1"),
-          explanation: vocabulary.RuleFired("lab"),
-          signals: [],
-          reads: vocabulary.no_reads,
-        ),
-      ),
-    )
-  {
-    Ok(decisions.OnceRecommended(known)) -> Ok(known)
-    Ok(decisions.OnceEnded(cause)) -> Error(decisions.EndedBefore(cause))
-    Error(refusal) -> Error(refusal)
-  }
+    ),
+  )
+  |> result.try(decisions.once_occurrence)
 }

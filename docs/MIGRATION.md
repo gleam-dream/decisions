@@ -106,8 +106,11 @@ the year 9999, no `decide_by` earlier than `recommend_by`.
 ### The head says how a record ended
 
 `store.Status.Expired` carries how the record ended, `Expired(ending)`,
-and `store.Head` gains `attempts: Int` and
-`last_failure: Option(model.Cause)`. The ending is
+and `store.Head` gains `failures: Option(store.Failures)`: the failed
+attempts and the last one's cause as one value, `Failures(count:, last:)`,
+`None` when no attempt failed (`store.failed_attempts` gives the count).
+`decisions_postgres/queue.Expectation` holds the same `failures` in place
+of `attempts` and `last_failure`. The ending is
 `BeforeRecommendation(cause)` when the expectation ended and
 `AfterRecommendation(cause)` when the occurrence expired after it began;
 no other status has one. A store keeps it beside the status's name:
@@ -115,10 +118,14 @@ no other status has one. A store keeps it beside the status's name:
 reads both back, refusing an expired name without an ending or an ending
 beside another name. `store.status_names` replaces `store.statuses`, and
 `parse_status` is gone. `decisions_postgres/queue.Count.status` is the
-status's name. A stage admits only some causes
+status's name. `occurrence.head_status` is private: `occurrence.head(o)`
+gives the whole head, its `status` included, and `occurrence.status_name`
+the name. `decisions_postgres.status_decoder` is gone: it read a status
+from fixed column positions, which only the package's own queries know.
+Read a head with `decisions_postgres.head` or the `queue` functions. A stage admits only some causes
 (`ending.admits`): `Withdrawn` and `GaveUp` end only an expectation,
 `Recalled` only an occurrence; `ending.decoder` refuses any other pair. A constructor of a head
-adds the three fields. An adapter of your own stores and returns them: the
+adds the field. An adapter of your own stores and returns them: the
 conformance check "the head comes back as written" now writes an ended head
 with a give-up's failure and expects it back whole.
 
@@ -283,7 +290,10 @@ and the inspection's `head`: call `key.to_string` at the boundary. The
 rows it hands back keep the id as text (`waiting`, `new_id`, the
 inspection's `occurrences`, `Wake`, `Notice`); the core reads each once
 with `decisions/key.from_store`, and one that is not a key is a corrupt
-record. `decisions/key.stored` is gone.
+record. `decisions/key.stored` is gone. `decisions.ToRelease.key`, the
+release's idempotency key, is `release_key`, as on `Released`. `decisions.Supersession` gains
+`corrupt: List(String)`: the ids `waiting` returned that are not keys, as
+the store holds them; `happened` reports them and supersedes the others.
 
 ```gleam
 // Before
@@ -309,7 +319,9 @@ the key stands (`Once`) instead of the occurrence: `OnceRecommended(first)`
 on a recommended key, whatever the proposal, `OnceEnded(cause)` on a key
 that ended before anything was recommended, and `ExpectedOtherwise` for an
 expectation about another subject, or, while the key is open, for another
-trigger. `KeyExpected` is removed.
+trigger. `decisions.once_occurrence` turns a `Once` into the occurrence or
+`EndedBefore(cause)`, the refusal `read` gives an ended key. `KeyExpected`
+is removed.
 
 A recommendation written in the same append as its expectation is never
 late: `recommend_once` on a new key records the occurrence even when the

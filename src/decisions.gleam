@@ -624,10 +624,19 @@ pub type Guard(tx) =
   fn(tx, Subject) -> Result(List(Ref), Stop)
 
 /// What the release check sees: the output about to be released, who it
-/// is about, the context it was recommended from, and the release's key.
-/// It is a plain value; no executor accepts it.
+/// is about, the context it was recommended from, and the release's
+/// idempotency key. It is a plain value; no executor accepts it.
 pub type ToRelease(output) {
-  ToRelease(output: output, subject: Subject, context: Manifest, key: String)
+  ToRelease(
+    output: output,
+    subject: Subject,
+    context: Manifest,
+    /// A stable key for the outside effect: the idempotency key a
+    /// provider is sent and the cause a command log cites. An uncertain
+    /// outcome is settled by looking the effect up by this key. (A
+    /// record's key is `Key`.)
+    release_key: String,
+  )
 }
 
 /// A final output being released. Only the desk constructs one, for one
@@ -1111,7 +1120,9 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
           sent(ReturnUnjudged("expired"))
         occurrence.Expired(ending.Superseded(event:)) ->
           sent(ReturnUnjudged("superseded by " <> event))
-        // Began expired after its expectation ended: unjudged, with how.
+        // No verb writes a delegate that began expired after its
+        // expectation ended: `take` refuses an expected key and `settle` a
+        // bundle parent. Named for exhaustiveness, unjudged, with how.
         occurrence.Expired(ending.Withdrawn(_) as cause)
         | occurrence.Expired(ending.GaveUp(_) as cause) ->
           sent(ReturnUnjudged(ending.describe(cause)))
@@ -1761,6 +1772,9 @@ pub fn recommend_once(
                 now,
               )
               |> result.map(OnceRecommended)
+            // Unreachable: `expect_loaded` answered `Open` under this lock,
+            // so the record is still not begun. Named so a broken store
+            // is refused rather than acted on.
             _ -> Error(not_a_record())
           }
         }
@@ -1779,6 +1793,16 @@ pub type Once(output) {
   /// The key's expectation ended before anything was recommended, with
   /// this cause.
   OnceEnded(ending.ExpiryCause)
+}
+
+/// The occurrence `recommend_once` answered, or `EndedBefore(cause)` for a
+/// key whose expectation ended before anything was recommended: the
+/// refusal `read` gives such a key.
+pub fn once_occurrence(once: Once(o)) -> Result(Occurrence(o), Refusal) {
+  case once {
+    OnceRecommended(found) -> Ok(found)
+    OnceEnded(cause) -> Error(EndedBefore(cause))
+  }
 }
 
 /// A proposal an application recommends hangs from no bundle, and its
@@ -2394,10 +2418,11 @@ type Start(o) {
   ExpectedKey(prior: List(Entry(o)), pending: occurrence.Pending)
 }
 
-/// Begin an occurrence under `id` with the proposal, after what the record
-/// already holds (`prior`, a record not begun when `pending` is given) and
-/// the entries written with it (`leading`: the expectation of a key that
-/// held nothing, which never makes the recommendation late).
+/// Begin an occurrence under `id` with the proposal, from what the key
+/// holds (`start`): on a `NewKey` the expectation is written with the
+/// recommendation, in one append, and never makes it late; on an
+/// `ExpectedKey` the recommendation follows the entries stored under the
+/// record not begun.
 /// The recommendation carries the effective deadline. When the
 /// occurrence's own deadline (the record's or the proposal's) has passed,
 /// the occurrence is recorded expired and no policy runs; a record not
@@ -3926,6 +3951,10 @@ pub type Supersession(output) {
     /// The occurrences about the subject that could not be read, with why.
     /// The others were still superseded.
     unreadable: List(#(Key, Refusal)),
+    /// The ids `waiting` returned that are not keys, as the store holds
+    /// them: corrupt records, which nothing supersedes. The others were
+    /// still superseded.
+    corrupt: List(String),
   )
 }
 
@@ -3978,7 +4007,8 @@ pub fn happened(
   event: String,
   about subject: Subject,
 ) -> Result(Supersession(o), Refusal) {
-  let none = Supersession(expired: [], not_begun: [], unreadable: [])
+  let none =
+    Supersession(expired: [], not_begun: [], unreadable: [], corrupt: [])
   case list.contains(desk.point.superseded_by, event) {
     False -> Ok(none)
     True -> {
@@ -3991,23 +4021,13 @@ pub fn happened(
         desk.port.waiting(tx, desk.point.name, subject)
         |> result.map_error(StoreFailed),
       )
-      use ids <- result.try(list.try_map(ids, stored_key))
       use done <- result.map(
-        list.try_fold(ids, none, fn(done, id) {
-          case supersede(desk, tx, id, event) {
-            Error(StoreFailed(error)) -> Error(StoreFailed(error))
-            Error(refusal) ->
-              Ok(
-                Supersession(..done, unreadable: [
-                  #(id, refusal),
-                  ..done.unreadable
-                ]),
-              )
-            Ok(NothingSuperseded) -> Ok(done)
-            Ok(SupersededOccurrence(expired)) ->
-              Ok(Supersession(..done, expired: [expired, ..done.expired]))
-            Ok(SupersededRecord) ->
-              Ok(Supersession(..done, not_begun: [id, ..done.not_begun]))
+        list.try_fold(ids, none, fn(done, stored) {
+          case keys.from_store(stored) {
+            // A corrupt record: reported, and the others still superseded.
+            Error(_) ->
+              Ok(Supersession(..done, corrupt: [stored, ..done.corrupt]))
+            Ok(id) -> superseded(desk, tx, done, id, event)
           }
         }),
       )
@@ -4015,8 +4035,30 @@ pub fn happened(
         expired: list.reverse(done.expired),
         not_begun: list.reverse(done.not_begun),
         unreadable: list.reverse(done.unreadable),
+        corrupt: list.reverse(done.corrupt),
       )
     }
+  }
+}
+
+/// `done` with the record under `id` superseded by `event`, or reported
+/// unreadable. A store error stops `happened`.
+fn superseded(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  done: Supersession(o),
+  id: Key,
+  event: String,
+) -> Result(Supersession(o), Refusal) {
+  case supersede(desk, tx, id, event) {
+    Error(StoreFailed(error)) -> Error(StoreFailed(error))
+    Error(refusal) ->
+      Ok(Supersession(..done, unreadable: [#(id, refusal), ..done.unreadable]))
+    Ok(NothingSuperseded) -> Ok(done)
+    Ok(SupersededOccurrence(expired)) ->
+      Ok(Supersession(..done, expired: [expired, ..done.expired]))
+    Ok(SupersededRecord) ->
+      Ok(Supersession(..done, not_begun: [id, ..done.not_begun]))
   }
 }
 
@@ -5269,7 +5311,7 @@ fn release(
               output: final,
               subject: current.subject,
               context: current.context,
-              key:,
+              release_key: key,
             ),
           ))
           // Built for this release attempt only, after the guard and the

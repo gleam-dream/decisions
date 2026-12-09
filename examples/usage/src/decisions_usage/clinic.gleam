@@ -6,7 +6,6 @@
 import decisions.{type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
-import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Policy}
 import decisions/vocabulary.{ApproveRejectOrCorrect, Subject, Validator}
 import decisions/wire
@@ -99,14 +98,4 @@ pub fn tries(count: Int) -> decisions.Tries {
   let assert Ok(tries) = decisions.tries(count)
     as "the example's tries are some"
   tries
-}
-
-/// The occurrence `recommend_once` recommended, or why there is none.
-pub fn recommended(
-  once: decisions.Once(o),
-) -> Result(Occurrence(o), decisions.Refusal) {
-  case once {
-    decisions.OnceRecommended(known) -> Ok(known)
-    decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
-  }
 }

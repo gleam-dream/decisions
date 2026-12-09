@@ -155,7 +155,7 @@ pub fn run() -> #(Dossier, List(view.Item)) {
         ),
         proposal: decisions.proposal(context:, recommending: recommendation),
       )
-      |> result.try(clinic.recommended)
+      |> result.try(decisions.once_occurrence)
     })
   let assert occurrence.Awaiting(_) = waiting.status
   // The balance is paid after the model read it.

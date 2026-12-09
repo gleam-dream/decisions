@@ -1082,6 +1082,16 @@ pub fn s17_another_points_desk_cannot_touch_the_key_test() {
       expectation: expectation(decisions.Within(minutes(15))),
     ))
     == taken
+  assert world.in_tx(w, decisions.recommend_once(
+      other_desk(),
+      _,
+      key: proposing.key_of(key),
+      expectation: expectation(decisions.Within(minutes(15))),
+      proposal: proposing.bare(proposal()),
+    ))
+    == Error(decisions.KeyTaken(point: "exp.reply"))
+  // `take` on another point's key not begun: `a_hand_over_key_is_not_the_
+  // application_s_to_expect_test` in uc22.
   assert kinds(w) == ["expected"]
 }
 

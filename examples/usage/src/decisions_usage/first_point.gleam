@@ -69,7 +69,7 @@ pub fn recommend(
     expectation:,
     proposal:,
   ))
-  |> result.try(clinic.recommended)
+  |> result.try(decisions.once_occurrence)
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs

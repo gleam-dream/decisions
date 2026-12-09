@@ -311,8 +311,7 @@ pub fn an_append_with_no_entries_replaces_the_head_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      attempts: 0,
-      last_failure: None,
+      failures: None,
     )
   let assert Ok(Nil) =
     kit.within(

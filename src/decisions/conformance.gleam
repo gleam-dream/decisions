@@ -504,8 +504,10 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: ["bia"],
       may_not_decide: ["felipe", "bia"],
       review_pending: False,
-      attempts: 2,
-      last_failure: Some(model.ProviderFailed("llm", "timed out")),
+      failures: Some(store.Failures(
+        count: 2,
+        last: model.ProviderFailed("llm", "timed out"),
+      )),
     )
   let second =
     Head(
@@ -537,8 +539,7 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
     Head(
       ..third,
       status: store.Expired(ending.AfterRecommendation(ending.Recalled)),
-      attempts: 0,
-      last_failure: None,
+      failures: None,
     )
   use Nil <- result.try(
     appended(adapter, id, first, [stored(1, "recommended")]),
@@ -599,8 +600,7 @@ fn pending_due(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      attempts: 1,
-      last_failure: Some(model.Raised("down")),
+      failures: Some(store.Failures(count: 1, last: model.Raised("down"))),
     )
   use Nil <- result.try(
     within(adapter, fn(tx) {
@@ -1242,11 +1242,8 @@ fn recommended_once(
       recommend_by: decisions.Within(duration.hours(24)),
       tries: budget.plenty,
     )
-  case decisions.recommend_once(desk, tx, key:, expectation:, proposal:) {
-    Ok(decisions.OnceRecommended(found)) -> Ok(found)
-    Ok(decisions.OnceEnded(cause)) -> Error(decisions.EndedBefore(cause))
-    Error(refusal) -> Error(refusal)
-  }
+  decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+  |> result.try(decisions.once_occurrence)
 }
 
 /// A fresh key: a fresh id, never empty, short and without U+0000.
@@ -1336,8 +1333,7 @@ fn head(_adapter: Adapter(tx), point: String) -> Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    attempts: 0,
-    last_failure: None,
+    failures: None,
   )
 }
 

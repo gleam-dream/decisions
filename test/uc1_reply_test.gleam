@@ -119,6 +119,7 @@ pub fn a_newer_message_supersedes_a_waiting_draft_test() {
     expired: [expired],
     not_begun: [],
     unreadable: [],
+    corrupt: [],
   )) =
     world.in_tx(w, decisions.happened(
       reply.desk(),

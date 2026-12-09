@@ -777,6 +777,7 @@ pub fn c15_documented_behaviour_holds_test() {
     expired: [superseded],
     not_begun: [],
     unreadable: [],
+    corrupt: [],
   )) =
     memory.transaction(db, decisions.happened(
       holding,
