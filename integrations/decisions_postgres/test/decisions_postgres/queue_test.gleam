@@ -501,6 +501,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
           trigger:,
           about: kit.ana,
           recommend_by: decisions.At(by),
+          tries: kit.tries(20),
         ),
       ))
     Nil
