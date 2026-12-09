@@ -125,9 +125,10 @@ status's name. `occurrence.head_status` is private: `occurrence.head(o)`
 gives the whole head, its `status` included, and `occurrence.status_name`
 the name. `decisions_postgres.status_decoder` is gone: it read a status
 from fixed column positions, which only the package's own queries know.
-Read a head with `decisions_postgres.head` or the `queue` functions. A stage admits only some causes
-(`ending.admits`): `Withdrawn` and `GaveUp` end only an expectation,
-`Recalled` only an occurrence; `ending.decoder` refuses any other pair. A constructor of a head
+Read a head with `decisions_postgres.head` or the `queue` functions.
+A stage admits only some causes (`ending.admits`): `Withdrawn` and
+`GaveUp` end only an expectation, `Recalled` only an occurrence;
+`ending.decoder` refuses any other pair. A constructor of a head
 adds the field. An adapter of your own stores and returns them: the
 conformance check "the head comes back as written" now writes an ended head
 with a give-up's failure and expects it back whole.
