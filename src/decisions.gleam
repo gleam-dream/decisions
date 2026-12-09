@@ -2118,17 +2118,24 @@ fn expect_loaded(
                 && !earlier(expectation.decide_by, pending.decide_by)
               {
                 True -> Ok(standing_of(key, pending))
-                False ->
+                False -> {
+                  // The key keeps its first tries; the entry states them.
+                  use #(again, _) <- result.try(expected_event(
+                    desk,
+                    Expectation(..expectation, tries: pending.tries),
+                    now,
+                  ))
                   write_pending(
                     desk,
                     tx,
                     key,
                     entries,
                     Some(pending),
-                    [expected],
+                    [again],
                     now,
                   )
                   |> result.map(standing_of(key, _))
+                }
               }
           }
       }
