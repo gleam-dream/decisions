@@ -72,12 +72,16 @@ pub type Event(output) {
   /// `decide_by` bounds the decision of the occurrence that follows, with
   /// the point's validity and the proposal's deadline; `None` when the
   /// expectation does not bound it.
+  ///
+  /// `tries`, at least one, is how many tries may fail before the record
+  /// ends `GaveUp` (ADR 0100). The record keeps its first expectation's.
   Expected(
     point: String,
     trigger: Trigger,
     subject: Subject,
     recommend_by: Timestamp,
     decide_by: Option(Timestamp),
+    tries: Int,
   )
   /// The recommendation the occurrence began with. Its trigger and subject
   /// are its expectation's, the entry the record begins with.
@@ -487,17 +491,20 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           ]),
         ),
       )
-    Expected(point:, trigger:, subject:, recommend_by:, decide_by:) -> {
+    Expected(point:, trigger:, subject:, recommend_by:, decide_by:, tries:) -> {
       use deadlines <- result.map(expected_deadlines(recommend_by, decide_by))
       Plain(
-        json.object(list.append(
-          [
-            #("point", json.string(point)),
-            #("trigger", wire.trigger(trigger)),
-            #("subject", wire.subject(subject)),
-          ],
-          deadlines,
-        )),
+        json.object(
+          list.flatten([
+            [
+              #("point", json.string(point)),
+              #("trigger", wire.trigger(trigger)),
+              #("subject", wire.subject(subject)),
+            ],
+            deadlines,
+            [#("tries", json.int(tries))],
+          ]),
+        ),
       )
     }
     Recommended(
@@ -746,10 +753,12 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         None,
         decode.map(deadline_decoder(), Some),
       )
+      use tries <- decode.field("tries", decode.int)
       let expected =
-        Expected(point:, trigger:, subject:, recommend_by:, decide_by:)
-      case decide_by {
-        Some(decide) ->
+        Expected(point:, trigger:, subject:, recommend_by:, decide_by:, tries:)
+      case decide_by, tries >= 1 {
+        _, False -> decode.failure(expected, "at least one try")
+        Some(decide), True ->
           case timestamp.compare(decide, recommend_by) {
             order.Lt ->
               decode.failure(
@@ -758,7 +767,7 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
               )
             _ -> decode.success(expected)
           }
-        None -> decode.success(expected)
+        None, True -> decode.success(expected)
       }
     }
     "informed" -> {

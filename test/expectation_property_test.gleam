@@ -491,10 +491,15 @@ fn apply(state: State, op: Op) -> State {
         None -> resolved
       }
       let e =
-        decisions.expectation(trigger:, about: subject, recommend_by: case by {
-          WithinMinutes(n) -> decisions.Within(duration.minutes(n))
-          AtMinute(n) -> decisions.At(minutes(n))
-        })
+        decisions.expectation(
+          trigger:,
+          about: subject,
+          recommend_by: case by {
+            WithinMinutes(n) -> decisions.Within(duration.minutes(n))
+            AtMinute(n) -> decisions.At(minutes(n))
+          },
+          tries: proposing.tries(1000),
+        )
       let e = case decided {
         Some(at) -> decisions.decided_by(e, at: minutes(at))
         None -> e
@@ -586,6 +591,7 @@ fn apply(state: State, op: Op) -> State {
                 trigger:,
                 about: subject,
                 recommend_by: decisions.Within(duration.minutes(30)),
+                tries: proposing.tries(1000),
               ),
             )
           {

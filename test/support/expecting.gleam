@@ -47,6 +47,7 @@ pub fn expect_for_a_day(
       trigger:,
       about: subject,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: proposing.tries(20),
     ),
   )
 }
@@ -145,7 +146,12 @@ pub fn expectation_with(by: decisions.Deadline, tries: Int) {
 }
 
 pub fn expectation(by: decisions.Deadline) {
-  decisions.expectation(trigger: m1, about: ana, recommend_by: by)
+  decisions.expectation(
+    trigger: m1,
+    about: ana,
+    recommend_by: by,
+    tries: proposing.tries(20),
+  )
 }
 
 pub fn expect(w: World, e) -> Result(Standing(String), decisions.Refusal) {

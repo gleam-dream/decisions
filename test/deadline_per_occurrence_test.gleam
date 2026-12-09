@@ -86,6 +86,7 @@ fn expectation(until: Timestamp) -> decisions.Expectation {
     trigger: Trigger("message", "m1"),
     about: ana,
     recommend_by: decisions.At(until),
+    tries: proposing.tries(20),
   )
   |> decisions.decided_by(at: until)
 }
@@ -557,6 +558,7 @@ pub fn an_equal_or_later_deadline_writes_nothing_test() {
         trigger: Trigger("message", "m1"),
         about: ana,
         recommend_by: decisions.Within(duration.hours(48)),
+        tries: proposing.tries(20),
       ),
     ))
   assert list.length(memory.entries(w.db, key)) == 1

@@ -131,10 +131,10 @@ pub fn failure(cause: Cause) -> Failure {
 /// Whether repeating the same call, the same model on the same context and
 /// sources, may give a different answer. Its scope is that one call. It
 /// says nothing about a fresh attempt, which may read another context or
-/// run another model, nor about the expectation: whether to try again,
-/// how often, and when to give up are the application's, and an
-/// expectation ends only when the application settles a try `GaveUp`,
-/// withdraws it, or its `recommend_by` passes (ADR 0095).
+/// run another model, nor about the expectation: whether and when to try
+/// again are the application's, and an expectation ends only when its last
+/// try fails, the application settles a try `GaveUp` or withdraws it, or
+/// its `recommend_by` passes (ADR 0095, ADR 0100).
 pub fn repeat_may_differ(cause: Cause) -> Bool {
   case cause {
     ReadFailed(..)

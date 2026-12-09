@@ -68,6 +68,7 @@ pub fn expectation(proposed: Proposed(o)) -> decisions.Expectation {
     trigger: proposed.trigger,
     about: proposed.about,
     recommend_by: decisions.Within(duration.hours(24)),
+    tries: tries(20),
   )
 }
 

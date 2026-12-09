@@ -59,6 +59,7 @@ pub fn expected(key: String, by: Timestamp) -> Event(String) {
     subject: Subject("person", key),
     recommend_by: by,
     decide_by: Some(by),
+    tries: 20,
   )
 }
 

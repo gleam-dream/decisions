@@ -112,6 +112,7 @@ pub fn record_refusal_is_safe_to_repeat_test() {
         trigger: Trigger("t", "k"),
         about: Subject("company", "x"),
         recommend_by: decisions.Within(duration.hours(1)),
+        tries: proposing.tries(20),
       ),
     ))
   let settle = fn() {

@@ -1016,7 +1016,12 @@ pub fn take(
     Error(occurrence.NoEntries) -> {
       use expected <- result.try(expected_event(
         desk,
-        expectation(trigger:, about: hand_over.subject, recommend_by: At(now)),
+        expectation(
+          trigger:,
+          about: hand_over.subject,
+          recommend_by: At(now),
+          tries: Tries(1),
+        ),
         now,
       ))
       begin_expected(
@@ -1874,15 +1879,36 @@ pub type Deadline {
   At(Timestamp)
 }
 
+/// How many tries an expectation allows (ADR 0100): at least one. `tries`
+/// is the only constructor.
+pub opaque type Tries {
+  Tries(count: Int)
+}
+
+/// Why `tries` refused a count.
+pub type TriesError {
+  /// An expectation needs at least one try.
+  TooFewTries(tries: Int)
+}
+
+/// `count` tries, refused `TooFewTries` below one.
+pub fn tries(count: Int) -> Result(Tries, TriesError) {
+  case count >= 1 {
+    True -> Ok(Tries(count))
+    False -> Error(TooFewTries(count))
+  }
+}
+
 /// A promise that a recommendation for a key will exist by an instant
-/// (ADR 0092). `expectation` is the only constructor, so there is no
-/// expectation without an end.
+/// (ADR 0092), within a number of tries (ADR 0100). `expectation` is the
+/// only constructor, so there is no expectation without an end.
 pub opaque type Expectation {
   Expectation(
     trigger: Trigger,
     subject: Subject,
     recommend_by: Deadline,
     decide_by: Option(Timestamp),
+    tries: Tries,
   )
 }
 
@@ -1892,12 +1918,18 @@ pub opaque type Expectation {
 /// It ends the expectation only: the decision of an occurrence recommended
 /// in time is bounded by the point's validity, the proposal's deadline
 /// and `decided_by`, never by this (ADR 0093).
+///
+/// `tries` is how many tries may fail before the expectation ends: the
+/// failure of the last ends it `GaveUp` with that failure (ADR 0100), so
+/// no caller counts attempts. Expected again, a key keeps the tries it was
+/// first given.
 pub fn expectation(
   trigger trigger: Trigger,
   about subject: Subject,
   recommend_by recommend_by: Deadline,
+  tries tries: Tries,
 ) -> Expectation {
-  Expectation(trigger:, subject:, recommend_by:, decide_by: None)
+  Expectation(trigger:, subject:, recommend_by:, decide_by: None, tries:)
 }
 
 /// The decision deadline the occurrence that follows is given: one bound
@@ -1958,13 +1990,15 @@ pub fn attempt_due(attempt: Attempt) -> Timestamp {
 pub type Outcome(output) {
   /// It recommended this proposal.
   Recommend(Proposal(output))
-  /// It failed, and the application may try again: the failure is history
-  /// and ends nothing.
+  /// It failed. The failure is history, and the application may try
+  /// again, unless this was the expectation's last try: then the
+  /// expectation ends `GaveUp` with this failure.
   Failed(Failure)
-  /// It failed, and the application will not try again: the expectation
-  /// ends `GaveUp` with this failure, kept on the ending whether or not the
-  /// try was fresh. Use it when a try that holds an `Attempt` fails and is
-  /// the last one; use `withdraw_expectation` to stop without a try, such
+  /// It failed, and the application will not try again, whatever tries
+  /// are left: the expectation ends `GaveUp` with this failure, kept on the
+  /// ending whether or not the try was fresh. Use it to stop early when a
+  /// try that holds an `Attempt` fails; the last try's `Failed` ends the
+  /// expectation the same way. Use `withdraw_expectation` to stop without a try, such
   /// as when the trigger no longer matters. A caller holding a failure who
   /// withdraws instead loses it: the withdrawal keeps only its reason.
   GaveUp(Failure)
@@ -2027,6 +2061,7 @@ fn expected_event(
     subject: expectation.subject,
     recommend_by: by,
     decide_by: expectation.decide_by,
+    tries: expectation.tries.count,
   ))
 }
 
@@ -2143,6 +2178,7 @@ pub fn attempt(
 /// | The key | `Recommend` | `Failed` | `GaveUp` |
 /// | --- | --- | --- | --- |
 /// | open | recorded, the policy runs: `Recommended` | fresh: the attempt is written, `Open(count + 2)`; stale: nothing, `Open(count + 1)` | fresh: the attempt and the ending; stale: the ending only; `Ended(GaveUp(failure))`, one notice |
+/// | open, the fresh try is the last of its tries | the same | fresh: the attempt and the ending, `Ended(GaveUp(failure))`, one notice; stale: nothing, `Open(count + 1)` | the same |
 /// | open, `recommend_by` passed, expiry not written | the expiry, then the recommendation, which starts `Expired(DeadlinePassed)` | the expiry: `Ended(DeadlinePassed)` | the same |
 /// | lapsed, withdrawn or given up | recorded, starts `Expired(cause)`: no policy, no second notice | nothing: `Ended(cause)` | nothing |
 /// | superseded | nothing: `Ended(Superseded(event))` | nothing | nothing |
@@ -2199,9 +2235,11 @@ pub fn settle(
         _, Some(cause), _ -> Ok(Ended(cause))
         _, None, True -> lapse(desk, tx, key, entries, pending, now)
         Failed(failure), None, False ->
-          case fresh {
-            True -> write([failed(failure)])
-            False -> Ok(standing_of(key, pending))
+          case fresh, attempt.number >= pending.tries {
+            True, True ->
+              write([failed(failure), entry.Expired(ending.GaveUp(failure))])
+            True, False -> write([failed(failure)])
+            False, _ -> Ok(standing_of(key, pending))
           }
         GaveUp(failure), None, False ->
           case fresh {
