@@ -151,7 +151,7 @@ pub fn r3_the_check_sees_what_is_about_to_be_released_test() {
       ),
     )
     |> decisions.checking(with: fn(tx, release: decisions.ToRelease(String)) {
-      world.push(tx, "checked", release.output <> "@" <> release.key)
+      world.push(tx, "checked", release.output <> "@" <> release.release_key)
       Error(vocabulary.Refuse("balance does not cover"))
     })
   let assert Ok(w) = recommend(db, desk, "500")
