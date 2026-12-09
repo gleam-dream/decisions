@@ -318,7 +318,8 @@ try:)` is one delivery of an expected key, taking its try, running the
   only, or expected with no deadline) is expected again with its own
   trigger and subject and the deadline you choose, as
   `decisions_postgres.bound_legacy` does. `Within(span)` counts from the
-  run; a deadline already past ends them all at once, each with its notice.
+  run, as `expect` counts it, at each record's write, so a positive span
+  never ends a record at once; a deadline already past ends them all at once, each with its notice.
   It returns how many it bounded, skips a record dated or ended since it
   was selected, and is safe to run again.
 - A Grind job that carries an expected key (the recipe in

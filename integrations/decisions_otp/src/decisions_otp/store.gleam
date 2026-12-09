@@ -1365,7 +1365,9 @@ pub fn expectations(
 /// again, and at once from several processes: a bounded record has a
 /// deadline, and is bounded once.
 ///
-/// `Within(span)` counts from the run. A deadline already past ends every
+/// `Within(span)` counts from the run, as `expect` counts it, at each
+/// record's write, so a positive span never ends a record at once and a
+/// later batch's deadline may be a little later. A deadline already past ends every
 /// such record at once (`Ended(DeadlinePassed)`), each with its notice.
 /// Run it once per point, after admitting again with `runtime.submit` the
 /// trigger jobs decisions 0.5 left. A refusal stops it, with the batches

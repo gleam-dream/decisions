@@ -992,7 +992,9 @@ fn backfill_one(
 /// Returns how many records it bounded. Safe to run again: a bounded
 /// record has a deadline, and a second run finds none.
 ///
-/// `Within(span)` counts from the run. A deadline already past ends every
+/// `Within(span)` counts from the run, as `expect` counts it, at each
+/// record's write, so a positive span never ends a record at once and a
+/// later batch's deadline may be a little later. A deadline already past ends every
 /// such record at once (`Ended(DeadlinePassed)`), each with its notice:
 /// one run can end many old keys together. Run it once per point, after
 /// `backfill_heads` (ADR 0096). A refusal stops it, with the batches
