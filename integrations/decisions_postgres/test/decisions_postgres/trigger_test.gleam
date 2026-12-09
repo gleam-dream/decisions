@@ -1,8 +1,9 @@
 //// A trigger's door on PostgreSQL (ADR 0101): `trigger.submit` expects
 //// the key and admits its Grind job once, in the caller's transaction;
 //// the trigger worker runs `decisions.work` with the application's try,
-//// delivers a failed try again, and abandons the key when the job is set
-//// aside: after its last counted attempt, or when its lease keeps expiring.
+//// delivers a failed try again without counting it, and abandons the key
+//// when the job is set aside: after its last counted attempt, after a
+//// refusal that sets it aside, or when its lease keeps expiring.
 
 import decisions
 import decisions/ending

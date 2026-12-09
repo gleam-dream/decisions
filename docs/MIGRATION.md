@@ -370,19 +370,31 @@ settles is fresh or stale; on a key that is not open it writes nothing
 (ADR-0101). It keeps no failure: after a try that failed, settle it
 `GaveUp(failure)` instead, so the record says why. A recommendation that
 comes after is kept, starts expired and runs nothing. There is no
-`withdraw_expectation`.
+`withdraw_expectation`: a runtime that gives up on a key it holds no try
+of calls `decisions.abandon(desk, tx, key:, reason:)`, which is `attempt`
+and then `settle` with `Abandon(reason)`, and leaves a key that is not
+open as it is.
 
 ```gleam
 // A try that finds its work moot
 decisions.work(desk, in:, key:, try: fn(_) { decisions.Abandon("the order was cancelled") })
 
 // A queue that gives up on the key's job
-case decisions.attempt(desk, tx, key:) {
-  Ok(decisions.Open(attempt)) ->
-    decisions.settle(desk, tx, attempt:, with: decisions.Abandon("set aside: " <> reason))
-  other -> other
-}
+decisions.abandon(desk, tx, key:, reason: "set aside: " <> reason)
 ```
+
+### A runtime admits a trigger with `admit`, and reads its try's key
+
+`decisions.admit(desk, tx, key:, expectation:, enqueue:)` expects the key
+and calls `enqueue` only when the key is newly expected, so a trigger
+delivered twice queues one job; both runtimes' `submit` are this.
+`decisions.attempt_key(attempt)` and `decisions.attempt_point(attempt)`
+read what a try is a try of, so a try needs no second copy of either.
+
+A failed try that leaves the key `Open` is delivered again without
+counting against the job queue's attempts: the expectation's tries say
+when failures end the key. The queue's attempts count only a try that
+crashes and a refusal it backs off from.
 
 ### A proposal hangs from a run or an occurrence
 
@@ -436,21 +448,29 @@ model.repeat_may_differ(failure.cause)
 
 - `isolated.recommend`, `recommend_when`, `Request`, `Attempted`, `Unmet`
   and `Step` are removed. A worker calls `decisions.work` with
-  `isolated.try(desk, source:, key:, context:, sources:, model:)`, the try
+  `isolated.try(source:, context:, sources:, model:)`, the try
   of an isolated model: `Recommend` of the proposal around its
   recommendation, or `Failed`; a deadline or a raise is reported as
-  `[decisions, model, failed]`. The precondition is gone (ADR-0101): every
+  `[decisions, model, failed]` under the point and key of the attempt it
+  is handed. The precondition is gone (ADR-0101): every
   trigger is expected when it arrives, and a try that finds its work moot
   answers `Abandon(reason)`.
 - `runtime.submit(backlog, tx, desk, key:, expectation:, payload:)` admits
   a trigger: it expects the key and queues the job only when the key is
   newly expected. `backlog.Submitted.key` and `Backlog.submit` take a
-  `decisions.Key`. `runtime.handled(standing)` is the work handler's
-  result for `work`'s answer: recommended or ended is done, `Open` is a
-  counted failure, a refusal is `DeskRefused`.
+  `decisions.Key`. `Config.work` and `runtime.config(work:)` answer
+  `Result(runtime.Delivered, HandlerFailure)`: `Done`, or
+  `Again(failures:, reason:)`, which delivers the job again after a
+  backoff without counting it. `runtime.handled(standing)` is that answer
+  for `work`'s: recommended or ended is `Done`, `Open` is `Again`, a
+  refusal is `DeskRefused`. A handler that did its work returns
+  `Ok(runtime.Done)` where it returned `Ok(Nil)`.
+- `Backlog` has `postpone(tx, job, failures)`, which makes a job due again
+  after the backoff for `failures` without counting an attempt; a backlog
+  of your own implements it.
 - A trigger job set aside after its attempts abandons its key in the same
-  transaction, with `Abandon("set aside: " <> reason)`, so the expectation
-  ends now, with its notice.
+  transaction, with `decisions.abandon` (`"set aside: " <> reason`), so
+  the expectation ends now, with its notice.
 - `store.expectations(store, point:, limit:, after:)` pages a point's keys
   still expected, the soonest `recommend_by` first, as
   `decisions_postgres/queue.expectations` does.
@@ -472,7 +492,7 @@ let work = fn(submitted: backlog.Submitted) {
 // After
 let work = fn(submitted: backlog.Submitted) {
   decisions.work(desk, in: store.transaction(s, _), key: submitted.key,
-    try: isolated.try(desk, source:, key: submitted.key, context:, sources:, model:))
+    try: isolated.try(source:, context:, sources:, model:))
   |> runtime.handled
 }
 ```
@@ -495,9 +515,12 @@ let work = fn(submitted: backlog.Submitted) {
   `trigger.submit(triggers, tx, desk, key:, expectation:, payload:)`
   expects the key and admits its job once, in the caller's transaction,
   and `trigger.worker(triggers, desk:, try:)` runs `decisions.work` for
-  each job. A failed try is a counted attempt (`trigger.with_attempts`, 20
-  unless set); the last one, a refusal that sets the job aside, and a lease
-  that keeps expiring each abandon the key.
+  each job. A failed try is snoozed without counting, one second after the
+  first failure and doubled after each, at most 64, until the
+  expectation's tries give the key up. A try that raises is a counted
+  attempt (`trigger.with_attempts`, 20 unless set); the last one, a
+  refusal that sets the job aside, and a lease that keeps expiring each
+  abandon the key.
 
 ## decisions_fabric
 
@@ -505,9 +528,11 @@ let work = fn(submitted: backlog.Submitted) {
   removed. `outcome(received, output:, by:, signals:, proposing:,
 keeping:, in:)` answers the try's `decisions.Outcome`: `Recommend` of
   the proposal `proposing` builds around the recommendation, or `Failed`
-  with the run's failure. Settle the key's try with it. When the run is
-  the key's only try, expect it with one try, and the failure ends the
-  expectation. The admitting example in the README does this.
+  with the run's failure. Settle the key's try with it, in the transaction
+  that kept the evidence: this is not a `decisions.work` try, which runs
+  outside any transaction. When the run is the key's only try, expect it
+  with one try, and the failure ends the expectation. The admitting
+  example in the README does this.
 
 ```gleam
 // Before

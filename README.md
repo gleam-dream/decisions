@@ -2297,7 +2297,9 @@ into one of four answers both runtimes act on: `Redeliver` contention without
 counting it; `Backoff` after your own failure, a raise, a conflict, an
 unreadable policy, a failed consult or a tool that was unsure, and count it;
 `SetAside` what needs an operator; `Drop` a job whose occurrence moved on.
-After 20 counted failures the job is set aside. A crashed runtime transaction
+After 20 counted failures the job is set aside. A `work` try that fails is
+not counted: it is delivered again, and the expectation's tries end the key.
+A crashed runtime transaction
 is delivered again uncounted; a handler that raises is counted. The store's
 commits are seen whole by every reader, and `restart` keeps every
 acknowledged commit. A `Control`
