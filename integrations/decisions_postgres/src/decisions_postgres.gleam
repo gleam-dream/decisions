@@ -2232,7 +2232,7 @@ pub type Follower =
 ///
 /// A record superseded before it began (expected, then a newer event), or
 /// lapsed at its own deadline before it began (its `recommend_by`), or
-/// withdrawn or given up,
+/// abandoned or given up,
 /// still admits a notice, and its follower is handed it like any other.
 /// Reading it (`decisions.read`) is refused with `EndedBefore`, whose handling is `Drop`: return that refusal
 /// and the notice ends delivered; `decisions.read_record` tells such a
