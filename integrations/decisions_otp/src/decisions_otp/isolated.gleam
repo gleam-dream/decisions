@@ -18,16 +18,14 @@
 //// let guarded = isolated.model(classifier, within: duration.seconds(5), heap:)
 //// let assert Ok(decisions.Recommended(occurrence)) =
 ////   decisions.work(desk, in: store.transaction(s, _), key:, try: isolated.try(
-////     desk,
 ////     source: "inbox",
-////     key:,
 ////     context:,
 ////     sources:,
 ////     model: guarded,
 ////   ))
 //// ```
 
-import decisions.{type Desk}
+import decisions
 import decisions/internal/carried
 import decisions/model.{type Failure, type Model, type Sources}
 import decisions/vocabulary.{type Manifest, type Recommendation}
@@ -240,28 +238,25 @@ type Message(output) {
 /// from the context and the model's recommendation, or `Failed` with its
 /// failure. A `Deadline` or a `Raised` failure is reported as
 /// `[decisions, model, failed]`, with `source` (such as the runtime's
-/// `Config.name`), the desk's point and `key`. The caller isolates the
-/// model with `model` first; the try runs whatever it is given.
+/// `Config.name`) and the point and key of the attempt it is handed. The
+/// caller isolates the model with `model` first; the try runs whatever it
+/// is given.
 ///
 /// ```gleam
 /// decisions.work(desk, in: store.transaction(s, _), key:, try: isolated.try(
-///   desk,
 ///   source: "inbox",
-///   key:,
 ///   context:,
 ///   sources:,
 ///   model: guarded,
 /// ))
 /// ```
 pub fn try(
-  desk: Desk(o, k, tx),
   source source: String,
-  key key: decisions.Key,
   context context: Manifest,
   sources sources: Sources,
   model chosen: Model(o),
 ) -> fn(decisions.Attempt) -> decisions.Outcome(o) {
-  fn(_attempt) {
+  fn(attempt) {
     let started = monotonic_us()
     case model.run(chosen, context, sources) {
       Ok(recommendation) ->
@@ -270,7 +265,7 @@ pub fn try(
           recommending: recommendation,
         ))
       Error(failure) -> {
-        report(desk, source, key, failure, started)
+        report(attempt, source, failure, started)
         decisions.Failed(failure)
       }
     }
@@ -278,13 +273,12 @@ pub fn try(
 }
 
 fn report(
-  desk: Desk(o, k, tx),
+  attempt: decisions.Attempt,
   source: String,
-  key: decisions.Key,
   failure: Failure,
   started: Int,
 ) -> Nil {
-  let key = decisions.key_to_string(key)
+  let key = decisions.key_to_string(decisions.attempt_key(attempt))
   let kind: Option(telemetry.ModelFailure) = case failure.cause {
     model.Deadline(_) -> Some(telemetry.ModelDeadline)
     model.Raised(_) -> Some(telemetry.ModelRaised)
@@ -293,7 +287,7 @@ fn report(
   case kind {
     None -> Nil
     Some(kind) -> {
-      let point = decisions.name(decisions.point_of(desk))
+      let point = decisions.attempt_point(attempt)
       let about = telemetry.about(source, point, key)
       sinal.emit(
         telemetry.model_failed(),

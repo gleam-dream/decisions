@@ -37,9 +37,7 @@ fn work(s: store.Store, desk, key: String, chosen: model.Model(String)) {
     in: store.transaction(s, _),
     key: lab.key_of(key),
     try: isolated.try(
-      desk,
       source: "owner_round",
-      key: lab.key_of(key),
       context: Manifest(refs: [], renderer: "lab-1"),
       sources: model.recorded(context: [], reads: []),
       model: chosen,

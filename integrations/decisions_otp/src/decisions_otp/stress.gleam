@@ -3039,9 +3039,7 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
       in: within_attempted(target, _),
       key: submitted.key,
       try: isolated.try(
-        chosen,
         source: "stress",
-        key: submitted.key,
         context: Manifest(refs: [], renderer: "stress-1"),
         sources: model.recorded(context: [], reads: []),
         model: slow,
@@ -3464,9 +3462,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
       in: within_attempted(target, _),
       key: to_key(key),
       try: isolated.try(
-        desk,
         source: "stress",
-        key: to_key(key),
         context: Manifest(refs: [], renderer: "stress-1"),
         sources: model.recorded(context: [], reads: []),
         model: isolated.model(
@@ -4682,9 +4678,7 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
                 in: within_attempted(target, _),
                 key: to_key(key),
                 try: isolated.try(
-                  desk,
                   source: "stress",
-                  key: to_key(key),
                   context: Manifest(
                     refs: [Ref("input", key, "1")],
                     renderer: "stress-1",

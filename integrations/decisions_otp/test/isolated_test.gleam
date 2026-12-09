@@ -35,9 +35,7 @@ fn work(s, desk, key: String, sources: model.Sources, chosen) {
     in: store.transaction(s, _),
     key: lab.key_of(key),
     try: isolated.try(
-      desk,
       source: "isolated_test",
-      key: lab.key_of(key),
       context: context(),
       sources:,
       model: chosen,
