@@ -486,7 +486,7 @@ pub fn a_failed_attempt_is_on_the_record_test() {
   let assert Ok(head) = list.key_find(memory.heads(w.db), "refund-11")
   assert head.status == store.Pending
 
-  let assert Ok(recommended) =
+  let assert Ok(decisions.Recommended(recommended)) =
     world.in_tx(w, expecting.recommend(
       desk,
       _,

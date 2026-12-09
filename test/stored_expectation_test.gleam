@@ -143,7 +143,7 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
   assert pending.decide_by == Some(decide_by)
   assert occurrence.pending_head(pending).due == Some(recommend_by)
   memory.advance(memory, duration.minutes(14))
-  let assert Ok(known) =
+  let assert Ok(decisions.Recommended(known)) =
     memory.transaction(memory, expecting.recommend(
       desk,
       _,

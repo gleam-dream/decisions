@@ -1,5 +1,5 @@
 //// What the settle rules could break (ADR 0092, ADR 0094). A late
-//// recommendation (after a lapse, a withdrawal or a give-up) is kept and
+//// recommendation (after a lapse, an abandon or a give-up) is kept and
 //// starts expired; a recommendation is taken whatever the try's number; a
 //// give-up is its own ending, with its own failure, and reads as one.
 
@@ -16,10 +16,9 @@ import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
 import support/expecting.{
-  ana, attempt, deliver, desk, expect, expectation, failed, gave_up, head,
-  invariants, key, kinds, minutes, newer_attempt, notices, open15, opened,
+  abandon, ana, attempt, deliver, desk, expect, expectation, failed, gave_up,
+  head, invariants, key, kinds, minutes, newer_attempt, notices, open15, opened,
   proposal, proposal_saying, read, sent, settle, supersede, t, wake_times,
-  withdraw,
 }
 import support/proposing
 import support/world.{type World}
@@ -29,7 +28,7 @@ import support/world.{type World}
 type Ending {
   Lapsed
   LapsedUnwritten
-  WithdrawnBy
+  AbandonedBy
   GaveUpBy
   SupersededBy
 }
@@ -44,8 +43,8 @@ fn ended(w: World, ending: Ending) -> Attempt {
       Nil
     }
     LapsedUnwritten -> world.at(w, minutes(20))
-    WithdrawnBy -> {
-      let assert Ok(Ended(_)) = withdraw(w, "moot")
+    AbandonedBy -> {
+      let assert Ok(Ended(_)) = abandon(w, "moot")
       Nil
     }
     GaveUpBy -> {
@@ -61,7 +60,7 @@ fn ended(w: World, ending: Ending) -> Attempt {
 fn cause_of(ending: Ending) -> ending.ExpiryCause {
   case ending {
     Lapsed | LapsedUnwritten -> DeadlinePassed
-    WithdrawnBy -> ending.Abandoned("moot")
+    AbandonedBy -> ending.Abandoned("moot")
     GaveUpBy -> ending.GaveUp(expecting.gave_up_failure())
     SupersededBy -> Superseded(expecting.event)
   }
@@ -132,7 +131,7 @@ fn late_is_inert(ending: Ending) {
   assert again.status == occurrence.Expired(cause)
   let assert Ok(Recommended(_)) =
     expect(w, expectation(decisions.Within(minutes(15))))
-  let assert Ok(Recommended(_)) = withdraw(w, "again")
+  let assert Ok(Recommended(_)) = abandon(w, "again")
   let assert Ok(Recommended(other)) =
     settle(w, a, Recommend(proposing.bare(proposal_saying("other"))))
   assert other.recommendation.output == "Olá"
@@ -162,8 +161,8 @@ pub fn late_after_a_give_up_is_inert_test() {
   late_is_inert(GaveUpBy)
 }
 
-pub fn late_after_a_withdrawal_is_inert_test() {
-  late_is_inert(WithdrawnBy)
+pub fn late_after_an_abandon_is_inert_test() {
+  late_is_inert(AbandonedBy)
 }
 
 pub fn late_after_a_lapse_is_inert_test() {
@@ -179,13 +178,13 @@ pub fn late_after_an_unwritten_lapse_is_inert_test() {
 pub fn recommend_once_after_a_give_up_writes_nothing_test() {
   let w = world.new()
   let _ = ended(w, GaveUpBy)
-  assert world.in_tx(w, proposing.recommend_once(
+  assert world.in_tx(w, proposing.recommend_once_standing(
       desk(),
       _,
       key:,
       proposal: proposal(),
     ))
-    == Error(decisions.EndedBefore(ending.GaveUp(expecting.gave_up_failure())))
+    == Ok(Ended(ending.GaveUp(expecting.gave_up_failure())))
   assert kinds(w) == ["expected", "attempt_failed", "expired"]
   assert notices(w) == 1
   invariants(w)
@@ -345,12 +344,12 @@ pub fn follower_of_a_supersession_test() {
   )
 }
 
-pub fn follower_of_a_withdrawal_test() {
-  follower(WithdrawnBy, decisions.EndedBefore(ending.Abandoned("moot")))
+pub fn follower_of_an_abandon_test() {
+  follower(AbandonedBy, decisions.EndedBefore(ending.Abandoned("moot")))
 }
 
 /// `read` on a key that gave up refuses it as given up, with the failure
-/// (fix c): a withdrawal whose reason is "gave up" stays a withdrawal.
+/// (fix c): an abandon whose reason is "gave up" stays an abandon.
 pub fn follower_of_a_give_up_reads_a_give_up_test() {
   follower(
     GaveUpBy,
@@ -358,7 +357,7 @@ pub fn follower_of_a_give_up_reads_a_give_up_test() {
   )
   let w = world.new()
   let _ = open15(w)
-  let assert Ok(Ended(_)) = withdraw(w, "gave up")
+  let assert Ok(Ended(_)) = abandon(w, "gave up")
   assert world.in_tx(w, decisions.read(desk(), _, occurrence: key))
     == Error(decisions.EndedBefore(ending.Abandoned("gave up")))
 }

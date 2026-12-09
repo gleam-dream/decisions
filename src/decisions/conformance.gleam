@@ -771,7 +771,6 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
     within(adapter, fn(tx) {
       recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
     }),
   )
   // The same key again finds what the first admission made.
@@ -779,7 +778,6 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
     within(adapter, fn(tx) {
       recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
     }),
   )
   use Nil <- result.try(
@@ -841,7 +839,6 @@ fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
         proposal_reading(reads, explanation),
       )
       |> result.map(fn(returned) { string.inspect(returned.recommendation) })
-      |> result.map_error(decisions.describe)
     }),
   )
   use known <- read_occurrence(adapter, desk, key)
@@ -881,7 +878,6 @@ fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
     within(adapter, fn(tx) {
       recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
     }),
   )
   use Nil <- result.try({
@@ -913,7 +909,6 @@ fn early_wake(adapter: Adapter(tx)) -> Result(Nil, String) {
     within(adapter, fn(tx) {
       recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
     }),
   )
   use Nil <- result.try({
@@ -986,7 +981,6 @@ fn desk_wakes(adapter: Adapter(tx)) -> Result(Nil, String) {
     within(adapter, fn(tx) {
       recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
     }),
   )
   let mine = fn(tx) {
@@ -1209,7 +1203,7 @@ fn recommended_once(
   key: String,
   name: String,
   proposal: decisions.Proposal(String),
-) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
+) -> Result(occurrence.Occurrence(String), String) {
   let expectation =
     decisions.expectation(
       trigger: Trigger("conformance", name),
@@ -1227,9 +1221,9 @@ fn recommended_once(
     )
   {
     Ok(decisions.Recommended(found)) -> Ok(found)
-    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
-    Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
-    Error(refusal) -> Error(refusal)
+    Ok(standing) ->
+      Error("recommend_once left no occurrence: " <> string.inspect(standing))
+    Error(refusal) -> Error(decisions.describe(refusal))
   }
 }
 

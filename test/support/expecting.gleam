@@ -13,7 +13,6 @@ import decisions.{
 }
 import decisions/memory
 import decisions/model
-import decisions/occurrence
 import decisions/policy.{AnyoneHolding}
 import decisions/store
 import decisions/testing
@@ -175,7 +174,7 @@ pub fn settle(
   world.in_tx(w, decisions.settle(desk(), _, attempt: a, with: outcome))
 }
 
-pub fn withdraw(w: World, reason: String) {
+pub fn abandon(w: World, reason: String) {
   world.in_tx(w, proposing.abandon(
     desk(),
     _,
@@ -274,15 +273,14 @@ pub fn supersede(w: World) -> Nil {
 }
 
 /// Recommend `proposal` under an expected key as one try: `attempt`, then
-/// `settle` with `Recommend`, both in `tx`. Answers as `recommend_once`
-/// would: the occurrence, or `EndedBefore(cause)` when the expectation
-/// ended before the try was taken.
+/// `settle` with `Recommend`, both in `tx`: the occurrence, or the
+/// standing of a key that was not open (`Ended`), as `settle` answers it.
 pub fn recommend(
   desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
   proposal proposal: proposing.Proposed(o),
-) -> Result(occurrence.Occurrence(o), Refusal) {
+) -> Result(decisions.Standing(o), Refusal) {
   case decisions.attempt(desk, tx, key: proposing.key_of(key)) {
     Ok(Open(try)) ->
       case
@@ -293,13 +291,9 @@ pub fn recommend(
           with: decisions.Recommend(proposing.bare(proposal)),
         )
       {
-        Ok(decisions.Recommended(known)) -> Ok(known)
-        Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
         Ok(Open(_)) -> panic as "a recommendation leaves no try open"
-        Error(refusal) -> Error(refusal)
+        other -> other
       }
-    Ok(decisions.Recommended(known)) -> Ok(known)
-    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
-    Error(refusal) -> Error(refusal)
+    other -> other
   }
 }

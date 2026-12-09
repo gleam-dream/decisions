@@ -76,7 +76,7 @@ pub fn ask(store: Memory, fee: String) -> String {
           ),
         ),
       )
-      |> result.try(clinic.recommended)
+      |> result.map(clinic.recommended)
     })
   waiting.id
 }

@@ -190,7 +190,7 @@ pub fn an_expected_occurrence_expires_at_its_own_deadline_test() {
   assert wake_times(w) == [closes()]
   // The model answers 90 seconds later; the deadline does not move.
   at_seconds(w, 90)
-  let assert Ok(known) = recommend(w, proposal())
+  let assert Ok(decisions.Recommended(known)) = recommend(w, proposal())
   assert known.valid_until == Some(closes())
   assert head(w).due == Some(closes())
   assert wake_times(w) == [closes()]
@@ -217,7 +217,7 @@ pub fn a_verdict_one_second_after_the_deadline_is_refused_test() {
   let w = world.new()
   let assert Ok(_) = expect_by(w, closes())
   at_seconds(w, 90)
-  let assert Ok(_) = recommend(w, proposal())
+  let assert Ok(decisions.Recommended(_)) = recommend(w, proposal())
   let assert Ok(card) =
     world.in_tx(
       w,
@@ -296,7 +296,7 @@ pub fn a_recommendation_after_the_expiry_is_recorded_expired_test() {
   assert notices(w) == 1
   assert wake_times(w) == []
   // Delivered again, the same trigger finds the same occurrence.
-  let assert Ok(again) = recommend(w, proposal())
+  let assert Ok(decisions.Recommended(again)) = recommend(w, proposal())
   assert again.entries == late.entries
   invariants(w)
 }
@@ -342,7 +342,7 @@ pub fn the_point_validity_bounds_the_deadline_test() {
       expectation: expectation(closes()),
     ))
   at_seconds(w, 90)
-  let assert Ok(known) =
+  let assert Ok(decisions.Recommended(known)) =
     world.in_tx(w, expecting.recommend(short, _, key:, proposal: proposal()))
   let hour_later = timestamp.add(world.t0(), duration.seconds(90 + 3600))
   assert known.valid_until == Some(hour_later)
@@ -354,7 +354,7 @@ pub fn a_proposal_never_moves_the_deadline_later_test() {
   let w = world.new()
   let assert Ok(_) = expect_by(w, closes())
   let later = timestamp.add(closes(), duration.hours(1))
-  let assert Ok(known) =
+  let assert Ok(decisions.Recommended(known)) =
     recommend(w, proposing.valid_until(proposal(), at: later))
   assert known.valid_until == Some(closes())
 }
@@ -363,7 +363,7 @@ pub fn a_proposal_may_set_an_earlier_deadline_test() {
   let w = world.new()
   let assert Ok(_) = expect_by(w, closes())
   let earlier = timestamp.add(world.t0(), duration.hours(2))
-  let assert Ok(known) =
+  let assert Ok(decisions.Recommended(known)) =
     recommend(w, proposing.valid_until(proposal(), at: earlier))
   assert known.valid_until == Some(earlier)
   assert wake_times(w) == [earlier]
@@ -619,7 +619,7 @@ pub fn a_hold_accepted_before_the_deadline_is_released_after_it_test() {
       expectation: expectation(closes()),
     ))
   at_seconds(w, day - 600)
-  let assert Ok(known) =
+  let assert Ok(decisions.Recommended(known)) =
     world.in_tx(w, expecting.recommend(held, _, key:, proposal: proposal()))
   let assert occurrence.Held(..) = known.status
   // The hold ends 50 minutes after the deadline; the deadline does not
@@ -676,7 +676,7 @@ pub fn a_key_superseded_before_its_deadline_stays_refused_after_it_test() {
   let before = memory.entries(w.db, key)
   assert committed(w, expecting.recommend(desk(), _, key:, proposal: proposal()))
     |> fn(answer) {
-      answer == Error(decisions.EndedBefore(ending.Superseded("newer_message")))
+      answer == Ok(decisions.Ended(ending.Superseded("newer_message")))
     }
   assert memory.entries(w.db, key) == before
 }

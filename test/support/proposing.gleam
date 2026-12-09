@@ -12,6 +12,7 @@ import decisions/occurrence.{type Occurrence}
 import decisions/vocabulary.{
   type HangsFrom, type Manifest, type Recommendation, type Subject, type Trigger,
 }
+import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 
@@ -91,6 +92,23 @@ pub fn recommend_once(
   once(desk, tx, key_of(key), proposed)
 }
 
+/// `decisions.recommend_once` with the proposal's own expectation, as it
+/// answers: the key's standing, for a key that may have ended.
+pub fn recommend_once_standing(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: String,
+  proposal proposed: Proposed(o),
+) -> Result(decisions.Standing(o), Refusal) {
+  decisions.recommend_once(
+    desk,
+    tx,
+    key: key_of(key),
+    expectation: expectation(proposed),
+    proposal: proposed.proposal,
+  )
+}
+
 fn once(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -107,8 +125,10 @@ fn once(
     )
   {
     Ok(decisions.Recommended(found)) -> Ok(found)
-    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
-    Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
+    Ok(standing) ->
+      panic as {
+        "recommend_once left no occurrence: " <> string.inspect(standing)
+      }
     Error(refusal) -> Error(refusal)
   }
 }
