@@ -376,6 +376,7 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
   let assert Ok(report) = process.receive(reports, 100)
   assert report.failure == telemetry.ModelDeadline
   assert report.occurrence == "m-1"
+  assert report.point == "lab.modelled"
   assert report.correlation == correlation.from_key("m-1")
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
     store.transaction(s, decisions.read(desk, _, occurrence: lab.key_of("m-1")))
