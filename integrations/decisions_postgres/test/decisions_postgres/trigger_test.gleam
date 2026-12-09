@@ -315,7 +315,7 @@ fn tries_expectation(key: String, tries: Int) -> decisions.Expectation {
 pub fn a_contended_store_at_the_snooze_limit_abandons_the_key_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_contended"), policy: kit.proceed())
-  let #(port, abandons) =
+  let #(port, handed) =
     contended(store, failing_tries: always, failing_abandons: 0)
   let desk = kit.desk_over(port, spec)
   let triggers = trigger.new(grind.named(name)) |> trigger.with_snooze_limit(2)
@@ -353,7 +353,7 @@ pub fn a_contended_store_at_the_snooze_limit_abandons_the_key_test() {
   assert reason
     == "set aside: delivered again 2 times without an outcome; the last: "
     <> decisions.describe(decisions.StoreFailed(contention))
-  assert count(abandons) == 1
+  assert abandons(handed) == 1
   kit.check(env, [desk])
 }
 
@@ -364,7 +364,7 @@ pub fn a_failed_abandon_at_the_snooze_limit_is_counted_test() {
   let #(name, store) = kit.store()
   let spec =
     kit.Spec(..kit.spec("trigger_abandon_fails"), policy: kit.proceed())
-  let #(port, abandons) =
+  let #(port, handed) =
     contended(store, failing_tries: always, failing_abandons: 1)
   let desk = kit.desk_over(port, spec)
   let triggers =
@@ -404,7 +404,7 @@ pub fn a_failed_abandon_at_the_snooze_limit_is_counted_test() {
     ended: Some(ending.Abandoned(_)),
     ..,
   )) = standing(env, desk, "k-abandon-fails")
-  assert count(abandons) == 2
+  assert abandons(handed) == 2
   kit.check(env, [desk])
 }
 
@@ -456,7 +456,7 @@ pub fn abandons_refused_until_the_attempts_run_out_leave_the_key_open_test() {
   let #(name, store) = kit.store()
   let spec =
     kit.Spec(..kit.spec("trigger_abandons_refused"), policy: kit.proceed())
-  let #(port, abandons) =
+  let #(port, handed) =
     contended(store, failing_tries: always, failing_abandons: always)
   let desk = kit.desk_over(port, spec)
   let triggers = limited_triggers(name)
@@ -473,7 +473,7 @@ pub fn abandons_refused_until_the_attempts_run_out_leave_the_key_open_test() {
   let assert decisions.NotBegun(occurrence.Pending(ended: None, ..)) =
     standing(env, desk, "k-open")
   // At the limit on both counted attempts, and once more on the last.
-  assert count(abandons) == 3
+  assert abandons(handed) == 3
   kit.check(env, [desk])
 }
 
@@ -482,7 +482,7 @@ pub fn abandons_refused_until_the_attempts_run_out_leave_the_key_open_test() {
 pub fn the_last_counted_abandon_keeps_the_limit_s_reason_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_last_abandon"), policy: kit.proceed())
-  let #(port, abandons) =
+  let #(port, handed) =
     contended(store, failing_tries: always, failing_abandons: 2)
   let desk = kit.desk_over(port, spec)
   let triggers = limited_triggers(name)
@@ -503,7 +503,7 @@ pub fn the_last_counted_abandon_keeps_the_limit_s_reason_test() {
   assert reason
     == "set aside: delivered again 2 times without an outcome; the last: "
     <> decisions.describe(decisions.StoreFailed(contention))
-  assert count(abandons) == 3
+  assert abandons(handed) == 3
   kit.check(env, [desk])
 }
 
@@ -545,21 +545,21 @@ const always = 1_000_000
 
 /// The PostgreSQL port, contended for the first `failing_tries` failed
 /// tries it is handed (an `attempt_failed` entry), and for the first
-/// `failing_abandons` abandons (an `expired` entry). The counter counts the
-/// abandons it was handed.
+/// `failing_abandons` abandons (an `expired` entry). The counter counts
+/// what it was handed: `abandons` and `failed_tries` read it.
 fn contended(
   postgres: decisions_postgres.Store,
   failing_tries failing_tries: Int,
   failing_abandons failing_abandons: Int,
 ) -> #(store.Port(decisions_postgres.Tx), Counter) {
   let port = decisions_postgres.port(postgres)
-  let abandons = new_counter(2, [])
+  let handed = new_counter(2, [])
   let append = fn(tx, id, head, entries: List(store.Stored)) {
     let kinds = list.map(entries, fn(entry) { entry.kind })
     case list.contains(kinds, "attempt_failed") {
       True -> {
-        add(abandons, 2, 1)
-        case get(abandons, 2) <= failing_tries {
+        add(handed, failed_tries_slot, 1)
+        case failed_tries(handed) <= failing_tries {
           True -> Error(contention)
           False -> port.append(tx, id, head, entries)
         }
@@ -568,8 +568,8 @@ fn contended(
         case list.contains(kinds, "expired") {
           False -> port.append(tx, id, head, entries)
           True -> {
-            add(abandons, 1, 1)
-            case count(abandons) <= failing_abandons {
+            add(handed, abandons_slot, 1)
+            case abandons(handed) <= failing_abandons {
               True -> Error(contention)
               False -> port.append(tx, id, head, entries)
             }
@@ -577,7 +577,7 @@ fn contended(
         }
     }
   }
-  #(store.Port(..port, append:), abandons)
+  #(store.Port(..port, append:), handed)
 }
 
 type Counter
@@ -588,8 +588,18 @@ fn new_counter(size: Int, options: List(Nil)) -> Counter
 @external(erlang, "counters", "add")
 fn add(counter: Counter, index: Int, by: Int) -> Nil
 
-fn count(counter: Counter) -> Int {
-  get(counter, 1)
+const abandons_slot = 1
+
+const failed_tries_slot = 2
+
+/// The abandons the contended port was handed.
+fn abandons(handed: Counter) -> Int {
+  get(handed, abandons_slot)
+}
+
+/// The failed tries the contended port was handed.
+fn failed_tries(handed: Counter) -> Int {
+  get(handed, failed_tries_slot)
 }
 
 @external(erlang, "counters", "get")
