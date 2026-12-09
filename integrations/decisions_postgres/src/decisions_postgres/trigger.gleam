@@ -299,16 +299,15 @@ fn deliver(
           // A counted failure. On the last attempt the key is abandoned
           // once more with the limit's reason: the failed abandon is the
           // job's story, not the key's.
-          Error(failed) -> {
-            case last {
-              True -> {
-                let _ = abandon(desk, pool, submitted, reason)
-                Nil
-              }
-              False -> Nil
-            }
-            worker.Failed(reason <> "; abandoning the key failed: " <> failed)
-          }
+          Error(failed) ->
+            counted(
+              desk,
+              pool,
+              submitted,
+              reason:,
+              failed: reason <> "; abandoning the key failed: " <> failed,
+              last:,
+            )
         }
       }
     }
@@ -335,13 +334,16 @@ fn deliver(
         "the try failed; try " <> int.to_string(number) <> " is open",
       )
     }
-    Error(raised) ->
-      counted(desk, pool, submitted, "the try raised: " <> raised, last)
+    Error(raised) -> {
+      let reason = "the try raised: " <> raised
+      counted(desk, pool, submitted, reason:, failed: reason, last:)
+    }
     Ok(Error(refusal)) -> {
       let reason = decisions.describe(refusal)
       case decisions.handling(decisions.DeskRefused(refusal)) {
         decisions.Redeliver -> again(duration.seconds(2), reason)
-        decisions.Backoff -> counted(desk, pool, submitted, reason, last)
+        decisions.Backoff ->
+          counted(desk, pool, submitted, reason:, failed: reason, last:)
         decisions.Drop -> worker.Succeeded("done: " <> reason)
         decisions.SetAside -> {
           let _ = abandon(desk, pool, submitted, reason)
@@ -367,14 +369,16 @@ fn power_of_two(n: Int) -> Int {
   }
 }
 
-/// A counted failure: retried after a backoff; on the last attempt the
-/// key is abandoned and the job ends failed.
+/// A counted failure, `failed` the job's reason: retried after a backoff;
+/// on the last attempt the key is abandoned with `reason` and the job ends
+/// failed.
 fn counted(
   desk: Desk(o, k, Tx),
   pool: decisions_postgres.Pool,
   submitted: Submitted,
-  reason: String,
-  last: Bool,
+  reason reason: String,
+  failed failed: String,
+  last last: Bool,
 ) -> worker.Response(String, String) {
   case last {
     False -> Nil
@@ -383,7 +387,7 @@ fn counted(
       Nil
     }
   }
-  worker.Failed(reason)
+  worker.Failed(failed)
 }
 
 /// Abandon the key, in a transaction of its own. A key no longer open is
