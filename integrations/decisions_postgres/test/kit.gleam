@@ -915,18 +915,3 @@ pub fn tries(n: Int) -> decisions.Tries {
   let assert Ok(tries) = decisions.tries(n)
   tries
 }
-
-/// Abandon the key's expectation as one try: `attempt`, then `settle`
-/// with `Abandon(reason)`. A key that is not open answers its standing.
-pub fn abandon(
-  desk: decisions.Desk(o, k, tx),
-  tx: tx,
-  key key: decisions.Key,
-  reason reason: String,
-) -> Result(decisions.Standing(o), decisions.Refusal) {
-  case decisions.attempt(desk, tx, key:) {
-    Ok(decisions.Open(attempt)) ->
-      decisions.settle(desk, tx, attempt:, with: decisions.Abandon(reason))
-    other -> other
-  }
-}

@@ -282,7 +282,7 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
             })
             |> result.map_error(string.inspect)
           10 ->
-            kit.tx(env, kit.abandon(
+            kit.tx(env, decisions.abandon(
               desk,
               _,
               key: kit.key_of(key),
@@ -466,7 +466,7 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
   assert swept(env) == 0
   // An abandon removes it.
   let assert Ok(decisions.Ended(ending.Abandoned("done"))) =
-    kit.tx(env, kit.abandon(desk, _, key: kit.key_of(a), reason: "done"))
+    kit.tx(env, decisions.abandon(desk, _, key: kit.key_of(a), reason: "done"))
   assert job_of(env, a) == []
   assert swept(env) == 0
   let assert Ok(#(Ended(ending.Abandoned("done")), 1)) = audit(env, desk, a)
