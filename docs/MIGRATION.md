@@ -426,6 +426,9 @@ decisions.abandon(desk, tx, key:, reason: "set aside: " <> reason)
 `decisions.admit(desk, tx, key:, expectation:, enqueue:)` expects the key
 and calls `enqueue` only when the key is newly expected, so a trigger
 delivered twice queues one job; both runtimes' `submit` are this.
+`enqueue` is `fn() -> Result(Nil, e)`, with the runtime's own error, and
+`admit` answers `decisions.AdmitError(e)`: `AdmitRefused(refusal)` when
+the desk refused, `EnqueueFailed(e)` when `enqueue` failed.
 `decisions.attempt_key(attempt)` and `decisions.attempt_point(attempt)`
 read what a try is a try of, so a try needs no second copy of either.
 

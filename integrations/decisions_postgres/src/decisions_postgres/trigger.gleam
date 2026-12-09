@@ -139,38 +139,34 @@ pub fn submit(
 ) -> Result(Standing(o), SubmitRefusal) {
   let tries = tries.count(decisions.expectation_tries(expectation))
   let limit = triggers.snooze_limit
-  let over = tries > limit + 1
   // The limit is checked in `enqueue`, which `admit` runs only for a key
   // newly expected: a repeat answers where the key stands, whatever the
   // limit is now.
   decisions.admit(desk, tx, key:, expectation:, enqueue: fn() {
-    use <- bool.guard(over, Error(over_the_limit))
+    use <- bool.guard(
+      tries > limit + 1,
+      Error(TriesAboveSnoozeLimit(tries:, limit:)),
+    )
     job.new(definition(triggers, desk, never_runs), Submitted(key:, payload:))
     |> job.with_queue(triggers.queue)
     |> grind.submit_in(triggers.jobs, decisions_postgres.connection(tx), _)
     |> result.replace(Nil)
     |> result.map_error(fn(error) {
-      decisions.StoreFailed(store.Unavailable(
-        "the trigger's job was not admitted: "
-        <> grind.describe_submit_error(error),
-      ))
+      Refused(
+        decisions.StoreFailed(store.Unavailable(
+          "the trigger's job was not admitted: "
+          <> grind.describe_submit_error(error),
+        )),
+      )
     })
   })
-  |> result.map_error(fn(refusal) {
-    case over && refusal == over_the_limit {
-      True -> TriesAboveSnoozeLimit(tries:, limit:)
-      False -> Refused(refusal)
+  |> result.map_error(fn(error) {
+    case error {
+      decisions.AdmitRefused(refusal) -> Refused(refusal)
+      decisions.EnqueueFailed(refusal) -> refusal
     }
   })
 }
-
-/// What `enqueue` answers, inside `admit`, for the refusal `submit` gives
-/// as `TriesAboveSnoozeLimit`: only `enqueue` knows the key is newly
-/// expected, and `admit` passes its refusal through as it is.
-const over_the_limit =
-  decisions.StoreFailed(
-    store.Conflict("decisions_postgres/trigger: tries above the snooze limit"),
-  )
 
 /// The Grind worker that works `desk`'s triggers. Register it with
 /// `grind.with_worker` on every node that should work them, with the

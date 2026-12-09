@@ -2375,12 +2375,21 @@ pub fn abandon(
   }
 }
 
+/// Why `admit` admitted nothing: the desk refused, or `enqueue` failed
+/// with the runtime's own error, kept as its type. Either way the
+/// transaction is to roll back.
+pub type AdmitError(e) {
+  AdmitRefused(refusal: Refusal)
+  EnqueueFailed(error: e)
+}
+
 /// Admit a trigger under `key`, in the transaction that learnt of it
 /// (ADR 0101): `expect` the key, and run `enqueue`, in the same
 /// transaction, only when the key was not expected before and is open
 /// now, so a job queue holds at most one job per key and every job has an
-/// expectation. Answers where the key stands. A refusal of `expect` or of
-/// `enqueue` fails the transaction, and nothing is admitted.
+/// expectation. Answers where the key stands. A refusal of `expect`
+/// (`AdmitRefused`) or an error of `enqueue` (`EnqueueFailed`) fails the
+/// transaction, and nothing is admitted.
 ///
 /// Safe to repeat: a key already expected, recommended or ended runs no
 /// `enqueue`, and `expect` still applies an earlier deadline.
@@ -2389,18 +2398,23 @@ pub fn admit(
   tx: tx,
   key key: Key,
   expectation expectation: Expectation,
-  enqueue enqueue: fn() -> Result(Nil, Refusal),
-) -> Result(Standing(o), Refusal) {
+  enqueue enqueue: fn() -> Result(Nil, e),
+) -> Result(Standing(o), AdmitError(e)) {
   // `attempt` locks the key, whether it exists or not, and refuses a key
   // nothing expects without writing.
   use new <- result.try(case attempt(desk, tx, key:) {
     Error(NotExpected) -> Ok(True)
-    Error(refusal) -> Error(refusal)
+    Error(refusal) -> Error(AdmitRefused(refusal))
     Ok(_) -> Ok(False)
   })
-  use standing <- result.try(expect(desk, tx, key:, expectation:))
+  use standing <- result.try(
+    expect(desk, tx, key:, expectation:) |> result.map_error(AdmitRefused),
+  )
   case new, standing {
-    True, Open(_) -> enqueue() |> result.replace(standing)
+    True, Open(_) ->
+      enqueue()
+      |> result.replace(standing)
+      |> result.map_error(EnqueueFailed)
     _, _ -> Ok(standing)
   }
 }

@@ -130,7 +130,7 @@ pub fn admit_fails_with_its_enqueue_test() {
         enqueue: fn() { Error(decisions.NotExpected) },
       ),
     )
-  assert refused == Error(decisions.NotExpected)
+  assert refused == Error(decisions.EnqueueFailed(decisions.NotExpected))
   // The transaction rolled back: nothing was expected.
   assert kinds(w) == []
 }

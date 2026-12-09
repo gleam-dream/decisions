@@ -211,7 +211,13 @@ pub fn submit(
   payload payload: String,
 ) -> Result(Standing(o), Refusal) {
   decisions.admit(desk, tx, key:, expectation:, enqueue: fn() {
-    backlog.submit(tx, key, payload) |> result.map_error(decisions.StoreFailed)
+    backlog.submit(tx, key, payload)
+  })
+  |> result.map_error(fn(error) {
+    case error {
+      decisions.AdmitRefused(refusal) -> refusal
+      decisions.EnqueueFailed(error) -> decisions.StoreFailed(error)
+    }
   })
 }
 
