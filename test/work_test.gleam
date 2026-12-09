@@ -126,3 +126,22 @@ pub fn a_stale_abandon_still_ends_the_key_test() {
     == Ok(Ended(ending.Abandoned("stop")))
   assert list.last(kinds(w)) == Ok("expired")
 }
+
+/// The try is handed the attempt it settles: the key and the point it is
+/// a try of, so a try needs no second copy of either.
+pub fn the_try_is_handed_its_key_and_point_test() {
+  let w = world.new()
+  let _ = open(w, 3)
+  let assert Ok(Open(_)) =
+    decisions.work(
+      expecting.desk(),
+      in: world.in_tx(w, _),
+      key: proposing.key_of(expecting.key),
+      try: fn(attempt) {
+        assert decisions.attempt_key(attempt) == proposing.key_of(expecting.key)
+        assert decisions.attempt_point(attempt)
+          == decisions.name(decisions.point_of(expecting.desk()))
+        failed()
+      },
+    )
+}
