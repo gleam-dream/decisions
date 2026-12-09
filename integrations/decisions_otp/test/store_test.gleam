@@ -160,6 +160,7 @@ pub fn the_asker_does_not_see_their_own_card_test() {
           trigger: Trigger("lab", "refund-1"),
           about: lab.ana,
           recommend_by: decisions.Within(duration.hours(24)),
+          tries: lab.tries(20),
         ),
         proposal: decisions.proposal(
           context: Manifest(refs: [], renderer: "lab-1"),

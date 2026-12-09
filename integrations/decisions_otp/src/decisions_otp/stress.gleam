@@ -416,6 +416,7 @@ fn expect_for_a_day(
       trigger:,
       about: subject,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: tries(),
     ),
   )
   |> result.replace(Nil)
@@ -438,6 +439,7 @@ fn expect_by(
       trigger: Trigger("stress", key),
       about: subject,
       recommend_by: decisions.At(deadline),
+      tries: tries(),
     )
       |> decisions.decided_by(at: deadline),
   )
@@ -594,6 +596,7 @@ fn recommend(
           trigger: Trigger(kind: "stress", id: key),
           about:,
           recommend_by: decisions.Within(duration.hours(24)),
+          tries: tries(),
         ),
         proposal:,
       )
@@ -3472,6 +3475,7 @@ fn ex_expectation(
     trigger: Trigger(kind: "stress", id: key),
     about: ana,
     recommend_by: by,
+    tries: tries(),
   )
 }
 
@@ -4625,4 +4629,12 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
     }),
   )
   invariants(target, [desk])
+}
+
+/// The tries an expectation of this harness allows: more than it fails.
+fn tries() -> decisions.Tries {
+  case decisions.tries(1000) {
+    Ok(tries) -> tries
+    Error(_) -> panic as "a positive count is at least one try"
+  }
 }
