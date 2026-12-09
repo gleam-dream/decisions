@@ -42,7 +42,7 @@ fn first(env: kit.Env) -> String {
           1,
           wire.from_milliseconds(1_800_000_000_000),
           "recommended",
-          "{}",
+          "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}",
         ),
         Stored(2, wire.from_milliseconds(1_800_000_000_001), "released", "{}"),
       ]),

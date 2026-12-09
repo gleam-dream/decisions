@@ -209,7 +209,7 @@ pub fn a_first_entry_holding_a_nul_is_appended_test() {
   let assert Ok([listed]) =
     queue.expectations(env.pool, point: spec.name, limit: 10, after: None)
   assert listed.key == key
-  assert listed.trigger == Some(trigger)
+  assert listed.trigger == trigger
 }
 
 /// A first recommendation whose output is an exact number past a float's

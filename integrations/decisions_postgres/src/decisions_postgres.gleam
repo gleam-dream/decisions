@@ -332,7 +332,8 @@ fn in_transaction(
 ///   or point name longer than `decisions/key.max_bytes` (255), the
 ///   longest key, is refused at once with a `store.Conflict` that says so,
 ///   so that the `NOTIFY` payload, which PostgreSQL limits to 8 000 bytes,
-///   stays bounded. With no entries, the head is
+///   stays bounded; so is a first entry that holds no trigger, since every
+///   record begins with its expectation. With no entries, the head is
 ///   replaced. It also writes the head's ending, failed attempts and
 ///   last failure.
 /// - `schedule` keeps the pending wake-ups whose time is still wanted,
@@ -411,11 +412,14 @@ fn append(
   }
   case
     string.byte_size(id) > key.max_bytes,
-    string.byte_size(head.point) > key.max_bytes
+    string.byte_size(head.point) > key.max_bytes,
+    begins_untriggered(entries)
   {
-    True, _ -> Error(too_long("the occurrence id", id))
-    _, True -> Error(too_long("the point name", head.point))
-    False, False ->
+    True, _, _ -> Error(too_long("the occurrence id", id))
+    _, True, _ -> Error(too_long("the point name", head.point))
+    _, _, True ->
+      Error(store.Conflict("the record's first entry holds no trigger"))
+    False, False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
         "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
@@ -444,7 +448,10 @@ fn append(
         fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
         head.last_failure,
       ))
-      |> pog.parameter(pog.nullable(pog.text, first_trigger(entries)))
+      |> pog.parameter(pog.nullable(
+        pog.text,
+        first_trigger(entries) |> option.from_result,
+      ))
       |> sql.run(tx)
       |> result.replace(Nil)
   }
@@ -457,9 +464,9 @@ fn append(
 /// JSON text it keeps whatever the trigger holds. The event is parsed as
 /// an exact value and only its `trigger` member is decoded, so an output
 /// `gleam/json` refuses (a number past a float's range, `1e400`) does not
-/// hide it. `None` when the entries do not begin the record, or the first
-/// holds no trigger.
-fn first_trigger(entries: List(Stored)) -> Option(String) {
+/// hide it. `Error(Nil)` when the entries do not begin the record, or the
+/// first holds no trigger.
+fn first_trigger(entries: List(Stored)) -> Result(String, Nil) {
   case entries {
     [Stored(seq: 1, event:, ..), ..] ->
       value.parse(event, value.unlimited())
@@ -475,8 +482,15 @@ fn first_trigger(entries: List(Stored)) -> Option(String) {
         |> result.replace_error(Nil)
       })
       |> result.map(fn(trigger) { json.to_string(wire.trigger(trigger)) })
-      |> option.from_result
-    _ -> None
+    _ -> Error(Nil)
+  }
+}
+
+/// Whether `entries` begin a record with an entry that holds no trigger.
+fn begins_untriggered(entries: List(Stored)) -> Bool {
+  case entries {
+    [Stored(seq: 1, ..), ..] -> first_trigger(entries) == Error(Nil)
+    _ -> False
   }
 }
 

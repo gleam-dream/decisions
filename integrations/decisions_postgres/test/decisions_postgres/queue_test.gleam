@@ -329,13 +329,15 @@ pub fn every_query_is_served_by_its_index_at_volume_test() {
     pog.query(
       "INSERT INTO decisions_occurrences
          (id, point, subject_kind, subject_id, status, awaiting, approved,
-          may_not_decide, due, arrived, review_pending, last_seq, attempts)
+          may_not_decide, due, arrived, review_pending, last_seq, attempts,
+          first_trigger)
        SELECT $1 || '-' || n, $1 || '-p' || (n % 20), 'person', 's' || (n % 500),
               CASE WHEN n % 3 = 0 THEN 'released'
                    WHEN n % 7 = 0 THEN 'pending' ELSE 'awaiting' END,
               ARRAY['set' || (n % 10)], ARRAY[]::text[], ARRAY[]::text[],
               clock_timestamp() + (n % 97) * interval '1 minute',
-              clock_timestamp() - n * interval '1 second', n % 50 = 0, 2, 0
+              clock_timestamp() - n * interval '1 second', n % 50 = 0, 2, 0,
+              '{\"kind\":\"volume\",\"id\":\"' || n || '\"}'
        FROM generate_series(1, 10000) AS n",
     )
     |> pog.parameter(pog.text(tag))
@@ -567,7 +569,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
       queue.Expectation(
         key: sooner,
         subject: kit.ana,
-        trigger: Some(trigger),
+        trigger:,
         recommend_by: in_one_hour,
         attempts: 1,
         last_failure: Some(model.Raised("down")),
@@ -575,7 +577,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
       queue.Expectation(
         key: later,
         subject: kit.ana,
-        trigger: Some(trigger),
+        trigger:,
         recommend_by: in_two_hours,
         attempts: 0,
         last_failure: None,
@@ -583,7 +585,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
       queue.Expectation(
         key: latest,
         subject: kit.ana,
-        trigger: Some(trigger),
+        trigger:,
         recommend_by: timestamp.add(now, duration.hours(3)),
         attempts: 0,
         last_failure: None,

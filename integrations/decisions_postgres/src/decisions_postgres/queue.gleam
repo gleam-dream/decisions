@@ -22,7 +22,9 @@
 
 import decisions/model
 import decisions/store.{type Status}
-import decisions/vocabulary.{type Subject, type Trigger, type Validator, Subject}
+import decisions/vocabulary.{
+  type Subject, type Trigger, type Validator, Subject, Trigger,
+}
 import decisions/wire
 import decisions_postgres.{type Pool}
 import decisions_postgres/internal/sql
@@ -327,10 +329,8 @@ pub type Expectation {
   Expectation(
     key: String,
     subject: Subject,
-    /// The trigger of the record's first entry: every record the desk
-    /// writes has one; `None` only on a record written through the port
-    /// whose first entry holds none.
-    trigger: Option(Trigger),
+    /// The trigger of the record's first entry, its expectation's.
+    trigger: Trigger,
     /// When it lapses.
     recommend_by: Timestamp,
     /// Its failed attempts, and the last one's cause.
@@ -376,7 +376,10 @@ pub fn expectations(
     use key <- decode.field(0, decode.string)
     use kind <- decode.field(1, decode.string)
     use subject_id <- decode.field(2, decode.string)
-    use trigger <- decode.field(3, json_column(wire.trigger_decoder()))
+    use trigger <- decode.field(
+      3,
+      json_text(wire.trigger_decoder(), Trigger("", "")),
+    )
     use recommend_by <- decode.field(4, sql.time())
     use attempts <- decode.field(5, decode.int)
     use last_failure <- decode.field(6, json_column(model.cause_decoder()))
@@ -390,6 +393,16 @@ pub fn expectations(
     ))
   })
   |> rows(db)
+}
+
+/// A column of JSON text, decoded with `inner`; `zero` stands in for a
+/// value that does not decode.
+fn json_text(inner: decode.Decoder(a), zero: a) -> decode.Decoder(a) {
+  use text <- decode.then(decode.string)
+  case json.parse(text, inner) {
+    Ok(value) -> decode.success(value)
+    Error(_) -> decode.failure(zero, "a JSON column")
+  }
 }
 
 /// A nullable column of JSON text, decoded with `inner`.

@@ -284,9 +284,10 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
     pog.query(
       "INSERT INTO decisions_occurrences
          (id, point, subject_kind, subject_id, status, awaiting, approved,
-          may_not_decide, arrived, review_pending, last_seq, attempts)
+          may_not_decide, arrived, review_pending, last_seq, attempts,
+          first_trigger)
        VALUES ($1, 'p', 'person', 'ana', 'recommended', '{}', '{}', '{}',
-               clock_timestamp(), false, 1, 0)",
+               clock_timestamp(), false, 1, 0, '{}')",
     )
     |> pog.parameter(pog.text(long))
     |> pog.execute(env.db)
@@ -318,7 +319,14 @@ pub fn an_append_with_no_entries_replaces_the_head_test() {
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, first, [Stored(1, at, "recommended", "{}")]),
+      port.append(_, id, first, [
+        Stored(
+          1,
+          at,
+          "recommended",
+          "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}",
+        ),
+      ]),
     )
   let second = Head(..first, status: store.Awaiting, awaiting: ["finance"])
   let assert Ok(Nil) = kit.within(env, port.append(_, id, second, []))

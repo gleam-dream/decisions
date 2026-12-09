@@ -386,7 +386,14 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
             attempts: 0,
             last_failure: None,
           ),
-          [Stored(1, now, "recommended", "{\"not\":\"a recommendation\"}")],
+          [
+            Stored(
+              1,
+              now,
+              "recommended",
+              "{\"not\":\"a recommendation\",\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}",
+            ),
+          ],
         )
         |> result.map_error(decisions.StoreFailed),
       )

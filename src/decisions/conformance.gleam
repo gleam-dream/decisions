@@ -1316,7 +1316,11 @@ fn stored(seq: Int, kind: String) -> Stored {
     seq:,
     at: wire.from_milliseconds(1_800_000_000_000 + seq * 1000),
     kind:,
-    event: "{\"seq\":" <> int.to_string(seq) <> "}",
+    // Every record begins with its expectation, so its first entry holds a
+    // trigger; a store may refuse one that does not.
+    event: "{\"seq\":"
+      <> int.to_string(seq)
+      <> ",\"trigger\":{\"kind\":\"conformance\",\"id\":\"t\"}}",
   )
 }
 

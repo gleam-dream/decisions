@@ -539,7 +539,7 @@ pub fn the_transaction_helper_classifies_failures_test() {
       1,
       wire.from_milliseconds(1_800_000_000_000),
       "recommended",
-      "{}",
+      "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}",
     ),
   ]
   let append = fn(tx) {
