@@ -9,6 +9,7 @@ import decisions/model
 import decisions/occurrence
 import decisions/policy.{PerCent, Proceed, SomeoneElseHolding, When}
 import decisions/vocabulary.{Manifest, Person, Trigger}
+import gleam/bit_array
 import gleam/option.{None}
 import gleam/string
 import support/policies
@@ -84,6 +85,6 @@ pub fn a_large_raise_is_recorded_within_a_bound_test() {
     })
   let assert Error(model.Failure(cause: model.Raised(reason), ..)) =
     model.run(raising, Manifest(refs: [], renderer: "r"), sources)
-  assert string.byte_size(reason) <= 1024
+  assert bit_array.byte_size(bit_array.from_string(reason)) <= 1024
   assert string.starts_with(reason, "provider body")
 }

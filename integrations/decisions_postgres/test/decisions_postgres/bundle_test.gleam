@@ -19,6 +19,7 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import decisions_postgres.{type Tx}
+import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
@@ -594,8 +595,10 @@ pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
   let desk = orders(env, point, review_point)
   let finance = review(env, review_point, point)
   let tag = kit.tag("order")
-  let id = tag <> string.repeat("k", 255 - string.byte_size(tag))
-  assert string.byte_size(id) == 255
+  let id =
+    tag
+    <> string.repeat("k", 255 - bit_array.byte_size(bit_array.from_string(tag)))
+  assert bit_array.byte_size(bit_array.from_string(id)) == 255
   // The refund is handed over at admission.
   let assert Ok(waiting) =
     kit.tx(env, kit.recommend_once(
@@ -614,7 +617,7 @@ pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
       [pog.text(review_point)],
       decode.string,
     )
-  assert string.byte_size(refund) <= 255
+  assert bit_array.byte_size(bit_array.from_string(refund)) <= 255
   let assert Ok(_) =
     kit.tx(env, fn(tx) {
       use card <- result.try(
