@@ -7,7 +7,7 @@ Recorded on 2026-12-09. Supersedes [ADR-0096](0096-postgres-fences-the-previous-
 ## Decision
 
 - **The libraries carry no code for upgrading from an earlier release.** Each consumer moves itself: it drains its queues, lets open records settle or expire, stops the old nodes, keeps the old data for history, and starts 0.6 on a fresh store.
-- **decisions_postgres ships one baseline migration**, version 1, which creates the 0.6 schema whole on an empty one: the head holds every field of `store.Head`, the kinds and statuses the schema accepts are exactly the core's, the record's rules are constraints that SQL bypassing the core cannot break, and the functions keep their plain names. There is no fence, no backfill and no bound for old records.
+- **decisions_postgres ships one baseline migration**, version 1, which creates the 0.6 schema whole on an empty one: the head holds every field of `store.Head`, and the functions keep their plain names. The database enforces the record's shape: entries numbered without a repeat or a gap, never changed or removed, at most one release, only the core's entry kinds and head statuses, a due time on a pending head and no negative attempt count. It does not read an entry's payload: the core checks it when it writes the entry and when it reads it back. There is no fence, no backfill and no bound for old records.
 - **The core reads only what 0.6 writes.** An `expected` entry always holds `recommend_by`, and `decide_by` when the expectation gives one, each in its own member; `valid_until` is not read. A record that has not begun begins with its expectation, so `Pending.recommend_by` and `attempt_due` are a `Timestamp`, and a pending head always has a due time. Reads decode strictly, as every 0.6 store writes them.
 
 ## Why
