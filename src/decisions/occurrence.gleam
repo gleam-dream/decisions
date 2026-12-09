@@ -433,9 +433,6 @@ fn last_failure(attempts: List(FailedAttempt)) -> Option(model.Cause) {
   |> option.from_result
 }
 
-/// How an expired occurrence ended, as its head keeps it: its expectation
-/// ended before the recommendation, and it began expired with that cause;
-/// or it expired itself after it began.
 /// Whether the recommendation was expected first (`decisions.expect`).
 pub fn was_expected(occurrence: Occurrence(o)) -> Bool {
   list.any(occurrence.entries, fn(entry) {
