@@ -103,11 +103,10 @@ pub fn tries(count: Int) -> decisions.Tries {
 
 /// The occurrence `recommend_once` recommended, or why there is none.
 pub fn recommended(
-  standing: decisions.Standing(o),
+  once: decisions.Once(o),
 ) -> Result(Occurrence(o), decisions.Refusal) {
-  case standing {
-    decisions.Recommended(known) -> Ok(known)
-    decisions.Ended(cause) -> Error(decisions.EndedBefore(cause))
-    decisions.Open(_) -> Error(decisions.NotExpected)
+  case once {
+    decisions.OnceRecommended(known) -> Ok(known)
+    decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
   }
 }

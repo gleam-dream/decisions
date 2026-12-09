@@ -32,6 +32,7 @@ import decisions/ending
 import decisions/entry
 import decisions/internal/exact
 import decisions/item_policy
+import decisions/key.{type Key}
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
@@ -1082,7 +1083,7 @@ pub fn example_to_json(
   let plain = fn(name: String, item: Json) { #(name, exact.from_json(item)) }
   value.Object([
     plain("format", json.string("decision-example.v2")),
-    plain("occurrence", json.string(known.id)),
+    plain("occurrence", json.string(key.to_string(known.id))),
     plain("point", json.string(known.point)),
     plain("as_of", wire.time(example.as_of)),
     plain("renderer", json.string(known.context.renderer)),
@@ -1306,7 +1307,7 @@ pub type Replay {
     tally: Tally,
     /// Occurrences the candidate could not answer, as
     /// `#(occurrence, failure)`: a read the record does not hold, for one.
-    unanswered: List(#(String, Failure)),
+    unanswered: List(#(Key, Failure)),
   )
 }
 
@@ -1368,7 +1369,7 @@ pub type BundleReplay {
     tally: BundleTally,
     /// Occurrences the candidate could not answer, as in `Replay`. They
     /// count nowhere in `tally`, not even in `proposed`.
-    unanswered: List(#(String, Failure)),
+    unanswered: List(#(Key, Failure)),
   )
 }
 
@@ -1452,10 +1453,11 @@ pub fn candidate_under(
   )
 }
 
-/// How triggers fared before a recommendation, for coverage: of the
-/// records read, every one of which began with an expectation;
-/// how many were recommended before their expectation ended; how
-/// many ended before anything was recommended, by how they ended: a newer event superseded it, it lapsed
+/// How triggers fared before a recommendation, for coverage: how many
+/// records were read (`records`), every one of which began with an
+/// expectation; how many were recommended before their expectation ended;
+/// how many ended before anything was recommended, by how they ended: a
+/// newer event superseded it, it lapsed
 /// at its own deadline (the expiry written: a record lapsed by the clock
 /// whose wake-up has not run yet still counts as expected), the
 /// application withdrew it or gave up; and how many are still expected
@@ -1463,10 +1465,10 @@ pub fn candidate_under(
 /// good). A record counts by the ending before its recommendation also
 /// when a late recommendation came after it, so a withdrawal or a give-up
 /// is never hidden by a model that answered too late. The columns other
-/// than `expected` partition it: each record counts in exactly one.
+/// than `records` partition it: each record counts in exactly one.
 pub type Coverage {
   Coverage(
-    expected: Int,
+    records: Int,
     recommended_in_time: Int,
     superseded_before: Int,
     lapsed_before: Int,
@@ -1481,7 +1483,7 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
   // A record counts by how its expectation ended before anything was
   // recommended, whether or not a late recommendation came after, and one
   // recommended before any ending counts as recommended in time, so the
-  // columns partition `expected`.
+  // columns partition `records`.
   let ended = fn(sum: Coverage, cause: Option(ending.ExpiryCause)) {
     case cause {
       Some(ending.Superseded(_)) ->
@@ -1496,7 +1498,7 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
     }
   }
   list.fold(records, Coverage(0, 0, 0, 0, 0, 0, 0), fn(sum, record) {
-    let sum = Coverage(..sum, expected: sum.expected + 1)
+    let sum = Coverage(..sum, records: sum.records + 1)
     case record {
       decisions.Begun(known) ->
         case occurrence.ended_before(known) {

@@ -92,14 +92,34 @@ pub fn a_page_orders_by_due_time_and_leaves_out_what_is_not_mine_test() {
     ))
   // Bia gives the first of two approvals.
   let assert Ok(_) =
-    kit.tx(env, kit.open_and_decide(four_desk, _, four_1, bia, Approve))
+    kit.tx(env, kit.open_and_decide(
+      four_desk,
+      _,
+      decisions.key_to_string(four_1),
+      bia,
+      Approve,
+    ))
   let ids = fn(validator) {
     let assert Ok(page) =
       queue.page(env.pool, for: validator, limit: 50, after: None)
     list.map(page, fn(card) { card.occurrence })
   }
-  assert ids(bia) == [short_1, short_2, long_1, open_1, asked.id]
-  assert ids(caio) == [short_1, short_2, long_1, open_1, four_1]
+  assert ids(bia)
+    == [
+      short_1,
+      short_2,
+      long_1,
+      open_1,
+      asked.id,
+    ]
+  assert ids(caio)
+    == [
+      short_1,
+      short_2,
+      long_1,
+      open_1,
+      four_1,
+    ]
   // Pages follow on from the last card.
   let assert Ok([first, second]) =
     queue.page(env.pool, for: caio, limit: 2, after: None)
@@ -160,7 +180,7 @@ pub fn counts_subjects_reviews_and_positions_test() {
     kit.tx(env, kit.open_and_decide(
       waiting_desk,
       _,
-      one,
+      decisions.key_to_string(one),
       kit.finance("bia"),
       Approve,
     ))
@@ -173,7 +193,11 @@ pub fn counts_subjects_reviews_and_positions_test() {
   assert last.occurrence == released.id
   let assert Ok(reviews) = queue.review_queue(env.pool, sampled.name, limit: 10)
   assert reviews == [released.id]
-  let assert Ok(positions) = queue.positions(env.pool, [one, kit.tag("absent")])
+  let assert Ok(positions) =
+    queue.positions(env.pool, [
+      one,
+      kit.key_of(kit.tag("absent")),
+    ])
   let assert [#(id, seq)] = positions
   assert id == one
   assert seq >= 4
@@ -237,13 +261,20 @@ pub fn point_pages_reviews_and_exports_test() {
       None,
       [],
     )
-  assert all == list.sort(mine, string.compare)
+  assert list.map(all, decisions.key_to_string)
+    == list.sort(list.map(mine, decisions.key_to_string), string.compare)
   // Settled since a time: decide three, then read them in pages of two.
   let since = kit.now(env)
   let decided =
     list.map(list.take(mine, 3), fn(id) {
       let assert Ok(_) =
-        kit.tx(env, kit.open_and_decide(one_desk, _, id, viewer, Approve))
+        kit.tx(env, kit.open_and_decide(
+          one_desk,
+          _,
+          decisions.key_to_string(id),
+          viewer,
+          Approve,
+        ))
       id
     })
   let assert Ok(first) =
@@ -264,17 +295,20 @@ pub fn point_pages_reviews_and_exports_test() {
       after: Some(last_settled),
     )
   let settled = list.append(first, second)
-  assert list.sort(list.map(settled, fn(s) { s.occurrence }), string.compare)
-    == list.sort(decided, string.compare)
+  assert list.sort(
+      list.map(settled, fn(s) { decisions.key_to_string(s.occurrence) }),
+      string.compare,
+    )
+    == list.sort(list.map(decided, decisions.key_to_string), string.compare)
   assert list.all(settled, fn(s) { s.status == store.Released })
   kit.check(env, [one_desk, other_desk, sampled_desk])
 }
 
 fn page_through(
-  read: fn(option.Option(String)) -> List(String),
-  after: option.Option(String),
-  found: List(String),
-) -> List(String) {
+  read: fn(option.Option(decisions.Key)) -> List(decisions.Key),
+  after: option.Option(decisions.Key),
+  found: List(decisions.Key),
+) -> List(decisions.Key) {
   case read(after) {
     [] -> found
     page -> {
@@ -294,13 +328,15 @@ pub fn every_query_is_served_by_its_index_at_volume_test() {
     pog.query(
       "INSERT INTO decisions_occurrences
          (id, point, subject_kind, subject_id, status, awaiting, approved,
-          may_not_decide, due, arrived, review_pending, last_seq, attempts)
+          may_not_decide, due, arrived, review_pending, last_seq, attempts,
+          first_trigger)
        SELECT $1 || '-' || n, $1 || '-p' || (n % 20), 'person', 's' || (n % 500),
               CASE WHEN n % 3 = 0 THEN 'released'
                    WHEN n % 7 = 0 THEN 'pending' ELSE 'awaiting' END,
               ARRAY['set' || (n % 10)], ARRAY[]::text[], ARRAY[]::text[],
               clock_timestamp() + (n % 97) * interval '1 minute',
-              clock_timestamp() - n * interval '1 second', n % 50 = 0, 2, 0
+              clock_timestamp() - n * interval '1 second', n % 50 = 0, 2, 0,
+              '{\"kind\":\"volume\",\"id\":\"' || n || '\"}'
        FROM generate_series(1, 10000) AS n",
     )
     |> pog.parameter(pog.text(tag))
@@ -531,25 +567,25 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
   assert all
     == [
       queue.Expectation(
-        key: sooner,
+        key: kit.key_of(sooner),
         subject: kit.ana,
-        trigger: Some(trigger),
+        trigger:,
         recommend_by: in_one_hour,
         attempts: 1,
         last_failure: Some(model.Raised("down")),
       ),
       queue.Expectation(
-        key: later,
+        key: kit.key_of(later),
         subject: kit.ana,
-        trigger: Some(trigger),
+        trigger:,
         recommend_by: in_two_hours,
         attempts: 0,
         last_failure: None,
       ),
       queue.Expectation(
-        key: latest,
+        key: kit.key_of(latest),
         subject: kit.ana,
-        trigger: Some(trigger),
+        trigger:,
         recommend_by: timestamp.add(now, duration.hours(3)),
         attempts: 0,
         last_failure: None,

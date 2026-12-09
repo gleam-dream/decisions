@@ -186,7 +186,8 @@ pub fn c2_a_consulting_step_asks_and_wake_never_loops_test() {
   assert memory.transaction(db, decisions.wake(desk, _, w.id))
     == Ok(decisions.NothingDue)
   let #(_, handler) = decisions.waker(desk)
-  assert memory.transaction(db, handler(_, w.id)) == Ok(None)
+  assert memory.transaction(db, handler(_, decisions.key_to_string(w.id)))
+    == Ok(None)
   world.invariants_hold(world.World(..world.new(), db:), [
     testing.audit_record(desk),
   ])
@@ -630,7 +631,11 @@ pub fn c14_interface_corrections_test() {
     ))
     |> result.replace(Nil)
     == Error(decisions.KeyTaken("probe.point"))
-  assert memory.transaction(db, decisions.read(b, _, occurrence: "k"))
+  assert memory.transaction(db, decisions.read(
+      b,
+      _,
+      occurrence: proposing.key_of("k"),
+    ))
     |> result.replace(Nil)
     == Error(decisions.UnknownOccurrence)
 

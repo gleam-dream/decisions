@@ -321,7 +321,7 @@ pub fn recommend(
 /// here; if the tool refused, the whole transaction would roll back.
 pub fn approve(
   store: Memory,
-  id: String,
+  id: decisions.Key,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
@@ -541,7 +541,7 @@ import gleam/result
 /// First request: show the card, and give the page its ticket.
 pub fn show(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   to validator: Validator,
 ) -> Result(Ticket, decisions.Refusal) {
   memory.transaction(store, fn(tx) {
@@ -726,7 +726,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
 
 pub fn approve(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   by validator: Validator,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
@@ -803,7 +803,11 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   )
 }
 
-pub fn approve(store: Memory, id: String, by validator: Validator) -> String {
+pub fn approve(
+  store: Memory,
+  id: decisions.Key,
+  by validator: Validator,
+) -> String {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
       decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
@@ -873,7 +877,7 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
 /// Bia takes back a refund the policy let proceed, within its window.
 pub fn take_back(
   store: Memory,
-  id: String,
+  id: decisions.Key,
 ) -> Result(occurrence.Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, decisions.withdraw_as(
     desk(),
@@ -1121,7 +1125,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
         decisions.open(
           plans(),
           tx,
-          occurrence: "deploy-9",
+          occurrence: clinic.key("deploy-9"),
           by: rita,
           latest: fn(ref) { ref.revision },
         ),
@@ -1368,7 +1372,11 @@ pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
         name: "invoicer",
         guard: fn(_, _) { Ok([]) },
         execute: fn(tx, released) {
-          memory.put(tx, "invoiced", decisions.occurrence_of(released))
+          memory.put(
+            tx,
+            "invoiced",
+            decisions.key_to_string(decisions.occurrence_of(released)),
+          )
           Ok(Nil)
         },
       )
@@ -1435,7 +1443,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       use card <- result.try(decisions.open(
         orders(),
         tx,
-        occurrence: "order-77",
+        occurrence: clinic.key("order-77"),
         by: Validator("ana", ["operators"]),
         latest:,
       ))
@@ -1455,7 +1463,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       use card <- result.try(decisions.open(
         invoice_review(),
         tx,
-        occurrence: "order-77/invoice/1",
+        occurrence: clinic.key("order-77/invoice/1"),
         by: Validator("bo", ["finance"]),
         latest:,
       ))
@@ -1473,10 +1481,14 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
     memory.transaction(store, decisions.wake(
       orders(),
       _,
-      occurrence: "order-77",
+      occurrence: clinic.key("order-77"),
     ))
   let assert Ok(order) =
-    memory.transaction(store, decisions.read(orders(), _, "order-77"))
+    memory.transaction(store, decisions.read(
+      orders(),
+      _,
+      clinic.key("order-77"),
+    ))
   let assert Ok(sent) =
     memory.transaction(store, fn(tx) { Ok(memory.get(tx, "sent")) })
   let assert [#(_, tally)] = learning.bundle_tally([order])
@@ -1530,8 +1542,9 @@ A key has one door. `recommend_once` with the key's expectation and a
 proposal writes both in one append on a key that holds nothing, and such a
 recommendation is never late, even when its `recommend_by` has passed. On a
 key already expected, `recommend_once` is the expectation's redelivery: it
-settles the open try with the proposal, answers `Recommended(first)` or
-`Ended(cause)` when the key has settled, and is refused `ExpectedOtherwise`
+settles the open try with the proposal, answers `OnceRecommended(first)`
+or `OnceEnded(cause)` when the key has settled, and is refused
+`ExpectedOtherwise`
 for another subject, so it cannot take the key from the expectation's own
 redelivery. The proposal names no trigger or subject: the occurrence's are
 its expectation's.
@@ -1592,7 +1605,9 @@ pub fn receive(store: Memory, fee: String) -> Result(Nil, decisions.Refusal) {
 }
 
 /// The transaction that receives a corrected statement.
-pub fn correct(store: Memory) -> Result(List(String), decisions.Refusal) {
+pub fn correct(
+  store: Memory,
+) -> Result(List(decisions.Key), decisions.Refusal) {
   memory.transaction(store, decisions.happened(
     desk(),
     _,
@@ -1812,7 +1827,9 @@ pub fn instruct() -> Gated(Refund, Tx) {
       memory.put(
         tx,
         "instruction:" <> decisions.release_key(released),
-        decisions.occurrence_of(released) <> "|" <> int.to_string(refund.cents),
+        decisions.key_to_string(decisions.occurrence_of(released))
+          <> "|"
+          <> int.to_string(refund.cents),
       )
       Ok(Nil)
     },
@@ -1841,7 +1858,7 @@ pub type Answer {
 /// report.
 pub fn record(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   key: String,
   answer: Answer,
 ) -> Result(Effect, decisions.Refusal) {
@@ -1957,7 +1974,7 @@ pub fn recorded(tx: Tx) -> fn(Ref) -> Result(String, model.Failure) {
 /// page renders, with each input as read and what changed since.
 pub fn card(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   latest: fn(Ref) -> String,
 ) -> Result(#(Dossier, View(Refund)), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
@@ -2208,7 +2225,11 @@ pub fn tell_the_customer(
 ) -> Result(Nil, decisions.HandlerFailure) {
   case record {
     decisions.Begun(refund) -> {
-      store.add(tx, "outbox", "your refund " <> refund.id <> " is settled")
+      store.add(
+        tx,
+        "outbox",
+        "your refund " <> decisions.key_to_string(refund.id) <> " is settled",
+      )
       Ok(Nil)
     }
     decisions.NotBegun(_) -> Ok(Nil)

@@ -53,7 +53,7 @@ pub fn a_committed_append_notifies_its_subscribers_test() {
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
-      made.id,
+      decisions.key_to_string(made.id),
       kit.finance("bia"),
       Approve,
     ))
@@ -79,7 +79,7 @@ pub fn a_committed_append_notifies_its_subscribers_test() {
 /// Receive until the change that put `id` in `status` arrives.
 fn drain_until(
   subject: process.Subject(live.Change),
-  id: String,
+  id: decisions.Key,
   status: String,
 ) -> Nil {
   let assert Ok(change) = process.receive(subject, 5000)
@@ -167,7 +167,7 @@ pub fn the_listener_reconnects_and_polling_shows_what_was_missed_test() {
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
-      first.id,
+      decisions.key_to_string(first.id),
       kit.finance("bia"),
       Approve,
     ))
@@ -222,14 +222,14 @@ fn notification_cost(
       live.subscribe(
         listener,
         process.new_subject(),
-        to: live.Occurrence(tag <> "-" <> int.to_string(from + n)),
+        to: live.Occurrence(kit.key_of(tag <> "-" <> int.to_string(from + n))),
       )
     Nil
   })
   let watched = tag <> "-watched-" <> int.to_string(to)
   let watcher = process.new_subject()
   let assert Ok(pid) =
-    live.subscribe(listener, watcher, to: live.Occurrence(watched))
+    live.subscribe(listener, watcher, to: live.Occurrence(kit.key_of(watched)))
   let before = kit.reductions(pid)
   list.each(kit.int_range(50), fn(seq) {
     let payload =

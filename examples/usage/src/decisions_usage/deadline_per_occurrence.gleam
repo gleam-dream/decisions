@@ -112,7 +112,11 @@ pub fn run() -> #(Bool, String) {
     draft(store, "m-1", "Olá Ana, segue o boleto.")
   memory.set_clock(store, timestamp.add(monday, duration.hours(24)))
   let woken =
-    memory.transaction(store, decisions.wake(desk(), _, occurrence: "reply:m-1"))
+    memory.transaction(store, decisions.wake(
+      desk(),
+      _,
+      occurrence: clinic.key("reply:m-1"),
+    ))
     |> result.map(fn(woken) {
       case woken {
         decisions.Woken(known) -> occurrence.status_name(known.status)

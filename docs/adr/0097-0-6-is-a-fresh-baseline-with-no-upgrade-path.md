@@ -7,7 +7,7 @@ Recorded on 2026-12-09. Supersedes [ADR-0096](0096-postgres-fences-the-previous-
 ## Decision
 
 - **The libraries carry no code for upgrading from an earlier release.** Each consumer moves itself: it drains its queues, lets open records settle or expire, stops the old nodes, keeps the old data for history, and starts 0.6 on a fresh store.
-- **decisions_postgres ships one baseline migration**, version 1, which creates the 0.6 schema whole on an empty one: the head holds every field of `store.Head`, and the functions keep their plain names. The database enforces the record's shape: entries numbered without a repeat or a gap, never changed or removed, at most one release, only the core's entry kinds and head statuses, a due time on a pending head and no negative attempt count. It does not read an entry's payload: the core writes it from its own types and checks it when it reads it back. The write does not test an application's output codec against itself: a `wire.plain` encoder can write an output its own decoder refuses, and the record then reads back `Unreadable`. There is no fence, no backfill and no bound for old records.
+- **decisions_postgres ships one baseline migration**, version 1, which creates the 0.6 schema whole on an empty one: the head holds every field of `store.Head`, and the functions keep their plain names. The database enforces the record's shape: entries numbered without a repeat or a gap, never changed or removed, at most one release, only the core's entry kinds and head statuses, a due time on a pending head, no negative attempt count, an ending exactly on an expired head and a last failure exactly on a head with failed attempts. Its version table is `decisions_postgres_migrations`, a name 0.5 never used, so a 0.5 schema on the `search_path` fails the baseline on its existing tables instead of passing for a 0.6 one. It does not read an entry's payload: the core writes it from its own types and checks it when it reads it back. The write does not test an application's output codec against itself: a `wire.plain` encoder can write an output its own decoder refuses, and the record then reads back `Unreadable`. There is no fence, no backfill and no bound for old records.
 - **The core reads only what 0.6 writes.** An `expected` entry always holds `recommend_by`, and `decide_by` when the expectation gives one, each in its own member; `valid_until` is not read. A record that has not begun begins with its expectation, so `Pending.recommend_by` and `attempt_due` are a `Timestamp`, and a pending head always has a due time. Reads decode strictly, as every 0.6 store writes them.
 
 ## Why
@@ -18,7 +18,9 @@ Recorded on 2026-12-09. Supersedes [ADR-0096](0096-postgres-fences-the-previous-
 ## Verification
 
 - **The shipped SQL is the statements `migrate` runs, and the baseline holds every status and entry kind**: `integrations/decisions_postgres/test/decisions_postgres/migrations_test.gleam`.
-- **The baseline refuses a pending head without a due time, and a head with negative attempts**: `integrations/decisions_postgres/test/decisions_postgres/constraints_test.gleam`.
+- **The baseline refuses a pending head without a due time, a head with negative attempts, an ending that does not match the status, and a last failure that does not match the attempts**: `integrations/decisions_postgres/test/decisions_postgres/constraints_test.gleam`.
+- **A 0.5 schema on the path fails the migration**: `migrations_test`.
+- **A record that does not begin with its expectation does not fold**: `test/endings_test.gleam`.
 - **An `expected` entry without `recommend_by`, or with `valid_until` in its place, does not decode**: `test/stored_expectation_test.gleam`.
 - **A pending head keeps its due time**: the conformance suite (`decisions/conformance`), run against both stores.
 
@@ -28,5 +30,5 @@ Recorded on 2026-12-09. Supersedes [ADR-0096](0096-postgres-fences-the-previous-
 
 ## Consequences
 
-- No rolling upgrade from 0.5 and no in-place migration of a 0.5 schema. A 0.5 schema already at version 1 or later is not recognised: migrate a fresh one.
+- No rolling upgrade from 0.5 and no in-place migration of a 0.5 schema. A migration that finds a 0.5 schema on its path fails and changes nothing: migrate a fresh one.
 - decisions_otp's store is in memory, so a node restarted on 0.6 starts empty.

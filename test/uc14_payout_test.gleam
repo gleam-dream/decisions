@@ -24,6 +24,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/payout.{type Payout, Payout}
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 /// The provider keeps one payout per key, whatever it is sent.
@@ -130,7 +131,7 @@ fn pay_at_provider() -> Gated(Payout, Tx) {
       memory.put(
         tx,
         "instruction:" <> decisions.release_key(released),
-        decisions.occurrence_of(released)
+        decisions.key_to_string(decisions.occurrence_of(released))
           <> "|"
           <> payout.to
           <> "|"
@@ -182,7 +183,8 @@ pub fn the_release_names_the_evidence_its_guard_relied_on_test() {
   world.commit(w.outside, memory.put(_, "account", "open"))
   let assert Ok(evidence) = check_account(w)
   let _ = approved(w, "payout-20")
-  assert occurrence.relied(world.read(w, desk(), "payout-20")) == [evidence]
+  assert occurrence.relied(world.read(w, desk(), proposing.key_of("payout-20")))
+    == [evidence]
 }
 
 pub fn a_provider_that_is_down_refuses_the_release_and_says_so_test() {
@@ -209,7 +211,7 @@ pub fn a_provider_that_is_down_refuses_the_release_and_says_so_test() {
   assert result.map_error(decide(), decisions.describe)
     == Error("nobody has asked the provider whether the account is open")
   // The verdict rolled back with the refusal: the occurrence still waits.
-  assert memory.queue(w.db, "finance") == ["payout-21"]
+  assert memory.queue(w.db, "finance") == [proposing.key_of("payout-21")]
 
   // The provider returns. Stale evidence is refused too.
   world.commit(w.outside, memory.put(_, "account", "open"))
@@ -233,7 +235,8 @@ pub fn a_worker_lost_after_the_provider_accepted_pays_once_test() {
 
   // First delivery: the call succeeds and the worker is lost.
   let _ = provider_pay(w, key, Payout("clinica-x", 50_000))
-  assert occurrence.effect(world.read(w, desk(), "payout-22")) == option.None
+  assert occurrence.effect(world.read(w, desk(), proposing.key_of("payout-22")))
+    == option.None
 
   // Second delivery, same key: the provider answers with the same receipt.
   let receipt = provider_pay(w, key, Payout("clinica-x", 50_000))
@@ -241,11 +244,11 @@ pub fn a_worker_lost_after_the_provider_accepted_pays_once_test() {
     world.in_tx(w, decisions.report(
       desk(),
       _,
-      occurrence: "payout-22",
+      occurrence: proposing.key_of("payout-22"),
       effect: Performed(Ref("provider.receipt", key, receipt)),
     ))
   assert world.all(w.outside, "provider_payouts") == ["clinica-x"]
-  assert occurrence.effect(world.read(w, desk(), "payout-22"))
+  assert occurrence.effect(world.read(w, desk(), proposing.key_of("payout-22")))
     == Some(Performed(Ref("provider.receipt", key, "rcpt-" <> key)))
 }
 
@@ -262,11 +265,11 @@ pub fn an_unknown_outcome_is_recorded_and_settled_by_looking_test() {
     world.in_tx(w, decisions.report(
       desk(),
       _,
-      occurrence: "payout-23",
+      occurrence: proposing.key_of("payout-23"),
       effect: Uncertain("the provider did not answer within 10 s"),
     ))
   let assert Some(Uncertain(_)) =
-    occurrence.effect(world.read(w, desk(), "payout-23"))
+    occurrence.effect(world.read(w, desk(), proposing.key_of("payout-23")))
 
   // Nothing retries blindly. A lookup under the same key settles it.
   let settled = case provider_lookup(w, key) {
@@ -277,7 +280,7 @@ pub fn an_unknown_outcome_is_recorded_and_settled_by_looking_test() {
     world.in_tx(w, decisions.report(
       desk(),
       _,
-      occurrence: "payout-23",
+      occurrence: proposing.key_of("payout-23"),
       effect: settled,
     ))
   let assert Some(Performed(_)) = occurrence.effect(known)

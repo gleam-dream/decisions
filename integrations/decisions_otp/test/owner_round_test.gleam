@@ -34,8 +34,6 @@ fn request(key: String) -> isolated.Request {
   isolated.Request(
     source: "owner_round",
     key: lab.key_of(key),
-    trigger: Trigger("lab", key),
-    about: Subject("person", key),
     context: Manifest(refs: [], renderer: "lab-1"),
     sources: model.recorded(context: [], reads: []),
   )
@@ -81,7 +79,7 @@ pub fn a_precondition_says_skip_or_could_not_check_test() {
     )
   // Neither wrote anything after its expectation.
   assert list.map(["k-1", "k-2"], fn(key) {
-      list.map(store.entries(s, key), fn(stored) { stored.kind })
+      list.map(store.entries(s, lab.key_of(key)), fn(stored) { stored.kind })
     })
     == [["expected"], ["expected"]]
 }
@@ -146,7 +144,9 @@ pub fn the_runtime_retries_a_precondition_that_could_not_check_test() {
     )
   assert lab.wait_until(
     fn() {
-      list.map(store.entries(s, "check-1"), fn(stored) { stored.kind })
+      list.map(store.entries(s, lab.key_of("check-1")), fn(stored) {
+        stored.kind
+      })
       |> list.contains("recommended")
       && store.backlog(s).claim_trigger() == Ok(None)
     },
@@ -194,7 +194,7 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
   assert failure.evidence == [exchange]
   assert attempt.failure.evidence == [exchange]
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
-    store.transaction(s, decisions.read(desk, _, occurrence: "ev-1"))
+    store.transaction(s, decisions.read(desk, _, occurrence: lab.key_of("ev-1")))
   assert recorded.failure.evidence == [exchange]
 }
 
@@ -218,7 +218,7 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
-      request: isolated.Request(..request("ex-1"), about:),
+      request: request("ex-1"),
       model: sound(),
     )
   assert store.queue(s, "finance") == []
@@ -250,10 +250,12 @@ pub fn a_key_superseded_while_its_model_runs_records_nothing_test() {
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
-      request: isolated.Request(..request("sw-1"), about:),
+      request: request("sw-1"),
       model: superseding,
     )
-  assert list.map(store.entries(s, "sw-1"), fn(stored) { stored.kind })
+  assert list.map(store.entries(s, lab.key_of("sw-1")), fn(stored) {
+      stored.kind
+    })
     == ["expected", "expired"]
   assert store.queue(s, "finance") == []
 }
@@ -354,7 +356,11 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
       model: model.new(fn(_, _) {
         store.advance(s, duration.minutes(2))
         let assert Ok(decisions.LapsedBefore(_)) =
-          store.transaction(s, decisions.wake(desk, _, occurrence: "lr-1"))
+          store.transaction(s, decisions.wake(
+            desk,
+            _,
+            occurrence: lab.key_of("lr-1"),
+          ))
         Ok(answer())
       }),
     )
@@ -423,7 +429,7 @@ pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
       isolated.recommend(
         desk,
         in: store.transaction(s, _),
-        request: isolated.Request(..request(submitted.key), about:),
+        request: request(submitted.key),
         model: sound(),
       )
     process.send(answered, attempted)

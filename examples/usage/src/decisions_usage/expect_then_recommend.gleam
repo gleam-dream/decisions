@@ -46,7 +46,9 @@ pub fn receive(store: Memory, fee: String) -> Result(Nil, decisions.Refusal) {
 }
 
 /// The transaction that receives a corrected statement.
-pub fn correct(store: Memory) -> Result(List(String), decisions.Refusal) {
+pub fn correct(
+  store: Memory,
+) -> Result(List(decisions.Key), decisions.Refusal) {
   memory.transaction(store, decisions.happened(
     desk(),
     _,
@@ -93,7 +95,7 @@ pub fn recommend(
 /// The whole topic: the line expected, the correction superseding it, and
 /// the classifier's job finding the key ended before it runs.
 pub fn run() -> #(
-  Result(List(String), decisions.Refusal),
+  Result(List(decisions.Key), decisions.Refusal),
   Result(decisions.Standing(Refund), decisions.Refusal),
 ) {
   let store = memory.new()

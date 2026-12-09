@@ -152,7 +152,8 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
   // A give-up is stored as its own cause.
   case list.contains(appended, "expired"), outcome, state {
     True, OGaveUp, KOpen | True, OGaveUp, KLastTry | True, OFailed, KLastTry -> {
-      let assert Ok(last) = list.last(memory.entries(w.db, expecting.key))
+      let assert Ok(last) =
+        list.last(memory.entries(w.db, proposing.key_of(expecting.key)))
       assert string.contains(last.event, "\"gave_up\"")
     }
     _, _, _ -> Nil

@@ -7,7 +7,7 @@ import decisions_usage/clinic
 import decisions_usage/first_point
 import gleam/result
 
-pub fn outside(store: Memory, id: String) {
+pub fn outside(store: Memory, id: decisions.Key) {
   use card <- result.try(decisions.open(
     first_point.desk(),
     store,

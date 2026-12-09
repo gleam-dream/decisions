@@ -31,6 +31,7 @@
 import decisions.{type Card}
 import decisions/entry
 import decisions/item_policy
+import decisions/key
 import decisions/model.{type Failure, type Reader, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy
@@ -176,7 +177,7 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
     _ -> #([], Approvals(by: [], alternatives: []))
   }
   View(
-    occurrence: shown.id,
+    occurrence: key.to_string(shown.id),
     seen: decisions.ticket(card).seen,
     point: shown.point,
     subject: shown.subject,
@@ -641,7 +642,16 @@ pub fn verdict_to_json(
 
 /// The ticket fields of a card document, read back by a client.
 pub fn ticket_decoder() -> decode.Decoder(decisions.Ticket) {
-  use occurrence <- decode.field("occurrence", decode.string)
+  use occurrence <- decode.field(
+    "occurrence",
+    decode.string
+      |> decode.then(fn(text) {
+        case key.new(text) {
+          Ok(found) -> decode.success(found)
+          Error(_) -> decode.failure(key.stored(""), "Key")
+        }
+      }),
+  )
   use seen <- decode.field("seen", decode.int)
   decode.success(decisions.Ticket(occurrence:, seen:))
 }

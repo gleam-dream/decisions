@@ -176,7 +176,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
         decisions.open(
           plans(),
           tx,
-          occurrence: "deploy-9",
+          occurrence: clinic.key("deploy-9"),
           by: rita,
           latest: fn(ref) { ref.revision },
         ),

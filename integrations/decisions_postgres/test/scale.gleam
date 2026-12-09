@@ -201,7 +201,13 @@ fn h2(
       list.map(share, fn(id) {
         let begun = kit.monotonic_us()
         let assert Ok(_) =
-          kit.tx(env, kit.open_and_decide(desk, _, id, validator, Approve))
+          kit.tx(env, kit.open_and_decide(
+            desk,
+            _,
+            decisions.key_to_string(id),
+            validator,
+            Approve,
+          ))
         kit.monotonic_us() - begun
       })
     })
@@ -257,7 +263,8 @@ fn h3(
     let loads =
       list.map(kit.int_range(40), fn(_) {
         let started = kit.monotonic_us()
-        let assert Ok(rows) = kit.within(env, port.load(_, made.id))
+        let assert Ok(rows) =
+          kit.within(env, port.load(_, decisions.key_to_string(made.id)))
         let assert True = list.length(rows) == size
         kit.monotonic_us() - started
       })
@@ -379,7 +386,7 @@ fn h6(
         let assert Ok(share) = list.drop(shares, n) |> list.first
         list.each(share, fn(id) {
           let assert Ok(_) =
-            kit.tx(env, decisions.read(desk, _, occurrence: id))
+            kit.tx(env, decisions.read(desk, _, occurrence: kit.key_of(id)))
         })
       })
     let wall = kit.monotonic_us() - started

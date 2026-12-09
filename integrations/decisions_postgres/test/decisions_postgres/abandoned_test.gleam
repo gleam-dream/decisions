@@ -155,8 +155,8 @@ fn with_wake_up(
   use env <- kit.run(name, store, kit.options(), [decisions.waker(desk)], [])
   let assert Ok(waiting) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  let #(job, _) = wake_row(env, waiting.id)
-  body(env, store, waiting.id, job)
+  let #(job, _) = wake_row(env, decisions.key_to_string(waiting.id))
+  body(env, store, decisions.key_to_string(waiting.id), job)
 }
 
 /// A settled occurrence of a followed point, and its notice's job.
@@ -171,8 +171,8 @@ fn with_notice(
   use env <- kit.run(name, store, kit.options(), [], [follower])
   let assert Ok(released) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  let #(job, _) = notice_row(env, released.id)
-  body(env, store, released.id, job)
+  let #(job, _) = notice_row(env, decisions.key_to_string(released.id))
+  body(env, store, decisions.key_to_string(released.id), job)
 }
 
 // -- The settlement ---------------------------------------------------------------

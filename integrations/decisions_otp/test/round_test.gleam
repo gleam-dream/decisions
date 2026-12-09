@@ -88,7 +88,7 @@ pub fn a_handler_failure_is_acted_on_by_kind_test() {
                   ),
                 )
               False -> {
-                store.add(tx, "followed", known.id)
+                store.add(tx, "followed", decisions.key_to_string(known.id))
                 Ok(Nil)
               }
             }
@@ -147,7 +147,13 @@ pub fn occurrences_are_read_in_pages_test() {
   let midway = store.now(s)
   store.advance(s, duration.seconds(1))
   let assert Ok(_) =
-    store.transaction(s, lab.open_and_decide(asked, _, "q-1", lab.bia, Approve))
+    store.transaction(s, lab.open_and_decide(
+      asked,
+      _,
+      lab.key_of("q-1"),
+      lab.bia,
+      Approve,
+    ))
   let since =
     pages(
       fn(after) {
@@ -174,7 +180,7 @@ fn pages(
   so_far: List(String),
 ) -> List(String) {
   let page = read(after)
-  let so_far = list.append(so_far, page.ids)
+  let so_far = list.append(so_far, list.map(page.ids, decisions.key_to_string))
   case page.next {
     Some(next) -> pages(read, Some(next), so_far)
     None -> so_far
@@ -341,8 +347,6 @@ pub fn a_precondition_that_fails_recommends_nothing_test() {
     isolated.Request(
       source: "item8",
       key: lab.key_of(key),
-      trigger: Trigger("lab", key),
-      about: lab.ana,
       context: Manifest(refs: [], renderer: "lab-1"),
       sources: model.recorded(context: [], reads: []),
     )
@@ -395,7 +399,7 @@ pub fn a_precondition_that_fails_recommends_nothing_test() {
     )
   // t-1 holds its expectation only; t-2 was recommended.
   assert list.map(["t-1", "t-2"], fn(key) {
-      list.map(store.entries(s, key), fn(stored) { stored.kind })
+      list.map(store.entries(s, lab.key_of(key)), fn(stored) { stored.kind })
     })
     == [["expected"], ["expected", "recommended", "policy_applied", "released"]]
 }
@@ -486,10 +490,11 @@ pub fn the_review_queue_has_a_topic_and_an_index_test() {
   let hints = process.new_subject()
   let assert Ok(_) = store.subscribe(s, live.ToReviews("item11"), hints)
   recommend(s, desk, "r-1")
-  let assert Ok(live.Changed(occurrence: "r-1", ..)) =
+  let assert Ok(live.Changed(occurrence: occurrence, ..)) =
     process.receive(hints, 500)
-  assert store.review_queue_of(s, "item11", 10) == ["r-1"]
-  assert store.review_queue(s) == ["r-1"]
+  assert occurrence == lab.key_of("r-1")
+  assert store.review_queue_of(s, "item11", 10) == [lab.key_of("r-1")]
+  assert store.review_queue(s) == [lab.key_of("r-1")]
 }
 
 /// The default attempt limit is the PostgreSQL runtime's.
@@ -601,6 +606,6 @@ pub fn a_wake_up_meeting_an_unsure_tool_is_backed_off_and_releases_test() {
   assert process.receive(failed, 1000) == Ok(2)
   assert store.backlog(s).aside() == Ok([])
   let assert Ok(known) =
-    store.transaction(s, decisions.read(desk, _, occurrence: "u-1"))
+    store.transaction(s, decisions.read(desk, _, occurrence: lab.key_of("u-1")))
   let assert occurrence.Released(..) = known.status
 }

@@ -138,5 +138,5 @@ pub fn an_expected_entry_without_tries_does_not_decode_test() {
 }
 
 fn world_entries(w: world.World) -> List(Stored) {
-  memory.entries(w.db, expecting.key)
+  memory.entries(w.db, proposing.key_of(expecting.key))
 }

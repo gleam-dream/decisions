@@ -4,6 +4,7 @@
 
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/entry.{type Entry}
+import decisions/key.{type Key}
 import decisions/learning.{Archive}
 import decisions/memory.{type Memory, type Tx}
 import decisions/occurrence.{type Occurrence}
@@ -79,7 +80,7 @@ fn propose(db: Memory, desk, output: String) -> Occurrence(String) {
 
 /// Open the card, say what it comes through when `surface` names it, and
 /// give the verdict with `give` (`decisions.decide` or `decisions.review`).
-fn give(db: Memory, desk, id: String, surface, verdict, give) {
+fn give(db: Memory, desk, id: Key, surface, verdict, give) {
   memory.transaction(db, fn(tx) {
     use card <- result.try(world.open(desk, tx, id, bia))
     let card = case surface {

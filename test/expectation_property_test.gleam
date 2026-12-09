@@ -287,7 +287,7 @@ fn result_unwrap(r: Result(a, b), default: a) -> a {
 /// last entry.
 fn now_for(state: State, key: String) -> Timestamp {
   let clock = memory.now(state.w.db)
-  case list.last(memory.entries(state.w.db, key)) {
+  case list.last(memory.entries(state.w.db, proposing.key_of(key))) {
     Ok(last) ->
       case timestamp.compare(clock, last.at) {
         order.Lt -> last.at
@@ -758,7 +758,8 @@ fn apply(state: State, op: Op) -> State {
 
     WakeNow(key:) -> {
       let now = now_for(state, key)
-      let result = world.in_tx(w, decisions.wake(d, _, occurrence: key))
+      let result =
+        world.in_tx(w, decisions.wake(d, _, occurrence: proposing.key_of(key)))
       let model = m(state, key)
       case model, result {
         Empty, Error(decisions.UnknownOccurrence) -> state
@@ -806,9 +807,13 @@ fn apply(state: State, op: Op) -> State {
       let assert Ok(supersession) = result
       // A late recommendation is already expired: nothing supersedes it.
       list.each(supersession.expired, fn(occ) {
-        case m(state, occ.id) {
+        case m(state, decisions.key_to_string(occ.id)) {
           MRec(late: Some(_), ..) ->
-            fail(state, "happened expired a late recommendation " <> occ.id)
+            fail(
+              state,
+              "happened expired a late recommendation "
+                <> decisions.key_to_string(occ.id),
+            )
           _ -> Nil
         }
       })
@@ -832,7 +837,10 @@ fn apply(state: State, op: Op) -> State {
           }
         })
       case
-        list.sort(supersession.not_begun, string.compare)
+        list.sort(
+          list.map(supersession.not_begun, decisions.key_to_string),
+          string.compare,
+        )
         == list.sort(ended, string.compare)
       {
         True -> state
@@ -912,7 +920,7 @@ fn invariants(state: State, keys: List(String)) -> Nil {
   }
   list.each(keys, fn(key) {
     let model = m(state, key)
-    let stored = memory.entries(w.db, key)
+    let stored = memory.entries(w.db, proposing.key_of(key))
     let kinds = list.map(stored, fn(s) { s.kind })
     let prefix = list.take_while(kinds, fn(k) { k != "recommended" })
     let failures = count(prefix, fn(k) { k == "attempt_failed" })
@@ -992,14 +1000,16 @@ fn invariants(state: State, keys: List(String)) -> Nil {
 fn hidden(state: State, key: String) -> Bool {
   let opens =
     world.in_tx(state.w, fn(tx) {
-      case world.open(desk(), tx, key, world.caio_in_support) {
+      case
+        world.open(desk(), tx, proposing.key_of(key), world.caio_in_support)
+      {
         Ok(_) -> Error(True)
         Error(_) -> Error(False)
       }
     })
   opens == Error(False)
-  && !list.contains(memory.queue(state.w.db, "support"), key)
-  && !list.contains(memory.review_queue(state.w.db), key)
+  && !list.contains(memory.queue(state.w.db, "support"), proposing.key_of(key))
+  && !list.contains(memory.review_queue(state.w.db), proposing.key_of(key))
 }
 
 // -- S19: liveness -------------------------------------------------------------------

@@ -14,8 +14,9 @@ import decisions/wire
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/time/timestamp.{type Timestamp}
+import support/proposing
 
-/// The point `support/mixed.desk` declares.
+/// The point `support/replies.desk` declares.
 pub const point = "replies"
 
 /// Append `events` to the record under `key`, with the head and the
@@ -36,7 +37,7 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
       let assert Ok(stored) =
         list.try_map(added, entry.to_stored(_, wire.text()))
       let #(head, wakes) = case
-        occurrence.fold(key, list.append(prior, added))
+        occurrence.fold(proposing.key_of(key), list.append(prior, added))
       {
         Ok(known) -> #(occurrence.head(known), occurrence.wake_times(known))
         Error(occurrence.NotYet(pending)) -> #(
@@ -55,7 +56,7 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
 pub fn expected(key: String, by: Timestamp) -> Event(String) {
   entry.Expected(
     point:,
-    trigger: Trigger("mixed", key),
+    trigger: Trigger("replies", key),
     subject: Subject("person", key),
     recommend_by: by,
     decide_by: Some(by),
@@ -67,24 +68,24 @@ pub fn expected(key: String, by: Timestamp) -> Event(String) {
 pub fn failed(key: String, failure: model.Failure) -> Event(String) {
   entry.AttemptFailed(
     point:,
-    trigger: Trigger("mixed", key),
+    trigger: Trigger("replies", key),
     subject: Subject("person", key),
     failure:,
   )
 }
 
-/// A recommendation for `key`, as `support/mixed.proposal` proposes it,
+/// A recommendation for `key`, as `support/replies.proposal` proposes it,
 /// decided by `deadline`.
 pub fn recommended(key: String, deadline: Option(Timestamp)) -> Event(String) {
   entry.Recommended(
     point:,
     parent: None,
     requester: None,
-    context: Manifest(refs: [], renderer: "mixed-1"),
+    context: Manifest(refs: [], renderer: "replies-1"),
     recommendation: Recommendation(
       output: "hello " <> key,
-      by: Rules("mixed", "1"),
-      explanation: RuleFired("mixed"),
+      by: Rules("replies", "1"),
+      explanation: RuleFired("replies"),
       signals: [],
       reads: vocabulary.no_reads,
     ),

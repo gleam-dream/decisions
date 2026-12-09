@@ -103,7 +103,7 @@ pub fn the_subject_lock_comes_before_waiting_and_every_record_test() {
   let lock = decisions.subject_lock(point: "lock.reply", subject:)
   let assert Ok(decisions.Supersession(
     expired: [_],
-    not_begun: ["reply:m2"],
+    not_begun: [not_begun],
     unreadable: [],
   )) =
     memory.transaction(db, decisions.happened(
@@ -112,14 +112,15 @@ pub fn the_subject_lock_comes_before_waiting_and_every_record_test() {
       "newer_message",
       about: subject,
     ))
+  assert not_begun == proposing.key_of("reply:m2")
   let assert ["load " <> first, "waiting", ..records] = calls(db)
   assert first == lock
   // Every record is locked after the subject, in `waiting`'s order (a
   // record may be read again once it is locked).
   assert list.unique(records) == ["load reply:m1", "load reply:m2"]
   // The lock id holds nothing and is no record.
-  assert memory.entries(db, lock) == []
-  assert list.key_find(memory.heads(db), lock) == Error(Nil)
+  assert memory.entries(db, proposing.key_of(lock)) == []
+  assert list.key_find(memory.heads(db), proposing.key_of(lock)) == Error(Nil)
 }
 
 pub fn an_undeclared_event_loads_nothing_test() {
@@ -193,13 +194,14 @@ pub fn happened_loads_each_record_once_test() {
       about: subject,
     ))
   world.commit(db, memory.put(_, "calls", ""))
-  let assert Ok(decisions.Supersession(expired:, not_begun: ["reply:e"], ..)) =
+  let assert Ok(decisions.Supersession(expired:, not_begun: [not_begun], ..)) =
     memory.transaction(db, decisions.happened(
       d,
       _,
       "newer_message",
       about: subject,
     ))
+  assert not_begun == proposing.key_of("reply:e")
   assert list.length(expired) == 4
   let lock = decisions.subject_lock(point: "lock.reply", subject:)
   assert calls(db)

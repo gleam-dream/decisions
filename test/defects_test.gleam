@@ -98,7 +98,7 @@ pub fn defect_2_entries_are_stored_in_time_order_test() {
             decisions.open(
               plain,
               tx,
-              occurrence: id,
+              occurrence: proposing.key_of(id),
               by: world.felipe,
               latest: world.unchanged,
             )
@@ -156,7 +156,8 @@ pub fn defect_3_an_early_wake_up_says_when_to_come_back_test() {
   assert world.in_tx(w, decisions.wake(reply.desk(), _, occurrence: drafted.id))
     == Ok(decisions.NotDue(until))
   let #(_, handler) = decisions.waker(reply.desk())
-  assert world.in_tx(w, handler(_, drafted.id)) == Ok(Some(until))
+  assert world.in_tx(w, handler(_, decisions.key_to_string(drafted.id)))
+    == Ok(Some(until))
   assert memory.entries(w.db, drafted.id) == entries
   assert reply.outbox(w) == []
 
@@ -165,7 +166,8 @@ pub fn defect_3_an_early_wake_up_says_when_to_come_back_test() {
   let assert Ok(decisions.Woken(released)) =
     world.in_tx(w, decisions.wake(reply.desk(), _, occurrence: drafted.id))
   let assert occurrence.Released(..) = released.status
-  assert world.in_tx(w, handler(_, drafted.id)) == Ok(None)
+  assert world.in_tx(w, handler(_, decisions.key_to_string(drafted.id)))
+    == Ok(None)
   assert reply.outbox(w) == [reply.draft_text]
 }
 
@@ -481,9 +483,14 @@ pub fn a_failed_attempt_is_on_the_record_test() {
   let assert Ok(after_two) = attempt(model.Raised("crashed"))
   assert expecting.next(after_two) == 3
   let assert Error(decisions.NotRecommended([_, second])) =
-    world.in_tx(w, decisions.read(desk, _, occurrence: "refund-11"))
+    world.in_tx(w, decisions.read(
+      desk,
+      _,
+      occurrence: proposing.key_of("refund-11"),
+    ))
   assert second.failure == model.failure(model.Raised("crashed"))
-  let assert Ok(head) = list.key_find(memory.heads(w.db), "refund-11")
+  let assert Ok(head) =
+    list.key_find(memory.heads(w.db), proposing.key_of("refund-11"))
   assert head.status == store.Pending
 
   let assert Ok(recommended) =
@@ -511,5 +518,5 @@ pub fn a_failed_attempt_is_on_the_record_test() {
 
   // Once something is recommended, a late failure is not recorded.
   let assert Ok(decisions.Recommended(_)) = attempt(model.Raised("late"))
-  assert list.length(memory.entries(w.db, "refund-11")) == 5
+  assert list.length(memory.entries(w.db, proposing.key_of("refund-11"))) == 5
 }

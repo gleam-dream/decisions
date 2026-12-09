@@ -180,11 +180,10 @@ pub fn recommend(
         ),
         proposal:,
       )
-      |> result.try(fn(standing) {
-        case standing {
-          decisions.Recommended(known) -> Ok(known)
-          decisions.Ended(cause) -> Error(decisions.EndedBefore(cause))
-          decisions.Open(_) -> Error(decisions.NotExpected)
+      |> result.try(fn(once) {
+        case once {
+          decisions.OnceRecommended(known) -> Ok(known)
+          decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
         }
       })
     Ok(decisions.Recommended(known)) -> Ok(known)
@@ -197,7 +196,7 @@ pub fn recommend(
 pub fn open_and_decide(
   desk: Desk(String, Ordinary, Tx),
   tx: Tx,
-  id: String,
+  id: decisions.Key,
   validator: vocabulary.Validator,
   verdict: vocabulary.Verdict(String),
 ) -> Result(Occurrence(String), decisions.Refusal) {

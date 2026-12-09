@@ -106,9 +106,8 @@ fn once(
       proposal: proposed.proposal,
     )
   {
-    Ok(decisions.Recommended(found)) -> Ok(found)
-    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
-    Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
+    Ok(decisions.OnceRecommended(found)) -> Ok(found)
+    Ok(decisions.OnceEnded(cause)) -> Error(decisions.EndedBefore(cause))
     Error(refusal) -> Error(refusal)
   }
 }

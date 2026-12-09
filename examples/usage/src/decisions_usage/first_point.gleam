@@ -76,7 +76,7 @@ pub fn recommend(
 /// here; if the tool refused, the whole transaction would roll back.
 pub fn approve(
   store: Memory,
-  id: String,
+  id: decisions.Key,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(

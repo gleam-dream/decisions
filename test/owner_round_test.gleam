@@ -270,18 +270,20 @@ pub fn an_expected_key_superseded_while_the_model_runs_is_refused_test() {
   // While the model runs for req-1, req-2 arrives.
   let assert Ok(decisions.Supersession(
     expired: [],
-    not_begun: ["owner:req-1"],
+    not_begun: [not_begun],
     unreadable: [],
   )) = supersede(db, d)
+  assert not_begun == proposing.key_of("owner:req-1")
   // The model for req-1 finishes: refused, nothing written or released.
-  let before = memory.entries(db, "owner:req-1")
+  let before = memory.entries(db, proposing.key_of("owner:req-1"))
   assert commit(db, d, "owner:req-1") |> result.replace(Nil)
     == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
-  assert memory.entries(db, "owner:req-1") == before
+  assert memory.entries(db, proposing.key_of("owner:req-1")) == before
   assert world.all(db, "paid") == []
   assert decisions.disposition(decisions.EndedBefore(ending.Superseded("x")))
     == decisions.Final
-  let assert Ok(head) = list.key_find(memory.heads(db), "owner:req-1")
+  let assert Ok(head) =
+    list.key_find(memory.heads(db), proposing.key_of("owner:req-1"))
   assert head.status == store.Expired
   audit(db, d)
 }
@@ -305,8 +307,9 @@ pub fn a_failed_attempt_in_between_changes_nothing_test() {
       key: "owner:req-3",
       failure: model.failure(model.Raised("crash")),
     ))
-  let assert Ok(decisions.Supersession(not_begun: ["owner:req-3"], ..)) =
+  let assert Ok(decisions.Supersession(not_begun: [not_begun], ..)) =
     supersede(db, d)
+  assert not_begun == proposing.key_of("owner:req-3")
   assert memory.transaction(db, expecting.fail(
       d,
       _,
@@ -324,15 +327,16 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
   let d = desk(point(), policies.checked(1, [], AnyoneHolding("finance")))
   let assert Ok(Nil) = admit(db, d, "owner:req-4")
   let assert Ok(Nil) = admit(db, d, "owner:req-4")
-  assert list.length(memory.entries(db, "owner:req-4")) == 1
-  let assert Ok(head) = list.key_find(memory.heads(db), "owner:req-4")
+  assert list.length(memory.entries(db, proposing.key_of("owner:req-4"))) == 1
+  let assert Ok(head) =
+    list.key_find(memory.heads(db), proposing.key_of("owner:req-4"))
   assert head.status == store.Pending
   audit(db, d)
   let assert Ok(w) = commit(db, d, "owner:req-4")
   assert list.map(w.entries, fn(e) { e.seq }) == [1, 2, 3]
   // On a recommended key it does nothing.
   let assert Ok(Nil) = admit(db, d, "owner:req-4")
-  assert list.length(memory.entries(db, "owner:req-4")) == 3
+  assert list.length(memory.entries(db, proposing.key_of("owner:req-4"))) == 3
   // Coverage over the records.
   let assert Ok(Nil) = admit(db, d, "owner:req-5")
   let read = fn(key) {
@@ -346,7 +350,7 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
   }
   assert learning.coverage([read("owner:req-4"), read("owner:req-5")])
     == learning.Coverage(
-      expected: 2,
+      records: 2,
       recommended_in_time: 1,
       superseded_before: 0,
       lapsed_before: 0,
@@ -375,7 +379,7 @@ pub fn the_account_of_a_release_carries_its_key_test() {
   assert occurrence.account(released)
     == occurrence.Done(
       final: "80",
-      key: "release:" <> released.id,
+      key: "release:" <> decisions.key_to_string(released.id),
       effect: None,
     )
 }

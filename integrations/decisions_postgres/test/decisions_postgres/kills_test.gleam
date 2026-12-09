@@ -24,7 +24,9 @@ fn blocking(parent: process.Subject(process.Pid)) {
     let written = kit.record_effect(tx, released)
     case
       string.contains(decisions.output(released), "block")
-      && kit.once("block:" <> decisions.occurrence_of(released))
+      && kit.once(
+        "block:" <> decisions.key_to_string(decisions.occurrence_of(released)),
+      )
     {
       True -> {
         process.send(parent, process.self())
@@ -64,7 +66,7 @@ pub fn killed_inside_the_verdict_after_the_tool_wrote_test() {
       kit.tx(env, kit.open_and_decide(
         desk,
         _,
-        waiting.id,
+        decisions.key_to_string(waiting.id),
         kit.finance("bia"),
         Approve,
       ))
@@ -72,7 +74,7 @@ pub fn killed_inside_the_verdict_after_the_tool_wrote_test() {
   let assert Ok(pid) = process.receive(inside, 10_000)
   assert pid == victim
   // While it is open, its write is invisible to everyone else.
-  assert kit.effects_of(env.db, waiting.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 0
   process.kill(victim)
   let assert True =
     kit.eventually(5000, fn() {
@@ -85,7 +87,7 @@ pub fn killed_inside_the_verdict_after_the_tool_wrote_test() {
         Error(_) -> False
       }
     })
-  assert kit.effects_of(env.db, waiting.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 0
   // The killed validator's showing is gone with its transaction, so the
   // record holds only the expectation, the recommendation and the policy's
   // answer.
@@ -96,12 +98,12 @@ pub fn killed_inside_the_verdict_after_the_tool_wrote_test() {
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
-      waiting.id,
+      decisions.key_to_string(waiting.id),
       kit.finance("caio"),
       Approve,
     ))
   let assert occurrence.Released(..) = released.status
-  assert kit.effects_of(env.db, waiting.id) == 1
+  assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 1
   kit.check(env, [desk])
 }
 
@@ -130,7 +132,7 @@ pub fn a_recommender_killed_mid_transaction_leaves_nothing_test() {
   // This load waits for the killed transaction's lock on the key, so it
   // answers only once that transaction rolled back.
   let assert Error(decisions_postgres.Refused(decisions.UnknownOccurrence)) =
-    kit.tx(env, decisions.read(desk, _, occurrence: key))
+    kit.tx(env, decisions.read(desk, _, occurrence: kit.key_of(key)))
   assert kit.effects_of(env.db, key) == 0
   let again = proposal_with(spec.name, spec.name <> "@again")
   let results =
@@ -139,7 +141,7 @@ pub fn a_recommender_killed_mid_transaction_leaves_nothing_test() {
     })
   assert list.all(results, fn(result) {
     case result {
-      Ok(found) -> found.id == key
+      Ok(found) -> found.id == kit.key_of(key)
       Error(_) -> False
     }
   })
@@ -202,7 +204,7 @@ pub fn a_worker_killed_after_commit_is_replayed_and_does_nothing_test() {
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: held.id))
   let assert occurrence.Released(..) = known.status
-  assert kit.effects_of(env.db, held.id) == 1
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
   kit.check(env, [desk])
 }
 
@@ -272,7 +274,9 @@ pub fn a_restart_with_holds_pending_loses_nothing_test() {
       && list.length(jobs) == 40
     })
   assert kit.effects(second.db, held_spec.name) == 30
-  assert list.all(held, fn(id) { kit.effects_of(second.db, id) == 1 })
+  assert list.all(held, fn(id) {
+    kit.effects_of(second.db, decisions.key_to_string(id)) == 1
+  })
   let summary = kit.check(second, [held_desk, waiting_desk])
   assert summary.released == 30
   assert summary.occurrences == 40

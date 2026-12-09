@@ -14,8 +14,8 @@ import gleam/list
 import gleam/option.{Some}
 import gleam/time/duration
 import gleam/time/timestamp
-import support/mixed as written
 import support/proposing
+import support/replies as written
 
 fn store() -> Memory {
   let memory = memory.new()
@@ -29,7 +29,8 @@ fn run(memory: Memory, body: fn(memory.Tx) -> Result(a, e)) -> a {
 }
 
 fn head(memory: Memory, key: String) -> store.Head {
-  let assert Ok(head) = list.key_find(memory.heads(memory), key)
+  let assert Ok(head) =
+    list.key_find(memory.heads(memory), proposing.key_of(key))
   head
 }
 
@@ -37,7 +38,12 @@ fn deliver_wakes(memory: Memory) -> Int {
   let desk = written.desk()
   let due = memory.take_due(memory)
   list.each(due, fn(wake) {
-    let _ = run(memory, decisions.wake(desk, _, occurrence: wake.occurrence))
+    let _ =
+      run(memory, decisions.wake(
+        desk,
+        _,
+        occurrence: proposing.key_of(wake.occurrence),
+      ))
     Nil
   })
   list.length(due)
