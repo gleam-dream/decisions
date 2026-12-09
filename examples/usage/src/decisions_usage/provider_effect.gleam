@@ -78,7 +78,7 @@ pub fn record(
 /// The whole topic: released, then uncertain, then settled by a lookup.
 pub fn run() -> List(String) {
   let store = memory.new()
-  let assert Ok(decisions.Recommended(waiting)) =
+  let assert Ok(decisions.OnceRecommended(waiting)) =
     memory.transaction(store, fn(tx) {
       decisions.recommend_once(
         desk(),

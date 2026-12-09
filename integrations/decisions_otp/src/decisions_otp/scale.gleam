@@ -699,11 +699,10 @@ fn to_key(text: String) -> decisions.Key {
 
 /// The occurrence a standing holds, or the ending that refuses it.
 fn recommended(
-  standing: decisions.Standing(String),
+  once: decisions.Once(String),
 ) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
-  case standing {
-    decisions.Recommended(known) -> Ok(known)
-    decisions.Ended(cause) -> Error(decisions.EndedBefore(cause))
-    decisions.Open(_) -> Error(decisions.NotExpected)
+  case once {
+    decisions.OnceRecommended(known) -> Ok(known)
+    decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
   }
 }

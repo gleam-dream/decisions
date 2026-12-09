@@ -597,7 +597,12 @@ fn recommend(
         ),
         proposal:,
       )
-      |> result.try(recommended)
+      |> result.try(fn(once) {
+        case once {
+          decisions.OnceRecommended(known) -> Ok(known)
+          decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
+        }
+      })
     Ok(decisions.Open(try)) ->
       decisions.settle(
         desk,

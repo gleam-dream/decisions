@@ -1225,9 +1225,8 @@ fn recommended_once(
       recommend_by: decisions.Within(duration.hours(24)),
     )
   case decisions.recommend_once(desk, tx, key:, expectation:, proposal:) {
-    Ok(decisions.Recommended(found)) -> Ok(found)
-    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
-    Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
+    Ok(decisions.OnceRecommended(found)) -> Ok(found)
+    Ok(decisions.OnceEnded(cause)) -> Error(decisions.EndedBefore(cause))
     Error(refusal) -> Error(refusal)
   }
 }

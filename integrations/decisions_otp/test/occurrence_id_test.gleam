@@ -73,8 +73,8 @@ fn recommend(desk, tx) {
       ),
     )
   {
-    Ok(decisions.Recommended(known)) -> Ok(known)
-    Ok(_) -> Error(decisions.NotExpected)
+    Ok(decisions.OnceRecommended(known)) -> Ok(known)
+    Ok(decisions.OnceEnded(cause)) -> Error(decisions.EndedBefore(cause))
     Error(refusal) -> Error(refusal)
   }
 }

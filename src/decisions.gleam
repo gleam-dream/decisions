@@ -1014,21 +1014,21 @@ pub fn take(
     // The delegate's expectation and recommendation, in one append: due
     // now, and never late (ADR 0098).
     Error(occurrence.NoEntries) -> {
-      use expected <- result.try(expected_event(
+      use #(expected, _) <- result.try(expected_event(
         desk,
         expectation(trigger:, about: hand_over.subject, recommend_by: At(now)),
         now,
       ))
-      begin_expected(
+      begin(
         desk,
         tx,
         key,
-        expected,
         proposal(
           context: hand_over.context,
           recommending: hand_over.recommendation,
         )
           |> hanging_from(parent),
+        NewKey(expected:, decide_by: None),
         now,
       )
     }
@@ -1668,16 +1668,16 @@ pub fn key_to_string(key: Key) -> String {
 /// The record a key names always begins with its expectation.
 ///
 /// - **A new key** gets the expectation and the recommendation in one
-///   append, and answers `Recommended(occurrence)`. A recommendation
+///   append, and answers `OnceRecommended(occurrence)`. A recommendation
 ///   written with its expectation is never late, so `recommend_by` does
 ///   not bound it, even when it has already passed (ADR 0098); its
 ///   `decided_by` bounds the decision as it bounds any.
 /// - **A key already expected** is `expect`ed again with this expectation,
 ///   and when the expectation is still open its try is settled with
 ///   `Recommend(proposal)`: the same trigger delivered again finds the
-///   occurrence it made, `Recommended(first)`, and writes nothing; an
-///   ended key answers `Ended(cause)`; another subject, or another trigger
-///   while the key is open, is refused `ExpectedOtherwise`.
+///   occurrence it made, `OnceRecommended(first)`, and writes nothing; an
+///   ended key answers `OnceEnded(cause)`; another subject, or another
+///   trigger while the key is open, is refused `ExpectedOtherwise`.
 ///
 /// Safe under concurrent deliveries because the port locks a key that does
 /// not exist yet. A key another point's occurrence holds is refused
@@ -1701,45 +1701,67 @@ pub fn recommend_once(
   key key: Key,
   expectation expectation: Expectation,
   proposal proposal: Proposal(o),
-) -> Result(Standing(o), Refusal) {
+) -> Result(Once(o), Refusal) {
   use Nil <- result.try(own_proposal(proposal))
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case entries {
     [] -> {
-      use expected <- result.try(expected_event(desk, expectation, now))
-      begin_expected(desk, tx, key, expected, proposal, now)
-      |> result.map(Recommended)
+      use #(expected, _) <- result.try(expected_event(desk, expectation, now))
+      begin(
+        desk,
+        tx,
+        key,
+        proposal,
+        NewKey(expected:, decide_by: expectation.decide_by),
+        now,
+      )
+      |> result.map(OnceRecommended)
     }
-    _ ->
-      case expect_key(desk, tx, key, expectation) {
-        Ok(Open(attempt)) ->
-          settle(desk, tx, attempt:, with: Recommend(proposal))
-        other -> other
+    _ -> {
+      use standing <- result.try(expect_loaded(
+        desk,
+        tx,
+        key,
+        entries,
+        now,
+        expectation,
+      ))
+      case standing {
+        Recommended(found) -> Ok(OnceRecommended(found))
+        Ended(cause) -> Ok(OnceEnded(cause))
+        // Expecting it again wrote at most a nearer deadline: settle the
+        // open try on what is stored now.
+        Open(_) -> {
+          use #(entries, now) <- result.try(fetch(desk, tx, key))
+          case occurrence.fold(key, entries) {
+            Error(occurrence.NotYet(pending)) ->
+              begin(
+                desk,
+                tx,
+                key,
+                proposal,
+                ExpectedKey(prior: entries, pending:),
+                now,
+              )
+              |> result.map(OnceRecommended)
+            _ -> Error(not_a_record())
+          }
+        }
       }
+    }
   }
 }
 
-/// Begin an occurrence on a key that holds nothing: its expectation and
-/// its recommendation in one append. The expectation's `recommend_by` does
-/// not bound a recommendation written with it.
-fn begin_expected(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  key: Key,
-  expected: Event(o),
-  proposal: Proposal(o),
-  now: Timestamp,
-) -> Result(Occurrence(o), Refusal) {
-  begin(
-    desk,
-    tx,
-    key,
-    proposal,
-    [],
-    [entry.Entry(seq: 1, at: now, event: expected)],
-    None,
-    now,
-  )
+/// What `recommend_once` answers: the key's one occurrence, or how its
+/// expectation ended before anything was recommended.
+pub type Once(output) {
+  /// The key's occurrence: the one just recommended, or the one the same
+  /// trigger already made. It began expired when it came after a lapse,
+  /// a withdrawal or a give-up: read its status.
+  OnceRecommended(Occurrence(output))
+  /// The key's expectation ended before anything was recommended, with
+  /// this cause.
+  OnceEnded(ending.ExpiryCause)
 }
 
 /// A proposal an application recommends hangs from no bundle, and its
@@ -1984,7 +2006,8 @@ pub fn expect(
   key key: Key,
   expectation expectation: Expectation,
 ) -> Result(Standing(o), Refusal) {
-  expect_key(desk, tx, key, expectation)
+  use #(entries, now) <- result.try(fetch(desk, tx, key))
+  expect_loaded(desk, tx, key, entries, now, expectation)
 }
 
 /// The `expected` entry of an expectation, its `recommend_by` counted on
@@ -1994,7 +2017,7 @@ fn expected_event(
   desk: Desk(o, k, tx),
   expectation: Expectation,
   now: Timestamp,
-) -> Result(Event(o), Refusal) {
+) -> Result(#(Event(o), Timestamp), Refusal) {
   let by = case expectation.recommend_by {
     Within(span) -> timestamp.add(now, span)
     At(at) -> at
@@ -2007,28 +2030,29 @@ fn expected_event(
     holdable(by) && option.map(expectation.decide_by, holdable) != Some(False),
     BadDeadline,
   ))
-  Ok(entry.Expected(
-    point: desk.point.name,
-    trigger: expectation.trigger,
-    subject: expectation.subject,
-    recommend_by: by,
-    decide_by: expectation.decide_by,
+  Ok(#(
+    entry.Expected(
+      point: desk.point.name,
+      trigger: expectation.trigger,
+      subject: expectation.subject,
+      recommend_by: by,
+      decide_by: expectation.decide_by,
+    ),
+    by,
   ))
 }
 
-/// `expect`, on a key as text.
-fn expect_key(
+/// `expect`, on the entries `fetch` loaded and locked under `key`, at
+/// `now`.
+fn expect_loaded(
   desk: Desk(o, k, tx),
   tx: tx,
   key: Key,
+  entries: List(Entry(o)),
+  now: Timestamp,
   expectation: Expectation,
 ) -> Result(Standing(o), Refusal) {
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
-  use expected <- result.try(expected_event(desk, expectation, now))
-  let by = case expected {
-    entry.Expected(recommend_by:, ..) -> recommend_by
-    _ -> now
-  }
+  use #(expected, by) <- result.try(expected_event(desk, expectation, now))
   let otherwise = fn(trigger, subject) {
     Error(ExpectedOtherwise(trigger:, subject:))
   }
@@ -2179,7 +2203,14 @@ pub fn settle(
       case outcome, pending.ended, occurrence.pending_has_lapsed(pending, now) {
         _, Some(ending.Superseded(_) as cause), _ -> Ok(Ended(cause))
         Recommend(proposal), _, _ ->
-          begin(desk, tx, key, proposal, entries, [], Some(pending), now)
+          begin(
+            desk,
+            tx,
+            key,
+            proposal,
+            ExpectedKey(prior: entries, pending:),
+            now,
+          )
           |> result.map(Recommended)
         _, Some(cause), _ -> Ok(Ended(cause))
         _, None, True -> lapse(desk, tx, key, entries, pending, now)
@@ -2304,6 +2335,15 @@ fn one_content_each(all: List(vocabulary.Reads)) -> Result(Nil, Refusal) {
   |> result.map_error(ContradictoryReads)
 }
 
+/// What a key holds when its occurrence begins: nothing, so its
+/// expectation (`expected`, with the decision deadline it gives) is
+/// written with the recommendation; or an expectation already, with the
+/// entries stored under it.
+type Start(o) {
+  NewKey(expected: Event(o), decide_by: Option(Timestamp))
+  ExpectedKey(prior: List(Entry(o)), pending: occurrence.Pending)
+}
+
 /// Begin an occurrence under `id` with the proposal, after what the record
 /// already holds (`prior`, a record not begun when `pending` is given) and
 /// the entries written with it (`leading`: the expectation of a key that
@@ -2318,11 +2358,23 @@ fn begin(
   tx: tx,
   id: Key,
   proposal: Proposal(o),
-  prior: List(Entry(o)),
-  leading: List(Entry(o)),
-  pending: Option(occurrence.Pending),
+  start: Start(o),
   now: Timestamp,
 ) -> Result(Occurrence(o), Refusal) {
+  let #(prior, leading, pending, decide_by) = case start {
+    NewKey(expected:, decide_by:) -> #(
+      [],
+      [entry.Entry(seq: 1, at: now, event: expected)],
+      None,
+      decide_by,
+    )
+    ExpectedKey(prior:, pending:) -> #(
+      prior,
+      [],
+      Some(pending),
+      pending.decide_by,
+    )
+  }
   let faults =
     fact_faults(desk.point, proposal.recommendation.signals, from: fn(source) {
       case source {
@@ -2333,17 +2385,6 @@ fn begin(
   use Nil <- result.try(check(faults == [], InvalidFacts(faults)))
   // The deadline the occurrence was given itself, on its expectation or
   // its proposal; the point's validity bounds it further.
-  let decide_by = case pending {
-    Some(pending) -> pending.decide_by
-    None ->
-      list.find_map(leading, fn(entry) {
-        case entry.event {
-          entry.Expected(decide_by: Some(at), ..) -> Ok(at)
-          _ -> Error(Nil)
-        }
-      })
-      |> option.from_result
-  }
   let own =
     occurrence.earliest(option.values([decide_by, proposal.valid_until]))
   let deadline =

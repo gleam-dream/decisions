@@ -179,11 +179,10 @@ pub fn recommend(
         ),
         proposal:,
       )
-      |> result.try(fn(standing) {
-        case standing {
-          decisions.Recommended(known) -> Ok(known)
-          decisions.Ended(cause) -> Error(decisions.EndedBefore(cause))
-          decisions.Open(_) -> Error(decisions.NotExpected)
+      |> result.try(fn(once) {
+        case once {
+          decisions.OnceRecommended(known) -> Ok(known)
+          decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
         }
       })
     Ok(decisions.Recommended(known)) -> Ok(known)

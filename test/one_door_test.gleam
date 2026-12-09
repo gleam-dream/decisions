@@ -29,7 +29,7 @@ fn once(
   memory: memory.Memory,
   key: String,
   by: decisions.Deadline,
-) -> Result(decisions.Standing(String), decisions.Refusal) {
+) -> Result(decisions.Once(String), decisions.Refusal) {
   memory.transaction(memory, decisions.recommend_once(
     replies.desk(),
     _,
@@ -43,7 +43,7 @@ fn once(
 /// by the one call.
 pub fn recommend_once_on_a_new_key_writes_the_expectation_first_test() {
   let memory = fresh()
-  let assert Ok(decisions.Recommended(_)) =
+  let assert Ok(decisions.OnceRecommended(_)) =
     once(memory, "new", decisions.Within(duration.hours(1)))
   let assert ["expected", "recommended", ..] = kinds(memory, "new")
 }
@@ -62,7 +62,7 @@ pub fn recommend_once_on_an_expected_key_recommends_it_test() {
         decisions.Within(duration.hours(1)),
       ),
     ))
-  let assert Ok(decisions.Recommended(_)) =
+  let assert Ok(decisions.OnceRecommended(_)) =
     once(memory, "open", decisions.Within(duration.hours(1)))
   let assert ["expected", "recommended", ..] = kinds(memory, "open")
 }
@@ -70,10 +70,10 @@ pub fn recommend_once_on_an_expected_key_recommends_it_test() {
 /// The same call again finds the occurrence and writes nothing.
 pub fn recommend_once_again_writes_nothing_test() {
   let memory = fresh()
-  let assert Ok(decisions.Recommended(first)) =
+  let assert Ok(decisions.OnceRecommended(first)) =
     once(memory, "twice", decisions.Within(duration.hours(1)))
   let written = kinds(memory, "twice")
-  let assert Ok(decisions.Recommended(again)) =
+  let assert Ok(decisions.OnceRecommended(again)) =
     once(memory, "twice", decisions.Within(duration.hours(1)))
   assert again.id == first.id
   assert kinds(memory, "twice") == written
@@ -84,7 +84,7 @@ pub fn recommend_once_again_writes_nothing_test() {
 pub fn a_recommendation_written_with_its_expectation_is_never_late_test() {
   let memory = fresh()
   let past = timestamp.add(replies.t0(), duration.hours(-1))
-  let assert Ok(decisions.Recommended(made)) =
+  let assert Ok(decisions.OnceRecommended(made)) =
     once(memory, "past", decisions.At(past))
   let assert ["expected", "recommended", ..rest] = kinds(memory, "past")
   assert !list.contains(rest, "expired")
@@ -96,7 +96,7 @@ pub fn a_recommendation_written_with_its_expectation_is_never_late_test() {
 /// from it.
 pub fn the_stored_recommendation_repeats_no_trigger_or_subject_test() {
   let memory = fresh()
-  let assert Ok(decisions.Recommended(made)) =
+  let assert Ok(decisions.OnceRecommended(made)) =
     once(memory, "plain", decisions.Within(duration.hours(1)))
   let assert Ok(recommended) =
     memory.entries(memory, proposing.key_of("plain"))
