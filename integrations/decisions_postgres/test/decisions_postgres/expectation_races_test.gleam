@@ -148,7 +148,7 @@ fn audit(
   let last = list.last(before) |> result.map(fn(e) { entry.kind(e.event) })
   let late_allowed = fn(cause) {
     case cause {
-      ending.DeadlinePassed | ending.Withdrawn(_) | ending.GaveUp(_) -> True
+      ending.DeadlinePassed | ending.Abandoned(_) | ending.GaveUp(_) -> True
       _ -> False
     }
   }
@@ -281,7 +281,7 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
             })
             |> result.map_error(string.inspect)
           10 ->
-            kit.tx(env, decisions.withdraw_expectation(
+            kit.tx(env, kit.abandon(
               desk,
               _,
               key: kit.key_of(key),
@@ -461,8 +461,8 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
   assert moved != readmitted
   assert swept(env) == 0
   // A withdrawal removes it.
-  let assert Ok(decisions.Ended(ending.Withdrawn("done"))) =
-    kit.tx(env, decisions.withdraw_expectation(
+  let assert Ok(decisions.Ended(ending.Abandoned("done"))) =
+    kit.tx(env, kit.abandon(
       desk,
       _,
       key: kit.key_of(a),
@@ -470,7 +470,7 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
     ))
   assert job_of(env, a) == []
   assert swept(env) == 0
-  let assert Ok(#(Ended(ending.Withdrawn("done")), 1)) = audit(env, desk, a)
+  let assert Ok(#(Ended(ending.Abandoned("done")), 1)) = audit(env, desk, a)
   // A lost wake-up past its deadline.
   let b = kit.tag("b")
   let deadline =
@@ -513,7 +513,7 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
 fn cause_name(cause: ending.ExpiryCause) -> String {
   case cause {
     ending.DeadlinePassed -> "deadline"
-    ending.Withdrawn(_) -> "withdrawn"
+    ending.Abandoned(_) -> "withdrawn"
     ending.GaveUp(_) -> "gave_up"
     ending.Superseded(_) -> "superseded"
     ending.Recalled -> "recalled"
