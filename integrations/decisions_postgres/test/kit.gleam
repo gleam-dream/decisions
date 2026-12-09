@@ -171,18 +171,29 @@ pub fn run_configured(
   configure: fn(grind.Config) -> grind.Config,
   body: fn(Env) -> a,
 ) -> a {
+  run_configured_on(
+    name,
+    store,
+    pool_config(options.pool_size),
+    options,
+    configure,
+    body,
+  )
+}
+
+/// `run_configured` over a pool of a configuration the test made, so its
+/// workers can name the pool (`decisions_postgres.pool(config.pool_name)`)
+/// before the runtime starts.
+pub fn run_configured_on(
+  name: process.Name(grind.Message),
+  store: Store,
+  config: pog.Config,
+  options: Options,
+  configure: fn(grind.Config) -> grind.Config,
+  body: fn(Env) -> a,
+) -> a {
   let env =
-    start_in(
-      name,
-      store,
-      pool_config(options.pool_size),
-      options,
-      [],
-      [],
-      None,
-      None,
-      configure,
-    )
+    start_in(name, store, config, options, [], [], None, None, configure)
   ensure(fn() { body(env) }, fn() { stop(env) })
 }
 
