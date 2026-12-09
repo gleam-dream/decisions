@@ -186,8 +186,7 @@ pub fn a_trigger_at_its_snooze_limit_abandons_its_key_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_snoozes"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
-  let triggers =
-    trigger.new(grind.named(name)) |> trigger.with_snooze_limit(2)
+  let triggers = trigger.new(grind.named(name)) |> trigger.with_snooze_limit(2)
   let down = model.failure(model.Raised("down"))
   let configure = fn(config) {
     grind.with_worker(
