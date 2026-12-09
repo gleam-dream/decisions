@@ -260,7 +260,8 @@ pub fn an_expected_record_whose_model_keeps_failing_expires_test() {
   assert world.deliver_due(w, wakers()) == 1
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.ended == Some(DeadlinePassed)
-  assert head(w).status == store.Expired
+  assert head(w).status
+    == store.Expired(ending.BeforeRecommendation(DeadlinePassed))
   assert head(w).due == None
   assert notices(w) == 1
   invariants(w)
@@ -469,7 +470,8 @@ pub fn an_expectation_whose_deadline_has_passed_is_written_expired_test() {
   let assert Ok(_) = expect_by(w, closes())
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.ended == Some(DeadlinePassed)
-  assert head(w).status == store.Expired
+  assert head(w).status
+    == store.Expired(ending.BeforeRecommendation(DeadlinePassed))
   assert notices(w) == 1
   assert wake_times(w) == []
   invariants(w)

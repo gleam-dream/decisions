@@ -273,7 +273,7 @@ fn ends_at_once(by: decisions.Deadline) {
   assert kinds(w) == ["expected", "expired"]
   assert notices(w) == 1
   assert wake_times(w) == []
-  assert head(w).status == store.Expired
+  assert store.status_name(head(w).status) == "expired"
   invariants(w)
 }
 

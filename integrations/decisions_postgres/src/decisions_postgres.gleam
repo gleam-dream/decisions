@@ -50,7 +50,7 @@
 //// | Entries follow each other without a gap | Foreign key `decisions_entries_no_gap`: entry `n` references entry `n - 1` of its occurrence |
 //// | At most one release per occurrence | Unique index `decisions_entries_one_release` on released entries |
 //// | Only known entry kinds | Check `decisions_entries_kind`, equal to `decisions/entry.kinds` |
-//// | Only known head statuses | Check `decisions_occurrences_status`, equal to `decisions/store.statuses` |
+//// | Only known head statuses | Check `decisions_occurrences_status`, equal to `decisions/store.status_names` |
 //// | A head holds how it ended exactly when it is expired, and a last failure exactly when it has failed attempts | Checks `decisions_occurrences_ended` and `decisions_occurrences_last_failure` |
 //// | A schema an earlier release made is never taken as this one | The version table, `decisions_postgres_migrations`, has a name no earlier release used, so on such a schema the baseline fails on its existing tables |
 //// | One admission per id, under concurrent deliveries | `load` locks the head row, or an advisory lock on the id when there is no row yet |
@@ -441,7 +441,7 @@ fn append(
       |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.event })))
       |> pog.parameter(pog.nullable(
         fn(ended) { pog.text(json.to_string(ending.to_json(ended))) },
-        head.ended,
+        store.ending_of(head.status),
       ))
       |> pog.parameter(pog.int(head.attempts))
       |> pog.parameter(pog.nullable(
@@ -758,7 +758,7 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use point <- decode.field(at, decode.string)
   use kind <- decode.field(at + 1, decode.string)
   use id <- decode.field(at + 2, decode.string)
-  use status <- decode.field(at + 3, status_decoder())
+  use name <- decode.field(at + 3, decode.string)
   use awaiting <- decode.field(at + 4, decode.list(decode.string))
   use due <- decode.field(at + 5, decode.optional(sql.time()))
   use arrived <- decode.field(at + 6, sql.time())
@@ -766,6 +766,7 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use may_not_decide <- decode.field(at + 8, decode.list(decode.string))
   use review_pending <- decode.field(at + 9, decode.bool)
   use ended <- decode.field(at + 10, json_column(ending.decoder()))
+  use status <- decode.then(status_of(name, ended))
   use attempts <- decode.field(at + 11, decode.int)
   use last_failure <- decode.field(at + 12, json_column(model.cause_decoder()))
   decode.success(Head(
@@ -778,7 +779,6 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
     approved:,
     may_not_decide:,
     review_pending:,
-    ended:,
     attempts:,
     last_failure:,
   ))
@@ -797,12 +797,25 @@ fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
   }
 }
 
-/// A status column, decoded.
-pub fn status_decoder() -> decode.Decoder(store.Status) {
-  use name <- decode.then(decode.string)
-  case store.parse_status(name) {
+/// A head's status from its `status` column at `name` and its `ended`
+/// column at `ended`: an expired status with its ending, any other
+/// without one.
+pub fn status_decoder(
+  name name: Int,
+  ended ended: Int,
+) -> decode.Decoder(store.Status) {
+  use name <- decode.field(name, decode.string)
+  use ended <- decode.field(ended, json_column(ending.decoder()))
+  status_of(name, ended)
+}
+
+fn status_of(
+  name: String,
+  ended: Option(ending.Ending),
+) -> decode.Decoder(store.Status) {
+  case store.status_of(name, ended:) {
     Ok(status) -> decode.success(status)
-    Error(Nil) -> decode.failure(store.Pending, "a head status")
+    Error(Nil) -> decode.failure(store.Pending, "a head status with its ending")
   }
 }
 

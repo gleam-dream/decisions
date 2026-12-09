@@ -29,7 +29,7 @@ pub const lock =
   "SELECT true FROM (SELECT pg_advisory_xact_lock(hashtextextended('decisions-postgres-migrate', 0))) AS l"
 
 /// Every head status the schema accepts. `migrations_test` checks it
-/// against `decisions/store.statuses`.
+/// against `decisions/store.status_names`.
 pub const statuses = [
   "pending", "recommended", "awaiting", "accepted", "held", "released",
   "rejected", "expired", "withdrawn", "refused",

@@ -38,7 +38,6 @@ fn head(
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    ended: None,
     attempts: 0,
     last_failure: None,
   )

@@ -98,7 +98,10 @@ pub fn a_withdrawn_expectation_ends_with_its_reason_test() {
   ])
   let assert decisions.NotBegun(pending) = read_record(memory, "w")
   assert pending.ended == Some(ending.Withdrawn("customer left"))
-  assert occurrence.pending_head(pending).status == store.Expired
+  assert occurrence.pending_head(pending).status
+    == store.Expired(
+      ending.BeforeRecommendation(ending.Withdrawn("customer left")),
+    )
   assert occurrence.pending_head(pending).due == None
   assert occurrence.pending_wake_times(pending) == []
   assert memory.transaction(memory, decisions.read(
@@ -167,7 +170,8 @@ pub fn a_late_recommendation_begins_expired_with_the_ending_before_it_test() {
     let assert decisions.Begun(known) = read_record(memory, key)
     assert known.status == occurrence.Expired(cause)
     assert occurrence.ended_before(known) == Some(cause)
-    assert occurrence.head(known).status == store.Expired
+    assert occurrence.head(known).status
+      == store.Expired(ending.BeforeRecommendation(cause))
     assert occurrence.wake_times(known) == []
   })
 }

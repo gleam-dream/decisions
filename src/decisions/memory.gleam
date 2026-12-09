@@ -461,7 +461,7 @@ fn head_to_json(head: Head) -> Json {
     #("approved", json.array(head.approved, json.string)),
     #("may_not_decide", json.array(head.may_not_decide, json.string)),
     #("review_pending", json.bool(head.review_pending)),
-    #("ended", wire.optional(head.ended, ending.to_json)),
+    #("ended", wire.optional(store.ending_of(head.status), ending.to_json)),
     #("attempts", json.int(head.attempts)),
     #("last_failure", wire.optional(head.last_failure, model.cause_to_json)),
   ])
@@ -470,13 +470,7 @@ fn head_to_json(head: Head) -> Json {
 fn head_decoder() -> Decoder(Head) {
   use point <- decode.field("point", decode.string)
   use subject <- decode.field("subject", wire.subject_decoder())
-  use status <- decode.field("status", {
-    use name <- decode.then(decode.string)
-    case store.parse_status(name) {
-      Ok(status) -> decode.success(status)
-      Error(Nil) -> decode.failure(store.Pending, "a status")
-    }
-  })
+  use name <- decode.field("status", decode.string)
   use awaiting <- decode.field("awaiting", decode.list(decode.string))
   use due <- decode.field("due", decode.optional(wire.time_decoder()))
   use arrived <- decode.field("arrived", wire.time_decoder())
@@ -487,6 +481,10 @@ fn head_decoder() -> Decoder(Head) {
   )
   use review_pending <- decode.field("review_pending", decode.bool)
   use ended <- decode.field("ended", decode.optional(ending.decoder()))
+  use status <- decode.then(case store.status_of(name, ended:) {
+    Ok(status) -> decode.success(status)
+    Error(Nil) -> decode.failure(store.Pending, "a status with its ending")
+  })
   use attempts <- decode.field("attempts", decode.int)
   use last_failure <- decode.field(
     "last_failure",
@@ -502,7 +500,6 @@ fn head_decoder() -> Decoder(Head) {
     approved:,
     may_not_decide:,
     review_pending:,
-    ended:,
     attempts:,
     last_failure:,
   ))

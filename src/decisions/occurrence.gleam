@@ -408,7 +408,7 @@ pub fn pending_head(pending: Pending) -> store.Head {
     point: pending.point,
     subject: pending.subject,
     status: case pending.ended {
-      Some(_) -> store.Expired
+      Some(cause) -> store.Expired(ending.BeforeRecommendation(cause))
       None -> store.Pending
     },
     awaiting: [],
@@ -420,7 +420,6 @@ pub fn pending_head(pending: Pending) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    ended: option.map(pending.ended, ending.BeforeRecommendation),
     attempts: list.length(pending.attempts),
     last_failure: last_failure(pending.attempts),
   )
@@ -431,17 +430,6 @@ fn last_failure(attempts: List(FailedAttempt)) -> Option(model.Cause) {
   list.last(attempts)
   |> result.map(fn(attempt) { attempt.failure.cause })
   |> option.from_result
-}
-
-/// How an expired occurrence ended, as its head keeps it: its expectation
-/// ended before the recommendation, and it began expired with that cause;
-/// or it expired itself after it began.
-fn ended(occurrence: Occurrence(o)) -> Option(ending.Ending) {
-  case occurrence.status, ended_before(occurrence) {
-    Expired(cause:), Some(_) -> Some(ending.BeforeRecommendation(cause:))
-    Expired(cause:), None -> Some(ending.AfterRecommendation(cause:))
-    _, _ -> None
-  }
 }
 
 fn attempt(entry: Entry(o)) -> Result(FailedAttempt, Nil) {
@@ -623,7 +611,17 @@ pub fn as_of(
 
 /// The stable name of a status, as a head keeps it.
 pub fn status_name(status: Status(o)) -> String {
-  store.status_name(head_status(status))
+  case status {
+    Recommended(_) | WaitingForReturns -> "recommended"
+    Awaiting(_) -> "awaiting"
+    Accepted(..) -> "accepted"
+    Held(..) -> "held"
+    Released(..) -> "released"
+    Rejected(..) -> "rejected"
+    Expired(_) -> "expired"
+    Withdrawn(_) -> "withdrawn"
+    Refused(_) -> "refused"
+  }
 }
 
 /// The head a store keeps beside this occurrence: what the desk writes
@@ -637,7 +635,7 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
   store.Head(
     point: occurrence.point,
     subject: occurrence.subject,
-    status: head_status(occurrence.status),
+    status: head_status(occurrence),
     awaiting:,
     due: due(occurrence),
     arrived: recommended_at(occurrence),
@@ -650,7 +648,6 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
       True, Released(..) -> reviews(occurrence) == []
       _, _ -> False
     },
-    ended: ended(occurrence),
     attempts: list.length(occurrence.attempts),
     last_failure: last_failure(occurrence.attempts),
   )
@@ -771,9 +768,10 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
   })
 }
 
-/// The status as a head keeps it.
-pub fn head_status(status: Status(o)) -> store.Status {
-  case status {
+/// The status as a head keeps it, an expired one with how it ended:
+/// before its recommendation when the record's expectation ended first.
+fn head_status(occurrence: Occurrence(o)) -> store.Status {
+  case occurrence.status {
     Recommended(_) -> store.Recommended
     // A head keeps no status of its own for it: like a recommended
     // occurrence it is undecided and nobody is asked, so every queue and
@@ -784,7 +782,11 @@ pub fn head_status(status: Status(o)) -> store.Status {
     Held(..) -> store.Held
     Released(..) -> store.Released
     Rejected(..) -> store.Rejected
-    Expired(_) -> store.Expired
+    Expired(cause:) ->
+      case ended_before(occurrence) {
+        Some(_) -> store.Expired(ending.BeforeRecommendation(cause:))
+        None -> store.Expired(ending.AfterRecommendation(cause:))
+      }
     Withdrawn(_) -> store.Withdrawn
     Refused(_) -> store.Refused
   }

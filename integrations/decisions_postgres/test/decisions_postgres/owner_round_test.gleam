@@ -235,7 +235,7 @@ pub fn pending_records_are_found_and_kept_out_of_queues_test() {
     )
   assert list.map(page, fn(c) { c.occurrence }) == [waiting.id]
   let assert Ok(counts) = queue.counts(env.pool, spec.name)
-  assert list.contains(counts, queue.Count(store.Pending, 3))
+  assert list.contains(counts, queue.Count("pending", 3))
   kit.check(env, [desk])
 }
 

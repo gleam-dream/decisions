@@ -185,8 +185,7 @@ pub fn counts_subjects_reviews_and_positions_test() {
       Approve,
     ))
   let assert Ok(counts) = queue.counts(env.pool, waiting.name)
-  assert counts
-    == [queue.Count(store.Awaiting, 2), queue.Count(store.Released, 1)]
+  assert counts == [queue.Count("awaiting", 2), queue.Count("released", 1)]
   let assert Ok(about) = queue.about(env.pool, subject, limit: 10)
   assert list.length(about) == 4
   let assert Ok(last) = list.last(about)
