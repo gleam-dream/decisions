@@ -1076,8 +1076,7 @@ pub fn s17_another_points_desk_cannot_touch_the_key_test() {
 
 // -- Found beside the catalogue -------------------------------------------------------
 
-// The verbs 0.6.0 removed (expect without a deadline, expect_until,
-// record_failure, record_failure_with) have compile-negative fixtures under
+// An expectation without a deadline has compile-negative fixtures under
 // fixtures/negative.
 
 /// An attempt carries the due time of when it was made. After an earlier
