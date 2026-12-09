@@ -214,13 +214,14 @@ settle one try. `Pending.attempts`, `Occurrence.attempts` and
 An application that counted the failed attempts on the record to decide
 when to give up gives the count to the expectation instead.
 `decisions.expectation` takes `tries:`, made by `decisions.tries(count)`,
-which refuses a count below one with `TooFewTries(count)`. A try that fails
+which refuses a count below one with `decisions/tries.TooFewTries(count)`. A try that fails
 with tries left answers `Open` with the next; the last try's `Failed`
 writes the failed attempt and the ending, and answers
 `Ended(GaveUp(failure))`, as `GaveUp` does. `GaveUp(failure)` stays, to stop
 early. A key expected again keeps the tries it was first given, as it keeps
 its earliest deadline. The stored `expected` entry and `occurrence.Pending`
-hold `tries`.
+hold `tries` as a `Tries`; `decisions/tries.count` gives the number.
+`decisions/testing.check` adds I9: a record not begun keeps to its tries.
 
 ```gleam
 // Before
