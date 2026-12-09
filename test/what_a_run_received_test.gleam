@@ -215,7 +215,7 @@ pub fn a_reporting_model_reports_what_it_received_before_failing_test() {
   assert failure.reads == vocabulary.no_reads
 }
 
-pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
+pub fn a_failed_attempt_round_trips_and_needs_its_reads_test() {
   let failure =
     model.Failure(
       cause: model.Raised("x"),
@@ -280,6 +280,32 @@ pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
       wire.text(),
     )
     == Ok(attempt)
+
+  // An attempt stored without its reads does not decode: an empty list
+  // is written as one, and nothing stands in for a missing member.
+  let without_reads = fn(reads: List(#(String, json.Json))) {
+    json.object([
+      #("point", json.string("probe.reads")),
+      #("trigger", wire.trigger(Trigger("probe", "new"))),
+      #("subject", wire.subject(world.clinica)),
+      #("failure", model.cause_to_json(model.Declined("x"))),
+      #("evidence", json.preprocessed_array([])),
+      ..reads
+    ])
+    |> json.to_string
+  }
+  let stored = fn(event) {
+    entry.from_stored(
+      store.Stored(seq: 1, at: world.t0(), kind: "attempt_failed", event:),
+      wire.text(),
+    )
+  }
+  let assert Error(_) = stored(without_reads([]))
+  let assert Ok(entry.Entry(
+    event: entry.AttemptFailed(failure: model.Failure(reads:, ..), ..),
+    ..,
+  )) = stored(without_reads([#("reads", json.preprocessed_array([]))]))
+  assert reads == vocabulary.no_reads
 }
 
 // -- Each read is kept once ---------------------------------------------------------
