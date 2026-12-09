@@ -1460,7 +1460,7 @@ pub fn candidate_under(
 /// newer event superseded it, it lapsed
 /// at its own deadline (the expiry written: a record lapsed by the clock
 /// whose wake-up has not run yet still counts as expected), the
-/// application withdrew it or gave up; and how many are still expected
+/// application abandoned it or gave up; and how many are still expected
 /// with nothing recommended (work in flight, or a worker that died for
 /// good). A record counts by the ending before its recommendation also
 /// when a late recommendation came after it, so an abandon or a give-up
