@@ -214,7 +214,7 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
     decisions_postgres.deliver_due(later, env.pool, late_wakers, limit: 10)
   let assert Ok(Some(head)) =
     kit.within(env, decisions_postgres.inspection().head(_, failing))
-  assert head.status == store.Expired
+  assert store.status_name(head.status) == "expired"
   let assert Ok(decisions.Recommended(recorded)) =
     kit.tx(env, decisions.settle(
       late_desk,
@@ -522,9 +522,7 @@ pub fn the_transaction_helper_classifies_failures_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: None,
-      attempts: 0,
-      last_failure: None,
+      failures: None,
     )
   let first = [
     store.Stored(

@@ -4,7 +4,6 @@
 //// processes and the invariant checker.
 
 import decisions.{type Desk, type Gated, type Ordinary, type Released, Gated}
-import decisions/entry
 import decisions/model
 import decisions/occurrence
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
@@ -18,7 +17,6 @@ import decisions/wire
 import decisions_postgres.{
   type Follower, type Pool, type Store, type Tx, type Waker,
 }
-import decisions_postgres/internal/migrations
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -186,7 +184,6 @@ pub fn run_configured(
       None,
       None,
       configure,
-      None,
     )
   ensure(fn() { body(env) }, fn() { stop(env) })
 }
@@ -211,7 +208,6 @@ pub fn start(
     schema,
     None,
     fn(config) { config },
-    None,
   )
 }
 
@@ -238,37 +234,7 @@ pub fn start_with(
     None,
     Some(tables),
     fn(config) { config },
-    None,
   )
-}
-
-/// `run_in_own_schema` with the schema at `version`, not migrated further:
-/// the migration steps up to it run as `priv/migrations` states them, so a
-/// test can write what an earlier release wrote and then `migrate`.
-pub fn run_in_own_schema_at(
-  name: process.Name(grind.Message),
-  store: Store,
-  version: Int,
-  body: fn(Env) -> a,
-) -> a {
-  let tables = "tables_" <> int.to_string(unique())
-  let config =
-    pool_config(options().pool_size)
-    |> pog.connection_parameter("search_path", tables)
-  let env =
-    start_in(
-      name,
-      store,
-      config,
-      options(),
-      [],
-      [],
-      None,
-      Some(tables),
-      fn(config) { config },
-      Some(version),
-    )
-  ensure(fn() { body(env) }, fn() { stop(env) })
 }
 
 fn start_in(
@@ -281,7 +247,6 @@ fn start_in(
   schema: Option(String),
   tables: Option(String),
   configure: fn(grind.Config) -> grind.Config,
-  up_to: Option(Int),
 ) -> Env {
   quiet_pool_shutdown()
   let schema = option.unwrap(schema, "grind_" <> int.to_string(unique()))
@@ -330,22 +295,7 @@ fn start_in(
     None -> Nil
   }
   let pool = decisions_postgres.pool(config.pool_name)
-  let assert Ok(Nil) = case up_to {
-    None -> decisions_postgres.migrate(pool)
-    Some(version) ->
-      pog.transaction(db, fn(tx) {
-        migrations.all()
-        |> list.filter(fn(migration) { migration.version <= version })
-        |> list.flat_map(fn(migration) { migration.up })
-        |> list.try_each(fn(statement) {
-          pog.query(statement) |> pog.execute(tx) |> result.replace(Nil)
-        })
-      })
-      |> result.replace(Nil)
-      |> result.replace_error(decisions_postgres.MigrationFailed(
-        "the steps up to version " <> int.to_string(version),
-      ))
-  }
+  let assert Ok(Nil) = decisions_postgres.migrate(pool)
   let assert Ok(_) =
     pog.query(
       "CREATE TABLE IF NOT EXISTS test_effects (
@@ -865,22 +815,4 @@ pub fn recommend_expected(
     Ok(decisions.Open(_)) -> Error(decisions.NotAwaiting)
     Error(refusal) -> Error(refusal)
   }
-}
-
-/// A record of decisions 0.5 with no deadline, as the store holds it: its
-/// first entry `event`, its head the one the desk would write.
-pub fn legacy(
-  env: Env,
-  key: String,
-  event: entry.Event(String),
-  at: timestamp.Timestamp,
-) -> Nil {
-  let written = entry.Entry(seq: 1, at:, event:)
-  let assert Ok(stored) = entry.to_stored(written, wire.text())
-  let assert Error(occurrence.NotYet(pending)) = occurrence.fold(key, [written])
-  let head = occurrence.pending_head(pending)
-  assert head.due == None
-  let port = decisions_postgres.port(env.store)
-  let assert Ok(Nil) = within(env, port.append(_, key, head, [stored]))
-  Nil
 }

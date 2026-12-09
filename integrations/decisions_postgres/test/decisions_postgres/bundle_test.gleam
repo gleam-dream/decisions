@@ -19,7 +19,6 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import decisions_postgres.{type Tx}
-import decisions_postgres/internal/migrations
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
@@ -202,49 +201,6 @@ pub fn a_bundle_round_trips_through_the_store_test() {
       decode.string,
     )
     == "migrate=migrate,build=build --release,smoke=smoke"
-  invariants(env, desk)
-}
-
-/// The store writes before and after migration 3, so every node is
-/// upgraded first and the migration applied after. Here a database is put
-/// back at version 2, an occurrence is recommended there and its head
-/// given the bundle a 0.3 node would have written; after migration 3 the
-/// head and the record are read and the occurrence is judged and released.
-pub fn the_store_writes_at_schema_version_2_and_after_migration_3_test() {
-  let #(name, store) = kit.store()
-  use env <- kit.run_in_own_schema(name, store)
-  let assert Ok(third) =
-    list.find(migrations.all(), fn(migration) { migration.version == 3 })
-  let assert Ok(Nil) =
-    pog.transaction(env.db, fn(tx) {
-      list.try_each(third.down, fn(statement) {
-        pog.query(statement) |> pog.execute(tx)
-      })
-    })
-  let point = kit.tag("deploy_plan")
-  let desk = desk(env, point)
-  let id = kit.tag("deploy-old")
-  let recommended = plan([#("build", "build")])
-  let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
-      desk,
-      _,
-      key: id,
-      proposal: proposal(recommended),
-    ))
-  let assert Ok(_) =
-    pog.query(
-      "UPDATE decisions_occurrences SET bundle_key = 'report-7', bundle_size = 3
-       WHERE id = $1",
-    )
-    |> pog.parameter(pog.text(id))
-    |> pog.execute(env.db)
-  assert decisions_postgres.migrate(env.pool) == Ok(Nil)
-  let assert Ok(Some(head)) =
-    kit.within(env, decisions_postgres.inspection().head(_, id))
-  assert head.point == point
-  let assert Ok(judged) = judge(env, desk, id, recommended, [])
-  let assert occurrence.Released(..) = judged.status
   invariants(env, desk)
 }
 

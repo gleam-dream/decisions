@@ -2,6 +2,8 @@
 
 <a id="adr-0093"></a>
 
+Its stored form for coinciding deadlines (`valid_until`) and its reading of 0.5.0 entries are superseded by [ADR-0097](0097-0-6-is-a-fresh-baseline-with-no-upgrade-path.md#adr-0097): `recommend_by` is always stored in its own member.
+
 Recorded on 2026-12-06. Supersedes the expectation's deadline of [ADR-0054](0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054), whose proposal deadline and effective deadline stand.
 
 ## Decision

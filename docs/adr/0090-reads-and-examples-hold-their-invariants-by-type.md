@@ -2,6 +2,8 @@
 
 <a id="adr-0090"></a>
 
+Its rules for records written before 0.5 are superseded by [ADR-0097](0097-0-6-is-a-fresh-baseline-with-no-upgrade-path.md#adr-0097): 0.6 reads only what it writes, and the stored-reads doors are removed.
+
 Recorded on 2026-12-03. Builds on [ADR-0083](0083-an-example-replays-exactly.md#adr-0083) and [ADR-0084](0084-a-read-is-kept-once.md#adr-0084), whose rules it moves from the functions that enforced them into two types and a refusal at write.
 
 ## Decision

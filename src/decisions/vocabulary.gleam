@@ -15,6 +15,7 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
@@ -179,12 +180,6 @@ pub type Abstention {
 /// built from those: the stored form, the card and the export. `run`
 /// builds them; build them by hand with `reads`, or take `no_reads`, and
 /// read them with `received`.
-///
-/// A record written before 0.5 can hold a read with two contents, as its
-/// run received it. The library reads such a record back as it was stored,
-/// so it folds and shows; `decisions.recommend`, `recommend_once` and
-/// `settle` refuse to write one, and the export refuses it
-/// (`learning.TwoContents`).
 pub opaque type Reads {
   Reads(received: List(Ref))
 }
@@ -204,18 +199,18 @@ pub const no_reads = Reads(received: [])
 /// contents, which no run receives: within one run a read answers with the
 /// content it gave first.
 pub fn reads(received: List(Ref)) -> Result(Reads, TwoContents) {
-  one_each(received, [], [])
+  one_each(received, dict.new(), [])
 }
 
 fn one_each(
   received: List(Ref),
-  seen: List(#(#(String, String), Ref)),
+  seen: Dict(#(String, String), Ref),
   kept: List(Ref),
 ) -> Result(Reads, TwoContents) {
   case received {
     [] -> Ok(Reads(received: list.reverse(kept)))
     [read, ..rest] ->
-      case list.key_find(seen, #(read.kind, read.id)) {
+      case dict.get(seen, #(read.kind, read.id)) {
         Ok(first) if first == read -> one_each(rest, seen, kept)
         Ok(first) ->
           Error(TwoContents(
@@ -225,7 +220,7 @@ fn one_each(
             second: read,
           ))
         Error(Nil) ->
-          one_each(rest, [#(#(read.kind, read.id), read), ..seen], [
+          one_each(rest, dict.insert(seen, #(read.kind, read.id), read), [
             read,
             ..kept
           ])
@@ -236,15 +231,6 @@ fn one_each(
 /// The reads, each once, in the order first received.
 pub fn received(reads: Reads) -> List(Ref) {
   reads.received
-}
-
-/// The reads as a record stored them, for the library's own reading of its
-/// stored entries and of the cards it renders of them only: a reference repeated is kept once, and a read with
-/// two contents, which only a record written before 0.5 holds, is kept as
-/// it was received. Not for application use: build reads with `reads`.
-@internal
-pub fn stored_reads(stored: List(Ref)) -> Reads {
-  Reads(received: list.unique(stored))
 }
 
 /// The cascade stages that abstained before the recommender answered, in

@@ -1,5 +1,5 @@
 //// Live notifications: a process learns that an occurrence changed without
-//// asking. Every append (`decisions_append_v5`) sends `NOTIFY` on the channel
+//// asking. Every append (`decisions_append`) sends `NOTIFY` on the channel
 //// `decisions_changed` inside the appending transaction, so PostgreSQL
 //// delivers it when that transaction commits and never when it rolls back.
 //// The listener is one process with a connection of its own, outside the

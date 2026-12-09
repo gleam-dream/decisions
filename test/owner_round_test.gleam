@@ -281,7 +281,7 @@ pub fn an_expected_key_superseded_while_the_model_runs_is_refused_test() {
   assert decisions.disposition(decisions.EndedBefore(ending.Superseded("x")))
     == decisions.Final
   let assert Ok(head) = list.key_find(memory.heads(db), "owner:req-1")
-  assert head.status == store.Expired
+  assert store.status_name(head.status) == "expired"
   audit(db, d)
 }
 

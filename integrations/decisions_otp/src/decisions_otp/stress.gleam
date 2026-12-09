@@ -742,9 +742,16 @@ fn status_of(target: Target(tx), id: String) -> Result(String, String) {
 fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
   let desk =
     desk(target, point(unique(target, "refund"), None), asking("finance"))
-  use endings <- result.try(
+  use stood_endings <- result.try(
     list.try_map(numbers(1, load.a1_trials), fn(trial) {
       let key = unique(target, "refund-" <> int.to_string(trial))
+      // The verdict is chosen per trial, before the race: every decider
+      // of a trial gives it, so the race only decides who takes the lock,
+      // and the trials alternate between a release and a rejection.
+      let #(verdict, verdict_ends) = case trial % 2 {
+        0 -> #(Approve, "released")
+        _ -> #(Reject(Reason("not_due", None)), "rejected")
+      }
       use _ <- result.try(
         within(target, recommend(
           desk,
@@ -763,10 +770,6 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
             _ if n <= 40 -> {
               let validator =
                 Validator(subject: "v" <> int.to_string(n), holds: ["finance"])
-              let verdict = case n % 2 {
-                0 -> Approve
-                _ -> Reject(Reason("not_due", None))
-              }
               within(target, open_and_decide(desk, _, key, validator, verdict))
               |> result.replace(Nil)
             }
@@ -808,6 +811,13 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
         stood == list.length(verdicts),
         int.to_string(stood) <> " verdicts returned Ok",
       ))
+      use Nil <- result.try(expect(
+        stood == 0 || occurrence.status_name(final.status) == verdict_ends,
+        "a trial whose verdict ends "
+          <> verdict_ends
+          <> " ended "
+          <> occurrence.status_name(final.status),
+      ))
       use Nil <- result.try(
         list.try_each(results, fn(outcome) {
           case outcome {
@@ -818,12 +828,20 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
           }
         }),
       )
-      Ok(occurrence.status_name(final.status))
+      Ok(case stood {
+        0 -> None
+        _ -> Some(occurrence.status_name(final.status))
+      })
     }),
   )
+  // The race is not vacuous: among the trials where a verdict stood, one
+  // ended released and one rejected, so a lock nobody can take fails.
+  let stood_endings = option.values(stood_endings)
   use Nil <- result.try(expect(
-    list.length(list.unique(endings)) >= 2,
-    "every trial ended " <> string.join(list.unique(endings), ", "),
+    list.contains(stood_endings, "released")
+      && list.contains(stood_endings, "rejected"),
+    "no released and rejected trial among those where a verdict stood: "
+      <> string.inspect(stood_endings),
   ))
   invariants(target, [desk])
 }
@@ -1609,9 +1627,7 @@ fn head(target: Target(tx), name: String, status: store.Status) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    ended: None,
-    attempts: 0,
-    last_failure: None,
+    failures: None,
   )
 }
 
@@ -2624,13 +2640,15 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     transaction(again, fn(tx) {
       again.adapter.inspect.head(tx, id) |> store_text
     })
-    |> result.map(option.map(_, fn(head: store.Head) { head.status }))
+    |> result.map(
+      option.map(_, fn(head: store.Head) { store.status_name(head.status) }),
+    )
   }
   let expired =
     wait_until(
       fn() {
         list.all([failing, waiting, late, late_first], fn(id) {
-          status(id) == Ok(Some(store.Expired))
+          status(id) == Ok(Some("expired"))
         })
       },
       within: 20_000,
@@ -2855,8 +2873,12 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
           transaction(target, fn(tx) {
             target.adapter.inspect.head(tx, lapsed) |> store_text
           })
-          |> result.map(option.map(_, fn(head: store.Head) { head.status }))
-          == Ok(Some(store.Expired))
+          |> result.map(
+            option.map(_, fn(head: store.Head) {
+              store.status_name(head.status)
+            }),
+          )
+          == Ok(Some("expired"))
           && target.backlog.undelivered(100) == Ok([])
         }
       },

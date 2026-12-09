@@ -19,9 +19,8 @@ import decisions/vocabulary.{
   type Subject, Agent, Manifest, Recommendation, RuleFired, Subject, Trigger,
 }
 import decisions/wire
-import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
@@ -172,7 +171,7 @@ pub fn s01_the_only_attempt_is_one_the_record_numbers_test() {
   let w = world.new()
   let a = open15(w)
   assert decisions.attempt_number(a) == 1
-  assert decisions.attempt_due(a) == Some(t(minutes(15)))
+  assert decisions.attempt_due(a) == t(minutes(15))
 }
 
 // -- S02 -----------------------------------------------------------------------
@@ -181,7 +180,7 @@ pub fn s02_within_is_counted_from_the_store_clock_test() {
   let w = world.new()
   world.at(w, minutes(5))
   let a = open15(w)
-  assert decisions.attempt_due(a) == Some(t(minutes(20)))
+  assert decisions.attempt_due(a) == t(minutes(20))
   assert head(w).due == Some(t(minutes(20)))
   assert wake_times(w) == [t(minutes(20))]
   invariants(w)
@@ -217,7 +216,7 @@ pub fn s02_within_is_resolved_after_the_keys_lock_test() {
       key:,
       expectation: expectation(decisions.Within(minutes(15))),
     ))
-  assert decisions.attempt_due(a) == Some(t(minutes(20)))
+  assert decisions.attempt_due(a) == t(minutes(20))
 }
 
 pub fn s02_a_redelivered_expect_writes_nothing_test() {
@@ -226,7 +225,7 @@ pub fn s02_a_redelivered_expect_writes_nothing_test() {
   world.at(w, minutes(1))
   // The same `Within(15m)` resolves one minute later: later, so ignored.
   let again = opened(expect(w, expectation(decisions.Within(minutes(15)))))
-  assert decisions.attempt_due(again) == Some(t(minutes(15)))
+  assert decisions.attempt_due(again) == t(minutes(15))
   assert kinds(w) == ["expected"]
   assert wake_times(w) == [t(minutes(15))]
 }
@@ -237,7 +236,7 @@ pub fn s02_a_later_deadline_is_ignored_silently_test() {
   let w = world.new()
   let _ = open15(w)
   let later = opened(expect(w, expectation(decisions.At(t(duration.hours(5))))))
-  assert decisions.attempt_due(later) == Some(t(minutes(15)))
+  assert decisions.attempt_due(later) == t(minutes(15))
   assert kinds(w) == ["expected"]
 }
 
@@ -257,7 +256,7 @@ fn ends_at_once(by: decisions.Deadline) {
   assert kinds(w) == ["expected", "expired"]
   assert notices(w) == 1
   assert wake_times(w) == []
-  assert head(w).status == store.Expired
+  assert store.status_name(head(w).status) == "expired"
   invariants(w)
 }
 
@@ -289,7 +288,7 @@ pub fn s04_a_century_is_one_wake_up_far_out_test() {
   let w = world.new()
   let century = duration.hours(24 * 36_525)
   let a = opened(expect(w, expectation(decisions.Within(century))))
-  assert decisions.attempt_due(a) == Some(t(century))
+  assert decisions.attempt_due(a) == t(century)
   assert wake_times(w) == [t(century)]
   invariants(w)
 }
@@ -344,14 +343,15 @@ pub fn s05_an_earlier_decided_by_clamps_recommend_by_test() {
     expectation(decisions.Within(duration.hours(4)))
     |> decisions.decided_by(at: t(minutes(30)))
   let a = opened(expect(w, e))
-  assert decisions.attempt_due(a) == Some(t(minutes(30)))
+  assert decisions.attempt_due(a) == t(minutes(30))
   assert head(w).due == Some(t(minutes(30)))
   assert wake_times(w) == [t(minutes(30))]
-  // Stored as 0.5.0 stored it: no `decide_by`, so it means both.
+  // Both deadlines are stored, each in its own member.
   let assert [stored] = memory.entries(w.db, key)
-  assert !string.contains(stored.event, "decide_by")
+  assert string.contains(stored.event, "\"recommend_by\"")
+  assert string.contains(stored.event, "\"decide_by\"")
   let assert Ok(decisions.NotBegun(pending)) = read(w)
-  assert pending.recommend_by == Some(t(minutes(30)))
+  assert pending.recommend_by == t(minutes(30))
   assert pending.decide_by == Some(t(minutes(30)))
 }
 
@@ -425,25 +425,13 @@ pub fn s06_without_decided_by_the_decision_is_unbounded_test() {
   assert occ.valid_until == None
 }
 
-pub fn s06_a_050_expected_entry_keeps_both_meanings_test() {
-  let w = world.new()
-  legacy(w, key, Some(t(minutes(15))), [
-    #(0, "expected", expected_json(Some(wire.milliseconds(t(minutes(15)))))),
-  ])
-  world.at(w, minutes(14))
-  let a = opened(attempt(w))
-  assert decisions.attempt_due(a) == Some(t(minutes(15)))
-  let assert Ok(Recommended(occ)) = settle(w, a, Recommend(proposal()))
-  assert occ.valid_until == Some(t(minutes(15)))
-}
-
 // -- S07 -----------------------------------------------------------------------
 
 pub fn s07_an_earlier_recommend_by_appends_and_moves_the_wake_up_test() {
   let w = world.new()
   let _ = open15(w)
   let a = opened(expect(w, expectation(decisions.Within(minutes(10)))))
-  assert decisions.attempt_due(a) == Some(t(minutes(10)))
+  assert decisions.attempt_due(a) == t(minutes(10))
   assert kinds(w) == ["expected", "expected"]
   assert wake_times(w) == [t(minutes(10))]
   assert head(w).due == Some(t(minutes(10)))
@@ -1028,230 +1016,6 @@ pub fn s17_another_points_desk_cannot_touch_the_key_test() {
   assert kinds(w) == ["expected"]
 }
 
-// -- S18: records written as 0.5.0 wrote them, through the port -------------------
-
-fn subject_json(subject: Subject) {
-  json.object([
-    #("kind", json.string(subject.kind)),
-    #("id", json.string(subject.id)),
-  ])
-}
-
-fn names_json() {
-  [
-    #("point", json.string("exp.reply")),
-    #(
-      "trigger",
-      json.object([
-        #("kind", json.string("message")),
-        #("id", json.string("m1")),
-      ]),
-    ),
-    #("subject", subject_json(ana)),
-  ]
-}
-
-fn expected_json(valid_until: Option(Int)) -> String {
-  json.object(
-    list.append(names_json(), case valid_until {
-      Some(ms) -> [#("valid_until", json.int(ms))]
-      None -> []
-    }),
-  )
-  |> json.to_string
-}
-
-fn failed_json() -> String {
-  // 0.5.0 wrote `reads`; one written before 0.4 has none.
-  json.object(
-    list.append(names_json(), [
-      #(
-        "failure",
-        json.object([
-          #("t", json.string("raised")),
-          #("reason", json.string("x")),
-        ]),
-      ),
-      #("evidence", json.preprocessed_array([])),
-    ]),
-  )
-  |> json.to_string
-}
-
-const expired_deadline_json = "{\"cause\":{\"t\":\"deadline\"}}"
-
-/// Append entries as 0.5.0 stored them, each at `t0 + minutes`, with a
-/// head (its due time is not read by the verbs; `legacy_due` adds the
-/// wake-up 0.5.0 scheduled).
-fn legacy(
-  w: World,
-  id: String,
-  due: Option(Timestamp),
-  rows: List(#(Int, String, String)),
-) -> Nil {
-  let port = memory.port()
-  let stored =
-    list.index_map(rows, fn(row, index) {
-      let #(at, kind, text) = row
-      store.Stored(seq: index + 1, at: t(minutes(at)), kind:, event: text)
-    })
-  let ended = list.any(rows, fn(row) { row.1 == "expired" })
-  world.commit(w.db, fn(tx) {
-    let head =
-      store.Head(
-        point: "exp.reply",
-        subject: ana,
-        status: case ended {
-          True -> store.Expired
-          False -> store.Pending
-        },
-        awaiting: [],
-        due: case ended {
-          True -> None
-          False -> due
-        },
-        arrived: world.t0(),
-        approved: [],
-        may_not_decide: [],
-        review_pending: False,
-        ended: None,
-        attempts: 0,
-        last_failure: None,
-      )
-    let assert Ok(Nil) = port.append(tx, id, head, stored)
-    // 0.5.0 admitted the notice of a record that ended.
-    case ended {
-      True -> {
-        let assert Ok(Nil) = port.settled(tx, "exp.reply", id)
-        Nil
-      }
-      False -> Nil
-    }
-  })
-}
-
-/// The head and wake-up 0.5.0 kept for a record with a deadline.
-fn legacy_due(w: World, id: String, at: Timestamp) -> Nil {
-  world.commit(w.db, fn(tx) {
-    let port = memory.port()
-    let assert Ok(Nil) = port.schedule(tx, "exp.reply", id, [at])
-    Nil
-  })
-}
-
-pub fn s18_a_legacy_expectation_without_deadline_is_open_test() {
-  let w = world.new()
-  legacy(w, key, None, [#(0, "expected", expected_json(None))])
-  let a = opened(attempt(w))
-  assert decisions.attempt_number(a) == 1
-  assert decisions.attempt_due(a) == None
-  // A new expect with a deadline bounds it: earlier than none.
-  let bounded = opened(expect(w, expectation(decisions.Within(minutes(15)))))
-  assert decisions.attempt_due(bounded) == Some(t(minutes(15)))
-  assert kinds(w) == ["expected", "expected"]
-  assert wake_times(w) == [t(minutes(15))]
-  // It then lapses by time, without the application.
-  world.at(w, minutes(15))
-  assert deliver(w) == 1
-  let assert Ok(Ended(DeadlinePassed)) = attempt(w)
-  assert notices(w) == 1
-  invariants(w)
-}
-
-pub fn s18_a_legacy_expectation_with_a_deadline_is_open_test() {
-  let w = world.new()
-  let until = t(minutes(15))
-  legacy(w, key, Some(until), [
-    #(0, "expected", expected_json(Some(wire.milliseconds(until)))),
-  ])
-  legacy_due(w, key, until)
-  let a = opened(attempt(w))
-  assert decisions.attempt_due(a) == Some(until)
-  let a2 = opened(settle(w, a, failed()))
-  assert decisions.attempt_number(a2) == 2
-  world.at(w, minutes(15))
-  assert deliver(w) == 1
-  let assert Ok(Ended(DeadlinePassed)) = attempt(w)
-  invariants(w)
-}
-
-/// A record 0.5.0 left holding failed attempts and no expectation is not
-/// expected: `attempt` and `withdraw_expectation` on it are refused
-/// `NotExpected`, and write nothing. `expect` gives it an expectation with
-/// a deadline, after which its tries are numbered after the attempts it
-/// holds and it can end like any other; `recommend_once`, its old door,
-/// still recommends it.
-pub fn s18_legacy_attempts_without_expectation_are_not_expected_test() {
-  let w = world.new()
-  legacy(w, key, None, [
-    #(0, "attempt_failed", failed_json()),
-    #(1, "attempt_failed", failed_json()),
-  ])
-  world.at(w, minutes(2))
-  assert attempt(w) == Error(decisions.NotExpected)
-  assert withdraw(w, "moot") == Error(decisions.NotExpected)
-  assert kinds(w) == ["attempt_failed", "attempt_failed"]
-  let bounded = opened(expect(w, expectation(decisions.Within(minutes(15)))))
-  assert decisions.attempt_number(bounded) == 3
-  assert decisions.attempt_due(bounded) == Some(t(minutes(17)))
-  let assert Ok(Ended(_)) = withdraw(w, "moot")
-}
-
-pub fn s18_a_legacy_lapsed_record_is_ended_test() {
-  let w = world.new()
-  legacy(w, key, None, [
-    #(0, "expected", expected_json(Some(wire.milliseconds(t(minutes(15)))))),
-    #(15, "expired", expired_deadline_json),
-  ])
-  world.at(w, minutes(20))
-  let assert Ok(Ended(DeadlinePassed)) = attempt(w)
-  let assert Ok(Ended(DeadlinePassed)) =
-    expect(w, expectation(decisions.Within(minutes(15))))
-  assert kinds(w) == ["expected", "expired"]
-  // No try was held before it ended, so nothing can recommend it now.
-  assert world.in_tx(w, decisions.recommend_once(
-      desk(),
-      _,
-      key:,
-      proposal: proposal(),
-    ))
-    == Error(decisions.KeyExpected)
-  assert kinds(w) == ["expected", "expired"]
-  // No invariant check: the head 0.5.0 wrote holds no ending until a
-  // write or the backfill gives it one.
-}
-
-/// A 0.5.0 node writes an attempt (its `record_failure`) onto a record the
-/// new verbs made: the attempt counts in the numbering, and
-/// `recommend_once` still works on the record, with its decided_by.
-pub fn s18_a_050_attempt_on_a_new_record_counts_test() {
-  let w = world.new()
-  let e =
-    expectation(decisions.Within(minutes(15)))
-    |> decisions.decided_by(at: t(minutes(40)))
-  let _ = opened(expect(w, e))
-  let current = head(w)
-  world.commit(w.db, fn(tx) {
-    let assert Ok(Nil) =
-      memory.port().append(tx, key, current, [
-        store.Stored(
-          seq: 2,
-          at: t(minutes(1)),
-          kind: "attempt_failed",
-          event: failed_json(),
-        ),
-      ])
-    Nil
-  })
-  world.at(w, minutes(2))
-  let a = opened(attempt(w))
-  assert decisions.attempt_number(a) == 2
-  let assert Ok(Recommended(occ)) = settle(w, a, Recommend(proposal()))
-  assert list.length(occ.attempts) == 1
-  assert occ.valid_until == Some(t(minutes(40)))
-  invariants(w)
-}
-
 // -- Found beside the catalogue -------------------------------------------------------
 
 // The verbs 0.6.0 removed (expect without a deadline, expect_until,
@@ -1266,7 +1030,7 @@ pub fn s07_an_attempts_due_time_goes_stale_after_an_earlier_expect_test() {
   let w = world.new()
   let a = open15(w)
   let _ = opened(expect(w, expectation(decisions.Within(minutes(5)))))
-  assert decisions.attempt_due(a) == Some(t(minutes(15)))
+  assert decisions.attempt_due(a) == t(minutes(15))
   world.at(w, minutes(10))
   let assert Ok(Ended(DeadlinePassed)) = settle(w, a, failed())
 }
@@ -1328,7 +1092,7 @@ pub fn a_lazily_written_expiry_is_stamped_when_it_was_written_test() {
   assert expired.kind == "expired"
   assert expired.at == t(duration.hours(5))
   let assert Ok(decisions.NotBegun(pending)) = read(w)
-  assert pending.recommend_by == Some(t(minutes(15)))
+  assert pending.recommend_by == t(minutes(15))
   assert pending.ended == Some(DeadlinePassed)
   assert notices(w) == 1
 }
@@ -1344,5 +1108,5 @@ pub fn decided_by_twice_keeps_the_earlier_instant_test() {
   let _ = opened(expect(w, e))
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.decide_by == Some(t(duration.hours(2)))
-  assert pending.recommend_by == Some(t(duration.hours(2)))
+  assert pending.recommend_by == t(duration.hours(2))
 }

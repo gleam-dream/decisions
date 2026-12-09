@@ -2,6 +2,8 @@
 
 <a id="adr-0096"></a>
 
+Superseded by [ADR-0097](0097-0-6-is-a-fresh-baseline-with-no-upgrade-path.md#adr-0097): 0.6 ships one baseline migration and no upgrade path.
+
 Recorded on 2026-12-08. Builds on [ADR-0092](0092-an-expectation-states-how-it-ended.md#adr-0092), [ADR-0093](0093-an-expectation-has-two-deadlines.md#adr-0093) and [ADR-0095](0095-the-old-expectation-verbs-are-removed-and-the-call-scope-helper-is-named.md#adr-0095).
 
 ## Decision

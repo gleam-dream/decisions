@@ -149,17 +149,14 @@ pub type Pending {
     trigger: Trigger,
     /// When the record was first written.
     since: Timestamp,
-    /// `decisions.expect` recorded that a
-    /// recommendation is expected.
-    expected: Bool,
     attempts: List(FailedAttempt),
     /// The instant by which a recommendation must exist: the earliest
     /// `recommend_by` the record's expectations carry. The record lapses
-    /// at it. `None` when none carries one.
-    recommend_by: Option(Timestamp),
+    /// at it.
+    recommend_by: Timestamp,
     /// The decision deadline the expectations give the occurrence that
     /// follows: the earliest `decide_by` they carry, `None` when none
-    /// does. On an expectation 0.5.0 wrote it equals `recommend_by`.
+    /// does.
     decide_by: Option(Timestamp),
     /// How the record ended before it began. A lapse happened at
     /// `recommend_by`; its `expired` entry is stamped when the desk wrote
@@ -173,12 +170,11 @@ pub type NotBegun {
   /// There are no entries.
   NoEntries
   /// The record has not begun: it is expected, holds failed attempts, or
-  /// was superseded before it began.
+  /// ended before it began.
   NotYet(pending: Pending)
-  /// The entries before the recommendation are not an expectation, a
-  /// failed attempt or a supersession, or no recommendation follows the
-  /// supersession. A store holding this was written by something other
-  /// than the desk.
+  /// The entries before the recommendation do not begin with an
+  /// expectation, or no recommendation may follow how it ended. A store
+  /// holding this was written by something other than the desk.
   NoRecommendation
 }
 
@@ -203,6 +199,10 @@ pub fn fold(
         Ok(found) -> Error(NotYet(found))
         Error(Nil) -> Error(NoRecommendation)
       }
+    // What comes before a recommendation begins with its expectation.
+    [_, ..], [entry.Entry(event: entry.AttemptFailed(..), ..), ..]
+    | [_, ..], [entry.Entry(event: entry.Expired(..), ..), ..]
+    -> Error(NoRecommendation)
     [
       entry.Entry(
         event: entry.Recommended(
@@ -278,18 +278,16 @@ pub fn fold(
 /// How the expectation before a recommendation ended, when it did:
 /// `Ok(None)` when it did not, `Ok(Some(cause))` when it lapsed, was
 /// withdrawn or given up, after which a recommendation is still kept, and
-/// `Error(Nil)` when nothing may follow: a supersession, a recall, two
-/// endings, or a lapse by a deadline the record never had. The desk never
-/// writes those.
+/// `Error(Nil)` when nothing may follow: a supersession, a recall, or two
+/// endings. The desk never writes those.
 fn late_start(prefix: List(Entry(o))) -> Result(Option(ExpiryCause), Nil) {
   case list.filter_map(prefix, expiry) {
     [] -> Ok(None)
     [cause] ->
-      case cause, prefix_recommend_by(prefix) {
-        ending.DeadlinePassed, Some(_) -> Ok(Some(cause))
-        ending.DeadlinePassed, None -> Error(Nil)
-        ending.Withdrawn(_), _ | ending.GaveUp(_), _ -> Ok(Some(cause))
-        ending.Superseded(_), _ | ending.Recalled, _ -> Error(Nil)
+      case cause {
+        ending.DeadlinePassed | ending.Withdrawn(_) | ending.GaveUp(_) ->
+          Ok(Some(cause))
+        ending.Superseded(_) | ending.Recalled -> Error(Nil)
       }
     [_, _, ..] -> Error(Nil)
   }
@@ -323,56 +321,43 @@ fn pending(
   prefix: List(Entry(o)),
   attempts: List(FailedAttempt),
 ) -> Result(Pending, Nil) {
-  let names = case first.event {
-    entry.AttemptFailed(point:, subject:, trigger:, ..)
-    | entry.Expected(point:, subject:, trigger:, ..) ->
-      Ok(#(point, subject, trigger))
+  case first.event {
+    entry.Expected(point:, subject:, trigger:, recommend_by:, ..) -> {
+      let found =
+        Pending(
+          id:,
+          point:,
+          subject:,
+          trigger:,
+          since: first.at,
+          attempts:,
+          recommend_by: prefix_recommend_by(recommend_by, prefix),
+          decide_by: prefix_decide_by(prefix),
+          ended: list.find_map(prefix, expiry) |> option.from_result,
+        )
+      // A record not begun is never recalled: only an occurrence is.
+      case found.ended {
+        Some(ending.Recalled) -> Error(Nil)
+        _ -> Ok(found)
+      }
+    }
     _ -> Error(Nil)
-  }
-  use #(point, subject, trigger) <- result.try(names)
-  let found =
-    Pending(
-      id:,
-      point:,
-      subject:,
-      trigger:,
-      since: first.at,
-      expected: list.any(prefix, fn(entry) {
-        case entry.event {
-          entry.Expected(..) -> True
-          _ -> False
-        }
-      }),
-      attempts:,
-      recommend_by: prefix_recommend_by(prefix),
-      decide_by: prefix_decide_by(prefix),
-      ended: list.find_map(prefix, expiry) |> option.from_result,
-    )
-  // A record ends by its deadline only when it has one; one that says
-  // otherwise was not written by the desk.
-  // A record not begun is never recalled: only an occurrence is.
-  case found.ended, found.recommend_by {
-    Some(ending.DeadlinePassed), None | Some(ending.Recalled), _ -> Error(Nil)
-    Some(ending.DeadlinePassed), Some(_)
-    | Some(ending.Superseded(_)), _
-    | Some(ending.Withdrawn(_)), _
-    | Some(ending.GaveUp(_)), _
-    | None, _
-    -> Ok(found)
   }
 }
 
-/// The record's own deadline: the earliest `recommend_by` its expectations
-/// carry.
-fn prefix_recommend_by(prefix: List(Entry(o))) -> Option(Timestamp) {
-  earliest(
-    list.filter_map(prefix, fn(entry) {
-      case entry.event {
-        entry.Expected(recommend_by: Some(at), ..) -> Ok(at)
-        _ -> Error(Nil)
-      }
-    }),
-  )
+/// The record's own deadline: the earliest `recommend_by` among the
+/// record's expectations. `first` is the first expectation's.
+fn prefix_recommend_by(first: Timestamp, prefix: List(Entry(o))) -> Timestamp {
+  list.fold(prefix, first, fn(earliest, entry) {
+    case entry.event {
+      entry.Expected(recommend_by: at, ..) ->
+        case timestamp.compare(at, earliest) {
+          order.Lt -> at
+          _ -> earliest
+        }
+      _ -> earliest
+    }
+  })
 }
 
 /// The decision deadline the record's expectations carry: the earliest
@@ -401,9 +386,9 @@ pub fn earliest(times: List(Timestamp)) -> Option(Timestamp) {
 /// attempted under it, whether or not the wake-up that expires it was
 /// delivered.
 pub fn pending_has_lapsed(pending: Pending, now: Timestamp) -> Bool {
-  case pending.recommend_by, pending.ended {
-    Some(deadline), None -> timestamp.compare(now, deadline) != order.Lt
-    _, _ -> False
+  case pending.ended {
+    None -> timestamp.compare(now, pending.recommend_by) != order.Lt
+    Some(_) -> False
   }
 }
 
@@ -411,53 +396,42 @@ pub fn pending_has_lapsed(pending: Pending, now: Timestamp) -> Bool {
 /// not begun: its own deadline while it has not ended, none otherwise.
 pub fn pending_wake_times(pending: Pending) -> List(Timestamp) {
   case pending.ended {
-    None -> option.values([pending.recommend_by])
+    None -> [pending.recommend_by]
     Some(_) -> []
   }
 }
 
 /// The head a store keeps beside a record that has not begun: `Pending`
-/// while it waits, due at its own deadline when it has one; `Expired` once
-/// it ended, with the ending.
+/// while it waits, due at its `recommend_by`; `Expired` once it ended,
+/// with the ending.
 pub fn pending_head(pending: Pending) -> store.Head {
   store.Head(
     point: pending.point,
     subject: pending.subject,
     status: case pending.ended {
-      Some(_) -> store.Expired
+      Some(cause) -> store.Expired(ending.BeforeRecommendation(cause))
       None -> store.Pending
     },
     awaiting: [],
     due: case pending.ended {
       Some(_) -> None
-      None -> pending.recommend_by
+      None -> Some(pending.recommend_by)
     },
     arrived: pending.since,
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    ended: option.map(pending.ended, ending.BeforeRecommendation),
-    attempts: list.length(pending.attempts),
-    last_failure: last_failure(pending.attempts),
+    failures: failures(pending.attempts),
   )
 }
 
 /// The cause of the last failed attempt.
-fn last_failure(attempts: List(FailedAttempt)) -> Option(model.Cause) {
+fn failures(attempts: List(FailedAttempt)) -> Option(store.Failures) {
   list.last(attempts)
-  |> result.map(fn(attempt) { attempt.failure.cause })
+  |> result.map(fn(last) {
+    store.Failures(count: list.length(attempts), last: last.failure.cause)
+  })
   |> option.from_result
-}
-
-/// How an expired occurrence ended, as its head keeps it: its expectation
-/// ended before the recommendation, and it began expired with that cause;
-/// or it expired itself after it began.
-fn ended(occurrence: Occurrence(o)) -> Option(ending.Ending) {
-  case occurrence.status, ended_before(occurrence) {
-    Expired(cause:), Some(_) -> Some(ending.BeforeRecommendation(cause:))
-    Expired(cause:), None -> Some(ending.AfterRecommendation(cause:))
-    _, _ -> None
-  }
 }
 
 /// Whether the recommendation was expected first (`decisions.expect`).
@@ -647,9 +621,10 @@ pub fn as_of(
   |> fold(occurrence.id, _)
 }
 
-/// The stable name of a status, as a head keeps it.
+/// The stable name of a status, as a head keeps it (`store.status_name`).
 pub fn status_name(status: Status(o)) -> String {
-  store.status_name(head_status(status))
+  // The name does not depend on how an expired one ended.
+  store.status_name(stored_status(status, ending.AfterRecommendation))
 }
 
 /// The head a store keeps beside this occurrence: what the desk writes
@@ -663,7 +638,7 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
   store.Head(
     point: occurrence.point,
     subject: occurrence.subject,
-    status: head_status(occurrence.status),
+    status: head_status(occurrence),
     awaiting:,
     due: due(occurrence),
     arrived: recommended_at(occurrence),
@@ -676,9 +651,7 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
       True, Released(..) -> reviews(occurrence) == []
       _, _ -> False
     },
-    ended: ended(occurrence),
-    attempts: list.length(occurrence.attempts),
-    last_failure: last_failure(occurrence.attempts),
+    failures: failures(occurrence.attempts),
   )
 }
 
@@ -797,8 +770,23 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
   })
 }
 
-/// The status as a head keeps it.
-pub fn head_status(status: Status(o)) -> store.Status {
+/// The status as a head keeps it, an expired one with how it ended:
+/// before its recommendation when the record's expectation ended first.
+fn head_status(occurrence: Occurrence(o)) -> store.Status {
+  stored_status(occurrence.status, fn(cause) {
+    case ended_before(occurrence) {
+      Some(_) -> ending.BeforeRecommendation(cause:)
+      None -> ending.AfterRecommendation(cause:)
+    }
+  })
+}
+
+/// The status a store keeps for this one, an expired one with the ending
+/// `ended` gives its cause.
+fn stored_status(
+  status: Status(o),
+  ended: fn(ending.ExpiryCause) -> ending.Ending,
+) -> store.Status {
   case status {
     Recommended(_) -> store.Recommended
     // A head keeps no status of its own for it: like a recommended
@@ -810,7 +798,7 @@ pub fn head_status(status: Status(o)) -> store.Status {
     Held(..) -> store.Held
     Released(..) -> store.Released
     Rejected(..) -> store.Rejected
-    Expired(_) -> store.Expired
+    Expired(cause:) -> store.Expired(ended(cause))
     Withdrawn(_) -> store.Withdrawn
     Refused(_) -> store.Refused
   }

@@ -493,9 +493,10 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: ["bia"],
       may_not_decide: ["felipe", "bia"],
       review_pending: False,
-      ended: None,
-      attempts: 2,
-      last_failure: Some(model.ProviderFailed("llm", "timed out")),
+      failures: Some(store.Failures(
+        count: 2,
+        last: model.ProviderFailed("llm", "timed out"),
+      )),
     )
   let second =
     Head(
@@ -512,9 +513,7 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
   let third =
     Head(
       ..second,
-      status: store.Expired,
-      review_pending: False,
-      ended: Some(
+      status: store.Expired(
         ending.BeforeRecommendation(
           ending.GaveUp(model.Failure(
             cause: model.Undecodable("not json"),
@@ -523,13 +522,13 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
           )),
         ),
       ),
+      review_pending: False,
     )
   let fourth =
     Head(
       ..third,
-      ended: Some(ending.AfterRecommendation(ending.Recalled)),
-      attempts: 0,
-      last_failure: None,
+      status: store.Expired(ending.AfterRecommendation(ending.Recalled)),
+      failures: None,
     )
   use Nil <- result.try(
     appended(adapter, id, first, [stored(1, "recommended")]),
@@ -590,9 +589,7 @@ fn pending_due(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: None,
-      attempts: 1,
-      last_failure: Some(model.Raised("down")),
+      failures: Some(store.Failures(count: 1, last: model.Raised("down"))),
     )
   use Nil <- result.try(
     within(adapter, fn(tx) {
@@ -629,14 +626,31 @@ fn waiting(adapter: Adapter(tx)) -> Result(Nil, String) {
   let point = fresh_id(adapter, "point")
   let ana = Subject("person", fresh_id(adapter, "ana"))
   let other = Subject("person", fresh_id(adapter, "other"))
+  // A pending head always holds its due time, the expectation's deadline,
+  // and an expired head always holds how it ended.
   let with = fn(status, subject, point) {
-    Head(..head(adapter, point), status:, subject:)
+    let base = head(adapter, point)
+    let due = case status {
+      store.Pending -> Some(base.arrived)
+      _ -> None
+    }
+    Head(..base, status:, subject:, due:)
   }
+  // Every status a store keeps by name, an expired one with its ending.
+  let statuses =
+    list.map(store.status_names, fn(name) {
+      let ended = case name {
+        "expired" -> Some(ending.AfterRecommendation(ending.Recalled))
+        _ -> None
+      }
+      let assert Ok(status) = store.status_of(name, ended:)
+      status
+    })
   // One record of the point about Ana in every status, written in an order
   // that is not the id order, plus one about someone else and one of
   // another point.
   let records =
-    list.index_map(list.reverse(store.statuses), fn(status, index) {
+    list.index_map(list.reverse(statuses), fn(status, index) {
       #(
         fresh_id(adapter, "w" <> int.to_string(100 - index)),
         with(status, ana, point),
@@ -1262,9 +1276,7 @@ fn head(_adapter: Adapter(tx), point: String) -> Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    ended: None,
-    attempts: 0,
-    last_failure: None,
+    failures: None,
   )
 }
 

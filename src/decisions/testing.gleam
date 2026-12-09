@@ -22,8 +22,8 @@
 //// validator for each output that stands, and a correction starts a new
 //// round that its author belongs to.
 ////
-//// A record that has not begun (expected, or holding only failed attempts)
-//// needs a wake-up at its own deadline when it has one
+//// A record that has not begun (expected, perhaps with failed attempts)
+//// needs a wake-up at its own deadline
 //// (`occurrence.pending_wake_times`) and no notice; once a newer event
 //// superseded it or its deadline passed, it is settled: no wake-up,
 //// exactly one notice, head status `Expired`. A recommendation may still

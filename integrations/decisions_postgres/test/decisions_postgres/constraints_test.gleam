@@ -1,11 +1,16 @@
 //// The record's rules are the database's rules: SQL that bypasses the
 //// port cannot repeat a sequence number, leave a gap, release twice, store
-//// an unknown entry kind, or change or remove an entry.
+//// an unknown entry kind, or change or remove an entry, and the port
+//// cannot store a pending head without a due time, a head with fewer
+//// than no failed attempts, an ending on a head that is not expired (or
+//// none on one that is), or a last failure without failed attempts (or
+//// failed attempts without one).
 
+import decisions/model
 import decisions/store.{Head, Stored}
 import decisions/wire
 import decisions_postgres
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/string
 import kit
 import pog
@@ -23,9 +28,7 @@ fn first(env: kit.Env) -> String {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: None,
-      attempts: 0,
-      last_failure: None,
+      failures: None,
     )
   let port = decisions_postgres.port(env.store)
   let assert Ok(Nil) =
@@ -91,4 +94,97 @@ pub fn the_database_refuses_what_breaks_the_record_test() {
       id,
     )
     == "23001 decisions_entries is append-only"
+}
+
+/// `head` appended as a record's first entry, as the port appends it: the
+/// constraint that refused it, or "accepted".
+fn append_head(env: kit.Env, id: String, head: store.Head) -> String {
+  let port = decisions_postgres.port(env.store)
+  let at = wire.from_milliseconds(1_800_000_000_000)
+  case
+    kit.own(
+      env,
+      port.append(_, id, head, [
+        Stored(1, at, "expected", "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}"),
+      ]),
+    )
+  {
+    Ok(Nil) -> "accepted"
+    Error(decisions_postgres.OwnFailed(store.Conflict(reason))) ->
+      case string.split(reason, ":") {
+        ["constraint " <> constraint, ..] -> constraint
+        _ -> reason
+      }
+    Error(error) -> string.inspect(error)
+  }
+}
+
+pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let at = wire.from_milliseconds(1_800_000_000_000)
+  let pending =
+    Head(
+      point: kit.tag("head_point"),
+      subject: kit.ana,
+      status: store.Pending,
+      awaiting: [],
+      due: Some(at),
+      arrived: at,
+      approved: [],
+      may_not_decide: [],
+      review_pending: False,
+      failures: None,
+    )
+  let undue = kit.tag("undue")
+  assert append_head(env, undue, Head(..pending, due: None))
+    == "decisions_occurrences_pending_due"
+  assert decisions_postgres.head(env.pool, undue) == Ok(None)
+  let negative = kit.tag("negative")
+  let down = model.Raised("down")
+  assert append_head(
+      env,
+      negative,
+      Head(..pending, failures: Some(store.Failures(count: -1, last: down))),
+    )
+    == "decisions_occurrences_attempts_check"
+  assert decisions_postgres.head(env.pool, negative) == Ok(None)
+  // The port cannot write an ending apart from an expired status, so the
+  // database's own check is reached by SQL.
+  let ended = kit.tag("ended")
+  assert append_head(env, ended, pending) == "accepted"
+  assert statement(
+      env,
+      "UPDATE decisions_occurrences SET status = 'expired', due = NULL
+       WHERE id = $1",
+      ended,
+    )
+    == "decisions_occurrences_ended"
+  assert statement(
+      env,
+      "UPDATE decisions_occurrences
+       SET ended = '{\"stage\":\"expectation\"}'
+       WHERE id = $1",
+      ended,
+    )
+    == "decisions_occurrences_ended"
+  // Nor a count without a cause: the database refuses that too.
+  let uncaused = kit.tag("uncaused")
+  assert append_head(env, uncaused, pending) == "accepted"
+  assert statement(
+      env,
+      "UPDATE decisions_occurrences SET attempts = 1 WHERE id = $1",
+      uncaused,
+    )
+    == "decisions_occurrences_last_failure"
+  let unattempted = kit.tag("unattempted")
+  assert append_head(
+      env,
+      unattempted,
+      Head(..pending, failures: Some(store.Failures(count: 0, last: down))),
+    )
+    == "decisions_occurrences_last_failure"
+  let valid = kit.tag("valid")
+  assert append_head(env, valid, pending) == "accepted"
+  assert decisions_postgres.head(env.pool, valid) == Ok(Some(pending))
 }

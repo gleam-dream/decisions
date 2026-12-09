@@ -722,8 +722,7 @@ pub type ExportError {
   /// (two contents, or one the archive cannot resolve): `first` and then
   /// `second`, in the export's order. Two references that resolve to one
   /// content are one read. References are compared before any read is
-  /// resolved, so this comes before `MissingContent`. A run reads a snapshot (ADR 0082), so only a record
-  /// written before 0.5 holds such a read, and a replay could not give
+  /// resolved, so this comes before `MissingContent`. A replay could not give
   /// each of its readers what it received.
   TwoContents(name: String, argument: String, first: Ref, second: Ref)
 }
@@ -809,7 +808,7 @@ pub fn example(
   // once: a stage and the answering stage that made one read received one
   // content (a run reads a snapshot), and the archive naming a read the
   // record holds names it again, perhaps by the reference the library
-  // gives it where a 0.4 source gave its own.
+  // gives it where the source gave its own.
   use reads <- result.try(
     vocabulary.abstained(explanation)
     |> list.flat_map(fn(stage) { vocabulary.received(stage.reads) })
@@ -1450,8 +1449,7 @@ pub fn candidate_under(
 /// when a late recommendation came after it, so a withdrawal or a give-up
 /// is never hidden by a model that answered too late. The columns other
 /// than `expected` partition it: each expected record counts in exactly
-/// one, and a record never expected, one that only ever held failed
-/// attempts, counts in none of them, whatever ended it.
+/// one.
 pub type Coverage {
   Coverage(
     expected: Int,
@@ -1504,12 +1502,10 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
         }
       }
       decisions.NotBegun(pending) -> {
-        let sum =
-          expected(sum, pending.expected)
-          |> ended(pending.expected, pending.ended)
-        case pending.ended, pending.expected {
-          None, True -> Coverage(..sum, still_expected: sum.still_expected + 1)
-          _, _ -> sum
+        let sum = expected(sum, True) |> ended(True, pending.ended)
+        case pending.ended {
+          None -> Coverage(..sum, still_expected: sum.still_expected + 1)
+          Some(_) -> sum
         }
       }
     }
