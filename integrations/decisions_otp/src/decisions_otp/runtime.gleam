@@ -153,8 +153,8 @@ pub opaque type Wired(tx) {
 /// A trigger set aside (its attempts used up, or a refusal that sets it
 /// aside at once) has its key's open expectation abandoned by the point
 /// whose key it is, in the transaction that sets it aside, with the
-/// reason `"set aside: "` and the job's reason: the try is taken and
-/// settled `Abandon`, so the expectation ends now, with its notice,
+/// reason `"set aside: "` and the job's reason (`decisions.abandon`), so
+/// the expectation ends now, with its notice,
 /// instead of lapsing at its deadline with no trace of why. A key nothing
 /// open expects is set aside as it is.
 pub fn point(
@@ -173,21 +173,14 @@ pub fn point(
     },
     abandon: fn(tx, key, reason) {
       case decisions.read_record(desk, tx, key:) {
+        // `attempt` does not ask whose a record not begun is: only this
+        // point's own key is abandoned by it.
         Ok(decisions.NotBegun(pending))
           if pending.point == name && pending.ended == None
         ->
-          case decisions.attempt(desk, tx, key:) {
-            Ok(decisions.Open(attempt)) ->
-              decisions.settle(
-                desk,
-                tx,
-                attempt:,
-                with: decisions.Abandon(reason),
-              )
-              |> result.replace(Nil)
-              |> abandoned
-            other -> other |> result.replace(Nil) |> abandoned
-          }
+          decisions.abandon(desk, tx, key:, reason:)
+          |> result.replace(Nil)
+          |> abandoned
         Error(decisions.StoreFailed(_) as refusal) -> Error(refused(refusal))
         // Begun, ended, another point's, unreadable, or no record at all.
         _ -> Ok(Nil)
@@ -206,9 +199,9 @@ fn abandoned(result: Result(Nil, Refusal)) -> Result(Nil, Fault) {
 }
 
 /// Admit a trigger for `desk`'s point, in the caller's transaction (the
-/// one that learnt of it): expect a recommendation under `key`
-/// (`decisions.expect`), and submit the trigger's job with `payload` when
-/// the key is newly expected, so every trigger the runtime works has an
+/// one that learnt of it), with `decisions.admit`: expect a recommendation
+/// under `key`, and submit the trigger's job with `payload` when the key
+/// is newly expected, so every trigger the runtime works has an
 /// expectation, and every expectation has its end. Answers where the key
 /// stands.
 ///
@@ -223,21 +216,9 @@ pub fn submit(
   expectation expectation: Expectation,
   payload payload: String,
 ) -> Result(Standing(o), Refusal) {
-  // `attempt` locks the key, whether it exists or not, and refuses a key
-  // nothing expects without writing.
-  use new <- result.try(case decisions.attempt(desk, tx, key:) {
-    Error(decisions.NotExpected) -> Ok(True)
-    Error(refusal) -> Error(refusal)
-    Ok(_) -> Ok(False)
+  decisions.admit(desk, tx, key:, expectation:, enqueue: fn() {
+    backlog.submit(tx, key, payload) |> result.map_error(decisions.StoreFailed)
   })
-  use standing <- result.try(decisions.expect(desk, tx, key:, expectation:))
-  case new, standing {
-    True, decisions.Open(_) ->
-      backlog.submit(tx, key, payload)
-      |> result.map_error(decisions.StoreFailed)
-      |> result.replace(standing)
-    _, _ -> Ok(standing)
-  }
 }
 
 /// What `decisions.work` answered, as `Config.work` returns it: a key

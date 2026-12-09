@@ -75,9 +75,9 @@ pub fn worker_id(desk: Desk(o, k, Tx)) -> String {
 }
 
 /// Admit a trigger for `desk`'s point, in the caller's transaction (the
-/// one that learnt of it): expect a recommendation under `key`
-/// (`decisions.expect`), and admit the trigger's job with `payload` when
-/// the key is newly expected. Answers where the key stands.
+/// one that learnt of it), with `decisions.admit`: expect a recommendation
+/// under `key`, and admit the trigger's job with `payload` when the key is
+/// newly expected. Answers where the key stands.
 ///
 /// Safe to repeat: a key already expected, recommended or ended gets no
 /// second job, and `expect` still applies an earlier deadline. A refusal
@@ -92,28 +92,18 @@ pub fn submit(
   expectation expectation: Expectation,
   payload payload: String,
 ) -> Result(Standing(o), Refusal) {
-  // `attempt` locks the key, whether it exists or not, and refuses a key
-  // nothing expects without writing.
-  use new <- result.try(case decisions.attempt(desk, tx, key:) {
-    Error(decisions.NotExpected) -> Ok(True)
-    Error(refusal) -> Error(refusal)
-    Ok(_) -> Ok(False)
+  decisions.admit(desk, tx, key:, expectation:, enqueue: fn() {
+    job.new(definition(triggers, desk, never_runs), Submitted(key:, payload:))
+    |> job.with_queue(triggers.queue)
+    |> grind.submit_in(triggers.jobs, decisions_postgres.connection(tx), _)
+    |> result.replace(Nil)
+    |> result.map_error(fn(error) {
+      decisions.StoreFailed(store.Unavailable(
+        "the trigger's job was not admitted: "
+        <> grind.describe_submit_error(error),
+      ))
+    })
   })
-  use standing <- result.try(decisions.expect(desk, tx, key:, expectation:))
-  case new, standing {
-    True, decisions.Open(_) ->
-      job.new(definition(triggers, desk, never_runs), Submitted(key:, payload:))
-      |> job.with_queue(triggers.queue)
-      |> grind.submit_in(triggers.jobs, decisions_postgres.connection(tx), _)
-      |> result.replace(standing)
-      |> result.map_error(fn(error) {
-        decisions.StoreFailed(store.Unavailable(
-          "the trigger's job was not admitted: "
-          <> grind.describe_submit_error(error),
-        ))
-      })
-    _, _ -> Ok(standing)
-  }
 }
 
 /// The Grind worker that works `desk`'s triggers. Register it with
@@ -287,16 +277,12 @@ fn abandoning(
   submitted: Submitted,
   reason: String,
 ) -> Result(Standing(o), Refusal) {
-  case decisions.attempt(desk, tx, key: submitted.key) {
-    Ok(decisions.Open(taken)) ->
-      decisions.settle(
-        desk,
-        tx,
-        attempt: taken,
-        with: decisions.Abandon("set aside: " <> reason),
-      )
-    other -> other
-  }
+  decisions.abandon(
+    desk,
+    tx,
+    key: submitted.key,
+    reason: "set aside: " <> reason,
+  )
 }
 
 /// Grind's settlement of a job its lease expiries used up: abandon the
