@@ -328,9 +328,9 @@ fn in_transaction(
 /// - `append` is one statement (`decisions_append`): the head, the entries,
 ///   the queue rows and a `NOTIFY` on channel `decisions_changed`. The
 ///   database refuses a repeated sequence number, a gap and a second
-///   release, which the port reports as `store.Conflict`. An occurrence id
-///   or point name longer than `decisions/key.max_bytes` (255), the
-///   longest key, is refused at once with a `store.Conflict` that says so,
+///   release, which the port reports as `store.Conflict`. A point name
+///   longer than `decisions/key.max_bytes` (255), the longest key, is
+///   refused at once with a `store.Conflict` that says so,
 ///   so that the `NOTIFY` payload, which PostgreSQL limits to 8 000 bytes,
 ///   stays bounded; so is a first entry that holds no trigger, since every
 ///   record begins with its expectation. With no entries, the head is
@@ -410,16 +410,15 @@ fn append(
       <> int.to_string(key.max_bytes),
     )
   }
+  // The id is a key, so never longer than a key may be.
   case
-    string.byte_size(id) > key.max_bytes,
     string.byte_size(head.point) > key.max_bytes,
     begins_untriggered(entries)
   {
-    True, _, _ -> Error(too_long("the occurrence id", id))
-    _, True, _ -> Error(too_long("the point name", head.point))
-    _, _, True ->
+    True, _ -> Error(too_long("the point name", head.point))
+    _, True ->
       Error(store.Conflict("the record's first entry holds no trigger"))
-    False, False, False ->
+    False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
         "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
