@@ -620,19 +620,10 @@ pub fn as_of(
   |> fold(occurrence.id, _)
 }
 
-/// The stable name of a status, as a head keeps it.
+/// The stable name of a status, as a head keeps it (`store.status_name`).
 pub fn status_name(status: Status(o)) -> String {
-  case status {
-    Recommended(_) | WaitingForReturns -> "recommended"
-    Awaiting(_) -> "awaiting"
-    Accepted(..) -> "accepted"
-    Held(..) -> "held"
-    Released(..) -> "released"
-    Rejected(..) -> "rejected"
-    Expired(_) -> "expired"
-    Withdrawn(_) -> "withdrawn"
-    Refused(_) -> "refused"
-  }
+  // The name does not depend on how an expired one ended.
+  store.status_name(stored_status(status, ending.AfterRecommendation))
 }
 
 /// The head a store keeps beside this occurrence: what the desk writes
@@ -782,7 +773,21 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
 /// The status as a head keeps it, an expired one with how it ended:
 /// before its recommendation when the record's expectation ended first.
 fn head_status(occurrence: Occurrence(o)) -> store.Status {
-  case occurrence.status {
+  stored_status(occurrence.status, fn(cause) {
+    case ended_before(occurrence) {
+      Some(_) -> ending.BeforeRecommendation(cause:)
+      None -> ending.AfterRecommendation(cause:)
+    }
+  })
+}
+
+/// The status a store keeps for this one, an expired one with the ending
+/// `ended` gives its cause.
+fn stored_status(
+  status: Status(o),
+  ended: fn(ending.ExpiryCause) -> ending.Ending,
+) -> store.Status {
+  case status {
     Recommended(_) -> store.Recommended
     // A head keeps no status of its own for it: like a recommended
     // occurrence it is undecided and nobody is asked, so every queue and
@@ -793,11 +798,7 @@ fn head_status(occurrence: Occurrence(o)) -> store.Status {
     Held(..) -> store.Held
     Released(..) -> store.Released
     Rejected(..) -> store.Rejected
-    Expired(cause:) ->
-      case ended_before(occurrence) {
-        Some(_) -> store.Expired(ending.BeforeRecommendation(cause:))
-        None -> store.Expired(ending.AfterRecommendation(cause:))
-      }
+    Expired(cause:) -> store.Expired(ended(cause))
     Withdrawn(_) -> store.Withdrawn
     Refused(_) -> store.Refused
   }
