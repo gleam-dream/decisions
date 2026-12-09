@@ -46,6 +46,7 @@ fn admit(w: World, counter: Counter, by: decisions.Deadline) {
   )
 }
 
+/// Read once per counter: the read counts too.
 fn runs(counter: Counter) -> Int {
   next(counter) - 1
 }
@@ -93,7 +94,6 @@ pub fn admit_enqueues_a_new_key_once_test() {
   let counter = new_counter()
   let assert Ok(Open(first)) = admit(w, counter, decisions.Within(minutes(15)))
   assert decisions.attempt_number(first) == 1
-  assert runs(counter) == 1
   // The same trigger again finds the key expected, and enqueues nothing.
   let assert Ok(Open(_)) = admit(w, counter, decisions.Within(minutes(10)))
   assert runs(counter) == 1
@@ -111,6 +111,7 @@ pub fn admit_enqueues_nothing_for_a_key_that_ended_test() {
   let w = world.new()
   let _ = opened(expect(w, expectation_with(decisions.Within(minutes(15)), 3)))
   let assert Ok(_) = abandon(w, "moot")
+  let counter = new_counter()
   assert admit(w, counter, decisions.Within(minutes(15)))
     == Ok(Ended(ending.Abandoned("moot")))
   assert runs(counter) == 0
