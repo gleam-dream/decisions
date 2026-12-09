@@ -178,6 +178,18 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
       Head(..pending, last_failure: Some(model.Raised("down"))),
     )
     == "decisions_occurrences_last_failure"
+  let untriggered = kit.tag("untriggered")
+  let port = decisions_postgres.port(env.store)
+  assert kit.own(
+      env,
+      port.append(_, untriggered, pending, [Stored(1, at, "expected", "{}")]),
+    )
+    == Error(
+      decisions_postgres.OwnFailed(store.Conflict(
+        "the record's first entry holds no trigger",
+      )),
+    )
+  assert decisions_postgres.head(env.pool, kit.key_of(untriggered)) == Ok(None)
   let valid = kit.tag("valid")
   assert append_head(env, valid, pending) == "accepted"
   assert decisions_postgres.head(env.pool, kit.key_of(valid))
