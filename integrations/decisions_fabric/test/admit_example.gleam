@@ -110,12 +110,15 @@ pub fn admit(
     )
     use standing <- result.try(case standing {
       decisions.Open(attempt) -> {
-        use admission <- result.try(
-          decisions_fabric.recommendation(
+        use outcome <- result.try(
+          decisions_fabric.outcome(
             received,
             output: answer,
             by: teller,
             signals:,
+            proposing: fn(recommendation) {
+              decisions.proposal(context:, recommending: recommendation)
+            },
             keeping: evidence,
             in: tx,
           )
@@ -123,16 +126,8 @@ pub fn admit(
             failed.reason
           }),
         )
-        let outcome = case admission {
-          decisions_fabric.Recommend(recommendation) ->
-            decisions.Recommend(decisions.proposal(
-              context:,
-              recommending: recommendation,
-            ))
-          // The run did not answer, or read one question twice with two
-          // contents: the one try failed, so the expectation ends.
-          decisions_fabric.RecordFailure(failure) -> decisions.Failed(failure)
-        }
+        // A run that did not answer, or read one question twice with two
+        // contents, is a failed try; with one try, the expectation ends.
         decisions.settle(desk(), tx, attempt:, with: outcome)
         |> result.map_error(decisions.describe)
       }

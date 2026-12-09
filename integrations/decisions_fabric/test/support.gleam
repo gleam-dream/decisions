@@ -3,6 +3,7 @@
 //// does when a deposit lands.
 
 import admit_example
+import decisions
 import decisions/memory
 import decisions/model as decisions_model
 import decisions/vocabulary
@@ -21,6 +22,7 @@ import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
 import gleam/option.{None}
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import json/blueprint/codec.{type Codec}
@@ -308,24 +310,60 @@ pub fn finished(agent: Agent(Nil, String)) -> Snapshot(String) {
 
 // -- Reading a run ------------------------------------------------------------
 
-/// What `decisions_fabric.recommendation` says to record for `received`,
-/// keeping its evidence in a store of its own.
+/// What `decisions_fabric.outcome` came to, as a test reads it: the
+/// recommendation `proposing` was handed, or the failure.
+pub type Admitted(o) {
+  Recommended(vocabulary.Recommendation(o))
+  Failing(decisions_model.Failure)
+}
+
+/// What `decisions_fabric.outcome` says for `received`, keeping its
+/// evidence in a store of its own.
 pub fn admitted(
   received: decisions_fabric.Received(answer),
   output: fn(run.Outcome(answer)) -> Result(o, decisions_model.Cause),
-) -> decisions_fabric.Admission(o) {
-  let assert Ok(admission) =
-    memory.transaction(memory.new(), fn(tx) {
-      decisions_fabric.recommendation(
+) -> Admitted(o) {
+  let assert Ok(admitted) =
+    outcome_in(memory.new(), received, output, keeping: memory.evidence())
+  admitted
+}
+
+/// `decisions_fabric.outcome` in a transaction of `store`, keeping the
+/// evidence with `evidence`.
+pub fn outcome_in(
+  store: memory.Memory,
+  received: decisions_fabric.Received(answer),
+  output: fn(run.Outcome(answer)) -> Result(o, decisions_model.Cause),
+  keeping evidence: decisions_model.Evidence(memory.Tx),
+) -> Result(Admitted(o), decisions_fabric.EvidenceFailed) {
+  let handed = process.new_subject()
+  use outcome <- result.map(
+    memory.transaction(store, fn(tx) {
+      decisions_fabric.outcome(
         received,
         output:,
         by: vocabulary.Agent(kind: "teller", version: "1"),
         signals: fn(_) { [] },
-        keeping: memory.evidence(),
+        proposing: fn(recommendation) {
+          process.send(handed, recommendation)
+          decisions.proposal(
+            context: admit_example.context,
+            recommending: recommendation,
+          )
+        },
+        keeping: evidence,
         in: tx,
       )
-    })
-  admission
+    }),
+  )
+  case outcome {
+    decisions.Recommend(_) -> {
+      let assert Ok(recommendation) = process.receive(handed, 0)
+      Recommended(recommendation)
+    }
+    decisions.Failed(failure) -> Failing(failure)
+    other -> panic as { "outcome is never " <> string.inspect(other) }
+  }
 }
 
 /// The reads the finished run's model received, or the run's failure.
@@ -335,8 +373,7 @@ pub fn reads(
 ) -> Result(List(vocabulary.Ref), decisions_model.Failure) {
   let assert Ok(received) = decisions_fabric.received(snapshot, reads: tools)
   case admitted(received, fn(_) { Ok(Nil) }) {
-    decisions_fabric.Recommend(recommendation) ->
-      Ok(vocabulary.received(recommendation.reads))
-    decisions_fabric.RecordFailure(failure) -> Error(failure)
+    Recommended(recommendation) -> Ok(vocabulary.received(recommendation.reads))
+    Failing(failure) -> Error(failure)
   }
 }
