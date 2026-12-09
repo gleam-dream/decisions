@@ -3,6 +3,7 @@
 //// does when a deposit lands.
 
 import admit_example
+import decisions
 import decisions/memory
 import decisions/model as decisions_model
 import decisions/vocabulary
@@ -21,6 +22,7 @@ import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
 import gleam/option.{None}
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import json/blueprint/codec.{type Codec}
@@ -308,24 +310,129 @@ pub fn finished(agent: Agent(Nil, String)) -> Snapshot(String) {
 
 // -- Reading a run ------------------------------------------------------------
 
-/// What `decisions_fabric.recommendation` says to record for `received`,
-/// keeping its evidence in a store of its own.
+/// What `decisions_fabric.outcome` came to, as a test reads it: the
+/// recommendation `proposing` was handed, or the failure and whether it
+/// gives up.
+pub type Admitted(o) {
+  Recommended(vocabulary.Recommendation(o))
+  Failing(decisions_model.Failure)
+  GivingUp(decisions_model.Failure)
+}
+
+/// What `decisions_fabric.outcome` says for `received` on the key's only
+/// try, keeping its evidence in a store of its own.
 pub fn admitted(
   received: decisions_fabric.Received(answer),
   output: fn(run.Outcome(answer)) -> Result(o, decisions_model.Cause),
-) -> decisions_fabric.Admission(o) {
-  let assert Ok(admission) =
-    memory.transaction(memory.new(), fn(tx) {
-      decisions_fabric.recommendation(
+) -> Admitted(o) {
+  admitted_at(received, output, try: 1, attempts: 1)
+}
+
+/// What `decisions_fabric.outcome` says for `received` on try number
+/// `try` of a budget of `attempts`.
+pub fn admitted_at(
+  received: decisions_fabric.Received(answer),
+  output: fn(run.Outcome(answer)) -> Result(o, decisions_model.Cause),
+  try try: Int,
+  attempts attempts: Int,
+) -> Admitted(o) {
+  let assert Ok(admitted) =
+    outcome_in(
+      memory.new(),
+      received,
+      output,
+      try:,
+      attempts:,
+      keeping: memory.evidence(),
+    )
+  admitted
+}
+
+/// `decisions_fabric.outcome` in a transaction of `store`, on try number
+/// `try` of the tests' key, keeping the evidence with `evidence`.
+pub fn outcome_in(
+  store: memory.Memory,
+  received: decisions_fabric.Received(answer),
+  output: fn(run.Outcome(answer)) -> Result(o, decisions_model.Cause),
+  try try: Int,
+  attempts attempts: Int,
+  keeping evidence: decisions_model.Evidence(memory.Tx),
+) -> Result(Admitted(o), decisions_fabric.EvidenceFailed) {
+  let handed = process.new_subject()
+  use outcome <- result.map(
+    memory.transaction(store, fn(tx) {
+      decisions_fabric.outcome(
         received,
         output:,
         by: vocabulary.Agent(kind: "teller", version: "1"),
         signals: fn(_) { [] },
-        keeping: memory.evidence(),
+        proposing: fn(recommendation) {
+          process.send(handed, recommendation)
+          proposal(recommendation)
+        },
+        attempt: attempt_numbered(tx, try),
+        attempts:,
+        keeping: evidence,
         in: tx,
       )
-    })
-  admission
+    }),
+  )
+  case outcome {
+    decisions.Recommend(_) -> {
+      let assert Ok(recommendation) = process.receive(handed, 0)
+      Recommended(recommendation)
+    }
+    decisions.Failed(failure) -> Failing(failure)
+    decisions.GaveUp(failure) -> GivingUp(failure)
+  }
+}
+
+/// The proposal of the tests' key.
+pub fn proposal(
+  recommendation: vocabulary.Recommendation(o),
+) -> decisions.Proposal(o) {
+  decisions.proposal(
+    trigger: vocabulary.Trigger("test", "k"),
+    about: vocabulary.Subject("account", "acme"),
+    context: admit_example.context,
+    recommending: recommendation,
+  )
+}
+
+/// The tests' key's try number `number`, the ones before it failed.
+pub fn attempt_numbered(tx: memory.Tx, number: Int) -> decisions.Attempt {
+  let desk = admit_example.desk()
+  let assert Ok(decisions.Open(first)) =
+    decisions.expect(
+      desk,
+      tx,
+      key: "k",
+      expectation: decisions.expectation(
+        trigger: vocabulary.Trigger("test", "k"),
+        about: vocabulary.Subject("account", "acme"),
+        recommend_by: decisions.Within(duration.hours(1)),
+      ),
+    )
+  next_attempt(desk, tx, first, number)
+}
+
+fn next_attempt(
+  desk: decisions.Desk(String, decisions.Ordinary, memory.Tx),
+  tx: memory.Tx,
+  attempt: decisions.Attempt,
+  number: Int,
+) -> decisions.Attempt {
+  case decisions.attempt_number(attempt) >= number {
+    True -> attempt
+    False -> {
+      let failure = decisions_model.failure(decisions_model.Raised("down"))
+      let assert Ok(_) =
+        decisions.settle(desk, tx, attempt:, with: decisions.Failed(failure))
+      let assert Ok(decisions.Open(next)) =
+        decisions.attempt(desk, tx, key: "k")
+      next_attempt(desk, tx, next, number)
+    }
+  }
 }
 
 /// The reads the finished run's model received, or the run's failure.
@@ -335,8 +442,7 @@ pub fn reads(
 ) -> Result(List(vocabulary.Ref), decisions_model.Failure) {
   let assert Ok(received) = decisions_fabric.received(snapshot, reads: tools)
   case admitted(received, fn(_) { Ok(Nil) }) {
-    decisions_fabric.Recommend(recommendation) ->
-      Ok(vocabulary.received(recommendation.reads))
-    decisions_fabric.RecordFailure(failure) -> Error(failure)
+    Recommended(recommendation) -> Ok(vocabulary.received(recommendation.reads))
+    Failing(failure) | GivingUp(failure) -> Error(failure)
   }
 }

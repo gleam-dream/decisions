@@ -1,6 +1,6 @@
 //// Which reads a finished run's model received, derived from its record.
 
-import decisions/model.{Contradicted, Failure}
+import decisions/model.{Contradicted, Failure, Raised}
 import decisions/vocabulary.{RunAction, RunAnswer}
 import decisions_fabric
 import fabric
@@ -316,7 +316,7 @@ pub fn a_run_that_answered_is_its_explanation_test() {
   let snapshot =
     support.finished(support.agent("teller", [Finish], fn() { [] }))
   let assert Ok(received) = decisions_fabric.received(snapshot, reads: [])
-  let assert decisions_fabric.Recommend(recommendation) =
+  let assert support.Recommended(recommendation) =
     support.admitted(received, fn(_) { Ok("done") })
   assert recommendation.explanation
     == RunAnswer(run: run.id_to_string(snapshot.run))
@@ -350,7 +350,7 @@ pub fn a_handed_over_call_is_its_explanation_test() {
       decisions_fabric.read(support.balance()),
       decisions_fabric.read(support.propose()),
     ])
-  let assert decisions_fabric.Recommend(recommendation) =
+  let assert support.Recommended(recommendation) =
     support.admitted(received, fn(_) { Ok("acme") })
   assert recommendation.explanation
     == RunAction(
@@ -427,7 +427,7 @@ pub fn a_sub_agents_handover_names_the_run_whose_reads_these_are_test() {
     decisions_fabric.received(snapshot, reads: [
       decisions_fabric.read(support.balance()),
     ])
-  let assert decisions_fabric.Recommend(recommendation) =
+  let assert support.Recommended(recommendation) =
     support.admitted(received, fn(_) { Ok("acme") })
   // The explanation names this run and its delegation, whose reads these
   // are; the sub-agent's call stays in the outcome.
@@ -516,11 +516,51 @@ pub fn of_two_delegations_the_one_whose_sub_agent_handed_over_is_named_test() {
   let assert [_, paying] = snapshot.actions
   assert paying.child == Some(handed.run)
   let assert Ok(received) = decisions_fabric.received(snapshot, reads: [])
-  let assert decisions_fabric.Recommend(recommendation) =
+  let assert support.Recommended(recommendation) =
     support.admitted(received, fn(_) { Ok("acme") })
   assert recommendation.explanation
     == RunAction(
       run: run.id_to_string(snapshot.run),
       action: run.action_id_to_string(paying.id),
     )
+}
+
+/// The budget decides what a failure settles: `Failed` before the last
+/// attempt, `GaveUp` on it.
+pub fn a_failure_gives_up_on_the_last_attempt_only_test() {
+  let snapshot =
+    support.finished(support.agent("teller", [Finish], fn() { [] }))
+  let assert Ok(received) = decisions_fabric.received(snapshot, reads: [])
+  let unanswered = fn(_) { Error(Raised("no answer")) }
+  let assert support.Failing(Failure(cause: Raised("no answer"), ..)) =
+    support.admitted_at(received, unanswered, try: 1, attempts: 3)
+  let assert support.Failing(_) =
+    support.admitted_at(received, unanswered, try: 2, attempts: 3)
+  let assert support.GivingUp(Failure(cause: Raised("no answer"), ..)) =
+    support.admitted_at(received, unanswered, try: 3, attempts: 3)
+  // An answer is recommended whatever the attempt.
+  let assert support.Recommended(_) =
+    support.admitted_at(received, fn(_) { Ok("done") }, try: 3, attempts: 3)
+}
+
+/// A contradicted run is a failure like any other: it follows the budget.
+pub fn a_contradicted_run_follows_the_budget_test() {
+  let source = support.source()
+  let snapshot =
+    support.finished(
+      support.agent(
+        "teller",
+        [Call([#("balance", acme)]), Call([#("balance", acme)]), Finish],
+        fn() { [support.bound_to(support.balance(), source)] },
+      ),
+    )
+  let assert Ok(received) =
+    decisions_fabric.received(snapshot, reads: [
+      decisions_fabric.read(support.balance()),
+    ])
+  let assert support.Failing(Failure(cause:, ..)) =
+    support.admitted_at(received, fn(_) { Ok("done") }, try: 1, attempts: 2)
+  assert cause == Contradicted(read: "balance", argument: acme)
+  let assert support.GivingUp(_) =
+    support.admitted_at(received, fn(_) { Ok("done") }, try: 2, attempts: 2)
 }

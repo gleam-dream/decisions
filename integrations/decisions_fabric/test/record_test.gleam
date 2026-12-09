@@ -277,17 +277,15 @@ pub fn a_result_the_current_codec_no_longer_decodes_is_still_a_read_test() {
     decisions_fabric.received(snapshot, reads: [
       decisions_fabric.read(support.balance_in_cents()),
     ])
-  let assert Ok(decisions_fabric.Recommend(recommendation)) =
-    memory.transaction(store, fn(tx) {
-      decisions_fabric.recommendation(
-        received,
-        output: fn(_) { Ok("done") },
-        by: admit_example.teller,
-        signals: fn(_) { [] },
-        keeping: memory.evidence(),
-        in: tx,
-      )
-    })
+  let assert Ok(support.Recommended(recommendation)) =
+    support.outcome_in(
+      store,
+      received,
+      fn(_) { Ok("done") },
+      try: 1,
+      attempts: 1,
+      keeping: memory.evidence(),
+    )
   // Both reads the model received are on the recommendation, and their
   // contents are kept, as recorded.
   let assert [acme_read, beta_read] = vocabulary.received(recommendation.reads)
@@ -303,17 +301,15 @@ pub fn a_recorded_content_the_candidates_codec_cannot_decode_fails_the_replay_te
     decisions_fabric.received(snapshot, reads: [
       decisions_fabric.read(support.balance()),
     ])
-  let assert Ok(decisions_fabric.Recommend(recorded)) =
-    memory.transaction(memory.new(), fn(tx) {
-      decisions_fabric.recommendation(
-        received,
-        output: fn(_) { Ok("done") },
-        by: admit_example.teller,
-        signals: fn(_) { [] },
-        keeping: memory.evidence(),
-        in: tx,
-      )
-    })
+  let assert Ok(support.Recommended(recorded)) =
+    support.outcome_in(
+      memory.new(),
+      received,
+      fn(_) { Ok("done") },
+      try: 1,
+      attempts: 1,
+      keeping: memory.evidence(),
+    )
   let assert [acme_read, ..] = vocabulary.received(recorded.reads)
   let assert Ok(content) = resolver_of(snapshot, acme_read)
   let sources = model.recorded(context: [], reads: [#(acme_read, content)])
@@ -365,16 +361,14 @@ pub fn a_failed_evidence_write_names_the_read_it_failed_on_test() {
       decisions_fabric.read(support.balance()),
     ])
   let assert Error(decisions_fabric.EvidenceFailed(read:, reason:)) =
-    memory.transaction(memory.new(), fn(tx) {
-      decisions_fabric.recommendation(
-        received,
-        output: fn(_) { Ok("done") },
-        by: admit_example.teller,
-        signals: fn(_) { [] },
-        keeping: failing_second(),
-        in: tx,
-      )
-    })
+    support.outcome_in(
+      memory.new(),
+      received,
+      fn(_) { Ok("done") },
+      try: 1,
+      attempts: 1,
+      keeping: failing_second(),
+    )
   // The second read is the one whose write failed.
   assert read.kind == "balance" && read.id == beta
   assert reason == "the evidence store is full"
