@@ -252,13 +252,15 @@ last delivery's own (`"delivered again 1000 times without an outcome; the
 last: " <> reason`), and is discarded, so it
 never ends on Grind's own snooze limit with the key still open; an abandon
 the store refuses there is a counted failure instead, retried until it
-commits or the attempts run out. `submit`
+commits or the attempts run out, after which the key lapses at its
+`recommend_by`. `submit`
 refuses an expectation whose tries exceed that limit by more than one (the
 last try's failure ends the key without a snooze),
 `TriesAboveSnoozeLimit(tries:, limit:)`, for a key newly expected (a repeat
 answers where the key stands), and nothing commits once the transaction
-rolls back, so the limit
-never cuts a key's tries short; it answers a desk refusal as
+rolls back, so failed tries alone never reach the limit. Redeliveries for
+a contended or unavailable store share it, and can bring a key to it
+before its tries give up. `submit` answers a desk refusal as
 `Refused(refusal)`. A delivery whose lease keeps expiring is replayed 10 times,
 and then Grind's settlement abandons the key in Grind's own transaction.
 

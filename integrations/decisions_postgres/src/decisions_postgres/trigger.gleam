@@ -197,7 +197,8 @@ const over_the_limit =
 ///   key still open. An abandon the store refuses there is a counted
 ///   failure instead: the job is retried, and each delivery at the limit
 ///   tries the abandon again, until one commits or the last counted
-///   attempt.
+///   attempt; a store that refuses them all leaves the key to lapse at
+///   its `recommend_by`.
 /// - On the last counted attempt (`with_attempts`), or when set aside, the
 ///   key is abandoned (`Abandon("set aside: " <> reason)`) and the job
 ///   ends failed: the expectation ends now, with its notice.
@@ -284,7 +285,8 @@ fn deliver(
   // Delivered again without an outcome as often as the limit allows: the
   // key is abandoned, with the reason, and the job discarded. An abandon
   // the store refuses is a counted failure, so the job's counted attempts
-  // take over and the key is never left open without a job.
+  // take over; a store that refuses every abandon until they run out
+  // leaves the key to lapse at its `recommend_by`.
   let again = fn(after, reason) {
     case worker.snooze_count(context) >= triggers.snooze_limit {
       False -> worker.Snoozed(after:, reason:)
