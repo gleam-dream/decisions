@@ -2,6 +2,7 @@
 
 import decisions.{type Desk, type Ordinary, type Point, Gated}
 import decisions/fact.{type Key}
+import decisions/model
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{
   type Policy, AnyoneHolding, Never, PerCent, Proceed, When,
@@ -300,4 +301,36 @@ pub fn expect_by(
       |> decisions.decided_by(at: deadline),
   )
   |> result.replace(Nil)
+}
+
+/// The expectation of `key` about `about`, due within a day.
+pub fn for_a_day(
+  key: String,
+  about: vocabulary.Subject,
+) -> decisions.Expectation {
+  decisions.expectation(
+    trigger: vocabulary.Trigger("lab", key),
+    about:,
+    recommend_by: decisions.Within(duration.hours(24)),
+  )
+}
+
+/// What one run of `chosen` came to for `key`, as a try settles it.
+pub fn modelled(
+  chosen: model.Model(o),
+  key: String,
+  about: vocabulary.Subject,
+  context: vocabulary.Manifest,
+  sources: model.Sources,
+) -> decisions.Outcome(o) {
+  case model.run(chosen, context, sources) {
+    Ok(recommendation) ->
+      decisions.Recommend(decisions.proposal(
+        trigger: vocabulary.Trigger("lab", key),
+        about:,
+        context:,
+        recommending: recommendation,
+      ))
+    Error(failure) -> decisions.Failed(failure)
+  }
 }
