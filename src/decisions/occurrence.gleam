@@ -432,8 +432,8 @@ pub fn pending_head(pending: Pending) -> store.Head {
 /// The cause of the last failed attempt.
 fn failures(attempts: List(FailedAttempt)) -> Option(store.Failures) {
   list.last(attempts)
-  |> result.map(fn(last) {
-    store.Failures(count: list.length(attempts), last: last.failure.cause)
+  |> result.try(fn(last) {
+    store.failures(count: list.length(attempts), last: last.failure.cause)
   })
   |> option.from_result
 }

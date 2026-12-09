@@ -26,8 +26,8 @@ converts one (ADR-0097). To move a deployment:
 3. Keep the old PostgreSQL schema, or a dump of it, for the history.
 4. Run `decisions_postgres.migrate` on a fresh schema, with a
    `search_path` that names it and not the old one, as every 0.6 connection
-   must: the tables are named without a schema. A migration that finds the
-   old tables on its path fails on them and changes nothing: 0.6 keeps its
+   must: the tables are named without a schema. A migration whose path
+   leads with the old schema fails on its tables and changes nothing: 0.6 keeps its
    versions in `decisions_postgres_migrations`, a table 0.5 never had.
 5. Start the 0.6 nodes.
 6. Admit again on 0.6 each key left open on 0.5 whose recommendation is
@@ -108,8 +108,11 @@ the year 9999, no `decide_by` earlier than `recommend_by`.
 
 `store.Status.Expired` carries how the record ended, `Expired(ending)`,
 and `store.Head` gains `failures: Option(store.Failures)`: the failed
-attempts and the last one's cause as one value, `Failures(count:, last:)`,
-`None` when no attempt failed (`store.failed_attempts` gives the count).
+attempts and the last one's cause as one value, `None` when no attempt
+failed (`store.failed_attempts` gives the count). `Failures` is opaque:
+`store.failures(count:, last:)` makes one and refuses a count below one,
+and `store.failure_count` and `store.last_failure` read it, so no store
+can be handed a head that counts no failure beside a cause.
 `decisions_postgres/queue.Expectation` holds the same `failures` in place
 of `attempts` and `last_failure`. The ending is
 `BeforeRecommendation(cause)` when the expectation ended and
@@ -123,9 +126,10 @@ status's name. `occurrence.head_status` is private: `occurrence.head(o)`
 gives the whole head, its `status` included, and `occurrence.status_name`
 the name. `decisions_postgres.status_decoder` is gone: it read a status
 from fixed column positions, which only the package's own queries know.
-Read a head with `decisions_postgres.head` or the `queue` functions. A stage admits only some causes
-(`ending.admits`): `Abandoned` and `GaveUp` end only an expectation,
-`Recalled` only an occurrence; `ending.decoder` refuses any other pair. A constructor of a head
+Read a head with `decisions_postgres.head` or the `queue` functions.
+A stage admits only some causes (`ending.admits`): `Abandoned` and
+`GaveUp` end only an expectation, `Recalled` only an occurrence;
+`ending.decoder` refuses any other pair. A constructor of a head
 adds the field. An adapter of your own stores and returns them: the
 conformance check "the head comes back as written" now writes an ended head
 with a give-up's failure and expects it back whole.
@@ -309,9 +313,10 @@ rows it hands back keep the id as text (`waiting`, `new_id`, the
 inspection's `occurrences`, `Wake`, `Notice`); the core reads each once
 with `decisions/key.from_store`, and one that is not a key is a corrupt
 record. `decisions/key.stored` is gone. `decisions.ToRelease.key`, the
-release's idempotency key, is `release_key`, as on `Released`. `decisions.Supersession` gains
-`corrupt: List(String)`: the ids `waiting` returned that are not keys, as
-the store holds them; `happened` reports them and supersedes the others.
+release's idempotency key, is `release_key`, as on `Released`.
+`decisions.Supersession` gains `corrupt: List(String)`: the ids `waiting`
+returned that are not keys, as the store holds them; `happened` reports
+them and supersedes the others.
 
 ```gleam
 // Before

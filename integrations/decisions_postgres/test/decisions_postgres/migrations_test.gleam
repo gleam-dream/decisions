@@ -157,7 +157,7 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      failures: Some(store.Failures(count: 1, last: failure.cause)),
+      failures: option.from_result(store.failures(count: 1, last: failure.cause)),
     )
   let port = decisions_postgres.port(env.store)
   let assert Ok(Nil) =

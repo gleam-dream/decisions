@@ -4539,7 +4539,7 @@ fn s21_duplicated_deliveries(
   let workers = 8
   let goal = 6
   use goal_tries <- result.try(
-    budget.new(goal) |> result.replace_error("S21d: the goal is no try"),
+    decisions.tries(goal) |> result.replace_error("S21d: the goal is no try"),
   )
   use tags <- result.try(
     list.try_map(numbers(1, load.a1_trials), fn(trial) {

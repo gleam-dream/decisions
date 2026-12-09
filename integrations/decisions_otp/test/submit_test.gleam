@@ -353,7 +353,10 @@ pub fn expectations_lists_the_keys_still_expected_test() {
   assert soon.subject == lab.ana
   assert soon.failures == None
   assert middle.failures
-    == Some(port_types.Failures(count: 1, last: model.Raised("down")))
+    == option.from_result(port_types.failures(
+      count: 1,
+      last: model.Raised("down"),
+    ))
   let next = store.expectations(s, point: name, limit: 2, after: Some(middle))
   assert list.map(next, fn(listed) { decisions.key_to_string(listed.key) })
     == ["late"]
