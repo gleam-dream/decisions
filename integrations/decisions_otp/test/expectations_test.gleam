@@ -23,6 +23,15 @@ fn expect(
   key: String,
   within: duration.Duration,
 ) -> Nil {
+  expect_by(s, desk, key, decisions.Within(within))
+}
+
+fn expect_by(
+  s: Store,
+  desk: decisions.Desk(String, decisions.Ordinary, Tx),
+  key: String,
+  recommend_by: decisions.Deadline,
+) -> Nil {
   let assert Ok(decisions.Open(_)) =
     store.transaction(s, decisions.expect(
       desk,
@@ -31,7 +40,7 @@ fn expect(
       expectation: decisions.expectation(
         trigger: Trigger("lab", key),
         about: about(key),
-        recommend_by: decisions.Within(within),
+        recommend_by:,
       ),
     ))
   Nil
@@ -68,8 +77,10 @@ pub fn expectations_lists_records_not_begun_soonest_first_test() {
     lab.desk(lab.point("expectations.other", None), lab.asking("finance"))
   expect(s, desk, "e-late", duration.hours(3))
   expect(s, desk, "e-soon", duration.hours(1))
-  expect(s, desk, "e-b", duration.hours(2))
-  expect(s, desk, "e-a", duration.hours(2))
+  // One deadline for both, so the key alone orders them.
+  let tied = decisions.At(timestamp.add(store.now(s), duration.hours(2)))
+  expect_by(s, desk, "e-b", tied)
+  expect_by(s, desk, "e-a", tied)
   lab.legacy_failed(s, desk, "e-legacy", about("e-legacy"))
   expect(s, other, "e-other", duration.hours(1))
   // Not listed: recommended, ended.
