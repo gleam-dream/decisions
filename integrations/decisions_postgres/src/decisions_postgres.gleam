@@ -50,7 +50,7 @@
 //// | Entries follow each other without a gap | Foreign key `decisions_entries_no_gap`: entry `n` references entry `n - 1` of its occurrence |
 //// | At most one release per occurrence | Unique index `decisions_entries_one_release` on released entries |
 //// | Only known entry kinds | Check `decisions_entries_kind`, equal to `decisions/entry.kinds` |
-//// | Only known head statuses | Check `decisions_occurrences_status`, equal to `decisions/store.statuses` |
+//// | Only known head statuses | Check `decisions_occurrences_status`, equal to `decisions/store.status_names` |
 //// | A head holds how it ended exactly when it is expired, and a last failure exactly when it has failed attempts | Checks `decisions_occurrences_ended` and `decisions_occurrences_last_failure` |
 //// | A schema an earlier release made is never taken as this one | The version table, `decisions_postgres_migrations`, has a name no earlier release used, so on such a schema the baseline fails on its existing tables |
 //// | One admission per id, under concurrent deliveries | `load` locks the head row, or an advisory lock on the id when there is no row yet |
@@ -346,18 +346,18 @@ fn in_transaction(
 /// - `new_id` is a UUID version 7 made on this node.
 pub fn port(store: Store) -> Port(Tx) {
   Port(
-    load: fn(tx: Tx, id) { load(store, tx.connection, id) },
+    load: fn(tx: Tx, id) { load(store, tx.connection, key.to_string(id)) },
     append: fn(tx: Tx, id, head, entries) {
-      append(tx.connection, id, head, entries)
+      append(tx.connection, key.to_string(id), head, entries)
     },
     waiting: fn(tx: Tx, point, subject) {
       waiting(tx.connection, point, subject)
     },
     schedule: fn(tx: Tx, point, occurrence, times) {
-      schedule(store, tx.connection, point, occurrence, times)
+      schedule(store, tx.connection, point, key.to_string(occurrence), times)
     },
     settled: fn(tx: Tx, point, occurrence) {
-      settled(store, tx.connection, point, occurrence)
+      settled(store, tx.connection, point, key.to_string(occurrence))
     },
     atomically: fn(tx: Tx, body) {
       atomically(tx.connection, fn(connection) { body(Tx(connection)) })
@@ -441,7 +441,7 @@ fn append(
       |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.event })))
       |> pog.parameter(pog.nullable(
         fn(ended) { pog.text(json.to_string(ending.to_json(ended))) },
-        head.ended,
+        store.ending_of(head.status),
       ))
       |> pog.parameter(pog.int(head.attempts))
       |> pog.parameter(pog.nullable(
@@ -721,7 +721,7 @@ pub fn inspection() -> Inspection(Tx) {
       |> pog.returning(decode.at([0], decode.string))
       |> sql.run(tx.connection)
     },
-    head: fn(tx: Tx, id) { head_in(tx.connection, id) },
+    head: fn(tx: Tx, id) { head_in(tx.connection, key.to_string(id)) },
     wakes: fn(tx: Tx) {
       pog.query(
         "SELECT point, occurrence_id, decisions_ms(at) FROM decisions_wakes
@@ -758,7 +758,7 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use point <- decode.field(at, decode.string)
   use kind <- decode.field(at + 1, decode.string)
   use id <- decode.field(at + 2, decode.string)
-  use status <- decode.field(at + 3, status_decoder())
+  use name <- decode.field(at + 3, decode.string)
   use awaiting <- decode.field(at + 4, decode.list(decode.string))
   use due <- decode.field(at + 5, decode.optional(sql.time()))
   use arrived <- decode.field(at + 6, sql.time())
@@ -766,6 +766,7 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use may_not_decide <- decode.field(at + 8, decode.list(decode.string))
   use review_pending <- decode.field(at + 9, decode.bool)
   use ended <- decode.field(at + 10, json_column(ending.decoder()))
+  use status <- decode.then(status_of(name, ended))
   use attempts <- decode.field(at + 11, decode.int)
   use last_failure <- decode.field(at + 12, json_column(model.cause_decoder()))
   decode.success(Head(
@@ -778,7 +779,6 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
     approved:,
     may_not_decide:,
     review_pending:,
-    ended:,
     attempts:,
     last_failure:,
   ))
@@ -797,12 +797,25 @@ fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
   }
 }
 
-/// A status column, decoded.
-pub fn status_decoder() -> decode.Decoder(store.Status) {
-  use name <- decode.then(decode.string)
-  case store.parse_status(name) {
+/// A head's status from its `status` column at `name` and its `ended`
+/// column at `ended`: an expired status with its ending, any other
+/// without one.
+pub fn status_decoder(
+  name name: Int,
+  ended ended: Int,
+) -> decode.Decoder(store.Status) {
+  use name <- decode.field(name, decode.string)
+  use ended <- decode.field(ended, json_column(ending.decoder()))
+  status_of(name, ended)
+}
+
+fn status_of(
+  name: String,
+  ended: Option(ending.Ending),
+) -> decode.Decoder(store.Status) {
+  case store.status_of(name, ended:) {
     Ok(status) -> decode.success(status)
-    Error(Nil) -> decode.failure(store.Pending, "a head status")
+    Error(Nil) -> decode.failure(store.Pending, "a head status with its ending")
   }
 }
 
@@ -1148,7 +1161,7 @@ pub type WakeJob {
 
 /// One point's wake handler, as `decisions.waker(desk)` returns it.
 pub type Waker =
-  #(String, fn(Tx, String) -> Result(Option(Timestamp), Refusal))
+  #(String, fn(Tx, Key) -> Result(Option(Timestamp), Refusal))
 
 /// The Grind worker that delivers wake-ups. Register it with
 /// `grind.with_worker` on every node that should deliver them, with the
@@ -1348,13 +1361,18 @@ fn deliver_one(
   input: WakeJob,
   last_attempt: Bool,
 ) -> WakeResult {
-  case list.key_find(wakers, input.point) {
-    Error(Nil) -> {
+  case list.key_find(wakers, input.point), key.from_store(input.occurrence) {
+    Error(Nil), _ -> {
       let reason = "no desk serves the point " <> input.point
       set_aside_wake(store, db, input, reason)
       WakeAside(reason)
     }
-    Ok(waker) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> {
+      set_aside_wake(store, db, input, reason)
+      WakeAside(reason)
+    }
+    Ok(waker), Ok(occurrence) -> {
       let outcome =
         pog.transaction(db, fn(tx) {
           use pending <- result.try(
@@ -1370,7 +1388,7 @@ fn deliver_one(
           case pending {
             [] -> Ok(NothingPending)
             [at, ..] ->
-              case sql.rescue(fn() { waker(Tx(tx), input.occurrence) }) {
+              case sql.rescue(fn() { waker(Tx(tx), occurrence) }) {
                 Error(raised) -> Error(WakeRaised(raised))
                 Ok(Ok(None)) -> {
                   use _ <- result.try(
@@ -2344,13 +2362,18 @@ fn notice_one(
   input: NoticeJob,
   last_attempt: Bool,
 ) -> NoticeResult {
-  case list.key_find(followers, input.point) {
-    Error(Nil) -> {
+  case list.key_find(followers, input.point), key.from_store(input.occurrence) {
+    Error(Nil), _ -> {
       let reason = "nothing follows the point " <> input.point
       set_aside_notice(store, db, input, reason)
       NoticeAside(reason)
     }
-    Ok(follow) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> {
+      set_aside_notice(store, db, input, reason)
+      NoticeAside(reason)
+    }
+    Ok(follow), Ok(occurrence) -> {
       let outcome =
         pog.transaction(db, fn(tx) {
           use pending <- result.try(
@@ -2362,7 +2385,7 @@ fn notice_one(
             NoticeLocked -> {
               // A follower that raises is an application failure.
               let followed = case
-                sql.rescue(fn() { follow(Tx(tx), key.stored(input.occurrence)) })
+                sql.rescue(fn() { follow(Tx(tx), occurrence) })
               {
                 Ok(followed) -> followed
                 Error(raised) ->

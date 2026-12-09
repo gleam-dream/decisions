@@ -48,6 +48,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/internal/exact
+import decisions/key
 import decisions/vocabulary.{
   type Abstention, type Assessment, type Effect, type Explanation, type Fact,
   type Facts, type Finding, type Manifest, type Parent, type Reads, type Reason,
@@ -295,20 +296,28 @@ pub fn trigger_decoder() -> Decoder(Trigger) {
 pub fn parent(parent: Parent) -> Json {
   case parent {
     ParentRun(run:) -> tagged("run", [#("id", json.string(run))])
-    ParentOccurrence(id:) -> tagged("occurrence", [#("id", json.string(id))])
-    ParentBundle(id:) -> tagged("bundle", [#("id", json.string(id))])
+    ParentOccurrence(id:) ->
+      tagged("occurrence", [#("id", json.string(key.to_string(id)))])
+    ParentBundle(id:) ->
+      tagged("bundle", [#("id", json.string(key.to_string(id)))])
   }
 }
 
 /// Decodes a `Parent` written by `parent`.
 pub fn parent_decoder() -> Decoder(Parent) {
   use tag <- decode.field("t", decode.string)
-  use id <- decode.field("id", decode.string)
   case tag {
-    "run" -> decode.success(ParentRun(id))
-    "occurrence" -> decode.success(ParentOccurrence(id))
-    "bundle" -> decode.success(ParentBundle(id))
-    _ -> decode.failure(ParentRun(id), "Parent")
+    "run" ->
+      decode.field("id", decode.string, fn(id) { decode.success(ParentRun(id)) })
+    "occurrence" ->
+      decode.field("id", key.decoder(), fn(id) {
+        decode.success(ParentOccurrence(id))
+      })
+    "bundle" ->
+      decode.field("id", key.decoder(), fn(id) {
+        decode.success(ParentBundle(id))
+      })
+    _ -> decode.failure(ParentRun(""), "Parent")
   }
 }
 

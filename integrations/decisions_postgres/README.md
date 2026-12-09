@@ -261,7 +261,7 @@ gives each API change with before and after code.
 
 A record is `pending` when a trigger was expected (`decisions.expect`) and
 nothing was recommended yet. It is never in a validator's queue
-(`page`, `page_at`); `queue.counts` reports it under `store.Pending`, and
+(`page`, `page_at`); `queue.counts` reports it under `"pending"`, and
 `queue.pending(db, point:, limit:, after:)` lists the records still
 expected, the oldest first, with the time each began (`arrived`).
 `queue.expectations(db, point:, limit:, after:)` lists the same records by

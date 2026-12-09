@@ -172,7 +172,7 @@
 #section(title: "The stress suite", lead: "The port's clauses that need several processes, and the race and crash conditions, written once against any store.", body: [
   #md-table(2, (
     [*Scenario*], [*What it shows*],
-    [A1], [Forty verdicts, eight wake-ups and a superseding event on one occurrence: one verdict stands, the tool runs at most once, every loser gets a typed refusal.],
+    [A1], [Forty validators give the same verdict, approval and rejection in alternate trials, beside eight wake-ups and a superseding event on one occurrence: one verdict stands and ends the occurrence as it says, the tool runs at most once, every loser gets a typed refusal.],
     [A2], [Sixteen validators drain a queue: each occurrence is decided once and nobody blocks.],
     [A3], [A withdrawal, a wake-up and the clock passing the hold race: each trial ends withdrawn with no send or released with one, and both endings occur.],
     [A4], [A random walk of eight processes over fifty occurrences keeps every invariant, and every earlier record is a prefix of the later.],

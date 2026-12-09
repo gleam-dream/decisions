@@ -85,10 +85,7 @@ pub fn schedule_leaves_a_delivered_wake_up_alone_test() {
   let port = decisions_postgres.port(store)
   let later = timestamp.add(kit.now(env), duration.hours(1))
   let assert Ok(Nil) =
-    kit.within(
-      env,
-      port.schedule(_, spec.name, decisions.key_to_string(held.id), [later]),
-    )
+    kit.within(env, port.schedule(_, spec.name, held.id, [later]))
   let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
   assert list.filter(wakes, fn(w) {
       w.occurrence == decisions.key_to_string(held.id)
@@ -106,11 +103,7 @@ pub fn schedule_leaves_a_delivered_wake_up_alone_test() {
     kit.jobs(env, "decisions.wake")
   assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
   // Cancelling removes only the pending one.
-  let assert Ok(Nil) =
-    kit.within(
-      env,
-      port.schedule(_, spec.name, decisions.key_to_string(held.id), []),
-    )
+  let assert Ok(Nil) = kit.within(env, port.schedule(_, spec.name, held.id, []))
   let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
   assert !list.any(wakes, fn(w) {
     w.occurrence == decisions.key_to_string(held.id)
@@ -371,7 +364,7 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
       use Nil <- result.try(
         port.append(
           tx,
-          bad,
+          kit.key_of(bad),
           Head(
             point: poisoned.name,
             subject: kit.ana,
@@ -382,7 +375,6 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
             approved: [],
             may_not_decide: [],
             review_pending: False,
-            ended: None,
             attempts: 0,
             last_failure: None,
           ),
@@ -397,7 +389,7 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
         )
         |> result.map_error(decisions.StoreFailed),
       )
-      port.schedule(tx, poisoned.name, bad, [soon])
+      port.schedule(tx, poisoned.name, kit.key_of(bad), [soon])
       |> result.map_error(decisions.StoreFailed)
     })
     |> result.map_error(fn(_) { Nil })
@@ -486,10 +478,7 @@ pub fn deliver_due_delivers_an_escalation_once_after_a_restart_test() {
   let assert Ok(waiting) =
     kit.tx(first, kit.recommend(first_desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(Some(head)) =
-    kit.within(first, decisions_postgres.inspection().head(
-      _,
-      decisions.key_to_string(waiting.id),
-    ))
+    kit.within(first, decisions_postgres.inspection().head(_, waiting.id))
   assert head.awaiting == ["finance"]
   kit.stop(first)
   // A new runtime, with the store's clock an hour ahead.
@@ -517,10 +506,7 @@ pub fn deliver_due_delivers_an_escalation_once_after_a_restart_test() {
   let assert Ok(1) =
     decisions_postgres.deliver_due(later, second.pool, wakers, limit: 100)
   let assert Ok(Some(head)) =
-    kit.within(second, decisions_postgres.inspection().head(
-      _,
-      decisions.key_to_string(waiting.id),
-    ))
+    kit.within(second, decisions_postgres.inspection().head(_, waiting.id))
   assert head.awaiting == ["managers"]
   // Nothing else is due, and the Grind job, when it comes, does nothing.
   let assert Ok(0) =

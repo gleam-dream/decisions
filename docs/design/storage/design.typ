@@ -46,7 +46,7 @@
     #attribute(name: "Approved", type: "Validators", provenance: "derived")[Who approved the standing output, so a queue leaves the card out for them.]
     #attribute(name: "May not decide", type: "Validators", provenance: "derived")[Who may not decide the occurrence whatever sets they hold: under `SomeoneElseHolding`, the requester and a person who recommended as their own act; under `Several`, whoever already approved the standing output; under `Either`, only who every alternative excludes. Empty unless it awaits. A queue leaves the card out for them (#adr(23)).]
     #attribute(name: "Review pending", type: "Flag", provenance: "derived")[Sampled, released and not yet reviewed.]
-    #attribute(name: "Ended", type: "Optional ending", provenance: "derived")[How the record ended by expiry, set exactly when the status is `expired`: before its recommendation (the expectation lapsed, was superseded, abandoned or given up, with the failure) or after it (the occurrence's validity passed, a newer event superseded it, or its bundle recalled it), with the cause's whole payload (#adr(92)). A store's reads tell the endings apart with it, without decoding an entry.]
+    #attribute(name: "Ended", type: "Optional ending", provenance: "derived")[How the record ended by expiry, carried by the status itself (`store.Expired(ending)`), so no other status has one and a store keeps it beside the status's name: before its recommendation (the expectation lapsed, was superseded, abandoned or given up, with the failure) or after it (the occurrence's validity passed, a newer event superseded it, or its bundle recalled it), with the cause's whole payload (#adr(92)). A store's reads tell the endings apart with it, without decoding an entry.]
     #attribute(name: "Attempts and last failure", type: "Count and optional cause", provenance: "derived")[The failed attempts on the record, and the last one's cause. They all come before the recommendation, so the count stops growing once it exists.]
   ]
   #points([An ending holds only a cause its stage admits (`ending.admits`): `Abandoned` and `GaveUp` end only an expectation, `Recalled` only an occurrence, `DeadlinePassed` and `Superseded` either; `ending.decoder` refuses any other pair (#adr(92)).],
@@ -121,7 +121,7 @@
       [A sequence number is held once], [Primary key `decisions_entries_pkey (occurrence_id, seq)`.],
       [Entries follow each other without a gap], [Foreign key `decisions_entries_no_gap`: entry n references entry n − 1 of its occurrence.],
       [At most one release per occurrence], [Unique index `decisions_entries_one_release` on released entries.],
-      [Only known entry kinds and statuses], [Checks `decisions_entries_kind` and `decisions_occurrences_status`, equal to `entry.kinds` and `store.statuses`.],
+      [Only known entry kinds and statuses], [Checks `decisions_entries_kind` and `decisions_occurrences_status`, equal to `entry.kinds` and `store.status_names`.],
       [One admission per id under concurrent deliveries], [`decisions_load` locks the head row, or an advisory lock on the id when there is no row, then the row again, and reads the entries after the lock is held.],
       [The head and the queues change with the entries], [`decisions_append` writes the head, the entries, the per-set queue rows and a `NOTIFY` in one statement.],
       [A tool that writes and refuses leaves nothing], [`atomically` is a savepoint; a tool that raises rolls back to it and raises again.],

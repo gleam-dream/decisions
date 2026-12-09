@@ -59,10 +59,11 @@ pub fn approve(
 pub fn ask(store: Memory, fee: String) -> decisions.Key {
   let assert Ok(waiting) =
     memory.transaction(store, fn(tx) {
+      use key <- result.try(decisions.new_key(desk(), tx))
       decisions.recommend_once(
         desk(),
         tx,
-        key: decisions.new_key(desk(), tx),
+        key:,
         expectation: decisions.expectation(
           trigger: Trigger(kind: "request", id: fee),
           about: clinic.clinica_x,

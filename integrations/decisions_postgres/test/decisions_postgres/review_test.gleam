@@ -311,14 +311,13 @@ pub fn an_append_with_no_entries_replaces_the_head_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: None,
       attempts: 0,
       last_failure: None,
     )
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, first, [
+      port.append(_, kit.key_of(id), first, [
         Stored(
           1,
           at,
@@ -328,16 +327,18 @@ pub fn an_append_with_no_entries_replaces_the_head_test() {
       ]),
     )
   let second = Head(..first, status: store.Awaiting, awaiting: ["finance"])
-  let assert Ok(Nil) = kit.within(env, port.append(_, id, second, []))
+  let assert Ok(Nil) =
+    kit.within(env, port.append(_, kit.key_of(id), second, []))
   let assert Ok(Some(head)) =
-    kit.within(env, decisions_postgres.inspection().head(_, id))
+    kit.within(env, decisions_postgres.inspection().head(_, kit.key_of(id)))
   assert head == second
-  let assert Ok([_]) = kit.within(env, port.load(_, id))
+  let assert Ok([_]) = kit.within(env, port.load(_, kit.key_of(id)))
   // No record and no entries: nothing to replace, nothing written.
   let absent = kit.tag("absent")
-  let assert Ok(Nil) = kit.within(env, port.append(_, absent, first, []))
+  let assert Ok(Nil) =
+    kit.within(env, port.append(_, kit.key_of(absent), first, []))
   let assert Ok(None) =
-    kit.within(env, decisions_postgres.inspection().head(_, absent))
+    kit.within(env, decisions_postgres.inspection().head(_, kit.key_of(absent)))
 }
 
 /// G7: an application role that does not own the tables, with the grants
@@ -422,11 +423,11 @@ pub fn a_deadlock_and_a_serialization_failure_are_contention_test() {
     process.spawn(fn() {
       let outcome =
         decisions_postgres.transaction(env.pool, fn(tx) {
-          use _ <- result.try(load(tx, decisions.key_to_string(first)))
+          use _ <- result.try(load(tx, first))
           let go = process.new_subject()
           process.send(locked, go)
           let _ = process.receive(go, 10_000)
-          load(tx, decisions.key_to_string(second))
+          load(tx, second)
         })
       process.send(outcomes, outcome)
     })

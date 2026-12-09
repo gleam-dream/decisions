@@ -73,7 +73,7 @@ fn review() -> Desk(String, Ordinary, Tx) {
           decisions.inform(
             outer(),
             tx,
-            occurrence: proposing.key_of(consulted_by),
+            occurrence: consulted_by,
             from: "billing.refund_review",
             facts: [fact.set(opinion(), decisions.output(released))],
           )
@@ -124,7 +124,9 @@ fn run_reviews(w: World, verdict: String) -> List(String) {
               signals: [],
             ),
           )
-            |> proposing.hanging_from(FromOccurrence(consulted_by)),
+            |> proposing.hanging_from(
+              FromOccurrence(proposing.key_of(consulted_by)),
+            ),
         )
         |> result.map(fn(reviewed) { reviewed.id })
       })
@@ -160,8 +162,7 @@ pub fn an_approving_review_lets_the_policy_proceed_test() {
 
   // The review is its own occurrence, hanging from the outer one.
   let reviewed = world.read(w, review(), proposing.key_of(review_id))
-  assert reviewed.parent
-    == Some(ParentOccurrence(decisions.key_to_string(recommended.id)))
+  assert reviewed.parent == Some(ParentOccurrence(recommended.id))
   let assert occurrence.Released(final: "approve", ..) = reviewed.status
 
   // A reviewing model's opinion is not a verdict.

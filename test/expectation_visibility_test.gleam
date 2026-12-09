@@ -129,21 +129,25 @@ pub fn every_ending_is_on_the_head_test() {
   memory.advance(memory, duration.hours(2))
   assert deliver_wakes(memory) == 2
 
-  assert head(memory, "withdrawn").ended
+  assert ended(memory, "withdrawn")
     == Some(BeforeRecommendation(Abandoned("no longer needed")))
-  assert head(memory, "gave-up").ended
+  assert ended(memory, "gave-up")
     == Some(BeforeRecommendation(GaveUp(model.failure(model.Declined("no")))))
   assert head(memory, "gave-up").attempts == 1
   assert head(memory, "gave-up").last_failure == Some(model.Declined("no"))
-  assert head(memory, "lapsed").ended
-    == Some(BeforeRecommendation(DeadlinePassed))
+  assert ended(memory, "lapsed") == Some(BeforeRecommendation(DeadlinePassed))
   let assert Some(BeforeRecommendation(Superseded(_))) =
-    head(memory, "superseded").ended
-  assert head(memory, "late").ended
+    ended(memory, "superseded")
+  assert ended(memory, "late")
     == Some(BeforeRecommendation(Abandoned("too slow")))
-  assert head(memory, "own").ended == Some(AfterRecommendation(DeadlinePassed))
+  assert ended(memory, "own") == Some(AfterRecommendation(DeadlinePassed))
   assert list.all(
     ["withdrawn", "gave-up", "lapsed", "superseded", "late", "own"],
-    fn(key) { head(memory, key).status == store.Expired },
+    fn(key) { store.status_name(head(memory, key).status) == "expired" },
   )
+}
+
+/// How the record under `key` ended, as its head keeps it.
+fn ended(memory, key) {
+  store.ending_of(head(memory, key).status)
 }

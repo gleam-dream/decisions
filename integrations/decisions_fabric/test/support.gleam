@@ -373,7 +373,7 @@ pub fn outcome_in(
       tries:,
     )
   memory.transaction(store, fn(tx) {
-    let key = decisions.new_key(desk, tx)
+    let assert Ok(key) = decisions.new_key(desk, tx)
     let assert Ok(decisions.Open(attempt)) =
       decisions.expect(desk, tx, key:, expectation:)
     use outcome <- result.map(decisions_fabric.outcome(

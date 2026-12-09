@@ -154,9 +154,11 @@ fn page_of(
   |> rows(db)
 }
 
-/// How many occurrences of a point have one status.
+/// How many occurrences of a point have one status, named as
+/// `store.status_name` names it: expired ones are counted together,
+/// whatever their ending.
 pub type Count {
-  Count(status: Status, count: Int)
+  Count(status: String, count: Int)
 }
 
 /// How many occurrences of `point` have each status, by status name.
@@ -171,7 +173,7 @@ pub fn counts(db: Pool, point: String) -> Result(List(Count), pog.QueryError) {
   )
   |> pog.parameter(pog.text(point))
   |> pog.returning({
-    use status <- decode.field(0, decisions_postgres.status_decoder())
+    use status <- decode.field(0, decode.string)
     use count <- decode.field(1, decode.int)
     decode.success(Count(status:, count:))
   })
@@ -200,7 +202,8 @@ pub fn about(
   limit limit: Int,
 ) -> Result(List(Summary), pog.QueryError) {
   pog.query(
-    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due)
+    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due),
+            ended
      FROM decisions_occurrences
      WHERE subject_kind = $1 AND subject_id = $2
      ORDER BY arrived DESC, id DESC LIMIT $3",
@@ -208,14 +211,7 @@ pub fn about(
   |> pog.parameter(pog.text(subject.kind))
   |> pog.parameter(pog.text(subject.id))
   |> pog.parameter(pog.int(limit))
-  |> pog.returning({
-    use occurrence <- decode.field(0, key_column())
-    use point <- decode.field(1, decode.string)
-    use status <- decode.field(2, decisions_postgres.status_decoder())
-    use arrived <- decode.field(3, sql.time())
-    use due <- decode.field(4, decode.optional(sql.time()))
-    decode.success(Summary(occurrence:, point:, status:, arrived:, due:))
-  })
+  |> pog.returning(summary_decoder())
   |> rows(db)
 }
 
@@ -250,7 +246,8 @@ pub fn review_queue_all(
   limit limit: Int,
 ) -> Result(List(Summary), pog.QueryError) {
   pog.query(
-    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due)
+    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due),
+            ended
      FROM decisions_occurrences WHERE review_pending
      ORDER BY arrived, id LIMIT $1",
   )
@@ -278,7 +275,8 @@ pub fn occurrences_of(
   after after: Option(Key),
 ) -> Result(List(Summary), pog.QueryError) {
   pog.query(
-    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due)
+    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due),
+            ended
      FROM decisions_occurrences
      WHERE point = $1 AND (point, id) > ($1, $2::text COLLATE \"C\")
      ORDER BY point, id LIMIT $3",
@@ -300,7 +298,7 @@ pub fn occurrences_of(
 /// `due` the record's own deadline, when it has one. `after` is the last record of the
 /// previous page, or `None` for the first. A pending record is never in a
 /// validator's queue (`page`, `page_at`): it waits for no verdict.
-/// `counts` reports them under `store.Pending`.
+/// `counts` reports them under `"pending"`.
 ///
 /// Index: `decisions_occurrences_pending (point, arrived, id) WHERE status
 /// = 'pending'`; a page reads from its cursor.
@@ -315,7 +313,8 @@ pub fn pending(
     Some(last) -> #(False, last.arrived, key.to_string(last.occurrence))
   }
   pog.query(
-    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due)
+    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due),
+            ended
      FROM decisions_occurrences
      WHERE point = $1 AND status = 'pending'
        AND (arrived, id) > (
@@ -404,9 +403,11 @@ pub fn expectations(
   |> rows(db)
 }
 
-/// A column holding a record's id, which only a key was written as.
+/// A column holding a record's id, read once as a key: only a key was
+/// written there, so text that is not one is a corrupt record, and the
+/// read fails with it.
 fn key_column() -> decode.Decoder(Key) {
-  decode.string |> decode.map(key.stored)
+  key.decoder()
 }
 
 /// A column of JSON text, decoded with `inner`; `zero` stands in for a
@@ -487,7 +488,7 @@ pub fn settled_since(
   }
   pog.query(
     "SELECT s.occurrence_id, s.point, o.status, decisions_ms(s.admitted_at),
-            s.admitted_xid::text::bigint, s.id
+            s.admitted_xid::text::bigint, s.id, o.ended
      FROM decisions_settled s
      JOIN decisions_occurrences o ON o.id = s.occurrence_id
      WHERE s.point = $1
@@ -504,7 +505,10 @@ pub fn settled_since(
   |> pog.returning({
     use occurrence <- decode.field(0, key_column())
     use point <- decode.field(1, decode.string)
-    use status <- decode.field(2, decisions_postgres.status_decoder())
+    use status <- decode.then(decisions_postgres.status_decoder(
+      name: 2,
+      ended: 6,
+    ))
     use at <- decode.field(3, sql.time())
     use transaction <- decode.field(4, decode.int)
     use row <- decode.field(5, decode.int)
@@ -519,10 +523,11 @@ pub fn settled_since(
   |> rows(db)
 }
 
+/// A summary from `id, point, status, arrived, due, ended`.
 fn summary_decoder() -> decode.Decoder(Summary) {
   use occurrence <- decode.field(0, key_column())
   use point <- decode.field(1, decode.string)
-  use status <- decode.field(2, decisions_postgres.status_decoder())
+  use status <- decode.then(decisions_postgres.status_decoder(name: 2, ended: 5))
   use arrived <- decode.field(3, sql.time())
   use due <- decode.field(4, decode.optional(sql.time()))
   decode.success(Summary(occurrence:, point:, status:, arrived:, due:))

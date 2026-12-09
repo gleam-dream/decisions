@@ -60,10 +60,11 @@ pub fn run() -> List(String) {
   let store = memory.new()
   let assert Ok(held) =
     memory.transaction(store, fn(tx) {
+      use key <- result.try(decisions.new_key(desk(), tx))
       decisions.recommend_once(
         desk(),
         tx,
-        key: decisions.new_key(desk(), tx),
+        key:,
         expectation: decisions.expectation(
           trigger: Trigger(kind: "statement_line", id: "fee-9"),
           about: clinic.clinica_x,

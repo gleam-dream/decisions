@@ -263,8 +263,7 @@ fn h3(
     let loads =
       list.map(kit.int_range(40), fn(_) {
         let started = kit.monotonic_us()
-        let assert Ok(rows) =
-          kit.within(env, port.load(_, decisions.key_to_string(made.id)))
+        let assert Ok(rows) = kit.within(env, port.load(_, made.id))
         let assert True = list.length(rows) == size
         kit.monotonic_us() - started
       })

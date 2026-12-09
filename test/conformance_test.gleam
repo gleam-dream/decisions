@@ -258,7 +258,12 @@ pub fn each_check_catches_its_broken_adapter_test() {
         store.Port(..p, load: fn(tx, id) {
           case p.load(tx, id) {
             Ok([]) ->
-              case string.starts_with(id, decisions.subject_lock_prefix) {
+              case
+                string.starts_with(
+                  decisions.key_to_string(id),
+                  decisions.subject_lock_prefix,
+                )
+              {
                 True -> {
                   let assert Ok(Nil) =
                     p.append(
@@ -274,7 +279,6 @@ pub fn each_check_catches_its_broken_adapter_test() {
                         approved: [],
                         may_not_decide: [],
                         review_pending: False,
-                        ended: None,
                         attempts: 0,
                         last_failure: None,
                       ),
@@ -314,7 +318,12 @@ pub fn each_check_catches_its_broken_adapter_test() {
 /// the head check.
 pub fn an_adapter_that_drops_how_a_record_ended_fails_the_head_check_test() {
   let dropping = [
-    fn(head: store.Head) { store.Head(..head, ended: None) },
+    fn(head: store.Head) {
+      case head.status {
+        store.Expired(_) -> store.Head(..head, status: store.Rejected)
+        _ -> head
+      }
+    },
     fn(head: store.Head) { store.Head(..head, attempts: 0) },
     fn(head: store.Head) { store.Head(..head, last_failure: None) },
   ]

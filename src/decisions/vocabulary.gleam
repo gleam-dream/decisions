@@ -15,6 +15,7 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import decisions/key.{type Key}
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -51,12 +52,12 @@ pub type Trigger {
 /// or the bundle that handed this one an item.
 pub type Parent {
   ParentRun(run: String)
-  ParentOccurrence(id: String)
+  ParentOccurrence(id: Key)
   /// The bundle occurrence that handed one of its items to this delegate
   /// occurrence (ADR 0078). Only `decisions.take` records it: it is what
   /// makes an occurrence a delegate, whose release runs no tool and returns
   /// to the bundle. No proposal can hang from one (`HangsFrom`).
-  ParentBundle(id: String)
+  ParentBundle(id: Key)
 }
 
 /// What an application's proposal may hang from (`decisions.hanging_from`):
@@ -64,7 +65,7 @@ pub type Parent {
 /// `Parent` without the bundle, which only a hand-over records.
 pub type HangsFrom {
   FromRun(run: String)
-  FromOccurrence(id: String)
+  FromOccurrence(id: Key)
 }
 
 /// The name of one command in a bundle (`decisions/bundle`), such as

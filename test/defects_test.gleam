@@ -98,7 +98,7 @@ pub fn defect_2_entries_are_stored_in_time_order_test() {
             decisions.open(
               plain,
               tx,
-              occurrence: proposing.key_of(id),
+              occurrence: id,
               by: world.felipe,
               latest: world.unchanged,
             )
@@ -156,8 +156,7 @@ pub fn defect_3_an_early_wake_up_says_when_to_come_back_test() {
   assert world.in_tx(w, decisions.wake(reply.desk(), _, occurrence: drafted.id))
     == Ok(decisions.NotDue(until))
   let #(_, handler) = decisions.waker(reply.desk())
-  assert world.in_tx(w, handler(_, decisions.key_to_string(drafted.id)))
-    == Ok(Some(until))
+  assert world.in_tx(w, handler(_, drafted.id)) == Ok(Some(until))
   assert memory.entries(w.db, drafted.id) == entries
   assert reply.outbox(w) == []
 
@@ -166,8 +165,7 @@ pub fn defect_3_an_early_wake_up_says_when_to_come_back_test() {
   let assert Ok(decisions.Woken(released)) =
     world.in_tx(w, decisions.wake(reply.desk(), _, occurrence: drafted.id))
   let assert occurrence.Released(..) = released.status
-  assert world.in_tx(w, handler(_, decisions.key_to_string(drafted.id)))
-    == Ok(None)
+  assert world.in_tx(w, handler(_, drafted.id)) == Ok(None)
   assert reply.outbox(w) == [reply.draft_text]
 }
 
@@ -208,11 +206,11 @@ pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
     store.Port(
       ..base,
       load: fn(tx: Tx, id) {
-        world.push(tx, "calls", "load " <> id)
+        world.push(tx, "calls", "load " <> decisions.key_to_string(id))
         base.load(tx, id)
       },
       append: fn(tx: Tx, id, head, entries) {
-        world.push(tx, "calls", "append " <> id)
+        world.push(tx, "calls", "append " <> decisions.key_to_string(id))
         base.append(tx, id, head, entries)
       },
     )

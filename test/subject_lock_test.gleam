@@ -37,7 +37,7 @@ fn watched() -> store.Port(Tx) {
   store.Port(
     ..p,
     load: fn(tx, id) {
-      log(tx, "load " <> id)
+      log(tx, "load " <> decisions.key_to_string(id))
       p.load(tx, id)
     },
     waiting: fn(tx, point, about) {
@@ -114,13 +114,13 @@ pub fn the_subject_lock_comes_before_waiting_and_every_record_test() {
     ))
   assert not_begun == proposing.key_of("reply:m2")
   let assert ["load " <> first, "waiting", ..records] = calls(db)
-  assert first == lock
+  assert first == decisions.key_to_string(lock)
   // Every record is locked after the subject, in `waiting`'s order (a
   // record may be read again once it is locked).
   assert list.unique(records) == ["load reply:m1", "load reply:m2"]
   // The lock id holds nothing and is no record.
-  assert memory.entries(db, proposing.key_of(lock)) == []
-  assert list.key_find(memory.heads(db), proposing.key_of(lock)) == Error(Nil)
+  assert memory.entries(db, lock) == []
+  assert list.key_find(memory.heads(db), lock) == Error(Nil)
 }
 
 pub fn an_undeclared_event_loads_nothing_test() {
@@ -139,12 +139,13 @@ pub fn the_lock_id_is_bounded_test() {
   let long = string.repeat("ponto-ção.", 5000)
   let id =
     decisions.subject_lock(point: long, subject: Subject(long, long <> "x"))
+    |> decisions.key_to_string
   assert string.byte_size(id) <= 255
   assert string.starts_with(id, decisions.subject_lock_prefix)
-  assert string.byte_size(decisions.subject_lock(
-      point: "",
-      subject: Subject("", ""),
-    ))
+  assert string.byte_size(
+      decisions.subject_lock(point: "", subject: Subject("", ""))
+      |> decisions.key_to_string,
+    )
     == string.byte_size(id)
 }
 
@@ -206,7 +207,7 @@ pub fn happened_loads_each_record_once_test() {
   let lock = decisions.subject_lock(point: "lock.reply", subject:)
   assert calls(db)
     == [
-      "load " <> lock,
+      "load " <> decisions.key_to_string(lock),
       "waiting",
       ..list.map(list.append(keys, ["reply:e"]), fn(key) { "load " <> key })
     ]

@@ -864,7 +864,8 @@ pub fn recommend(
   tx: Tx,
   proposed: Proposed(o),
 ) -> Result(occurrence.Occurrence(o), decisions.Refusal) {
-  recommend_under(desk, tx, decisions.new_key(desk, tx), proposed)
+  use key <- result.try(decisions.new_key(desk, tx))
+  recommend_under(desk, tx, key, proposed)
 }
 
 /// `decisions.recommend_once` under `key`.

@@ -4,6 +4,7 @@
 import decisions.{Ended, Open, Recommended}
 import decisions/ending
 import decisions/entry
+import decisions/key
 import decisions/memory
 import decisions/model
 import decisions/store.{type Stored, Stored}
@@ -11,6 +12,7 @@ import decisions/testing
 import decisions/tries
 import decisions/wire
 import gleam/list
+
 import gleam/option.{None}
 import gleam/string
 import gleam/time/duration
@@ -190,9 +192,10 @@ pub fn the_checker_holds_a_record_to_its_tries_test() {
   let i9 =
     list.filter_map(violations, fn(violation) {
       case violation.invariant {
-        "I9" -> Ok(violation.occurrence)
+        "I9" -> option.to_result(violation.occurrence, Nil)
         _ -> Error(Nil)
       }
     })
-  assert list.sort(i9, string.compare) == ["open", "over"]
+  assert list.map(i9, key.to_string) |> list.sort(string.compare)
+    == ["open", "over"]
 }

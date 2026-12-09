@@ -142,10 +142,11 @@ pub fn run() -> #(Dossier, List(view.Item)) {
     )
   let assert Ok(waiting) =
     memory.transaction(store, fn(tx) {
+      use key <- result.try(decisions.new_key(first_point.desk(), tx))
       decisions.recommend_once(
         first_point.desk(),
         tx,
-        key: decisions.new_key(first_point.desk(), tx),
+        key:,
         expectation: decisions.expectation(
           trigger: Trigger(kind: "message", id: "m-ana-3"),
           about: clinic.ana,

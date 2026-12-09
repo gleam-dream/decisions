@@ -110,7 +110,7 @@ fn audit(
 ) -> Result(#(Came, Int), String) {
   let port = decisions_postgres.port(env.store)
   let inspection = decisions_postgres.inspection()
-  let assert Ok(stored) = kit.within(env, port.load(_, key))
+  let assert Ok(stored) = kit.within(env, port.load(_, kit.key_of(key)))
   use entries <- result.try(
     list.try_map(stored, entry.from_stored(_, wire.text()))
     |> result.map_error(fn(e) { key <> " does not decode: " <> e }),
