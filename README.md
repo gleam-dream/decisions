@@ -183,7 +183,6 @@ here. The gated tool's executor accepts nothing but a released refund.
 import decisions.{type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
-import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Policy}
 import decisions/vocabulary.{ApproveRejectOrCorrect, Subject, Validator}
 import decisions/wire
