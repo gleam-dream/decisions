@@ -717,14 +717,21 @@ pub type ExportError {
   RenderFailed(reason: String)
   /// The archive cannot resolve a reference the record names.
   MissingContent(ref: Ref, failure: Failure)
-  /// The record, or the archive's reads, hold one read, by name and
-  /// argument, under two references that do not resolve to one content
-  /// (two contents, or one the archive cannot resolve): `first` and then
-  /// `second`, in the export's order. Two references that resolve to one
-  /// content are one read. References are compared before any read is
-  /// resolved, so this comes before `MissingContent`. A replay could not give
-  /// each of its readers what it received.
-  TwoContents(name: String, argument: String, first: Ref, second: Ref)
+  /// The record holds one read, by name and argument, under two references
+  /// that do not resolve to one content (two contents, or one the archive
+  /// cannot resolve): `first` and then `second`, in the export's order. The
+  /// store refuses to write such reads, so the record was not written by
+  /// the library, and no replay could give each of its readers what it
+  /// received. References are compared before any read is resolved, so
+  /// this comes before `MissingContent`.
+  CorruptRecord(name: String, argument: String, first: Ref, second: Ref)
+  /// The archive's reads name a read, by name and argument, that the
+  /// export already holds under `kept` (the record's reference, or one the
+  /// archive gave earlier), as `archive`, and the two do not resolve to one
+  /// content: they give two contents, or one of them does not resolve. Two
+  /// references that resolve to one content are one read. Checked after
+  /// the record's own reads, and before `MissingContent`.
+  ArchiveDisagrees(name: String, argument: String, kept: Ref, archive: Ref)
 }
 
 /// One training example: an occurrence as it was known at a stated time,
@@ -777,9 +784,10 @@ pub fn expansions(example: Example(o)) -> List(#(String, String)) {
 }
 
 /// Export an occurrence as it was known at `as_of`, resolving every input
-/// once. Every example replays exactly: an occurrence whose reads, with
-/// those the archive returns, hold one read with two contents is refused
-/// with `TwoContents`. Each read is in the example once, in the order
+/// once. Every example replays exactly: an occurrence whose own reads hold
+/// one read with two contents is refused with `CorruptRecord`, and an
+/// archive whose reads give a read the export holds another content, or
+/// none, with `ArchiveDisagrees`. Each read is in the example once, in the order
 /// first read: the abstaining stages', the recommendation's, then the
 /// archive's.
 pub fn example(
@@ -809,13 +817,23 @@ pub fn example(
   // content (a run reads a snapshot), and the archive naming a read the
   // record holds names it again, perhaps by the reference the library
   // gives it where the source gave its own.
-  use reads <- result.try(
+  use recorded <- result.try(
     vocabulary.abstained(explanation)
     |> list.flat_map(fn(stage) { vocabulary.received(stage.reads) })
     |> list.append(vocabulary.received(known.recommendation.reads))
-    |> list.append(archive.reads(vocabulary.answering(explanation)))
     |> list.unique
-    |> one_content_each(resolve),
+    |> one_content_each([], resolve, CorruptRecord),
+  )
+  use reads <- result.try(
+    archive.reads(vocabulary.answering(explanation))
+    |> list.unique
+    |> one_content_each(
+      list.reverse(recorded),
+      resolve,
+      fn(name, argument, kept, archive) {
+        ArchiveDisagrees(name:, argument:, kept:, archive:)
+      },
+    ),
   )
   use reads <- result.try(
     list.try_map(reads, fn(read) {
@@ -831,16 +849,19 @@ pub fn example(
   Ok(Example(as_of:, known:, prompt:, context:, reads:, expansions:))
 }
 
-/// Each read once, under the first reference that names it. References
-/// are compared first, and only two references to one name and argument
-/// are resolved: they are one read when both resolve to one content, and
-/// otherwise the first two that disagree are refused, also when one of
-/// them does not resolve, which says more than the missing content.
+/// Each read once, after those already `kept` (newest first), under the
+/// first reference that names it. References are compared first, and only
+/// two references to one name and argument are resolved: they are one read
+/// when both resolve to one content, and otherwise the first two that
+/// disagree are refused with `disagree`, also when one of them does not
+/// resolve, which says more than the missing content.
 fn one_content_each(
   reads: List(Ref),
+  kept: List(Ref),
   resolve: fn(Ref) -> Result(String, ExportError),
+  disagree: fn(String, String, Ref, Ref) -> ExportError,
 ) -> Result(List(Ref), ExportError) {
-  list.try_fold(reads, [], fn(kept, read) {
+  list.try_fold(reads, kept, fn(kept, read) {
     case
       list.find(kept, fn(one: Ref) {
         one.kind == read.kind && one.id == read.id
@@ -850,13 +871,7 @@ fn one_content_each(
       Ok(first) ->
         case resolve(first), resolve(read) {
           Ok(same), Ok(content) if same == content -> Ok(kept)
-          _, _ ->
-            Error(TwoContents(
-              name: read.kind,
-              argument: read.id,
-              first:,
-              second: read,
-            ))
+          _, _ -> Error(disagree(read.kind, read.id, first, read))
         }
     }
   })
