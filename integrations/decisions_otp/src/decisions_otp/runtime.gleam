@@ -83,7 +83,10 @@
 //// |> static_supervisor.add(runtime.supervised(config))
 //// ```
 
-import decisions.{type Desk, type HandlerFailure, type Record, type Refusal}
+import decisions.{
+  type Desk, type Expectation, type HandlerFailure, type Record, type Refusal,
+  type Standing,
+}
 import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
@@ -158,6 +161,45 @@ pub fn point(
   })
 }
 
+/// Admit a trigger for `desk`'s point, in the caller's transaction (the
+/// one that learnt of it): expect a recommendation under `key` with
+/// `expectation`, whose `recommend_by` is the trigger's deadline, and
+/// submit the trigger's job with `payload`, so every trigger the runtime
+/// works has an expectation, and every expectation has its end. Returns
+/// where the key stands.
+///
+/// Safe to repeat: a key already expected, recommended or ended gets no
+/// second job, and `expect` still applies an earlier deadline. A key that
+/// holds failed attempts only, as decisions 0.5 left one, is expected and
+/// gets a job. A refusal of `expect` (`ExpectedOtherwise`, `KeyTaken`, ...)
+/// submits nothing. `work` settles the key's tries with
+/// `decisions_otp/worker.work`.
+pub fn submit(
+  backlog: Backlog(tx),
+  tx: tx,
+  desk: Desk(o, k, tx),
+  key key: String,
+  expecting expectation: Expectation,
+  payload payload: String,
+) -> Result(Standing(o), Refusal) {
+  // `attempt` locks the key, whether it exists or not, and refuses a key
+  // nothing expects without writing; it lapses a key whose deadline
+  // passed, as `expect` would.
+  use new <- result.try(case decisions.attempt(desk, tx, key:) {
+    Error(decisions.NotExpected) -> Ok(True)
+    Error(refusal) -> Error(refusal)
+    Ok(_) -> Ok(False)
+  })
+  use standing <- result.try(decisions.expect(desk, tx, key:, expectation:))
+  case new, standing {
+    True, decisions.Open(_) ->
+      backlog.submit(tx, key, payload)
+      |> result.map_error(decisions.StoreFailed)
+      |> result.replace(standing)
+    _, _ -> Ok(standing)
+  }
+}
+
 /// For a point where nothing follows a settlement.
 pub fn nothing_follows(
   _tx: tx,
@@ -174,11 +216,12 @@ pub type Config(tx) {
     /// Every point whose wake-ups and settlements the runtime delivers.
     points: List(Wired(tx)),
     /// How a trigger becomes a recommendation. It runs outside any
-    /// transaction, because a model is slow, and ends by settling the
-    /// trigger's expected key (`decisions.attempt` before the model,
-    /// `decisions.settle` after it, or `isolated.recommend`), or by calling
-    /// `decisions.recommend_once` on a key nothing expects, in a
-    /// transaction of its own. It is delivered at least once.
+    /// transaction, because a model is slow: `decisions_otp/worker.work`
+    /// takes the key's next try, runs it and settles it, each write in a
+    /// short transaction of its own (`worker.handled` gives the result this
+    /// wants; `isolated.recommend` takes the same path). Admit triggers
+    /// with `submit`, so each key is expected. It is delivered at least
+    /// once.
     work: fn(Submitted) -> Result(Nil, HandlerFailure),
     /// How many triggers are worked at once.
     workers: Int,

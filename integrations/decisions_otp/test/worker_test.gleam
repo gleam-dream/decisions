@@ -1,19 +1,26 @@
-//// The thin worker (`decisions_otp/worker`) on the OTP store: each path of
-//// one delivery of an expected key.
+//// The thin worker (`decisions_otp/worker`) and the runtime's
+//// expect-on-submit and set-aside, on the OTP store: each path of one
+//// delivery of an expected key, and the trigger lane end to end.
 
 import decisions
 import decisions/ending
+import decisions/entry
 import decisions/model
+import decisions/occurrence
 import decisions/vocabulary.{
-  type Subject, Manifest, Recommendation, RuleFired, Rules, Subject,
+  type Subject, Manifest, Recommendation, RuleFired, Rules, Subject, Trigger,
 }
+import decisions/wire
+import decisions_otp/backlog
 import decisions_otp/isolated
+import decisions_otp/runtime
 import decisions_otp/store.{type Store, type Tx}
 import decisions_otp/telemetry
 import decisions_otp/worker
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import sinal
@@ -278,4 +285,156 @@ pub fn a_model_that_hangs_is_reported_test() {
     })
   let _ = sinal.detach(attachment)
   assert process.receive(reports, 50) == Error(Nil)
+}
+
+// -- Expect on submit ---------------------------------------------------------------
+
+/// Admit `key` through the runtime's door: its expectation and its job.
+fn submit(
+  s: Store,
+  desk: decisions.Desk(String, decisions.Ordinary, Tx),
+  key: String,
+) -> decisions.Standing(String) {
+  let assert Ok(standing) =
+    store.transaction(s, runtime.submit(
+      store.backlog(s),
+      _,
+      desk,
+      key:,
+      expecting: lab.for_a_day(key, about(key)),
+      payload: key,
+    ))
+  standing
+}
+
+pub fn submit_expects_and_queues_once_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("worker.submit", None), lab.proceeding())
+  let assert decisions.Open(_) = submit(s, desk, "s-1")
+  let assert decisions.Open(_) = submit(s, desk, "s-1")
+  assert kinds(s, "s-1") == ["expected"]
+  let jobs = store.backlog(s)
+  let assert Ok(Some(job)) = jobs.claim_trigger()
+  assert job.key == "s-1"
+  assert jobs.claim_trigger() == Ok(None)
+  jobs.release(job)
+  // Another subject under the same key is refused, and queues nothing.
+  assert store.transaction(s, runtime.submit(
+      jobs,
+      _,
+      desk,
+      key: "s-1",
+      expecting: lab.for_a_day("s-1", Subject("person", "someone else")),
+      payload: "",
+    ))
+    |> result.replace(Nil)
+    == Error(decisions.ExpectedOtherwise(Trigger("lab", "s-1"), about("s-1")))
+  let assert Ok(Some(again)) = jobs.claim_trigger()
+  assert again.id == job.id
+  assert jobs.claim_trigger() == Ok(None)
+  jobs.release(again)
+}
+
+/// A key already recommended (or ended) gets no job.
+pub fn submit_on_a_done_key_queues_nothing_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("worker.done", None), lab.proceeding())
+  let assert decisions.Open(_) = submit(s, desk, "s-2")
+  let jobs = store.backlog(s)
+  let assert Ok(Some(job)) = jobs.claim_trigger()
+  jobs.release(job)
+  let assert Ok(worker.Settled(standing: decisions.Recommended(_), ..)) =
+    deliver(s, desk, "s-2", fn(_) { ran(sound(), "s-2") })
+  let assert Ok(_) =
+    store.transaction(s, fn(tx) { jobs.finish_trigger(tx, job) })
+  jobs.release(job)
+  let assert decisions.Recommended(_) = submit(s, desk, "s-2")
+  assert jobs.claim_trigger() == Ok(None)
+}
+
+/// A failed attempt as decisions 0.5 wrote it with `record_failure`, on a
+/// key nothing expects.
+fn legacy_failed(
+  s: Store,
+  desk: decisions.Desk(String, decisions.Ordinary, Tx),
+  key: String,
+) -> Nil {
+  let port = store.port()
+  let name = decisions.name(decisions.point_of(desk))
+  let assert Ok(Nil) =
+    store.transaction(s, fn(tx) {
+      let assert Ok(now) = port.now(tx)
+      let added = [
+        entry.Entry(
+          seq: 1,
+          at: now,
+          event: entry.AttemptFailed(
+            point: name,
+            trigger: Trigger("lab", key),
+            subject: about(key),
+            failure: model.failure(model.Raised("down in 0.5")),
+          ),
+        ),
+      ]
+      let assert Error(occurrence.NotYet(pending)) = occurrence.fold(key, added)
+      let assert Ok(stored) =
+        list.try_map(added, entry.to_stored(_, wire.text()))
+      port.append(tx, key, occurrence.pending_head(pending), stored)
+    })
+  Nil
+}
+
+/// A key decisions 0.5 left holding failed attempts only is refused
+/// `NotExpected` by a worker, which the runtime counts and backs off;
+/// `submit` expects it and gives it a job, and its next try follows the
+/// attempts it holds.
+pub fn submit_expects_a_key_that_holds_failed_attempts_only_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("worker.legacy", None), lab.proceeding())
+  legacy_failed(s, desk, "s-3")
+  let worked = deliver(s, desk, "s-3", fn(_) { panic as "ran" })
+  assert worked == Error(decisions.NotExpected)
+  assert decisions.handling(decisions.DeskRefused(decisions.NotExpected))
+    == decisions.Backoff
+  let assert decisions.Open(try) = submit(s, desk, "s-3")
+  assert decisions.attempt_number(try) == 2
+  assert kinds(s, "s-3") == ["attempt_failed", "expected"]
+  let assert Ok(Some(job)) = store.backlog(s).claim_trigger()
+  assert job.key == "s-3"
+  store.backlog(s).release(job)
+}
+
+// -- The lane, end to end -------------------------------------------------------------
+
+fn lane(
+  s: Store,
+  desk: decisions.Desk(String, decisions.Ordinary, Tx),
+  chosen: fn(String) -> model.Model(String),
+) -> fn(backlog.Submitted) -> Result(Nil, decisions.HandlerFailure) {
+  fn(submitted: backlog.Submitted) {
+    deliver(s, desk, submitted.key, fn(_) {
+      ran(chosen(submitted.key), submitted.key)
+    })
+    |> worker.handled
+  }
+}
+
+pub fn the_runtime_works_a_submitted_trigger_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("worker.lane", None), lab.proceeding())
+  let _ = submit(s, desk, "l-1")
+  let tree =
+    lab.start_runtime(
+      runtime.Config(
+        ..runtime.config(
+          store.backlog(s),
+          points: [runtime.point(desk, settled: runtime.nothing_follows)],
+          work: lane(s, desk, fn(_) { sound() }),
+        ),
+        poll: duration.milliseconds(5),
+      ),
+    )
+  assert lab.wait_until(fn() { lab.effects(s, desk) == 1 }, within: 5000)
+  lab.stop_runtime(tree)
+  assert store.backlog(s).aside() == Ok([])
 }
