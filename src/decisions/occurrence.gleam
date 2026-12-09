@@ -345,8 +345,8 @@ fn pending(
   }
 }
 
-/// The record's own deadline: the earliest `recommend_by` its expectations
-/// carry, the first one's `first` among them.
+/// The record's own deadline: the earliest `recommend_by` among the
+/// record's expectations. `first` is the first expectation's.
 fn prefix_recommend_by(first: Timestamp, prefix: List(Entry(o))) -> Timestamp {
   list.fold(prefix, first, fn(earliest, entry) {
     case entry.event {
