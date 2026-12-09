@@ -1,6 +1,7 @@
 //// Decoders for the columns of `decisions_occurrences` that hold more
 //// than one plain value, shared by the store and its queues.
 
+import decisions/ending
 import decisions/model
 import decisions/store
 import gleam/dynamic/decode
@@ -34,5 +35,20 @@ pub fn failures(
     count, Some(last) if count > 0 ->
       decode.success(Some(store.Failures(count:, last:)))
     _, _ -> decode.failure(None, "failed attempts with the last one's cause")
+  }
+}
+
+/// A head's status from its `status` column at `name` and its `ended`
+/// column at `ended`: an expired status with its ending, any other
+/// without one.
+pub fn status(
+  name name: Int,
+  ended ended: Int,
+) -> decode.Decoder(store.Status) {
+  use name <- decode.field(name, decode.string)
+  use ended <- decode.field(ended, json(ending.decoder()))
+  case store.status_of(name, ended:) {
+    Ok(status) -> decode.success(status)
+    Error(Nil) -> decode.failure(store.Pending, "a head status with its ending")
   }
 }

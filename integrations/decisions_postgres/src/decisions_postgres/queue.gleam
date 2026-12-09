@@ -20,7 +20,6 @@
 //// on a page may be decided by someone else a moment later; the verdict
 //// then gets `decisions.AlreadyDecided`, which the page cannot prevent.
 
-import decisions/model
 import decisions/store.{type Status}
 import decisions/vocabulary.{type Subject, type Trigger, type Validator, Subject}
 import decisions/wire
@@ -29,7 +28,6 @@ import decisions_postgres/internal/columns
 import decisions_postgres/internal/sql
 import gleam/dynamic/decode
 import gleam/int
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -473,10 +471,7 @@ pub fn settled_since(
   |> pog.returning({
     use occurrence <- decode.field(0, decode.string)
     use point <- decode.field(1, decode.string)
-    use status <- decode.then(decisions_postgres.status_decoder(
-      name: 2,
-      ended: 6,
-    ))
+    use status <- decode.then(columns.status(name: 2, ended: 6))
     use at <- decode.field(3, sql.time())
     use transaction <- decode.field(4, decode.int)
     use row <- decode.field(5, decode.int)
@@ -495,7 +490,7 @@ pub fn settled_since(
 fn summary_decoder() -> decode.Decoder(Summary) {
   use occurrence <- decode.field(0, decode.string)
   use point <- decode.field(1, decode.string)
-  use status <- decode.then(decisions_postgres.status_decoder(name: 2, ended: 5))
+  use status <- decode.then(columns.status(name: 2, ended: 5))
   use arrived <- decode.field(3, sql.time())
   use due <- decode.field(4, decode.optional(sql.time()))
   decode.success(Summary(occurrence:, point:, status:, arrived:, due:))
