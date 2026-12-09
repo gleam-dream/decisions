@@ -14,7 +14,7 @@ import gleam/list
 import gleam/option.{Some}
 import gleam/time/duration
 import gleam/time/timestamp
-import support/legacy as written
+import support/mixed as written
 
 fn store() -> Memory {
   let memory = memory.new()

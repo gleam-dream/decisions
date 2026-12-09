@@ -17,22 +17,22 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/time/duration
 import gleam/time/timestamp
-import support/legacy
+import support/mixed
 import support/written
 
 fn fresh() -> Memory {
   let memory = memory.new()
-  memory.set_clock(memory, legacy.t0())
+  memory.set_clock(memory, mixed.t0())
   memory
 }
 
 fn in15() -> timestamp.Timestamp {
-  timestamp.add(legacy.t0(), duration.minutes(15))
+  timestamp.add(mixed.t0(), duration.minutes(15))
 }
 
 fn read_record(memory: Memory, key: String) -> decisions.Record(String) {
   let assert Ok(record) =
-    memory.transaction(memory, decisions.read_record(legacy.desk(), _, key:))
+    memory.transaction(memory, decisions.read_record(mixed.desk(), _, key:))
   record
 }
 
@@ -73,7 +73,7 @@ pub fn the_new_endings_are_stored_with_what_they_carry_test() {
   let entry =
     entry.Entry(
       seq: 2,
-      at: legacy.t0(),
+      at: mixed.t0(),
       event: entry.Expired(ending.GaveUp(give_up())),
     )
   let assert Ok(stored) = entry.to_stored(entry, wire.text())
@@ -88,7 +88,7 @@ pub fn the_new_endings_are_stored_with_what_they_carry_test() {
 pub fn a_withdrawn_expectation_ends_with_its_reason_test() {
   let memory = fresh()
   written.write(memory, "w", [
-    written.expected("w", Some(in15())),
+    written.expected("w", in15()),
     entry.Expired(ending.Withdrawn("customer left")),
   ])
   let assert decisions.NotBegun(pending) = read_record(memory, "w")
@@ -97,7 +97,7 @@ pub fn a_withdrawn_expectation_ends_with_its_reason_test() {
   assert occurrence.pending_head(pending).due == None
   assert occurrence.pending_wake_times(pending) == []
   assert memory.transaction(memory, decisions.read(
-      legacy.desk(),
+      mixed.desk(),
       _,
       occurrence: "w",
     ))
@@ -110,7 +110,7 @@ pub fn a_withdrawn_expectation_ends_with_its_reason_test() {
 pub fn a_give_up_says_why_even_without_an_attempt_of_its_own_test() {
   let memory = fresh()
   written.write(memory, "g", [
-    written.expected("g", Some(in15())),
+    written.expected("g", in15()),
     written.failed("g", model.failure(model.Raised("first"))),
     entry.Expired(ending.GaveUp(give_up())),
   ])
@@ -126,11 +126,11 @@ pub fn a_give_up_says_why_even_without_an_attempt_of_its_own_test() {
 pub fn read_on_a_key_given_up_refuses_it_as_given_up_test() {
   let memory = fresh()
   written.write(memory, "g", [
-    written.expected("g", Some(in15())),
+    written.expected("g", in15()),
     entry.Expired(ending.GaveUp(give_up())),
   ])
   let refusal =
-    memory.transaction(memory, decisions.read(legacy.desk(), _, occurrence: "g"))
+    memory.transaction(memory, decisions.read(mixed.desk(), _, occurrence: "g"))
   assert refusal == Error(decisions.EndedBefore(ending.GaveUp(give_up())))
   let assert Error(ended) = refusal
   assert decisions.disposition(ended) == decisions.Final
@@ -151,7 +151,7 @@ pub fn a_late_recommendation_begins_expired_with_the_ending_before_it_test() {
   list.each(endings, fn(pair) {
     let #(key, cause) = pair
     written.write(memory, key, [
-      written.expected(key, Some(in15())),
+      written.expected(key, in15()),
       entry.Expired(cause),
       written.recommended(key, Some(in15())),
     ])
@@ -168,15 +168,11 @@ pub fn a_late_recommendation_begins_expired_with_the_ending_before_it_test() {
 pub fn nothing_follows_a_supersession_test() {
   list.each([ending.Superseded("newer"), ending.Recalled], fn(cause) {
     let entries = [
-      entry.Entry(
-        seq: 1,
-        at: legacy.t0(),
-        event: written.expected("s", Some(in15())),
-      ),
-      entry.Entry(seq: 2, at: legacy.t0(), event: entry.Expired(cause)),
+      entry.Entry(seq: 1, at: mixed.t0(), event: written.expected("s", in15())),
+      entry.Entry(seq: 2, at: mixed.t0(), event: entry.Expired(cause)),
       entry.Entry(
         seq: 3,
-        at: legacy.t0(),
+        at: mixed.t0(),
         event: written.recommended("s", Some(in15())),
       ),
     ]
@@ -189,14 +185,14 @@ pub fn nothing_follows_a_supersession_test() {
 pub fn recommend_once_after_a_withdrawal_is_refused_test() {
   let memory = fresh()
   written.write(memory, "w", [
-    written.expected("w", Some(in15())),
+    written.expected("w", in15()),
     entry.Expired(ending.Withdrawn("customer left")),
   ])
   assert memory.transaction(memory, decisions.recommend_once(
-      legacy.desk(),
+      mixed.desk(),
       _,
       key: "w",
-      proposal: legacy.proposal("w"),
+      proposal: mixed.proposal("w"),
     ))
     == Error(decisions.KeyExpected)
 }
@@ -214,21 +210,21 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
   list.each(ended, fn(pair) {
     let #(key, cause) = pair
     written.write(memory, key, [
-      written.expected(key, Some(in15())),
+      written.expected(key, in15()),
       entry.Expired(cause),
     ])
     let late = key <> "-late"
     written.write(memory, late, [
-      written.expected(late, Some(in15())),
+      written.expected(late, in15()),
       entry.Expired(cause),
       written.recommended(late, Some(in15())),
     ])
   })
   written.write(memory, "in-time", [
-    written.expected("in-time", Some(in15())),
+    written.expected("in-time", in15()),
     written.recommended("in-time", Some(in15())),
   ])
-  written.write(memory, "open", [written.expected("open", Some(in15()))])
+  written.write(memory, "open", [written.expected("open", in15())])
   let keys = [
     "lapsed", "lapsed-late", "withdrawn", "withdrawn-late", "gave-up",
     "gave-up-late", "in-time", "open",
@@ -249,28 +245,16 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
 }
 
 /// Coverage's columns partition the expected records: each expected
-/// record counts in exactly one, and a record that only ever held failed
-/// attempts counts nowhere, whatever ended it.
+/// record counts in exactly one, and a record never expected
+/// (`recommend_once`) counts nowhere.
 pub fn coverage_counts_endings_only_of_expected_records_test() {
   let memory = fresh()
-  written.write(memory, "attempts-only", [
-    written.failed("attempts-only", model.failure(model.Raised("down"))),
-    entry.Expired(ending.Withdrawn("customer left")),
-  ])
-  written.write(memory, "attempts-only-late", [
-    written.failed("attempts-only-late", model.failure(model.Raised("down"))),
-    entry.Expired(ending.Withdrawn("customer left")),
-    written.recommended("attempts-only-late", Some(in15())),
-  ])
+  written.write(memory, "plain", [written.recommended("plain", Some(in15()))])
   written.write(memory, "expected", [
-    written.expected("expected", Some(in15())),
+    written.expected("expected", in15()),
     entry.Expired(ending.GaveUp(give_up())),
   ])
-  let records =
-    list.map(["attempts-only", "attempts-only-late", "expected"], read_record(
-      memory,
-      _,
-    ))
+  let records = list.map(["plain", "expected"], read_record(memory, _))
   let c = learning.coverage(records)
   assert c
     == learning.Coverage(
@@ -309,11 +293,11 @@ pub fn a_delegate_ended_before_it_began_returns_to_its_bundle_test() {
     let assert entry.Recommended(..) as recommended =
       written.recommended("d", Some(in15()))
     let entries = [
-      entry.Entry(seq: 1, at: legacy.t0(), event: written.expected("d", None)),
-      entry.Entry(seq: 2, at: legacy.t0(), event: entry.Expired(cause)),
+      entry.Entry(seq: 1, at: mixed.t0(), event: written.expected("d", in15())),
+      entry.Entry(seq: 2, at: mixed.t0(), event: entry.Expired(cause)),
       entry.Entry(
         seq: 3,
-        at: legacy.t0(),
+        at: mixed.t0(),
         event: entry.Recommended(
           ..recommended,
           parent: Some(vocabulary.ParentBundle("bundle-1")),
@@ -357,8 +341,8 @@ pub fn an_ending_holds_only_a_cause_its_stage_admits_test() {
     let assert Error(_) = decoded(ending)
   })
   let entries = [
-    entry.Entry(seq: 1, at: legacy.t0(), event: written.expected("r", None)),
-    entry.Entry(seq: 2, at: legacy.t0(), event: entry.Expired(ending.Recalled)),
+    entry.Entry(seq: 1, at: mixed.t0(), event: written.expected("r", in15())),
+    entry.Entry(seq: 2, at: mixed.t0(), event: entry.Expired(ending.Recalled)),
   ]
   assert occurrence.fold("r", entries) == Error(occurrence.NoRecommendation)
 }

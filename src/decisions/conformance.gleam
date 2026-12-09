@@ -629,8 +629,14 @@ fn waiting(adapter: Adapter(tx)) -> Result(Nil, String) {
   let point = fresh_id(adapter, "point")
   let ana = Subject("person", fresh_id(adapter, "ana"))
   let other = Subject("person", fresh_id(adapter, "other"))
+  // A pending head always holds its due time: the expectation's deadline.
   let with = fn(status, subject, point) {
-    Head(..head(adapter, point), status:, subject:)
+    let base = head(adapter, point)
+    let due = case status {
+      store.Pending -> Some(base.arrived)
+      _ -> None
+    }
+    Head(..base, status:, subject:, due:)
   }
   // One record of the point about Ana in every status, written in an order
   // that is not the id order, plus one about someone else and one of

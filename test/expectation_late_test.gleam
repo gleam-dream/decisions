@@ -11,7 +11,6 @@ import decisions/model
 import decisions/occurrence
 import decisions/store
 import decisions/vocabulary.{Agent, Recommendation, RuleFired}
-import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -447,8 +446,8 @@ pub fn coverage_counts_the_give_up_whatever_came_after_test() {
 }
 
 /// An assessment is accepted on a late output nobody saw (it is settled),
-/// and `tally` counts it toward accuracy. Pinned: the same as for a late
-/// output after a lapse in 0.5.0.
+/// and `tally` counts it toward accuracy, as for a late output after a
+/// lapse.
 pub fn an_assessment_of_a_late_output_counts_test() {
   let w = world.new()
   let a = ended(w, GaveUpBy)
@@ -559,111 +558,6 @@ fn result_map(r: Result(a, e), f: fn(a) -> b) -> Result(b, e) {
     Ok(v) -> Ok(f(v))
     Error(e) -> Error(e)
   }
-}
-
-// -- Legacy 0.5.0 records (written through the port) --------------------------------
-
-fn names_json() {
-  [
-    #("point", json.string("exp.reply")),
-    #(
-      "trigger",
-      json.object([
-        #("kind", json.string("message")),
-        #("id", json.string("m1")),
-      ]),
-    ),
-    #(
-      "subject",
-      json.object([
-        #("kind", json.string("party")),
-        #("id", json.string("ana")),
-      ]),
-    ),
-  ]
-}
-
-fn failed_json() -> String {
-  json.object(
-    list.append(names_json(), [
-      #(
-        "failure",
-        json.object([
-          #("t", json.string("raised")),
-          #("reason", json.string("x")),
-        ]),
-      ),
-      #("evidence", json.preprocessed_array([])),
-    ]),
-  )
-  |> json.to_string
-}
-
-fn legacy(w: World, rows: List(#(String, String))) -> Nil {
-  let stored =
-    list.index_map(rows, fn(row, index) {
-      store.Stored(seq: index + 1, at: world.t0(), kind: row.0, event: row.1)
-    })
-  world.commit(w.db, fn(tx) {
-    let head =
-      store.Head(
-        point: "exp.reply",
-        subject: ana,
-        status: store.Pending,
-        awaiting: [],
-        due: None,
-        arrived: world.t0(),
-        approved: [],
-        may_not_decide: [],
-        review_pending: False,
-        ended: None,
-        attempts: 0,
-        last_failure: None,
-      )
-    let assert Ok(Nil) = memory.port().append(tx, key, head, stored)
-    Nil
-  })
-}
-
-/// GaveUp on a legacy undated expectation ends it (the one way, besides
-/// withdraw and a new expect, to end it): one notice, the attempt
-/// recorded; a late output after it starts `Expired(GaveUp)` though the
-/// record never had a deadline.
-pub fn give_up_on_a_legacy_undated_record_test() {
-  let w = world.new()
-  legacy(w, [#("expected", json.to_string(json.object(names_json())))])
-  let a = opened(attempt(w))
-  assert decisions.attempt_due(a) == None
-  let assert Ok(Ended(ending.GaveUp(_))) = settle(w, a, gave_up())
-  assert kinds(w) == ["expected", "attempt_failed", "expired"]
-  assert notices(w) == 1
-  assert wake_times(w) == []
-  let assert Ok(Recommended(late)) = settle(w, a, Recommend(proposal()))
-  assert late.status
-    == occurrence.Expired(ending.GaveUp(expecting.gave_up_failure()))
-  assert notices(w) == 1
-  invariants(w)
-}
-
-/// A legacy attempts-only record (0.5.0 `record_failure` on a
-/// never-expected key) is not expected: `attempt` and `settle(GaveUp)`
-/// answer `NotExpected` and the record is unchanged. `coverage` counts it
-/// nowhere: only an expected record counts by its ending.
-pub fn a_give_up_on_a_legacy_attempts_only_record_is_not_expected_test() {
-  let w = world.new()
-  legacy(w, [#("attempt_failed", failed_json())])
-  assert attempt(w) == Error(decisions.NotExpected)
-  // An attempt taken while the key was expected elsewhere, or before its
-  // expectation rolled back, settles nothing here either.
-  let elsewhere = world.new()
-  let a = open15(elsewhere)
-  assert settle(w, a, gave_up()) == Error(decisions.NotExpected)
-  assert kinds(w) == ["attempt_failed"]
-  assert notices(w) == 0
-  let assert Ok(record) = read(w)
-  let c = learning.coverage([record])
-  assert c.expected == 0
-  assert c.gave_up_before == 0
 }
 
 /// A stale GaveUp after a recommendation writes nothing (and does not end

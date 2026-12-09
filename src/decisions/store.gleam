@@ -53,14 +53,15 @@ pub type Head {
     /// The decision point's name.
     point: String,
     subject: Subject,
-    /// Where the occurrence stands. `Pending` while the record has not
-    /// begun (expected, or holding only failed attempts). Store it with `status_name`.
+    /// Where the occurrence stands. `Pending` while the record is expected
+    /// and has not begun. Store it with `status_name`.
     status: Status,
     /// The decision sets whose queues the occurrence waits in. Empty
     /// unless the status is `Awaiting`.
     awaiting: List(String),
     /// When the occurrence next needs attention: the end of its validity
-    /// while it waits, the end of its hold while it is held.
+    /// while it waits, the end of its hold while it is held, and its
+    /// `recommend_by` while it is `Pending`, which always has one.
     due: Option(Timestamp),
     /// When the recommendation arrived, or the first attempt when there is
     /// no recommendation yet. A queue orders by `due`, then by this.
@@ -84,18 +85,12 @@ pub type Head {
     /// How the record ended by expiry: `Some` exactly when the status is
     /// `Expired`, so a store's reads tell a lapse, a withdrawal, a give-up,
     /// a supersession and an occurrence's own expiry apart without
-    /// decoding an entry. One exception, as for `attempts` and
-    /// `last_failure`: a PostgreSQL head written before its migration 5
-    /// reads `None`, `0` and `None` until a node of this release writes its
-    /// record again or `backfill_heads` fills it (ADR 0092, ADR 0096). Its
-    /// status is right whatever these three say.
+    /// decoding an entry (ADR 0092).
     ended: Option(Ending),
     /// The failed attempts on the record. They all come before the
-    /// recommendation, so the count stops growing once it exists. `0` on
-    /// a head `ended` describes as unknown.
+    /// recommendation, so the count stops growing once it exists.
     attempts: Int,
-    /// The cause of the last failed attempt, `None` when there is none or
-    /// on a head `ended` describes as unknown.
+    /// The cause of the last failed attempt, `None` when there is none.
     last_failure: Option(Cause),
   )
 }
@@ -103,7 +98,7 @@ pub type Head {
 /// Where an occurrence stands, as its head keeps it: the nine statuses of
 /// `decisions/occurrence.Status` without their payloads, and `Pending` for
 /// a record that has not begun: a recommendation is expected
-/// (`decisions.expect`) or only failed attempts are recorded. A record
+/// (`decisions.expect`), perhaps with failed attempts recorded. A record
 /// superseded before it began is `Expired`.
 pub type Status {
   Pending

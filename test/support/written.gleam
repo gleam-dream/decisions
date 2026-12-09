@@ -12,10 +12,10 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import gleam/list
-import gleam/option.{type Option, None}
+import gleam/option.{type Option, None, Some}
 import gleam/time/timestamp.{type Timestamp}
 
-/// The point `support/legacy.desk` declares.
+/// The point `support/mixed.desk` declares.
 pub const point = "replies"
 
 /// Append `events` to the record under `key`, with the head and the
@@ -52,13 +52,13 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
 }
 
 /// An expectation for `key` whose two deadlines coincide.
-pub fn expected(key: String, by: Option(Timestamp)) -> Event(String) {
+pub fn expected(key: String, by: Timestamp) -> Event(String) {
   entry.Expected(
     point:,
     trigger: Trigger("mixed", key),
     subject: Subject("person", key),
     recommend_by: by,
-    decide_by: by,
+    decide_by: Some(by),
   )
 }
 
@@ -72,7 +72,7 @@ pub fn failed(key: String, failure: model.Failure) -> Event(String) {
   )
 }
 
-/// A recommendation for `key`, as `support/legacy.proposal` proposes it,
+/// A recommendation for `key`, as `support/mixed.proposal` proposes it,
 /// decided by `deadline`.
 pub fn recommended(key: String, deadline: Option(Timestamp)) -> Event(String) {
   entry.Recommended(

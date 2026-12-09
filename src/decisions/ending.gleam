@@ -118,7 +118,7 @@ pub fn cause_decoder() -> Decoder(ExpiryCause) {
     "gave_up" -> {
       use cause <- decode.field("failure", model.cause_decoder())
       use evidence <- decode.field("evidence", decode.list(wire.ref_decoder()))
-      use reads <- decode.field("reads", wire.stored_reads_decoder())
+      use reads <- decode.field("reads", wire.reads_decoder())
       decode.success(GaveUp(failure: Failure(cause:, evidence:, reads:)))
     }
     _ -> decode.failure(DeadlinePassed, "ExpiryCause")

@@ -319,7 +319,7 @@ fn standing_of(key: String, model: M) -> Answer {
 fn answer_of(key: String, result: Result(Standing(String), Refusal)) -> Answer {
   case result {
     Ok(Open(a)) -> {
-      let assert Some(due) = decisions.attempt_due(a)
+      let due = decisions.attempt_due(a)
       AOpen(key, decisions.attempt_number(a), due)
     }
     Ok(Recommended(occ)) ->
@@ -923,7 +923,7 @@ fn invariants(state: State, keys: List(String)) -> Nil {
       Empty, Error(decisions.UnknownOccurrence) -> kinds == []
       MOpen(due:, failures: f, ..), Ok(decisions.NotBegun(pending)) ->
         pending.ended == None
-        && pending.recommend_by == Some(due)
+        && pending.recommend_by == due
         && pending.decide_by == decide
         && list.length(pending.attempts) == f
         && failures == f
@@ -1187,7 +1187,7 @@ pub fn a_repeated_expect_keeps_each_earlier_deadline_test() {
     })
   let assert Ok(decisions.NotBegun(pending)) =
     world.in_tx(state.w, decisions.read_record(desk(), _, key:))
-  assert pending.recommend_by == Some(minutes(15))
+  assert pending.recommend_by == minutes(15)
   assert pending.decide_by == Some(minutes(120))
 }
 

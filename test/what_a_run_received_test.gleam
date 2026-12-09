@@ -24,7 +24,6 @@ import gleam/option.{None}
 import gleam/result
 import gleam/string
 import gleam/time/duration
-import json/blueprint/codec as blueprint
 import support/expecting
 import support/held
 import support/policies
@@ -258,8 +257,8 @@ pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
   let assert Ok(stored_once) = entry.to_stored(twice, wire.text())
   assert stored_once == stored
 
-  // An attempt written by 0.4 can hold a read twice, as received: the
-  // repeat collapses into the first when it is read back.
+  // An attempt stored with a read twice, as received, reads it back
+  // once: the repeat collapses into the first.
   let event =
     json.object([
       #("point", json.string("probe.reads")),
@@ -281,24 +280,6 @@ pub fn a_failed_attempt_round_trips_and_old_attempts_decode_test() {
       wire.text(),
     )
     == Ok(attempt)
-
-  // An attempt written before decisions 0.4 has no reads.
-  let event =
-    json.object([
-      #("point", json.string("probe.reads")),
-      #("trigger", wire.trigger(Trigger("probe", "old"))),
-      #("subject", wire.subject(world.clinica)),
-      #("failure", model.cause_to_json(model.Declined("x"))),
-      #("evidence", json.preprocessed_array([])),
-    ])
-    |> json.to_string
-  let assert Ok(old) =
-    entry.from_stored(
-      store.Stored(seq: 1, at: world.t0(), kind: "attempt_failed", event:),
-      wire.text(),
-    )
-  let assert entry.AttemptFailed(failure:, ..) = old.event
-  assert failure == model.failure(model.Declined("x"))
 }
 
 // -- Each read is kept once ---------------------------------------------------------
@@ -882,117 +863,6 @@ pub fn a_read_two_stages_made_replays_as_both_received_it_test() {
   assert vocabulary.received(recommended.reads) == [rate("1")]
 }
 
-pub fn a_record_with_one_read_of_two_contents_is_not_exported_test() {
-  // Before 0.5 a run did not read a snapshot, so a stored record can hold
-  // one read with two contents: here the stage that abstained read the rate
-  // at revision 1 and the stage that answered at revision 2. No replay
-  // gives both stages what they received, so the export refuses it.
-  let rate = fn(revision) { Ref(kind: "rate", id: "brl", revision:) }
-  let archive =
-    Archive(
-      render: fn(_) { Ok("prompt") },
-      reads: fn(_) { [] },
-      content: fn(ref: Ref) { Ok("rate at revision " <> ref.revision) },
-    )
-  let export = fn(w: world.World, key) {
-    learning.example(
-      world.read(w, desk(), key),
-      as_of: memory.now(w.db),
-      from: archive,
-    )
-  }
-  // A 0.5 store refuses to write such reads, so the records here are
-  // written as 0.5 writes them and their stored text is then made what a
-  // 0.4 store wrote: the store reads it back as it was stored.
-  let w = world.new()
-  // The recommendation's own reads end its stored text.
-  let reads_then = fn(revisions: String) {
-    "\"reads\":[" <> revisions <> "]},\"valid_until\""
-  }
-  let at = fn(revision) {
-    "{\"id\":\"brl\",\"kind\":\"rate\",\"revision\":\"" <> revision <> "\"}"
-  }
-  let as_stored = fn(key, from: String, to: String) {
-    let assert Ok(first) = list.first(memory.entries(w.db, key))
-    let text = string.replace(first.event, from, to)
-    assert text != first.event
-    memory.tamper(w.db, key, first.seq, text)
-  }
-  let _ =
-    recommend(
-      w,
-      "k5",
-      Recommendation(
-        ..answer("x", [rate("1")]),
-        explanation: Cascaded(
-          first: Abstention(reads: held.reads([rate("1")]), reason: "no rule"),
-          rest: [],
-          answer: RuleFired("probe"),
-        ),
-      ),
-    )
-  // The stage that abstained keeps revision 1; the answer is made 2.
-  as_stored("k5", reads_then(at("1")), reads_then(at("2")))
-  let k5 = world.read(w, desk(), "k5")
-  assert vocabulary.received(k5.recommendation.reads) == [rate("2")]
-  assert export(w, "k5")
-    == Error(learning.TwoContents(
-      name: "rate",
-      argument: "brl",
-      first: rate("1"),
-      second: rate("2"),
-    ))
-
-  // One model that read the rate twice and saw it change, the same way.
-  // Built by hand, such reads are refused; a 0.4 store wrote them.
-  assert vocabulary.reads([rate("1"), rate("2")])
-    == Error(vocabulary.TwoContents(
-      name: "rate",
-      argument: "brl",
-      first: rate("1"),
-      second: rate("2"),
-    ))
-  let _ = recommend(w, "k6", answer("x", [rate("1")]))
-  as_stored("k6", reads_then(at("1")), reads_then(at("1") <> "," <> at("2")))
-  // It is read back, folded and shown as stored; only its export is
-  // refused, and no verb writes those reads again.
-  let k6 = world.read(w, desk(), "k6")
-  assert vocabulary.received(k6.recommendation.reads) == [rate("1"), rate("2")]
-  let assert Error(learning.TwoContents(name: "rate", ..)) = export(w, "k6")
-  let assert Error(decisions.ContradictoryReads(_)) =
-    world.in_tx(w, decisions.recommend_once(
-      desk(),
-      _,
-      key: "k6-again",
-      proposal: decisions.proposal(
-        trigger: Trigger("probe", "k6-again"),
-        about: world.clinica,
-        context: context(),
-        recommending: k6.recommendation,
-      ),
-    ))
-
-  // A read made twice with one content is kept, and replays exactly.
-  let _ = recommend(w, "k7", answer("x", [rate("1"), rate("1")]))
-  let assert Ok(example) = export(w, "k7")
-  assert learning.sources(example).read("rate", "brl")
-    == Ok("rate at revision 1")
-
-  // A read the archive returns falls under the same rule: one the record
-  // holds at another revision is refused.
-  assert learning.example(
-      world.read(w, desk(), "k7"),
-      as_of: memory.now(w.db),
-      from: Archive(..archive, reads: fn(_) { [rate("3")] }),
-    )
-    == Error(learning.TwoContents(
-      name: "rate",
-      argument: "brl",
-      first: rate("1"),
-      second: rate("3"),
-    ))
-}
-
 // -- Which reads a point makes -----------------------------------------------------
 
 pub fn read_tally_counts_reads_per_name_by_judgment_test() {
@@ -1177,8 +1047,6 @@ pub fn two_contents_for_one_read_are_refused_at_write_test() {
       first: one,
       second: two,
     )
-  // The library's own door to stored reads, which a caller should not use.
-  let stored = vocabulary.stored_reads([one, two])
   let w = world.new()
   let proposal = fn(recommendation) {
     decisions.proposal(
@@ -1188,13 +1056,6 @@ pub fn two_contents_for_one_read_are_refused_at_write_test() {
       recommending: recommendation,
     )
   }
-  assert world.in_tx(w, decisions.recommend_once(
-      desk(),
-      _,
-      key: "k-two",
-      proposal: proposal(Recommendation(..answer("x", []), reads: stored)),
-    ))
-    == Error(decisions.ContradictoryReads(conflict))
   let across =
     Recommendation(
       ..answer("x", [two]),
@@ -1208,37 +1069,15 @@ pub fn two_contents_for_one_read_are_refused_at_write_test() {
     == Error(decisions.ContradictoryReads(
       vocabulary.TwoContents(..conflict, first: one, second: two),
     ))
-  // A failed try with such reads is refused too, and the transaction that
-  // expected the key rolls back with it.
-  assert world.in_tx(w, fn(tx) {
-      let assert Ok(_) =
-        expecting.expect_for_a_day(
-          desk(),
-          tx,
-          key: "k-two",
-          trigger: Trigger("probe", "k-two"),
-          about: world.clinica,
-        )
-      expecting.fail(
-        desk(),
-        tx,
-        key: "k-two",
-        failure: model.Failure(
-          ..model.failure(model.Undecodable("x")),
-          reads: stored,
-        ),
-      )
-    })
-    == Error(decisions.ContradictoryReads(conflict))
   // Nothing was written.
   let assert Error(decisions.UnknownOccurrence) =
     world.in_tx(w, decisions.read(desk(), _, occurrence: "k-two"))
 }
 
-pub fn an_archive_read_named_by_the_library_for_a_04_record_is_one_read_test() {
-  // A 0.4 source named the rate by a revision of its own. An archive that
-  // follows 0.5 names the read the library's way: one content under two
-  // references is one read, not two contents.
+pub fn an_archive_read_named_by_the_library_is_one_read_test() {
+  // A source named the rate by a revision of its own. An archive that
+  // names the read the library's way gives one content under two
+  // references: one read, not two contents.
   let w = world.new()
   let old = Ref("rate", "brl", "v7")
   let named = model.reference(name: "rate", argument: "brl", content: "5.1")
@@ -1260,59 +1099,6 @@ pub fn an_archive_read_named_by_the_library_for_a_04_record_is_one_read_test() {
       ),
     )
   assert learning.reads(example) == [#(old, "5.1")]
-}
-
-pub fn the_card_of_a_04_record_with_two_contents_decodes_test() {
-  // A 0.4 store wrote one read with two contents; after the upgrade a
-  // client still decodes the card the library renders of it, so an
-  // operator can see and act on the occurrence. The card is the library's
-  // rendering of a stored record, read as the store reads it.
-  let w = world.new()
-  let one = Ref("rate", "brl", "1")
-  let two = Ref("rate", "brl", "2")
-  let _ =
-    recommend(
-      w,
-      "k-card",
-      Recommendation(
-        ..answer("x", [one]),
-        explanation: Cascaded(
-          first: Abstention(reads: held.reads([one]), reason: "no rule"),
-          rest: [],
-          answer: RuleFired("probe"),
-        ),
-      ),
-    )
-  let assert Ok(first) = list.first(memory.entries(w.db, "k-card"))
-  // Both the abstaining stage's reads and the answer's hold both.
-  let at = fn(revision) {
-    "{\"id\":\"brl\",\"kind\":\"rate\",\"revision\":\"" <> revision <> "\"}"
-  }
-  let both = "[" <> at("1") <> "," <> at("2") <> "]"
-  let text = string.replace(first.event, "[" <> at("1") <> "]", both)
-  assert text != first.event
-  memory.tamper(w.db, "k-card", first.seq, text)
-  let assert Ok(card) =
-    world.in_tx(
-      w,
-      decisions.open(
-        desk(),
-        _,
-        occurrence: "k-card",
-        by: world.felipe,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
-  let shown = view.of(card, content: fn(ref: Ref) { Ok(ref.revision) })
-  assert vocabulary.received(shown.recommendation.reads) == [one, two]
-  let assert Ok(document) = view.to_json(shown, wire.text())
-  assert blueprint.decode_json(
-      view.codec(wire.text()),
-      json.to_string(document),
-    )
-    == Ok(shown)
-  // The public decoder of reads stays strict.
-  let assert Error(_) = json.parse(both, wire.reads_decoder())
 }
 
 pub fn a_report_that_disagrees_with_what_the_run_answered_contradicts_test() {
@@ -1349,47 +1135,4 @@ pub fn a_report_that_disagrees_with_what_the_run_answered_contradicts_test() {
   let assert Ok(believed) =
     model.run(nested(reporting(library)), context(), sources())
   assert vocabulary.received(believed.reads) == [read("balance", "a")]
-}
-
-pub fn a_04_read_with_an_unarchived_second_revision_is_two_contents_test() {
-  // A 0.4 record holds the rate at two revisions and the archive keeps only
-  // the first: the references disagree, which says more, and costs less,
-  // than the content the archive lacks.
-  let w = world.new()
-  let one = Ref("rate", "brl", "1")
-  let two = Ref("rate", "brl", "2")
-  let _ = recommend(w, "k-unarchived", answer("x", [one]))
-  let assert Ok(first) = list.first(memory.entries(w.db, "k-unarchived"))
-  let at = fn(revision) {
-    "{\"id\":\"brl\",\"kind\":\"rate\",\"revision\":\"" <> revision <> "\"}"
-  }
-  let text =
-    string.replace(
-      first.event,
-      "[" <> at("1") <> "]",
-      "[" <> at("1") <> "," <> at("2") <> "]",
-    )
-  assert text != first.event
-  memory.tamper(w.db, "k-unarchived", first.seq, text)
-  let content = fn(ref: Ref) {
-    case ref == one {
-      True -> Ok("5.1")
-      False -> Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
-    }
-  }
-  assert learning.example(
-      world.read(w, desk(), "k-unarchived"),
-      as_of: memory.now(w.db),
-      from: Archive(
-        render: fn(_) { Ok("prompt") },
-        reads: fn(_) { [] },
-        content:,
-      ),
-    )
-    == Error(learning.TwoContents(
-      name: "rate",
-      argument: "brl",
-      first: one,
-      second: two,
-    ))
 }

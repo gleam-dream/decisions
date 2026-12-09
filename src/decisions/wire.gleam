@@ -388,31 +388,9 @@ pub fn reads_decoder() -> Decoder(Reads) {
   }
 }
 
-/// Decodes reads as the library stored them, for its own reading of its
-/// entries only: a reference given twice is kept once, and a read with two
-/// contents, which a record written before 0.5 can hold, is kept as it was
-/// received. Not for application use: what it decodes, no verb writes
-/// again (`decisions.ContradictoryReads`).
-@internal
-pub fn stored_reads_decoder() -> Decoder(Reads) {
-  decode.list(ref_decoder()) |> decode.map(vocabulary.stored_reads)
-}
-
 /// Decodes an `Explanation` written by `explanation`; the reads of each
 /// stage that abstained are decoded as `reads_decoder` decodes them.
 pub fn explanation_decoder() -> Decoder(Explanation) {
-  explanation_with(reads_decoder())
-}
-
-/// Decodes an explanation as the library stored or rendered it, for its
-/// own records and cards only: the reads of each stage that abstained are
-/// decoded as `stored_reads_decoder` decodes them. Not for application use.
-@internal
-pub fn stored_explanation_decoder() -> Decoder(Explanation) {
-  explanation_with(stored_reads_decoder())
-}
-
-fn explanation_with(reads_decoder: Decoder(Reads)) -> Decoder(Explanation) {
   use tag <- decode.field("t", decode.string)
   case tag {
     "rule" -> {
@@ -437,12 +415,12 @@ fn explanation_with(reads_decoder: Decoder(Reads)) -> Decoder(Explanation) {
       use abstained <- decode.field(
         "abstained",
         decode.list({
-          use reads <- decode.field("reads", reads_decoder)
+          use reads <- decode.field("reads", reads_decoder())
           use reason <- decode.field("reason", decode.string)
           decode.success(Abstention(reads:, reason:))
         }),
       )
-      use answer <- decode.field("answer", explanation_with(reads_decoder))
+      use answer <- decode.field("answer", explanation_decoder())
       case abstained {
         [first, ..rest] -> decode.success(Cascaded(first:, rest:, answer:))
         // A cascade whose first stage answered keeps that stage's
@@ -532,25 +510,6 @@ pub fn decode_recommendation(
   raw: Value,
   output: Codec(o),
 ) -> Result(Recommendation(o), String) {
-  recommendation_with(raw, output, reads_decoder())
-}
-
-/// Decodes a recommendation as the library stored it, for its own reading
-/// of its entries only: its reads are decoded as `stored_reads_decoder`
-/// decodes them. Not for application use.
-@internal
-pub fn decode_stored_recommendation(
-  raw: Value,
-  output: Codec(o),
-) -> Result(Recommendation(o), String) {
-  recommendation_with(raw, output, stored_reads_decoder())
-}
-
-fn recommendation_with(
-  raw: Value,
-  output: Codec(o),
-  reads_decoder: Decoder(Reads),
-) -> Result(Recommendation(o), String) {
   use members <- result.try(exact.members(raw))
   use item <- result.try(
     exact.output_member(members, "output", decode(output, _)),
@@ -559,10 +518,10 @@ fn recommendation_with(
   use explanation <- result.try(exact.member(
     members,
     "explanation",
-    explanation_with(reads_decoder),
+    explanation_decoder(),
   ))
   use signals <- result.try(exact.member(members, "signals", facts_decoder()))
-  use reads <- result.try(exact.member(members, "reads", reads_decoder))
+  use reads <- result.try(exact.member(members, "reads", reads_decoder()))
   Ok(Recommendation(output: item, by:, explanation:, signals:, reads:))
 }
 

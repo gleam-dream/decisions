@@ -22,7 +22,6 @@ import gleam/option.{None, Some}
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 import support/expecting
-import support/legacy
 import support/policies
 import support/world.{type World}
 
@@ -405,38 +404,6 @@ pub fn superseding_a_lapsed_record_records_the_deadline_test() {
   invariants(w)
 }
 
-// -- As before without a deadline ----------------------------------------------------
-
-/// 0.5.0's `expect` without a deadline, as it was stored.
-fn legacy_expect(w: World, until) -> Nil {
-  world.commit(
-    w.db,
-    legacy.append(_, memory.port(), wire.text(), key, [
-      legacy.expected("deadline.reply", Trigger("message", "m1"), ana, until),
-    ]),
-  )
-}
-
-pub fn a_legacy_expectation_without_a_deadline_still_folds_test() {
-  let w = world.new()
-  legacy_expect(w, None)
-  let assert [stored] = memory.entries(w.db, key)
-  // The same text an expectation was stored as before deadlines existed.
-  assert stored.event
-    == "{\"point\":\"deadline.reply\",\"trigger\":{\"kind\":\"message\",\"id\":\"m1\"},\"subject\":{\"kind\":\"party\",\"id\":\"ana\"}}"
-  assert head(w).due == None
-  assert wake_times(w) == []
-  at_seconds(w, 10 * day)
-  // Still open: the try it offers has no due time.
-  let assert Ok(decisions.Open(try)) =
-    world.in_tx(w, decisions.attempt(desk(), _, key:))
-  assert decisions.attempt_due(try) == None
-  assert decisions.attempt_number(try) == 1
-  let assert Ok(known) = recommend(w, proposal())
-  assert known.valid_until == None
-  assert known.status != occurrence.Expired(DeadlinePassed)
-}
-
 pub fn a_deadline_survives_a_restart_test() {
   let w = world.new()
   let assert Ok(_) = expect_by(w, closes())
@@ -461,7 +428,7 @@ pub fn a_lapsed_record_refuses_reads_and_expect_writes_its_expiry_test() {
   // The record itself is still readable as not begun.
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.ended == None
-  assert pending.recommend_by == Some(closes())
+  assert pending.recommend_by == closes()
   // Expected again, it lapses now, with its notice.
   assert expect_by(w, closes()) == Ok(decisions.Ended(DeadlinePassed))
   let assert Ok(decisions.NotBegun(pending)) = read(w)
@@ -475,22 +442,9 @@ pub fn an_expectation_whose_deadline_has_passed_is_written_expired_test() {
   let assert Ok(_) = expect_by(w, closes())
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.ended == Some(DeadlinePassed)
-  assert pending.expected
   assert head(w).status == store.Expired
   assert notices(w) == 1
   assert wake_times(w) == []
-  invariants(w)
-}
-
-pub fn a_legacy_expectation_takes_a_deadline_given_later_test() {
-  let w = world.new()
-  legacy_expect(w, None)
-  let assert Ok(_) = expect_by(w, closes())
-  let earlier = timestamp.add(world.t0(), duration.hours(1))
-  let assert Ok(_) = expect_by(w, earlier)
-  assert list.length(memory.entries(w.db, key)) == 3
-  assert head(w).due == Some(earlier)
-  assert wake_times(w) == [earlier]
   invariants(w)
 }
 
@@ -501,7 +455,7 @@ pub fn a_deadline_is_kept_in_whole_milliseconds_test() {
   assert head(w).due == Some(closes())
   assert wake_times(w) == [closes()]
   let assert Ok(decisions.NotBegun(pending)) = read(w)
-  assert pending.recommend_by == Some(closes())
+  assert pending.recommend_by == closes()
 }
 
 pub fn a_dropped_wake_up_of_a_record_not_begun_is_reported_test() {
@@ -587,25 +541,6 @@ pub fn a_point_validity_of_zero_still_runs_the_policy_as_before_test() {
   let assert Ok(known) =
     world.in_tx(w, decisions.recommend_once(zero, _, key:, proposal: proposal()))
   let assert occurrence.Released(..) = known.status
-}
-
-pub fn a_record_ended_by_a_deadline_it_never_had_is_unreadable_test() {
-  let at = world.t0()
-  let entries = [
-    entry.Entry(
-      seq: 1,
-      at:,
-      event: entry.Expected(
-        point: "deadline.reply",
-        trigger: Trigger("message", "m1"),
-        subject: ana,
-        recommend_by: None,
-        decide_by: None,
-      ),
-    ),
-    entry.Entry(seq: 2, at:, event: entry.Expired(DeadlinePassed)),
-  ]
-  assert occurrence.fold(key, entries) == Error(occurrence.NoRecommendation)
 }
 
 pub fn an_equal_or_later_deadline_writes_nothing_test() {
@@ -750,43 +685,4 @@ pub fn a_late_recommendation_after_the_expiry_is_lapsed_test() {
   at_seconds(w, day + 5)
   let late = settle_recommend(w, try, proposal())
   assert occurrence.account(late) == occurrence.Lapsed(DeadlinePassed)
-}
-
-pub fn a_recommendation_after_a_deadline_never_had_is_unreadable_test() {
-  let at = world.t0()
-  let entries = [
-    entry.Entry(
-      seq: 1,
-      at:,
-      event: entry.Expected(
-        point: "deadline.reply",
-        trigger: Trigger("message", "m1"),
-        subject: ana,
-        recommend_by: None,
-        decide_by: None,
-      ),
-    ),
-    entry.Entry(seq: 2, at:, event: entry.Expired(DeadlinePassed)),
-    entry.Entry(
-      seq: 3,
-      at:,
-      event: entry.Recommended(
-        point: "deadline.reply",
-        trigger: Trigger("message", "m1"),
-        parent: None,
-        subject: ana,
-        requester: None,
-        context: Manifest([], "r"),
-        recommendation: Recommendation(
-          "Olá",
-          Agent("reply", "1"),
-          RuleFired("r"),
-          [],
-          vocabulary.no_reads,
-        ),
-        valid_until: None,
-      ),
-    ),
-  ]
-  assert occurrence.fold(key, entries) == Error(occurrence.NoRecommendation)
 }

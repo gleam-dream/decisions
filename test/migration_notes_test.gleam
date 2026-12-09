@@ -1,5 +1,4 @@
-//// The policy behaviours `docs/MIGRATION.md` tells an upgrader from 0.1
-//// about, pinned so the guide stays true.
+//// Policy behaviours that changed after 0.1, pinned.
 
 import decisions/fact
 import decisions/policy.{All, AnyoneHolding, Ask, Never, Proceed, When}

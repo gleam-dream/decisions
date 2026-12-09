@@ -57,16 +57,17 @@
 //// - The world and the system: `happened`, `inform`, `wake` (or `waker`),
 ////   `report`, `assess`, `read`, `read_record`.
 ////
-//// A record's life, by the status of its head: `pending` (expected, or
-//// only failed attempts so far), then `recommended`, `awaiting` a person,
+//// A record's life, by the status of its head: `pending` (expected, with
+//// perhaps failed attempts so far), then `recommended`, `awaiting` a person,
 //// `accepted`, possibly `held` for an undo window, and finally one of
 //// `released`, `rejected`, `expired` or `withdrawn`. `happened` ends every
 //// record of its subject that has not been released yet: a pending record
-//// is reported in `not_begun` and its later recommendation is refused with
-//// `EndedBefore(Superseded)` (unless its own deadline had already passed: it then
-//// expires as deadline passed, and a later recommendation is recorded
-//// expired); an undecided or held one expires and nothing is released. Only a key never expected can still
-//// be recommended after the event that should have superseded it.
+//// is reported in `not_begun` and settling its try answers
+//// `Ended(Superseded)`, writing nothing (unless its own deadline had
+//// already passed: it then expires as deadline passed, and a later
+//// recommendation is recorded expired); an undecided or held one expires
+//// and nothing is released. Only a key never expected can still be
+//// recommended after the event that should have superseded it.
 ////
 //// Every verb loads the occurrence first, which locks it, then reads the
 //// store's clock, so entries are stored in time order. A verb that returns
@@ -1315,8 +1316,7 @@ pub type Refusal {
   /// the trigger still waits for its try.
   KeyExpected
   /// `attempt`, `settle` or `withdraw_expectation` on a key nothing
-  /// expects: it holds nothing, or only failed attempts 0.5.0 wrote, which
-  /// `expect` gives an expectation. Its expectation may not be visible yet
+  /// expects: it holds nothing. Its expectation may not be visible yet
   /// (its transaction has not committed), so a runtime delivers the job
   /// again after a backoff, and sets it aside once the attempts are used.
   NotExpected
@@ -1343,10 +1343,7 @@ pub type Refusal {
   /// that give one read two contents: on the recommendation, across it and
   /// the reads of the cascade stages that abstained before it, or on the
   /// failure. No run makes such reads, and no replay could give each reader
-  /// what it received, so nothing was written. Only a record written before
-  /// 0.5 holds such reads; the library reads it back as it was stored, and
-  /// no verb on it refuses them: `take` hands a delegate the bundle's
-  /// stored recommendation unchecked.
+  /// what it received, so nothing was written.
   ContradictoryReads(two: vocabulary.TwoContents)
   /// The policy could not be read.
   NoPolicy(reason: String)
@@ -1637,8 +1634,7 @@ pub fn recommend(
 /// A proposal an application recommends hangs from no bundle, and its
 /// reads give each read one content. The library's own proposals (`take`,
 /// which hands a delegate the bundle's stored recommendation) are not
-/// checked: what the store already holds, a record written before 0.5
-/// included, keeps working.
+/// checked: what the store already holds keeps working.
 fn own_proposal(proposal: Proposal(o)) -> Result(Nil, Refusal) {
   use Nil <- result.try(own_parent(proposal))
   let recommendation = proposal.recommendation
@@ -1671,11 +1667,7 @@ fn own_parent(proposal: Proposal(o)) -> Result(Nil, Refusal) {
 /// (`expect`), open or ended, is refused `KeyExpected` and nothing is
 /// written: take its try with `attempt` before the model runs and record
 /// the output with `settle(attempt:, with: Recommend(proposal))`, which
-/// keeps the key's deadlines and a late output. Failed attempts 0.5.0 wrote
-/// under a key nobody expected stay at the start of the record. Such a key
-/// that a newer event superseded before it was recommended is refused with
-/// `EndedBefore(Superseded(event))`, and nothing is written, shown or
-/// released: the work in flight is moot.
+/// keeps the key's deadlines and a late output.
 ///
 /// **Deadlines.** The deadline written on the recommendation is the
 /// earliest of the point's validity counted from now and the proposal's
@@ -1713,17 +1705,7 @@ fn recommend_keyed(
     Error(occurrence.NoEntries) -> begin(desk, tx, key, proposal, [], None, now)
     // A key that has an expectation is recommended only by settling its
     // try (ADR 0095).
-    Error(occurrence.NotYet(occurrence.Pending(expected: True, ..))) ->
-      Error(KeyExpected)
-    Error(occurrence.NotYet(pending)) ->
-      case pending.ended {
-        Some(ending.Superseded(_) as cause) -> Error(EndedBefore(cause))
-        Some(ending.DeadlinePassed)
-        | Some(ending.Withdrawn(_))
-        | Some(ending.GaveUp(_))
-        | Some(ending.Recalled)
-        | None -> begin(desk, tx, key, proposal, entries, Some(pending), now)
-      }
+    Error(occurrence.NotYet(_)) -> Error(KeyExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
   }
 }
@@ -1884,12 +1866,7 @@ pub type Standing(output) {
 /// it `NotExpected`; and where the key was expected again since, its number
 /// is fresh or stale against that record like any other.
 pub opaque type Attempt {
-  Attempt(
-    point: String,
-    key: String,
-    number: Int,
-    recommend_by: Option(Timestamp),
-  )
+  Attempt(point: String, key: String, number: Int, recommend_by: Timestamp)
 }
 
 /// The try's number: one more than the failed attempts on the record when
@@ -1899,8 +1876,8 @@ pub fn attempt_number(attempt: Attempt) -> Int {
 }
 
 /// When the try's expectation lapses: its `recommend_by` as the store
-/// resolved it. `None` only on a record 0.5.0 wrote without a deadline.
-pub fn attempt_due(attempt: Attempt) -> Option(Timestamp) {
+/// resolved it.
+pub fn attempt_due(attempt: Attempt) -> Timestamp {
   attempt.recommend_by
 }
 
@@ -1966,7 +1943,7 @@ pub fn expect(
       point: desk.point.name,
       trigger: expectation.trigger,
       subject: expectation.subject,
-      recommend_by: Some(by),
+      recommend_by: by,
       decide_by: expectation.decide_by,
     )
   let otherwise = fn(trigger, subject) {
@@ -2000,8 +1977,7 @@ pub fn expect(
             False, False -> otherwise(pending.trigger, pending.subject)
             False, True ->
               case
-                pending.expected
-                && !earlier(Some(by), pending.recommend_by)
+                !earlier(Some(by), Some(pending.recommend_by))
                 && !earlier(expectation.decide_by, pending.decide_by)
               {
                 True -> Ok(standing_of(key, pending))
@@ -2052,9 +2028,6 @@ pub fn attempt(
       })
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
-    // A record that only holds failed attempts 0.5.0 wrote is not expected.
-    Error(occurrence.NotYet(occurrence.Pending(expected: False, ..))) ->
-      Error(NotExpected)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended, occurrence.pending_has_lapsed(pending, now) {
         Some(cause), _ -> Ok(Ended(cause))
@@ -2107,9 +2080,6 @@ pub fn settle(
       })
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
-    // A record that only holds failed attempts 0.5.0 wrote is not expected.
-    Error(occurrence.NotYet(occurrence.Pending(expected: False, ..))) ->
-      Error(NotExpected)
     Error(occurrence.NotYet(pending)) -> {
       let fresh = list.length(pending.attempts) + 1 == attempt.number
       let failed = fn(failure) {
@@ -2179,9 +2149,6 @@ pub fn withdraw_expectation(
       })
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
-    // A record that only holds failed attempts 0.5.0 wrote is not expected.
-    Error(occurrence.NotYet(occurrence.Pending(expected: False, ..))) ->
-      Error(NotExpected)
     Error(occurrence.NotYet(pending)) ->
       case pending.ended, occurrence.pending_has_lapsed(pending, now) {
         Some(cause), _ -> Ok(Ended(cause))
@@ -2254,8 +2221,8 @@ fn holdable(at: Timestamp) -> Bool {
 
 /// `Ok(Nil)` when the reads, taken together, give each read one content;
 /// otherwise the first read they give two, as the refusal. A run's reads
-/// always pass; only reads a caller built through the library's stored
-/// form, or a record written before 0.5, can fail.
+/// always pass; only reads a caller built apart, each valid alone, can
+/// give one read two contents together.
 fn one_content_each(all: List(vocabulary.Reads)) -> Result(Nil, Refusal) {
   list.flat_map(all, vocabulary.received)
   |> vocabulary.reads
@@ -3786,11 +3753,11 @@ pub type Supersession(output) {
     /// The occurrences it expired: undecided or held ones, which had a
     /// recommendation.
     expired: List(Occurrence(output)),
-    /// The keys of records it ended before they began: expected, or
-    /// holding only failed attempts. Their `recommend_once` will be
-    /// refused with `EndedBefore(Superseded)`, except for a record whose own
-    /// deadline had already passed: it expired as `DeadlinePassed`, and a
-    /// later recommendation is recorded expired.
+    /// The keys of records it ended before they began: expected, perhaps
+    /// with failed attempts. Settling their try answers
+    /// `Ended(Superseded)`, except for a record whose own deadline had
+    /// already passed: it expired as `DeadlinePassed`, and a later
+    /// recommendation is recorded expired.
     not_begun: List(String),
     /// The occurrences about the subject that could not be read, with why.
     /// The others were still superseded.
@@ -3802,8 +3769,8 @@ pub type Supersession(output) {
 /// that subject that has released nothing expires as superseded, when the
 /// point declares the event with `superseded_by`:
 ///
-/// - a record that has not begun (`expect`ed, or holding only failed
-///   attempts): its `recommend_once` is then refused, so the work in
+/// - a record that has not begun (`expect`ed, perhaps with failed
+///   attempts): settling its try then writes nothing, so the work in
 ///   flight for an older trigger never shows or releases anything; one
 ///   whose own deadline (its `recommend_by`) had already passed expires as
 ///   `DeadlinePassed` instead, and its wake-up is cancelled;
@@ -4246,11 +4213,7 @@ fn wake_pending(
         now,
       )
       |> result.map(LapsedBefore)
-    False, None ->
-      case pending.recommend_by {
-        Some(until) -> Ok(NotDue(until))
-        None -> Ok(NothingDue)
-      }
+    False, None -> Ok(NotDue(pending.recommend_by))
     False, Some(_) -> Ok(NothingDue)
   }
 }
