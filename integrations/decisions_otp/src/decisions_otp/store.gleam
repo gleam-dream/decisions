@@ -1344,47 +1344,50 @@ pub fn expectations(
         keys.to_string(last.key),
       ))
     })
-  range(store, ExpectKey(point, #(-1, "")), after, int.max(1, limit))
-  |> list.filter_map(fn(pair) {
-    case pair.0 {
-      ExpectKey(order: #(_, key), ..) -> expectation_of(store, key)
-      _ -> Error(Nil)
-    }
+  let keys =
+    range(store, ExpectKey(point, #(-1, "")), after, int.max(1, limit))
+    |> list.filter_map(fn(pair) {
+      case pair.0 {
+        ExpectKey(order: #(_, key), ..) -> Ok(key)
+        _ -> Error(Nil)
+      }
+    })
+  reading(store, fn(store, open) {
+    list.filter_map(keys, expectation_in(store, open, _))
   })
 }
 
-/// The listing of `key`, read from its committed head and entries.
-fn expectation_of(store: Store, id: String) -> Result(Expectation, Nil) {
-  let key = keys.stored(id)
-  case head(store, key) {
-    Some(
-      port_types.Head(status: port_types.Pending, due: Some(due), ..) as head,
-    ) -> {
-      let events =
-        entries(store, key)
-        |> list.filter_map(fn(stored) {
-          entry.from_stored(stored, wire.text())
-          |> result.map(fn(entry) { entry.event })
-          |> result.replace_error(Nil)
-        })
-      let trigger = case events {
-        [entry.Expected(trigger:, ..), ..] -> Some(trigger)
-        _ -> None
-      }
-      let failures =
-        list.filter_map(events, fn(event) {
-          case event {
-            entry.AttemptFailed(failure:, ..) -> Ok(failure.cause)
-            _ -> Error(Nil)
+/// The listing of `id`, read from its head and first entry in one read,
+/// so its failures are the head's: the count and the last cause the
+/// record keeps, as PostgreSQL reads them from its row. The trigger is
+/// the first entry's, `None` when that entry holds none or does not
+/// decode.
+fn expectation_in(
+  store: Store,
+  open: Open,
+  id: String,
+) -> Result(Expectation, Nil) {
+  case rows.read(store.tables.rows, open.buffer, HeadKey(id, 0)) {
+    Ok(HeadRow(
+      head: port_types.Head(status: port_types.Pending, due: Some(due), ..) as head,
+      ..,
+    )) -> {
+      let trigger = case entries_in(store, open, id) {
+        [first, ..] ->
+          case entry.from_stored(first, wire.text()) {
+            Ok(entry.Entry(event: entry.Expected(trigger:, ..), ..)) ->
+              Some(trigger)
+            _ -> None
           }
-        })
+        [] -> None
+      }
       Ok(Expectation(
-        key:,
+        key: keys.stored(id),
         subject: head.subject,
         trigger:,
         recommend_by: due,
-        attempts: list.length(failures),
-        last_failure: option.from_result(list.last(failures)),
+        attempts: head.attempts,
+        last_failure: head.last_failure,
       ))
     }
     _ -> Error(Nil)
