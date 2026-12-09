@@ -231,7 +231,7 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
   ])
   written.write(memory, "open", [written.expected("open", in15())])
   let keys = [
-    "lapsed", "lapsed-late", "withdrawn", "withdrawn-late", "gave-up",
+    "lapsed", "lapsed-late", "abandoned", "abandoned-late", "gave-up",
     "gave-up-late", "in-time", "open",
   ]
   let records = list.map(keys, read_record(memory, _))

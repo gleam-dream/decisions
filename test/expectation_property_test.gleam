@@ -3,7 +3,7 @@
 //// model, and a liveness check (S19) from states reached along the way.
 ////
 //// The model's `settle` is the rule table of ADR 0094: open /
-//// recommend_by passed unwritten / ended (deadline, withdrawn, gave up) /
+//// recommend_by passed unwritten / ended (deadline, abandoned, gave up) /
 //// superseded / recommended x Recommend / Failed / GaveUp x older / fresh /
 //// newer try. A newer try comes from `CrashedAfterFailure`: a transaction
 //// that wrote a fresh failure, took the next attempt and rolled back. The
@@ -128,6 +128,7 @@ type Kind {
   Fail
   Rec
   GiveUp
+  Abandon
 }
 
 type Op {
@@ -149,7 +150,6 @@ type Op {
   /// next (stale-newer).
   CrashedAfterFailure(key: String)
   Settle(held: Int, kind: Kind)
-  Withdraw(key: String)
   WakeNow(key: String)
   DeliverDue
   Happened(subject: Subject)
@@ -195,18 +195,19 @@ fn gen_op(rng: Rng, keys: List(String), held: Int) -> #(Op, Rng) {
         _ -> between(rng, 0, held - 1)
       }
       let #(kind_roll, rng) = between(rng, 0, 9)
-      // Rolls of 5 and 6 stand where recommendations about another
-      // subject than the key's stood, refused, before proposals lost their
-      // subject: they change nothing, so recommendations end keys about as
-      // often as they did and the walks keep their reach.
+      // Rolls of 5 and 6 abandon the try. They stand where recommendations
+      // about another subject than the key's once stood, so recommendations
+      // end keys about as often as they did and the walks keep their reach.
       case kind_roll {
         0 | 1 | 2 -> #(Settle(index, Fail), rng)
         3 | 4 -> #(Settle(index, GiveUp), rng)
-        5 | 6 -> #(Clock(0), rng)
+        5 | 6 -> #(Settle(index, Abandon), rng)
         _ -> #(Settle(index, Rec), rng)
       }
     }
-    r if r < 69 -> #(Withdraw(key), rng)
+    // Where a withdrawal without a try stood: a crashed try leaves a
+    // newer one held, which an abandon may settle late.
+    r if r < 69 -> #(CrashedAfterFailure(key), rng)
     r if r < 72 -> #(WakeNow(key), rng)
     r if r < 78 -> #(DeliverDue, rng)
     r if r < 82 -> #(Happened(subject), rng)
@@ -408,7 +409,7 @@ fn note_if(state: State, when: Bool, op: String, answer: Answer) -> State {
 fn cause_name(cause: ExpiryCause) -> String {
   case cause {
     DeadlinePassed -> "deadline"
-    ending.Abandoned(_) -> "withdrawn"
+    ending.Abandoned(_) -> "abandoned"
     ending.GaveUp(_) -> "gave up"
     Superseded(_) -> "superseded"
     ending.Recalled -> "recalled"
@@ -442,6 +443,7 @@ fn cell(model: M, now: Timestamp, kind: Kind, number: Int) -> String {
     Fail -> "Failed"
     GiveUp -> "GaveUp"
     Rec -> "Recommend"
+    Abandon -> "Abandon"
   }
   "cell " <> state <> " x " <> outcome <> " x " <> class
 }
@@ -663,6 +665,7 @@ fn apply(state: State, op: Op) -> State {
         Fail -> failure()
         GiveUp -> GaveUp(model.failure(model.Raised("gone")))
         Rec -> Recommend(proposal(key))
+        Abandon -> decisions.Abandon("w")
       }
       let result =
         world.in_tx(w, decisions.settle(d, _, attempt: a, with: outcome))
@@ -690,7 +693,8 @@ fn apply(state: State, op: Op) -> State {
           }
           #(ARec(Some(late)), MRec(s, t, failures, late))
         }
-        // lapsed / withdrawn / gave up: a failure or give-up writes nothing.
+        // lapsed / abandoned / gave up: a failure, give-up or abandon
+        // writes nothing.
         MEnded(cause:, ..), _ -> #(AEnded(cause), model)
         MOpen(subject: s, trigger: t, due:, failures:), _ ->
           case lapsed(model, now), number == failures + 1, kind {
@@ -719,13 +723,20 @@ fn apply(state: State, op: Op) -> State {
                 failures,
               ),
             )
+            // Abandon, fresh or stale: the ending only.
+            False, _, Abandon -> #(
+              AEnded(ending.Abandoned("w")),
+              MEnded(s, t, ending.Abandoned("w"), failures),
+            )
             False, _, Rec -> panic as "unreachable"
           }
       }
       check_answer(state, key, expected, result)
       let stale = case model, kind {
-        MOpen(failures:, ..), Fail | MOpen(failures:, ..), GiveUp ->
-          number != failures + 1 && !lapsed(model, now)
+        MOpen(failures:, ..), Fail
+        | MOpen(failures:, ..), GiveUp
+        | MOpen(failures:, ..), Abandon
+        -> number != failures + 1 && !lapsed(model, now)
         _, _ -> False
       }
       note(state, "settle " <> string.inspect(kind), expected)
@@ -733,27 +744,6 @@ fn apply(state: State, op: Op) -> State {
       |> note(cell(model, now, kind, number), AAny)
       |> set(key, after)
       |> keep(key, result)
-    }
-
-    Withdraw(key:) -> {
-      let now = now_for(state, key)
-      let result =
-        world.in_tx(w, proposing.abandon(
-          d,
-          _,
-          key: proposing.key_of(key),
-          reason: "w",
-        ))
-      let model = m(state, key)
-      let after = case model, lapsed(model, now) {
-        MOpen(..), True -> lapse(model)
-        MOpen(subject:, trigger:, failures:, ..), False ->
-          MEnded(subject:, trigger:, cause: ending.Abandoned("w"), failures:)
-        _, _ -> model
-      }
-      check_answer(state, key, standing_of(key, after), result)
-      note(state, "withdraw", standing_of(key, after))
-      |> set(key, after)
     }
 
     WakeNow(key:) -> {
@@ -1234,18 +1224,18 @@ pub fn s20_the_walks_reach_every_outcome_test() {
   )
   let cells = {
     let states = [
-      "open", "lapsed_unwritten", "ended deadline", "ended withdrawn",
+      "open", "lapsed_unwritten", "ended deadline", "ended abandoned",
       "ended gave up", "ended superseded", "recommended",
     ]
     use state <- list.flat_map(states)
-    use outcome <- list.flat_map(["Recommend", "Failed", "GaveUp"])
+    use outcome <- list.flat_map(["Recommend", "Failed", "GaveUp", "Abandon"])
     use class <- list.map(["older", "fresh", "newer"])
     "cell " <> state <> " x " <> outcome <> " x " <> class <> ": any"
   }
   let required = [
     "expect: open",
     "expect: ended deadline",
-    "expect: ended withdrawn",
+    "expect: ended abandoned",
     "expect: ended gave up",
     "expect: recommended",
     "expect: refused ExpectedOtherwise",
@@ -1256,7 +1246,7 @@ pub fn s20_the_walks_reach_every_outcome_test() {
     "settle GiveUp: ended gave up",
     "settle Rec: recommended",
     "settle Rec: late recommendation deadline",
-    "settle Rec: late recommendation withdrawn",
+    "settle Rec: late recommendation abandoned",
     "settle Rec: late recommendation gave up",
     "settle Fail: refused NotExpected",
     "settle stale: open",
@@ -1264,10 +1254,10 @@ pub fn s20_the_walks_reach_every_outcome_test() {
     "settle Fail: ended deadline",
     "settle Fail: recommended",
     "settle GiveUp: ended superseded",
-    "withdraw: ended withdrawn",
-    "withdraw: ended deadline",
-    "withdraw: recommended",
-    "withdraw: refused NotExpected",
+    "settle Abandon: ended abandoned",
+    "settle Abandon: ended deadline",
+    "settle Abandon: recommended",
+    "settle stale: ended abandoned",
     "happened: ended superseded",
     "deliver: ended deadline",
     "wake: ended deadline",
