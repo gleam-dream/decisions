@@ -15,6 +15,7 @@ import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{Some}
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import grind
@@ -283,6 +284,90 @@ pub fn the_worker_carries_its_desk_twice_and_little_else_test() {
       fn(_) { decisions.Abandon("unused") }
     })
   assert copied_bytes(worker) <= 2 * copied_bytes(desk) + 1536
+}
+
+/// A refusal `decisions.handling` sets aside, here a record that no longer
+/// decodes, discards the job at once, without a retry; the abandon finds
+/// the record as unreadable as the try did, and leaves it as it is.
+pub fn a_refusal_that_sets_aside_discards_the_job_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_poisoned"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers = trigger.new(grind.named(name))
+  let tries = process.new_subject()
+  let configure = fn(config) {
+    grind.with_worker(
+      config,
+      trigger.worker(triggers, desk:, try: fn(_) {
+        fn(_) {
+          process.send(tries, Nil)
+          recommending(spec.name)
+        }
+      }),
+    )
+  }
+  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  // The job and an entry no codec reads commit together, so the worker
+  // only ever sees the record that does not decode.
+  let assert Ok(_) =
+    kit.tx(env, fn(tx) {
+      use standing <- result.try(trigger.submit(
+        triggers,
+        tx,
+        desk,
+        key: kit.key_of("k-7"),
+        expectation: expectation("k-7"),
+        payload: "",
+      ))
+      let assert Ok(_) =
+        pog.query(
+          "INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event)
+           VALUES ($1, 2, clock_timestamp(), 'noted', '{}')",
+        )
+        |> pog.parameter(pog.text("k-7"))
+        |> pog.execute(decisions_postgres.connection(tx))
+      Ok(standing)
+    })
+  assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("discarded", 1)]
+  assert process.receive(tries, 0) == Error(Nil)
+}
+
+/// Grind's settlement of a job whose lease kept expiring, on a key that
+/// was recommended meanwhile, leaves the key as it is and ends the job
+/// succeeded.
+pub fn the_settlement_of_a_recommended_key_confirms_success_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_lease_done"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers = trigger.new(grind.named(name))
+  let configure = fn(config) {
+    grind.with_worker(
+      config,
+      trigger.worker(triggers, desk:, try: fn(_) {
+        fn(_) { recommending(spec.name) }
+      }),
+    )
+  }
+  use env <- kit.run_configured(name, store, kit.options(), configure)
+  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-8")
+  let assert [job] = job_ids(env, trigger.worker_id(desk))
+  let assert Ok(decisions.Recommended(_)) =
+    decisions.work(
+      desk,
+      in: decisions_postgres.refusing(env.pool, _),
+      key: kit.key_of("k-8"),
+      try: fn(_) { recommending(spec.name) },
+    )
+  expire_until_uncertain(env, job, 20)
+  let assert Ok(_) =
+    admin.settle_due(
+      env.jobs,
+      queue: decisions_postgres.default_queue,
+      limit: 100,
+    )
+  assert job_state(env, job) == "succeeded"
+  let assert decisions.Begun(_) = standing(env, desk, "k-8")
+  kit.check(env, [desk])
 }
 
 fn job_ids(env: kit.Env, worker_id: String) -> List(Int) {
