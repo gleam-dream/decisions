@@ -51,6 +51,7 @@
 //// | At most one release per occurrence | Unique index `decisions_entries_one_release` on released entries |
 //// | Only known entry kinds | Check `decisions_entries_kind`, equal to `decisions/entry.kinds` |
 //// | Only known head statuses | Check `decisions_occurrences_status`, equal to `decisions/store.statuses` |
+//// | A head holds how it ended exactly when it is expired, and a last failure exactly when it has failed attempts | Checks `decisions_occurrences_ended` and `decisions_occurrences_last_failure` |
 //// | A schema an earlier release made is never taken as this one | The version table, `decisions_postgres_migrations`, has a name no earlier release used, so on such a schema the baseline fails on its existing tables |
 //// | One admission per id, under concurrent deliveries | `load` locks the head row, or an advisory lock on the id when there is no row yet |
 //// | A tool that writes and refuses leaves nothing | `atomically` is a savepoint |
