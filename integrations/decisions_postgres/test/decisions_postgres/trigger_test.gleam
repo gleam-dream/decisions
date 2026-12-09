@@ -244,6 +244,24 @@ pub fn a_trigger_whose_lease_keeps_expiring_abandons_its_key_test() {
   kit.check(env, [desk])
 }
 
+@external(erlang, "kit_ffi", "copied_bytes")
+fn copied_bytes(term: a) -> Int
+
+/// The worker definition travels with every Grind job it runs, copied a
+/// few times per job (ADR 0057). It carries the desk once in its handler
+/// and once in its settlement, which abandons the key, and little else
+/// beside: not the triggers, and no second copy of either closure.
+pub fn the_worker_carries_its_desk_twice_and_little_else_test() {
+  let #(name, store) = kit.store()
+  let desk = kit.desk(store, kit.spec("trigger_size"))
+  let triggers = trigger.new(grind.named(name))
+  let worker =
+    trigger.worker(triggers, desk:, try: fn(_) {
+      fn(_) { decisions.Abandon("unused") }
+    })
+  assert copied_bytes(worker) <= 2 * copied_bytes(desk) + 1536
+}
+
 fn job_ids(env: kit.Env, worker_id: String) -> List(Int) {
   let assert Ok(returned) =
     pog.query(
