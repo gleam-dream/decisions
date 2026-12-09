@@ -29,6 +29,7 @@ import decisions_postgres/internal/sql
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/time/timestamp.{type Timestamp}
@@ -152,6 +153,16 @@ pub type Count {
   Count(status: String, count: Int)
 }
 
+/// A status's name, refused unless a status has it
+/// (`store.status_names`).
+fn status_name_decoder() -> decode.Decoder(String) {
+  use name <- decode.then(decode.string)
+  case list.contains(store.status_names, name) {
+    True -> decode.success(name)
+    False -> decode.failure(name, "a status name")
+  }
+}
+
 /// How many occurrences of `point` have each status, by status name.
 ///
 /// Index: `decisions_occurrences_status (point, status)`, read without the
@@ -164,7 +175,7 @@ pub fn counts(db: Pool, point: String) -> Result(List(Count), pog.QueryError) {
   )
   |> pog.parameter(pog.text(point))
   |> pog.returning({
-    use status <- decode.field(0, decode.string)
+    use status <- decode.field(0, status_name_decoder())
     use count <- decode.field(1, decode.int)
     decode.success(Count(status:, count:))
   })
