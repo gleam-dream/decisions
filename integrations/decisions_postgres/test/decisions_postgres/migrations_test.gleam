@@ -111,10 +111,10 @@ pub fn a_schema_of_an_earlier_release_on_the_path_fails_the_migration_test() {
       "CREATE SCHEMA " <> old,
       "CREATE TABLE "
         <> old
-        <> ".decisions_postgres_migrations (version integer PRIMARY KEY)",
+        <> ".decisions_schema_migrations (version integer PRIMARY KEY)",
       "INSERT INTO "
         <> old
-        <> ".decisions_postgres_migrations VALUES (1), (2), (3), (4), (5)",
+        <> ".decisions_schema_migrations VALUES (1), (2), (3), (4), (5)",
       "CREATE TABLE " <> old <> ".decisions_occurrences (id text PRIMARY KEY)",
     ],
     fn(sql) {
