@@ -351,6 +351,26 @@ fn backlog(
         }
       }
     },
+    postpone: fn(tx, job, _failures) {
+      use present <- result.try(lock_job(tx, job))
+      case present {
+        False -> Ok(False)
+        True -> {
+          let #(kind, key) = job_key(job)
+          // Postponed by the backoff, and not counted.
+          pog.query(
+            "INSERT INTO test_failures (kind, job, attempts, until_ms)
+             VALUES ($1, $2, 0, $3)
+             ON CONFLICT (kind, job) DO UPDATE SET until_ms = EXCLUDED.until_ms",
+          )
+          |> pog.parameter(pog.text(kind))
+          |> pog.parameter(pog.text(key))
+          |> pog.parameter(pog.int(wire.milliseconds(now()) + retry_backoff_ms))
+          |> rows(decisions_postgres.connection(tx))
+          |> result.replace(True)
+        }
+      }
+    },
     set_aside: fn(tx, job, reason) {
       case job {
         WakeJob(wake:) ->

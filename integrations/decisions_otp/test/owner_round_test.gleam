@@ -485,7 +485,7 @@ pub fn a_lone_worker_does_not_loop_on_a_redelivered_trigger_test() {
           by: Rules("r", "1"),
           score: 1.0,
         ))
-        |> result.replace(Nil)
+        |> result.replace(runtime.Done)
         |> result.map_error(decisions.DeskRefused)
     }
   }

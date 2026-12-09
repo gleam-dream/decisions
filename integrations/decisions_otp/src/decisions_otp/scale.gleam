@@ -455,7 +455,7 @@ pub fn h5(target: Target(tx), count count_: Int) -> Result(Int, String) {
       ..runtime.config(
         target.backlog,
         points: [runtime.point(desk, settled: runtime.nothing_follows)],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       ),
       poll: duration.milliseconds(1),
       batch: 500,

@@ -1688,6 +1688,10 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
       use store, open <- within(tx)
       failed(store, open, job)
     },
+    postpone: fn(tx, job, failures) {
+      use store, open <- within(tx)
+      postpone(store, open, job, failures)
+    },
     set_aside: fn(tx, job, reason) {
       use store, open <- within(tx)
       set_aside(store, open, job, reason)
@@ -1831,6 +1835,66 @@ fn failed(store: Store, open: Open, job: Job) -> Result(Int, StoreError) {
           Ok(attempts + 1)
         }
         _ -> Ok(0)
+      }
+    }
+  }
+}
+
+/// Postpone a job as `failed` does after `failures` failures, without
+/// counting one.
+fn postpone(
+  store: Store,
+  open: Open,
+  job: Job,
+  failures: Int,
+) -> Result(Bool, StoreError) {
+  let until = later(store, failures)
+  case job {
+    WakeJob(wake:) -> {
+      use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
+      let key = wake_key(wake)
+      case rows.read(store.tables.rows, open.buffer, key) {
+        Ok(WakeRow(attempts:, ..)) -> {
+          put_wake(store, open, key, WakeRow(attempts, until))
+          Ok(True)
+        }
+        _ -> Ok(False)
+      }
+    }
+    NoticeJob(pending:) -> {
+      use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
+      case rows.read(store.tables.rows, open.buffer, NoticeKey(pending.id, 0)) {
+        Ok(NoticeRow(..) as row) -> {
+          rows.put(
+            open.buffer,
+            NoticeKey(pending.id, 0),
+            NoticeRow(..row, not_before: until),
+          )
+          case
+            rows.read(store.tables.rows, open.buffer, PendingKey(pending.id, 0))
+          {
+            Ok(_) ->
+              rows.put(
+                open.buffer,
+                PendingKey(pending.id, 0),
+                PendingRow(until),
+              )
+            Error(Nil) -> Nil
+          }
+          Ok(True)
+        }
+        _ -> Ok(False)
+      }
+    }
+    TriggerJob(submitted:) -> {
+      use Nil <- result.try(take(store, open, rows.TriggerLock(submitted.id)))
+      let key = TriggerKey(submitted.id, 0)
+      case rows.read(store.tables.rows, open.buffer, key) {
+        Ok(TriggerRow(..) as row) -> {
+          rows.put(open.buffer, key, TriggerRow(..row, not_before: until))
+          Ok(True)
+        }
+        _ -> Ok(False)
       }
     }
   }

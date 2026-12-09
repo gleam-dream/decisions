@@ -128,6 +128,14 @@ pub type Backlog(tx) {
     /// waits `Config.retry_backoff`, doubled after each failure, at most
     /// 64 times).
     failed: fn(tx, Job, String) -> Result(Int, StoreError),
+    /// Postpone a job without counting a failed attempt: `due`,
+    /// `undelivered` and `claim_trigger` leave it out until the backoff the
+    /// store chooses after the given number of failures has passed (the
+    /// in-memory store waits as `failed` does). The runtime postpones a
+    /// trigger whose try failed and left the next open: the expectation's
+    /// tries bound those, not `Config.attempts`. `False` when the job is
+    /// gone. Lock the job, as `failed` does.
+    postpone: fn(tx, Job, Int) -> Result(Bool, StoreError),
     /// Take a job out of its queue and keep it, with the reason, where
     /// `aside` reads it.
     set_aside: fn(tx, Job, String) -> Result(Nil, StoreError),

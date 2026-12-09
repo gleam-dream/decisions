@@ -221,22 +221,35 @@ pub fn submit(
   })
 }
 
+/// What one delivery of a trigger came to, when its work did not fail.
+pub type Delivered {
+  /// The trigger is done: its key was recommended or ended.
+  Done
+  /// The try failed and the key's next try is open: the trigger is
+  /// delivered again after the backoff the backlog chooses after
+  /// `failures` failures, and the delivery is not counted against
+  /// `Config.attempts`. The expectation's tries end the key, given up
+  /// with the last failure, and the delivery after that is `Done`.
+  Again(failures: Int, reason: String)
+}
+
 /// What `decisions.work` answered, as `Config.work` returns it: a key
-/// recommended or ended is done (`Ok(Nil)`); a try that failed and left
-/// the next open is `ApplicationFailed`, counted and delivered again, so
-/// the job's attempts bound the tries the runtime makes; a refusal is
+/// recommended or ended is `Done`; a try that failed and left the next
+/// open is `Again`, delivered again without counting, so the
+/// expectation's tries bound the tries the runtime makes; a refusal is
 /// `DeskRefused`, handled as `decisions.handling` says.
 pub fn handled(
   worked: Result(Standing(o), Refusal),
-) -> Result(Nil, HandlerFailure) {
+) -> Result(Delivered, HandlerFailure) {
   case worked {
-    Ok(decisions.Recommended(_)) | Ok(decisions.Ended(_)) -> Ok(Nil)
-    Ok(decisions.Open(next)) ->
-      Error(decisions.ApplicationFailed(
-        "the try failed; try "
-        <> int.to_string(decisions.attempt_number(next))
-        <> " is open",
+    Ok(decisions.Recommended(_)) | Ok(decisions.Ended(_)) -> Ok(Done)
+    Ok(decisions.Open(next)) -> {
+      let number = decisions.attempt_number(next)
+      Ok(Again(
+        failures: number - 1,
+        reason: "the try failed; try " <> int.to_string(number) <> " is open",
       ))
+    }
     Error(refusal) -> Error(decisions.DeskRefused(refusal))
   }
 }
@@ -262,14 +275,15 @@ pub type Config(tx) {
     /// write in a short transaction of its own, and `handled` gives its
     /// answer as this wants it. Admit triggers with `submit`, so each key
     /// is expected. It is delivered at least once.
-    work: fn(Submitted) -> Result(Nil, HandlerFailure),
+    work: fn(Submitted) -> Result(Delivered, HandlerFailure),
     /// How many triggers are worked at once.
     workers: Int,
     /// How long an idle process waits before it looks again.
     poll: Duration,
     /// How many jobs one look reads, at most.
     batch: Int,
-    /// How many failed attempts set a job aside.
+    /// How many failed attempts set a job aside. A trigger whose try
+    /// failed (`Again`) is not counted: the expectation's tries end it.
     attempts: Int,
     /// Who this runtime is, as its telemetry events say (`source`), so
     /// that two runtimes on one node can tell their events apart.
@@ -291,7 +305,7 @@ pub type Config(tx) {
 pub fn config(
   backlog: Backlog(tx),
   points points: List(Wired(tx)),
-  work work: fn(Submitted) -> Result(Nil, HandlerFailure),
+  work work: fn(Submitted) -> Result(Delivered, HandlerFailure),
 ) -> Config(tx) {
   Config(
     backlog:,
@@ -846,12 +860,33 @@ fn work_one(config: Config(tx), submitted: Submitted) -> Bool {
   let backlog = config.backlog
   let started = monotonic_us()
   let worked = case attempt(fn() { config.work(submitted) }) {
-    Ok(Ok(Nil)) -> Ok(Nil)
+    Ok(Ok(delivered)) -> Ok(delivered)
     Ok(Error(failure)) -> Error(from_handler(failure))
     Error(crash) -> Error(raised(crash))
   }
   let progressed = case worked {
-    Ok(Nil) -> {
+    Ok(Again(failures:, reason:)) -> {
+      let job = TriggerJob(submitted)
+      let postponed =
+        run(config, fn(tx) {
+          backlog.postpone(tx, job, failures)
+          |> result.map_error(store_fault)
+          |> result.map(fn(found) {
+            case found {
+              True -> Acted(None)
+              False -> Gone
+            }
+          })
+        })
+      case postponed {
+        Ok(_) -> {
+          report(config, job, reason, 0, started, telemetry.job_failed())
+          True
+        }
+        Error(fault) -> fail(config, job, fault, started)
+      }
+    }
+    Ok(Done) -> {
       let finished =
         run(config, fn(tx) {
           backlog.finish_trigger(tx, submitted)

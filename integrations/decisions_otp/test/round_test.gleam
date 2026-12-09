@@ -96,7 +96,7 @@ pub fn a_handler_failure_is_acted_on_by_kind_test() {
             Error(decisions.ApplicationFailed("the mail server is down"))
           }),
         ],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       )
       |> fn(config) { runtime.Config(..config, attempts: 3) }
       |> quick,
@@ -207,7 +207,7 @@ pub fn events_carry_the_runtime_s_name_test() {
         ..runtime.config(
           store.backlog(s),
           points: [runtime.point(desk, settled: runtime.nothing_follows)],
-          work: fn(_) { Ok(Nil) },
+          work: fn(_) { Ok(runtime.Done) },
         ),
         name: "moderation",
       )
@@ -283,7 +283,7 @@ pub fn the_runtime_is_paused_and_resumed_through_its_control_test() {
             by: Rules("rules", "1"),
             score: 1.0,
           ))
-          |> result.replace(Nil)
+          |> result.replace(runtime.Done)
           |> result.map_error(decisions.DeskRefused)
         }),
         control: Some(control),
@@ -387,7 +387,7 @@ pub fn a_trigger_is_worked_once_test() {
       runtime.Config(
         ..runtime.config(store.backlog(s), points: [], work: fn(_) {
           let _ = calls(counter, "work")
-          Ok(Nil)
+          Ok(runtime.Done)
         }),
         workers: 8,
       )
@@ -436,7 +436,9 @@ pub fn the_review_queue_has_a_topic_and_an_index_test() {
 pub fn the_default_attempt_limit_is_twenty_test() {
   let s = lab.start()
   let config =
-    runtime.config(store.backlog(s), points: [], work: fn(_) { Ok(Nil) })
+    runtime.config(store.backlog(s), points: [], work: fn(_) {
+      Ok(runtime.Done)
+    })
   assert config.attempts == 20
 }
 
@@ -461,7 +463,7 @@ pub fn a_wake_up_that_cannot_consult_is_set_aside_test() {
         ..runtime.config(
           store.backlog(s),
           points: [runtime.point(desk, settled: runtime.nothing_follows)],
-          work: fn(_) { Ok(Nil) },
+          work: fn(_) { Ok(runtime.Done) },
         ),
         attempts: 3,
       )
@@ -529,7 +531,7 @@ pub fn a_wake_up_meeting_an_unsure_tool_is_backed_off_and_releases_test() {
       runtime.config(
         store.backlog(s),
         points: [runtime.point(desk, settled: runtime.nothing_follows)],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       )
       |> quick,
     )

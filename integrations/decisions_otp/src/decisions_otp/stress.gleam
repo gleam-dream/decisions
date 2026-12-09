@@ -2307,8 +2307,10 @@ fn quick(config: runtime.Config(tx)) -> runtime.Config(tx) {
   runtime.Config(..config, poll: duration.milliseconds(5))
 }
 
-fn nothing(_submitted: Submitted) -> Result(Nil, decisions.HandlerFailure) {
-  Ok(Nil)
+fn nothing(
+  _submitted: Submitted,
+) -> Result(runtime.Delivered, decisions.HandlerFailure) {
+  Ok(runtime.Done)
 }
 
 /// Count one more attempt at `key`, in a transaction of its own, and

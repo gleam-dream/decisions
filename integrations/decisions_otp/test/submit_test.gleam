@@ -118,8 +118,7 @@ pub fn handled_says_what_work_answered_test() {
       key: lab.key_of("k-4"),
       try: fn(_) { decisions.Failed(model.failure(model.Raised("down"))) },
     )
-  let assert Error(decisions.ApplicationFailed(reason)) =
-    runtime.handled(failed)
+  let assert Ok(runtime.Again(failures: 1, reason:)) = runtime.handled(failed)
   assert string.contains(reason, "try 2")
   let recommended =
     decisions.work(
@@ -139,7 +138,7 @@ pub fn handled_says_what_work_answered_test() {
         ))
       },
     )
-  assert runtime.handled(recommended) == Ok(Nil)
+  assert runtime.handled(recommended) == Ok(runtime.Done)
   let abandoned =
     decisions.work(
       desk,
@@ -158,7 +157,7 @@ pub fn handled_says_what_work_answered_test() {
       try: fn(_) { decisions.Abandon("the input is gone") },
     )
   assert ended == Ok(decisions.Ended(ending.Abandoned("the input is gone")))
-  assert runtime.handled(ended) == Ok(Nil)
+  assert runtime.handled(ended) == Ok(runtime.Done)
 }
 
 /// A trigger whose tries keep failing is delivered again until the

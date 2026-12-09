@@ -67,7 +67,7 @@ pub fn the_sweeper_killed_mid_delivery_loses_nothing_test() {
       runtime.config(
         store.backlog(s),
         points: [runtime.point(desk, settled: runtime.nothing_follows)],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       )
       |> quick,
     )
@@ -119,7 +119,7 @@ pub fn the_dispatcher_killed_mid_delivery_loses_nothing_test() {
       runtime.config(
         store.backlog(s),
         points: [runtime.point(desk, settled: follow)],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       )
       |> quick,
     )
@@ -162,7 +162,7 @@ pub fn a_worker_killed_while_it_works_loses_nothing_test() {
       by: Rules("rules", "1"),
       score: 1.0,
     ))
-    |> result.replace(Nil)
+    |> result.replace(runtime.Done)
     |> result.map_error(decisions.DeskRefused)
   }
   let assert Ok(Nil) =
@@ -205,7 +205,7 @@ pub fn the_store_owner_killed_takes_the_runtime_down_test() {
       runtime.config(
         store.backlog(s),
         points: [runtime.point(desk, settled: runtime.nothing_follows)],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       )
       |> quick,
     )
@@ -235,7 +235,7 @@ pub fn a_verdict_is_followed_once_test() {
             Ok(Nil)
           }),
         ],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       )
       |> quick,
     )
@@ -382,7 +382,7 @@ pub fn a_contended_store_is_retried_without_counting_test() {
             Ok(Nil)
           }),
         ],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       )
       |> quick,
     )

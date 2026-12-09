@@ -275,7 +275,7 @@ pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
             runtime.point(stuck, settled: runtime.nothing_follows),
             runtime.point(healthy, settled: runtime.nothing_follows),
           ],
-          work: fn(_) { Ok(Nil) },
+          work: fn(_) { Ok(runtime.Done) },
         ),
         batch: 2,
         poll: duration.milliseconds(20),
