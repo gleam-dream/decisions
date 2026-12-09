@@ -362,7 +362,9 @@ store.transaction(s, runtime.submit(jobs, _, desk, key:, payload:,
     recommend_by: decisions.Within(duration.hours(1)))))
 runtime.config(jobs, points:, work: fn(submitted) {
   worker.work(desk, in: store.transaction(s, _), source: "app",
-    key: submitted.key, try: fn(_attempt) { worker.Ran(classify(submitted)) })
+    key: submitted.key, try: fn(_attempt) {
+      worker.Ran(decisions.Recommend(classify(submitted)))
+    })
   |> worker.handled
 })
 ```
