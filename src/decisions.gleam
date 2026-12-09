@@ -2363,10 +2363,11 @@ type Start(o) {
   ExpectedKey(prior: List(Entry(o)), pending: occurrence.Pending)
 }
 
-/// Begin an occurrence under `id` with the proposal, after what the record
-/// already holds (`prior`, a record not begun when `pending` is given) and
-/// the entries written with it (`leading`: the expectation of a key that
-/// held nothing, which never makes the recommendation late).
+/// Begin an occurrence under `id` with the proposal, from what the key
+/// holds (`start`): on a `NewKey` the expectation is written with the
+/// recommendation, in one append, and never makes it late; on an
+/// `ExpectedKey` the recommendation follows the entries stored under the
+/// record not begun.
 /// The recommendation carries the effective deadline. When the
 /// occurrence's own deadline (the record's or the proposal's) has passed,
 /// the occurrence is recorded expired and no policy runs; a record not
