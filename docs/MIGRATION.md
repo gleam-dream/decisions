@@ -103,11 +103,17 @@ the year 9999, no `decide_by` earlier than `recommend_by`.
 
 ### The head says how a record ended
 
-`store.Head` gains `ended: Option(ending.Ending)`, `attempts: Int` and
-`last_failure: Option(model.Cause)`. `ended` is
+`store.Status.Expired` carries how the record ended, `Expired(ending)`,
+and `store.Head` gains `attempts: Int` and
+`last_failure: Option(model.Cause)`. The ending is
 `BeforeRecommendation(cause)` when the expectation ended and
-`AfterRecommendation(cause)` when the occurrence expired after it began,
-and is set exactly when the status is `Expired`. A stage admits only some causes
+`AfterRecommendation(cause)` when the occurrence expired after it began;
+no other status has one. A store keeps it beside the status's name:
+`store.ending_of(status)` gives it, and `store.status_of(name, ended:)`
+reads both back, refusing an expired name without an ending or an ending
+beside another name. `store.status_names` replaces `store.statuses`, and
+`parse_status` is gone. `decisions_postgres/queue.Count.status` is the
+status's name. A stage admits only some causes
 (`ending.admits`): `Withdrawn` and `GaveUp` end only an expectation,
 `Recalled` only an occurrence; `ending.decoder` refuses any other pair. A constructor of a head
 adds the three fields. An adapter of your own stores and returns them: the
