@@ -32,14 +32,12 @@ import decisions/store.{type StoreError}
 import decisions/vocabulary.{
   type Manifest, type Recommendation, type Subject, type Trigger,
 }
-import decisions_otp/telemetry
+import decisions_otp/internal/settling
 import gleam/erlang/process
 import gleam/int
-import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration.{type Duration}
-import sinal
 
 /// The most heap a model's process may use, in whole megabytes, at least
 /// one. It counts the process's own heap, not binaries larger than 64
@@ -299,8 +297,7 @@ pub type Unmet {
 /// what the step came to. Opaque: a caller passes a transaction function
 /// such as `store.transaction(s, _)` and never builds one.
 pub opaque type Step(output) {
-  Took(attempt: decisions.Attempt)
-  Came(to: Attempted(output))
+  Step(step: settling.Step(Attempted(output)))
 }
 
 /// One try of the expected key `request.key`: in a transaction of
@@ -378,124 +375,62 @@ pub fn recommend_when(
   model chosen: Model(o),
   holds holds: fn(tx) -> Result(Nil, Unmet),
 ) -> Result(Attempted(o), Refusal) {
-  let key = request.key
-  use taken <- result.try(
-    transaction(fn(tx) {
-      decisions.attempt(desk, tx, key:) |> result.map(step_of)
-    }),
-  )
-  case taken {
-    Came(to:) -> Ok(to)
-    Took(attempt:) -> {
-      let started = monotonic_us()
-      let outcome = case model.run(chosen, request.context, request.sources) {
+  settling.run(
+    desk,
+    in: fn(body) {
+      transaction(fn(tx) { body(tx) |> result.map(Step) })
+      |> result.map(fn(step) { step.step })
+    },
+    source: request.source,
+    key: request.key,
+    found: fn(standing) {
+      case standing {
+        decisions.Recommended(occurrence) -> Recommended(occurrence)
+        decisions.Ended(cause) -> Ended(cause)
+        decisions.Open(_) -> Skipped("the try was not settled")
+      }
+    },
+    try: fn(_attempt) {
+      case model.run(chosen, request.context, request.sources) {
         Ok(recommendation) ->
-          decisions.Recommend(decisions.proposal(
-            trigger: request.trigger,
-            about: request.about,
-            context: request.context,
-            recommending: recommendation,
-          ))
-        Error(failure) -> {
-          report(desk, request, failure, started)
-          decisions.Failed(failure)
-        }
+          settling.Settle(
+            decisions.Recommend(decisions.proposal(
+              trigger: request.trigger,
+              about: request.about,
+              context: request.context,
+              recommending: recommendation,
+            )),
+          )
+        Error(failure) -> settling.Settle(decisions.Failed(failure))
       }
-      use settled <- result.map(
-        transaction(fn(tx) {
-          use Nil <- skipped(case outcome {
-            decisions.Recommend(_) -> held(holds(tx))
-            decisions.Failed(_) | decisions.GaveUp(_) -> Ok(Nil)
-          })
-          use standing <- result.try(decisions.settle(
-            desk,
-            tx,
-            attempt:,
-            with: outcome,
-          ))
-          case standing, outcome {
-            decisions.Open(_), decisions.Failed(failure) ->
-              case decisions.read_record(desk, tx, key:) {
-                Ok(decisions.NotBegun(pending)) ->
-                  Ok(Came(Failed(failure, pending.attempts)))
-                Ok(decisions.Begun(occurrence)) ->
-                  Ok(Came(Recommended(occurrence)))
-                Error(refusal) -> Error(refusal)
-              }
-            _, _ -> Ok(step_of(standing))
+    },
+    check: fn(tx, outcome) {
+      case outcome {
+        decisions.Recommend(_) ->
+          case holds(tx) {
+            Ok(Nil) -> Ok(Nil)
+            Error(Skip(reason:)) -> Error(Ok(Skipped(reason)))
+            Error(CouldNotCheck(error:)) ->
+              Error(Error(decisions.StoreFailed(error)))
           }
-        }),
-      )
-      case settled {
-        Came(to:) -> to
-        // Only the first transaction takes a try.
-        Took(_) -> Skipped("the try was not settled")
+        decisions.Failed(_) | decisions.GaveUp(_) -> Ok(Nil)
       }
-    }
-  }
+    },
+    settled: fn(tx, _attempt, outcome, standing) {
+      case standing, outcome {
+        decisions.Open(_), decisions.Failed(failure) ->
+          case decisions.read_record(desk, tx, key: request.key) {
+            Ok(decisions.NotBegun(pending)) ->
+              Ok(Failed(failure, pending.attempts))
+            Ok(decisions.Begun(occurrence)) -> Ok(Recommended(occurrence))
+            Error(refusal) -> Error(refusal)
+          }
+        decisions.Recommended(occurrence), _ -> Ok(Recommended(occurrence))
+        decisions.Ended(cause), _ -> Ok(Ended(cause))
+        decisions.Open(_), _ -> Ok(Skipped("the try was not settled"))
+      }
+    },
+    // `recommend` never withdraws.
+    withdrawn: fn(reason, _) { Skipped(reason) },
+  )
 }
-
-/// What a standing comes to: the try to run, or the answer.
-fn step_of(standing: decisions.Standing(o)) -> Step(o) {
-  case standing {
-    decisions.Open(attempt) -> Took(attempt:)
-    decisions.Recommended(occurrence) -> Came(Recommended(occurrence))
-    decisions.Ended(cause) -> Came(Ended(cause))
-  }
-}
-
-/// The precondition's answer: go ahead, skip (an answer of its own), or a
-/// store failure (a refusal).
-fn held(held: Result(Nil, Unmet)) -> Result(Nil, Result(Step(o), Refusal)) {
-  case held {
-    Ok(Nil) -> Ok(Nil)
-    Error(Skip(reason:)) -> Error(Ok(Came(Skipped(reason))))
-    Error(CouldNotCheck(error:)) -> Error(Error(decisions.StoreFailed(error)))
-  }
-}
-
-fn skipped(
-  checked: Result(Nil, Result(Step(o), Refusal)),
-  then: fn(Nil) -> Result(Step(o), Refusal),
-) -> Result(Step(o), Refusal) {
-  case checked {
-    Ok(Nil) -> then(Nil)
-    Error(answer) -> answer
-  }
-}
-
-fn report(
-  desk: Desk(o, k, tx),
-  request: Request,
-  failure: Failure,
-  started: Int,
-) -> Nil {
-  let key = request.key
-  let kind: Option(telemetry.ModelFailure) = case failure.cause {
-    model.Deadline(_) -> Some(telemetry.ModelDeadline)
-    model.Raised(_) -> Some(telemetry.ModelRaised)
-    _ -> None
-  }
-  case kind {
-    None -> Nil
-    Some(kind) -> {
-      let point = decisions.name(decisions.point_of(desk))
-      let about = telemetry.about(request.source, point, key)
-      sinal.emit(
-        telemetry.model_failed(),
-        telemetry.Took(monotonic_us() - started),
-        telemetry.ModelMetadata(
-          source: request.source,
-          point:,
-          occurrence: key,
-          correlation: about.correlation,
-          failure: kind,
-          reason: model.describe(failure.cause),
-        ),
-      )
-    }
-  }
-}
-
-@external(erlang, "decisions_otp_ffi", "monotonic_us")
-fn monotonic_us() -> Int
