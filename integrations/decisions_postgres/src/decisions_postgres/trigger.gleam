@@ -298,14 +298,19 @@ fn deliver(
           <> reason
         case abandon(desk, pool, submitted, reason) {
           Ok(Nil) -> worker.Discarded(reason)
-          Error(failed) ->
-            counted(
-              desk,
-              pool,
-              submitted,
-              reason <> "; abandoning the key failed: " <> failed,
-              last,
-            )
+          // A counted failure. On the last attempt the key is abandoned
+          // once more with the limit's reason: the failed abandon is the
+          // job's story, not the key's.
+          Error(failed) -> {
+            case last {
+              True -> {
+                let _ = abandon(desk, pool, submitted, reason)
+                Nil
+              }
+              False -> Nil
+            }
+            worker.Failed(reason <> "; abandoning the key failed: " <> failed)
+          }
         }
       }
     }
