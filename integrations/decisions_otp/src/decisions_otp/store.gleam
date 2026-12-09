@@ -88,8 +88,10 @@
 ////   store.transaction(s, decisions.recommend_once(desk, _, key:, proposal:))
 //// ```
 
+import decisions
 import decisions/entry
 import decisions/model.{type Cause, type Evidence, Evidence}
+import decisions/occurrence
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Notice, type Port,
   type StoreError, type Stored, type Wake, Conflict, Contended, Inspection,
@@ -1350,6 +1352,102 @@ pub fn expectations(
       }
     })
   })
+}
+
+/// Give every record of the desk's point that has not begun and has no
+/// deadline the deadline `recommend_by`: records decisions 0.5 left
+/// undated, those that hold failed attempts only and those expected with
+/// no deadline. Each is expected again (`decisions.expect`) with its own
+/// trigger and subject, so it lapses at the deadline as any expectation
+/// does. Each batch of at most `batch` records is one transaction, which
+/// rechecks each record under its lock and skips one dated or ended since
+/// it was selected. Returns how many records it bounded. Safe to run
+/// again, and at once from several processes: a bounded record has a
+/// deadline, and is bounded once.
+///
+/// `Within(span)` counts from the run. A deadline already past ends every
+/// such record at once (`Ended(DeadlinePassed)`), each with its notice.
+/// Run it once per point, after admitting again with `runtime.submit` the
+/// trigger jobs decisions 0.5 left. A refusal stops it, with the batches
+/// before kept. As `decisions_postgres.bound_legacy` does.
+pub fn bound_legacy(
+  store: Store,
+  desk: decisions.Desk(o, k, Tx),
+  recommend_by recommend_by: decisions.Deadline,
+  batch batch: Int,
+) -> Result(Int, decisions.Refusal) {
+  let point = decisions.name(decisions.point_of(desk))
+  // Undated rows order after every dated one, from `#(1, 0, id)`.
+  bound_from(
+    store,
+    desk,
+    point,
+    recommend_by,
+    int.max(1, batch),
+    ExpectKey(point, #(1, -1, "")),
+    0,
+  )
+}
+
+fn bound_from(
+  store: Store,
+  desk: decisions.Desk(o, k, Tx),
+  point: String,
+  recommend_by: decisions.Deadline,
+  batch: Int,
+  after: Key,
+  total: Int,
+) -> Result(Int, decisions.Refusal) {
+  use #(keys, bounded) <- result.try(
+    transaction(store, fn(tx) {
+      let keys =
+        range(tx.store, ExpectKey(point, #(0, 0, "")), Some(after), batch)
+        |> list.filter_map(fn(pair) {
+          case pair.0 {
+            ExpectKey(order: #(1, _, key), ..) -> Ok(key)
+            _ -> Error(Nil)
+          }
+        })
+      list.try_fold(keys, 0, fn(bounded, key) {
+        use record <- result.try(decisions.read_record(desk, tx, key:))
+        case record {
+          decisions.Begun(_) -> Ok(bounded)
+          // Dated or ended since it was selected: under the record's lock
+          // it is no longer one to bound.
+          decisions.NotBegun(occurrence.Pending(recommend_by: Some(_), ..))
+          | decisions.NotBegun(occurrence.Pending(ended: Some(_), ..)) ->
+            Ok(bounded)
+          decisions.NotBegun(pending) ->
+            decisions.expect(
+              desk,
+              tx,
+              key:,
+              expectation: decisions.expectation(
+                trigger: pending.trigger,
+                about: pending.subject,
+                recommend_by:,
+              ),
+            )
+            |> result.replace(bounded + 1)
+        }
+      })
+      |> result.map(fn(bounded) { #(keys, bounded) })
+    }),
+  )
+  let total = total + bounded
+  case list.length(keys) < batch, list.last(keys) {
+    False, Ok(last) ->
+      bound_from(
+        store,
+        desk,
+        point,
+        recommend_by,
+        batch,
+        ExpectKey(point, #(1, 0, last)),
+        total,
+      )
+    _, _ -> Ok(total)
+  }
 }
 
 /// The listing of `key`, read from its committed head and first entry.
