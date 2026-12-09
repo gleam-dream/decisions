@@ -3,12 +3,10 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_postgres 0.6.0 requires decisions 0.5, where a
-> source returns the content of a read and reads are the opaque
-> `vocabulary.Reads`. It has no migration: the schema stays at version 4.
-> Upgrade every node together, since a 0.4 core cannot read every entry a 0.5
-> core writes. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-05).
+> **Breaking:** the next decisions_postgres requires decisions 0.6 and ships
+> one baseline migration with no upgrade path: migrate a fresh schema. See
+> the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-06).
 
 The PostgreSQL store for [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): the storage port over
 the application's own transactions, the migrations that create its tables, the
@@ -120,20 +118,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 GRANT SELECT, INSERT ON decisions_entries TO app_role;
 ```
 
-The functions `decisions_load_v5`, `decisions_append_v5`, `decisions_at` and
+The functions `decisions_load`, `decisions_append`, `decisions_at` and
 `decisions_ms` are executable by every role unless the schema's owner revoked
 that from `PUBLIC`.
 
 ## What the database guarantees
 
-| Guarantee                                                     | Mechanism                                                                                                                             |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Two deliveries of one trigger admit one occurrence            | `decisions_load_v5` locks the head row, or takes an advisory lock on an id that has no row yet (the absence lock), then reads entries |
-| A tool that writes and then refuses or raises leaves nothing  | `atomically` is a savepoint                                                                                                           |
-| At most one release per occurrence                            | Unique index `decisions_entries_one_release`                                                                                          |
-| Entries are never changed and follow each other without a gap | Trigger `decisions_entries_append_only`; foreign key `decisions_entries_no_gap`                                                       |
-| One settlement notice per occurrence                          | Unique constraint `decisions_settled_once`                                                                                            |
-| The store clock                                               | `clock_timestamp()` at the moment of the call, never `now()`, truncated to the millisecond                                            |
+| Guarantee                                                     | Mechanism                                                                                                                          |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Two deliveries of one trigger admit one occurrence            | `decisions_load` locks the head row, or takes an advisory lock on an id that has no row yet (the absence lock), then reads entries |
+| A tool that writes and then refuses or raises leaves nothing  | `atomically` is a savepoint                                                                                                        |
+| At most one release per occurrence                            | Unique index `decisions_entries_one_release`                                                                                       |
+| Entries are never changed and follow each other without a gap | Trigger `decisions_entries_append_only`; foreign key `decisions_entries_no_gap`                                                    |
+| One settlement notice per occurrence                          | Unique constraint `decisions_settled_once`                                                                                         |
+| The store clock                                               | `clock_timestamp()` at the moment of the call, never `now()`, truncated to the millisecond                                         |
 
 The port reports an integrity violation (SQLSTATE class 23) as `Conflict`; a
 deadlock, a serialization failure, a lock wait that timed out, a statement the
@@ -221,102 +219,23 @@ such as `decisions.report`, the application's own writes, a follow-up
 
 ## Upgrading to decisions 0.6
 
-- Follow the `decisions_postgres` part of the migration guide
-  (`docs/MIGRATION.md`), in its order: stop every node of the release
-  before, `migrate`, start the new nodes, `backfill_heads(store, db,
-batch:)`, then `bound_legacy(db, desk, recommend_by:, batch:)` for each
-  point.
-- Migration 5 is the fence: from its commit a node of the release before
-  fails with SQLSTATE 55000 and neither reads nor writes, and a delivery it
-  keeps failing is set aside past the snooze limit, so stop those nodes
-  first. It has no way down; take a backup first.
+0.6 ships one baseline migration and no upgrade path from an earlier
+schema: drain the old queues, stop the old nodes, keep the old schema or a
+dump for history, `migrate` a fresh schema and start the 0.6 nodes. The
+[migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md)
+gives each API change with before and after code.
 
-## Upgrading to 0.6.0
+## Pending records
 
-- Take decisions 0.5 (`decisions = ">= 0.5.0 and < 0.6.0"`) and follow its
-  part of the migration guide.
-- No migration: a database at schema version 4 needs nothing. One below it
-  applies migrations 3 and 4 as "Upgrading to 0.5.0" says.
-- Upgrade every node together. A node on decisions 0.4 cannot read a failed
-  attempt a 0.5 node recorded with the `contradicted` cause.
-
-## Upgrading to 0.5.0
-
-- Take decisions 0.4 (`decisions = ">= 0.4.0 and < 0.5.0"`) and follow its
-  part of the migration guide.
-- Upgrade every node, then apply this package's migrations 3 and 4:
-  `migrate(db)`, or `priv/migrations/20261203000000-decisions_postgres_v3.sql`
-  and `priv/migrations/20261203010000-decisions_postgres_v4.sql` with the
-  application's tool. Migration 3 drops the head's bundle columns, their
-  check, their index and the `decisions_append` of seventeen arguments. 0.5.0
-  writes at schema version 2, 3 and 4; a 0.4.0 node calls the append this
-  migration drops, so applying it first would refuse that node's every append.
-  Migration 4 lets `decisions_entries_kind` admit the bundle's `handed_over`
-  and `returned` entries, rewriting no row. It leaves the new check `NOT
-VALID`: every earlier row passed the narrower check, and every new row is
-  checked all the same. To have it marked valid, run `ALTER TABLE
-decisions_entries VALIDATE CONSTRAINT decisions_entries_kind` in a
-  transaction of its own at any time; it blocks no write. Until it is applied an append that
-  holds either kind is refused, so apply it before a bundle desk hands an item
-  over (`handing_over`, or an item policy that answers `HandTo`).
-- Give a bundle's verdict with `decide_with(db, desk, give)`; `decide` takes
-  an ordinary point's desk.
-
-## Upgrading to 0.4.0
-
-- Take decisions 0.3 (`decisions = ">= 0.3.0 and < 0.4.0"`) and follow its
-  part of the migration guide.
-- No migration: a database at this package's migration 2 is current.
-- Read a head outside a verb with `head(db, occurrence:)`, not the test-only
-  `inspection().head`.
-
-## Upgrading to 0.3.0
-
-- Take decisions 0.2 (`decisions = ">= 0.2.0 and < 0.3.0"`).
-- Apply this package's migration 2 before a 0.3 node writes: `migrate(db)`,
-  or `priv/migrations/20261127000000-decisions_postgres_v2.sql` with the
-  application's tool. It adds the bundle columns and the `decisions_append`
-  function 0.3 calls, so a database at migration 1 refuses every append.
-- Run every verb through `transaction` or `transaction_with` on a `Pool`
-  (`decisions_postgres.pool(name)`); `migrate`, `sweep` and `queue.counts`
-  take the `Pool` too.
-- Take Grind 0.3 (`grind = ">= 0.3.0 and < 0.4.0"`) and Sinal 0.2.
-- Apply Grind's schema version 15 before starting a node that runs the
-  workers. It builds an index concurrently, so run `grind.migrate` outside a
-  transaction, through a session-mode connection.
-- Attach handlers on `decisions_postgres/telemetry` from a long-lived
-  supervised process: Sinal 0.2 detaches a handler when the process that
-  attached it exits.
-
-The [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md)
-gives each change with before and after code.
-
-## Upgrading to 0.2.0
-
-- Take Grind 0.2 (`grind = ">= 0.2.0 and < 0.3.0"`), whose workers may
-  declare a settlement.
-- Apply Grind's schema version 14 before running it, as Grind's own upgrade
-  says: `grind.migrate` at deploy time, `grind.with_startup_migration`, or
-  Grind's migration file for version 14 mirrored into the application's tool.
-  This package's own tables do not change.
-- `Swept` has a third field, `left_uncertain`.
-- Jobs already held uncertain by lease expiry are marked by each Grind settler
-  when it starts, so the declared settlement settles them too.
-
-### Pending records
-
-A record is `pending` when a trigger was expected (`decisions.expect`) or
-only failed attempts are recorded. It is never in a validator's queue
+A record is `pending` when a trigger was expected (`decisions.expect`) and
+nothing was recommended yet. It is never in a validator's queue
 (`page`, `page_at`); `queue.counts` reports it under `store.Pending`, and
 `queue.pending(db, point:, limit:, after:)` lists the records still
 expected, the oldest first, with the time each began (`arrived`).
 `queue.expectations(db, point:, limit:, after:)` lists the same records by
-deadline, the soonest first and those with none last, each with its key,
-subject, trigger, `recommend_by`, failed attempts and last failure, from the
-head alone. Records decisions 0.5 left with failed attempts only, or expected
-with no deadline, appear with no deadline until `bound_legacy` runs for the
-point; a head written before migration 5 shows no trigger, no attempts and no
-last failure until `backfill_heads` fills it. The port's
+deadline, the soonest first, each with its key, subject, trigger,
+`recommend_by`, failed attempts and last failure, from the head alone. The
+port's
 `waiting` returns pending, recommended, awaiting and held records, so a newer
 event supersedes each of them.
 
@@ -375,7 +294,7 @@ setting aside and paging differ.
 | `decisions_wakes`                                                                                                                    | One row per pending wake-up; a delivered one is removed, a poisoned one set aside                                                                                                                                            | The wake-up worker; `decisions_wakes_pending` keeps one pending row per time |
 | `decisions_settled`                                                                                                                  | One settlement notice per occurrence (`decisions_settled_once`), delivered or set aside                                                                                                                                      | The settlement worker                                                        |
 | `decisions_settled_point (point, admitted_xid, id)`                                                                                  |                                                                                                                                                                                                                              | `queue.settled_since`                                                        |
-| `decisions_load_v5(id)`, `decisions_append_v5(...)`                                                                                  | The port's two hot statements, one round trip each                                                                                                                                                                           |                                                                              |
+| `decisions_load(id)`, `decisions_append(...)`                                                                                        | The port's two hot statements, one round trip each                                                                                                                                                                           |                                                                              |
 | `decisions_at(ms)`, `decisions_ms(at)`                                                                                               | Time as Unix milliseconds on the wire                                                                                                                                                                                        | Every query                                                                  |
 
 ## Tests

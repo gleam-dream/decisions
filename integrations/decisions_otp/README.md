@@ -3,12 +3,10 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_otp 0.5.0 requires decisions 0.5, where a source
-> returns the content of a read and reads are the opaque `vocabulary.Reads`.
-> `isolated.model` is observed in the caller, so an observed model killed at
-> its deadline keeps the reads it received. A reporting model killed at its
-> deadline reported none and keeps none. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-05).
+> **Breaking:** the next decisions_otp requires decisions 0.6, which reads
+> no record an earlier release wrote. Its store is in memory, so a node
+> restarted on 0.6 starts empty. See the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-06).
 
 The BEAM around [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): everything that needs
 processes, and nothing that keeps the truth. The record stays in the store.

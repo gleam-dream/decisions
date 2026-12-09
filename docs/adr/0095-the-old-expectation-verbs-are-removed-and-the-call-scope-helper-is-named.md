@@ -2,6 +2,8 @@
 
 <a id="adr-0095"></a>
 
+Its reading of records the removed verbs wrote is superseded by [ADR-0097](0097-0-6-is-a-fresh-baseline-with-no-upgrade-path.md#adr-0097).
+
 Recorded on 2026-12-06. Builds on [ADR-0094](0094-a-try-is-an-attempt-settled-by-one-rule-table.md#adr-0094).
 
 ## Decision

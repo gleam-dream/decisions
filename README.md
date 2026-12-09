@@ -3,16 +3,11 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions 0.5.0 changes how a model run reads. A source
-> returns the content of a read and the library names it (`Sources.read`
-> returns `Result(String, Failure)`; `model.Captured` and `learning.Read` are
-> removed), a run reads a snapshot, and reads are the opaque type
-> `vocabulary.Reads`, each read once with one content. `learning.Example` is
-> opaque, and every exported example replays exactly. Upgrade every node
-> together: a 0.4 node cannot read a record a 0.5 node has written a
-> `contradicted` failure on. decisions_otp 0.5.0 and decisions_postgres 0.6.0
-> accept only core 0.5. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-05).
+> **Breaking:** decisions 0.6 states how an expectation ends, gives it two
+> deadlines and settles each try by one rule table. It reads no record an
+> earlier release wrote: drain the 0.5 queues and start 0.6 on a fresh
+> store. decisions_otp and decisions_postgres accept only core 0.6. See the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-06).
 
 Decisions keeps the record of a **decision point** in Gleam: a place in your
 system where a model recommends an output, a policy either proceeds or asks a
