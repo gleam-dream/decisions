@@ -23,9 +23,9 @@ converts one (ADR-0097). To move a deployment:
 3. Keep the old PostgreSQL schema, or a dump of it, for the history.
 4. Run `decisions_postgres.migrate` on a fresh schema, with a
    `search_path` that names it and not the old one, as every 0.6 connection
-   must: the tables are named without a schema, and a migration that finds
-   the old `decisions_schema_migrations` on its path takes it as its own and
-   creates nothing.
+   must: the tables are named without a schema. A migration that finds the
+   old tables on its path fails on them and changes nothing: 0.6 keeps its
+   versions in `decisions_postgres_migrations`, a table 0.5 never had.
 5. Start the 0.6 nodes.
 6. Admit again on 0.6 each key left open on 0.5 whose recommendation is
    still wanted, as any trigger is admitted: `expect` the key and, in the

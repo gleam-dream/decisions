@@ -51,6 +51,7 @@
 //// | At most one release per occurrence | Unique index `decisions_entries_one_release` on released entries |
 //// | Only known entry kinds | Check `decisions_entries_kind`, equal to `decisions/entry.kinds` |
 //// | Only known head statuses | Check `decisions_occurrences_status`, equal to `decisions/store.statuses` |
+//// | A schema an earlier release made is never taken as this one | The version table, `decisions_postgres_migrations`, has a name no earlier release used, so on such a schema the baseline fails on its existing tables |
 //// | One admission per id, under concurrent deliveries | `load` locks the head row, or an advisory lock on the id when there is no row yet |
 //// | A tool that writes and refuses leaves nothing | `atomically` is a savepoint |
 //// | The store's clock | `clock_timestamp()` at the moment of the call (never `now()`, the transaction's start), truncated to the millisecond that entries keep |
@@ -817,7 +818,7 @@ pub fn describe_migrate_error(error: MigrateError) -> String {
 
 /// Bring the tables up to date: apply, in one transaction, each numbered
 /// migration not applied yet, and record each in
-/// `decisions_schema_migrations`. Safe to run again and from several nodes
+/// `decisions_postgres_migrations`. Safe to run again and from several nodes
 /// at once: an advisory lock serialises them, and a later one finds
 /// nothing to do. A database migrated further by a newer version of this
 /// package is left as it is.
@@ -838,7 +839,9 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
     use Nil <- result.try(run("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
     use Nil <- result.try(run(migrations.lock))
     use marked <- result.try(
-      pog.query("SELECT to_regclass('decisions_schema_migrations') IS NOT NULL")
+      pog.query(
+        "SELECT to_regclass('decisions_postgres_migrations') IS NOT NULL",
+      )
       |> pog.returning(decode.at([0], decode.bool))
       |> pog.execute(tx)
       |> result.map(fn(returned) { returned.rows == [True] }),
@@ -847,7 +850,7 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
       False -> Ok(0)
       True ->
         pog.query(
-          "SELECT coalesce(max(version), 0) FROM decisions_schema_migrations",
+          "SELECT coalesce(max(version), 0) FROM decisions_postgres_migrations",
         )
         |> pog.returning(decode.at([0], decode.int))
         |> pog.execute(tx)
