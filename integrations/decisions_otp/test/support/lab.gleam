@@ -1,6 +1,7 @@
 //// Test support: points and desks over the process-safe store.
 
 import decisions.{type Desk, type Ordinary, type Point, Gated}
+import decisions/entry
 import decisions/fact.{type Key}
 import decisions/model
 import decisions/occurrence.{type Occurrence}
@@ -333,4 +334,37 @@ pub fn modelled(
       ))
     Error(failure) -> decisions.Failed(failure)
   }
+}
+
+/// A failed attempt as decisions 0.5 wrote it with `record_failure`, on a
+/// key nothing expects: the record holds failed attempts only.
+pub fn legacy_failed(
+  s: Store,
+  desk: Desk(o, k, Tx),
+  key: String,
+  about: vocabulary.Subject,
+) -> Nil {
+  let port = store.port()
+  let name = decisions.name(decisions.point_of(desk))
+  let assert Ok(Nil) =
+    store.transaction(s, fn(tx) {
+      let assert Ok(now) = port.now(tx)
+      let added = [
+        entry.Entry(
+          seq: 1,
+          at: now,
+          event: entry.AttemptFailed(
+            point: name,
+            trigger: Trigger("lab", key),
+            subject: about,
+            failure: model.failure(model.Raised("down in 0.5")),
+          ),
+        ),
+      ]
+      let assert Error(occurrence.NotYet(pending)) = occurrence.fold(key, added)
+      let assert Ok(stored) =
+        list.try_map(added, entry.to_stored(_, wire.text()))
+      port.append(tx, key, occurrence.pending_head(pending), stored)
+    })
+  Nil
 }

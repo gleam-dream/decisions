@@ -4,13 +4,10 @@
 
 import decisions
 import decisions/ending
-import decisions/entry
 import decisions/model
-import decisions/occurrence
 import decisions/vocabulary.{
   type Subject, Manifest, Recommendation, RuleFired, Rules, Subject, Trigger,
 }
-import decisions/wire
 import decisions_otp/backlog
 import decisions_otp/isolated
 import decisions_otp/runtime
@@ -352,38 +349,6 @@ pub fn submit_on_a_done_key_queues_nothing_test() {
   assert jobs.claim_trigger() == Ok(None)
 }
 
-/// A failed attempt as decisions 0.5 wrote it with `record_failure`, on a
-/// key nothing expects.
-fn legacy_failed(
-  s: Store,
-  desk: decisions.Desk(String, decisions.Ordinary, Tx),
-  key: String,
-) -> Nil {
-  let port = store.port()
-  let name = decisions.name(decisions.point_of(desk))
-  let assert Ok(Nil) =
-    store.transaction(s, fn(tx) {
-      let assert Ok(now) = port.now(tx)
-      let added = [
-        entry.Entry(
-          seq: 1,
-          at: now,
-          event: entry.AttemptFailed(
-            point: name,
-            trigger: Trigger("lab", key),
-            subject: about(key),
-            failure: model.failure(model.Raised("down in 0.5")),
-          ),
-        ),
-      ]
-      let assert Error(occurrence.NotYet(pending)) = occurrence.fold(key, added)
-      let assert Ok(stored) =
-        list.try_map(added, entry.to_stored(_, wire.text()))
-      port.append(tx, key, occurrence.pending_head(pending), stored)
-    })
-  Nil
-}
-
 /// A key decisions 0.5 left holding failed attempts only is refused
 /// `NotExpected` by a worker, which the runtime counts and backs off;
 /// `submit` expects it and gives it a job, and its next try follows the
@@ -391,7 +356,7 @@ fn legacy_failed(
 pub fn submit_expects_a_key_that_holds_failed_attempts_only_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("worker.legacy", None), lab.proceeding())
-  legacy_failed(s, desk, "s-3")
+  lab.legacy_failed(s, desk, "s-3", about("s-3"))
   let worked = deliver(s, desk, "s-3", fn(_) { panic as "ran" })
   assert worked == Error(decisions.NotExpected)
   assert decisions.handling(decisions.DeskRefused(decisions.NotExpected))
@@ -510,7 +475,7 @@ pub fn a_trigger_set_aside_at_once_ends_its_expectation_test() {
 pub fn a_trigger_whose_key_nothing_expects_is_set_aside_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("worker.aside-legacy", None), lab.proceeding())
-  legacy_failed(s, desk, "l-4")
+  lab.legacy_failed(s, desk, "l-4", about("l-4"))
   let assert Ok(Nil) =
     store.transaction(s, store.backlog(s).submit(_, "l-4", "l-4"))
   let before = store.entries(s, "l-4")
