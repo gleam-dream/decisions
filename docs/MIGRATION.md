@@ -2,14 +2,15 @@
 
 decisions 0.6.0 is a breaking release, and the integrations that ship with
 it are too. An expectation now states how it ended: it is recommended, or it
-lapses, is superseded, withdrawn by the application, or given up with the
+lapses, is superseded, abandoned by the application, or given up with the
 failure (ADR-0092). It carries two deadlines, one that ends the expectation
 and one that bounds the decision (ADR-0093). A try is an attempt the record
 numbers, settled by one rule table (ADR-0094), and the verbs
 it replaces are removed (ADR-0095). Every record begins with its
 expectation, and a key has one door, `recommend_once`, which takes a `Key`
-(ADR-0098). The integrations expose the core's types, so each accepts only
-core 0.6.
+(ADR-0098). Every runtime delivers a key through one `work`, and abandoning
+a key is an outcome of its try (ADR-0101). The integrations expose the
+core's types, so each accepts only core 0.6.
 
 ### Upgrading: a fresh start, no upgrade path
 
@@ -63,11 +64,11 @@ ending.cause_decoder()
 
 ### Two new endings
 
-`ending.ExpiryCause` gains `Withdrawn(reason: String)` and
+`ending.ExpiryCause` gains `Abandoned(reason: String)` and
 `GaveUp(failure: model.Failure)`. An exhaustive match over it adds two
 branches. A give-up keeps on its ending the failure it gave up on, whatever
-else the record holds. A recommendation that comes after a lapse, a
-withdrawal or a give-up is kept, and the occurrence it begins is `Expired`
+else the record holds. A recommendation that comes after a lapse, an
+abandon or a give-up is kept, and the occurrence it begins is `Expired`
 with that cause: nothing runs, shows or releases (ADR-0092).
 `occurrence.ended_before(occurrence)` says which ending it followed.
 
@@ -110,7 +111,7 @@ the year 9999, no `decide_by` earlier than `recommend_by`.
 `BeforeRecommendation(cause)` when the expectation ended and
 `AfterRecommendation(cause)` when the occurrence expired after it began,
 and is set exactly when the status is `Expired`. A stage admits only some causes
-(`ending.admits`): `Withdrawn` and `GaveUp` end only an expectation,
+(`ending.admits`): `Abandoned` and `GaveUp` end only an expectation,
 `Recalled` only an occurrence; `ending.decoder` refuses any other pair. A constructor of a head
 adds the three fields. An adapter of your own stores and returns them: the
 conformance check "the head comes back as written" now writes an ended head
@@ -118,8 +119,8 @@ with a give-up's failure and expects it back whole.
 
 ### Coverage counts the new endings
 
-`learning.Coverage` gains `recommended_in_time`, `withdrawn_before` and
-`gave_up_before`, and a record whose expectation lapsed, was withdrawn or
+`learning.Coverage` gains `recommended_in_time`, `abandoned_before` and
+`gave_up_before`, and a record whose expectation lapsed, was abandoned or
 given up counts as such also when a late recommendation came after it;
 before, it counted only as expected. An expected record recommended before
 its expectation ended counts as `recommended_in_time`, so the other
@@ -199,6 +200,23 @@ decisions.settle(desk, tx, attempt:, with: decisions.Failed(failure))
 // last try; GaveUp(failure) to stop early; Recommend(proposal) for an answer.
 ```
 
+`decisions.work(desk, in:, key:, try:)` is the three steps of one
+delivery: `attempt` in one transaction of `in`, `try(attempt)` outside any
+transaction, `settle` with its outcome in another, and the key's standing
+as the answer (ADR-0101). Every runtime's worker is this call.
+
+```gleam
+decisions.work(desk, in: decisions_postgres.refusing(db, _), key:, try: fn(attempt) {
+  case call_the_model() {
+    Ok(recommendation) ->
+      decisions.Recommend(decisions.proposal(context:, recommending: recommendation))
+    Error(failure) -> decisions.Failed(failure)
+  }
+})
+// Ok(Open(next)): the try failed, retry the delivery; Ok(Recommended(_)) or
+// Ok(Ended(_)): done.
+```
+
 `record_failure_with(.., evidence:)` is the failure's own `evidence`:
 `decisions.Failed(model.Failure(..failure, evidence: [exchange, ..failure.evidence]))`.
 
@@ -249,8 +267,7 @@ when the expectation lapses, to plan a backoff within it.
 ### A key is a `decisions.Key`
 
 Every verb that names a record by its key takes a `decisions.Key`:
-`recommend_once`, `expect`, `attempt`, `withdraw_expectation` and
-`read_record`. `decisions.key(text)` makes one, and refuses the empty
+`recommend_once`, `expect`, `attempt`, `work` and `read_record`. `decisions.key(text)` makes one, and refuses the empty
 text (`EmptyKey`), text over 255 bytes (`KeyTooLong(bytes:)`) and text
 that holds U+0000 (`KeyHoldsNul`): no store keeps such a key.
 `decisions.new_key(desk, tx)` takes a fresh one from the store, and
@@ -330,19 +347,48 @@ removed, and `learning.coverage` counts every record in `expected`.
 
 ### A hand-over's key is not expected
 
-A delegate occurrence's key belongs to its hand-over: `expect`, `attempt`,
-`settle` and `withdraw_expectation` refuse it with `ReservedParent(bundle)`.
+A delegate occurrence's key belongs to its hand-over: `expect`, `attempt`
+and `settle` refuse it with `ReservedParent(bundle)`.
 `take` writes the delegate's expectation, due at once, with its
 recommendation, and a hand-over whose key already holds anything else, an
 application's expectation included, is refused `KeyTaken(point)`.
 
-### An expectation can be withdrawn
+### An expectation is abandoned by settling `Abandon`
 
-`decisions.withdraw_expectation(desk, tx, key:, reason:)` ends an open
-expectation `Withdrawn(reason)`, with one settlement notice. It needs no
-try and keeps no failure: after a try that failed, settle it
-`GaveUp(failure)` instead, so the record says why. A
-recommendation that comes after is kept, starts expired and runs nothing.
+`settle` with `decisions.Abandon(reason)` ends an open expectation
+`Abandoned(reason)`, with one settlement notice, whether the try it
+settles is fresh or stale; on a key that is not open it writes nothing
+(ADR-0101). It keeps no failure: after a try that failed, settle it
+`GaveUp(failure)` instead, so the record says why. A recommendation that
+comes after is kept, starts expired and runs nothing. There is no
+`withdraw_expectation`.
+
+```gleam
+// A try that finds its work moot
+decisions.work(desk, in:, key:, try: fn(_) { decisions.Abandon("the order was cancelled") })
+
+// A queue that gives up on the key's job
+case decisions.attempt(desk, tx, key:) {
+  Ok(decisions.Open(attempt)) ->
+    decisions.settle(desk, tx, attempt:, with: decisions.Abandon("set aside: " <> reason))
+  other -> other
+}
+```
+
+### A proposal hangs from a run or an occurrence
+
+`decisions.hanging_from(proposal, parent:)` takes a `vocabulary.HangsFrom`:
+`FromRun(run)` or `FromOccurrence(id)`. A bundle parent is the library's
+mark of a delegate, which only `take` records, so the application cannot
+name it.
+
+```gleam
+// Before
+decisions.hanging_from(proposal, parent: vocabulary.ParentRun(run))
+
+// After
+decisions.hanging_from(proposal, parent: vocabulary.FromRun(run))
+```
 
 ### `learning.TwoContents` is `CorruptRecord` or `ArchiveDisagrees`
 
@@ -379,33 +425,47 @@ model.repeat_may_differ(failure.cause)
 
 ## decisions_otp
 
-- `isolated.Attempted`'s `Superseded(event)` and `Lapsed(deadline)` are one
-  `Ended(cause: ending.ExpiryCause)`.
-- `isolated.recommend` and `recommend_when` work an expected key: they take
-  the key's try before the model runs and settle it after, with `Recommend`
-  or `Failed`, so workers handed one job at once record at most one
-  failure per try and one recommendation; a delivery that comes after a
-  failure committed takes the next try. Expect the key in the transaction that admits the job: a key
-  nothing expects is refused `NotExpected` before the model runs. A key that
-  ended answers `Ended(cause)` and runs no model. A precondition that says
-  skip leaves the try unsettled. `in:` is now a transaction over the opaque
-  `isolated.Step`; `store.transaction(s, _)` and
-  `decisions_postgres.refusing(db, _)` are passed as before.
+- `isolated.recommend`, `recommend_when`, `Request`, `Attempted`, `Unmet`
+  and `Step` are removed. A worker calls `decisions.work` with
+  `isolated.try(desk, source:, key:, context:, sources:, model:)`, the try
+  of an isolated model: `Recommend` of the proposal around its
+  recommendation, or `Failed`; a deadline or a raise is reported as
+  `[decisions, model, failed]`. The precondition is gone (ADR-0101): every
+  trigger is expected when it arrives, and a try that finds its work moot
+  answers `Abandon(reason)`.
+- `runtime.submit(backlog, tx, desk, key:, expectation:, payload:)` admits
+  a trigger: it expects the key and queues the job only when the key is
+  newly expected. `backlog.Submitted.key` and `Backlog.submit` take a
+  `decisions.Key`. `runtime.handled(standing)` is the work handler's
+  result for `work`'s answer: recommended or ended is done, `Open` is a
+  counted failure, a refusal is `DeskRefused`.
+- A trigger job set aside after its attempts abandons its key in the same
+  transaction, with `Abandon("set aside: " <> reason)`, so the expectation
+  ends now, with its notice.
+- `store.expectations(store, point:, limit:, after:)` pages a point's keys
+  still expected, the soonest `recommend_by` first, as
+  `decisions_postgres/queue.expectations` does.
 - The shared stress suite has thirty scenarios: S21a to S21d race
-  `attempt`, `settle` and `withdraw_expectation`, and S21e races one job
-  through `isolated.recommend`. An adapter that runs the suite by index adds
-  five.
-
-- `isolated.Request`'s `key` is a `decisions.Key`.
+  `attempt` and `settle`, S21b with `Abandon` among the outcomes, and S21e
+  races one job through `decisions.work` with `isolated.try`. An adapter
+  that runs the suite by index adds five.
 - `runtime.point` sets a job aside whose occurrence id is not a key.
 
 ```gleam
 // Before
-Ok(isolated.Superseded(event)) -> done()
-Ok(isolated.Lapsed(deadline)) -> done()
+let work = fn(submitted: backlog.Submitted) {
+  isolated.recommend(desk, in: store.transaction(s, _),
+    request: isolated.Request(source:, key:, trigger:, about:, context:, sources:),
+    model:)
+  |> ...
+}
 
 // After
-Ok(isolated.Ended(_cause)) -> done()
+let work = fn(submitted: backlog.Submitted) {
+  decisions.work(desk, in: store.transaction(s, _), key: submitted.key,
+    try: isolated.try(desk, source:, key: submitted.key, context:, sources:, model:))
+  |> runtime.handled
+}
 ```
 
 ## decisions_postgres
@@ -422,13 +482,38 @@ Ok(isolated.Ended(_cause)) -> done()
   failure.
 - `scripts/test-postgres.sh s21` runs the S21 scenarios and the S22
   expectation races against PostgreSQL ten times each.
+- `decisions_postgres/trigger` admits and works triggers on Grind:
+  `trigger.submit(triggers, tx, desk, key:, expectation:, payload:)`
+  expects the key and admits its job once, in the caller's transaction,
+  and `trigger.worker(triggers, desk:, try:)` runs `decisions.work` for
+  each job. A failed try is a counted attempt (`trigger.with_attempts`, 20
+  unless set); the last one, a refusal that sets the job aside, and a lease
+  that keeps expiring each abandon the key.
 
 ## decisions_fabric
 
-- `Admission`'s `RecordFailure(failure)` is settled as a try: expect the
-  run's key and settle its try with `decisions.Failed(failure)`. When the
-  run is the key's only try, expect it with one try, and the failure ends
-  the expectation. The admitting example in the README does this.
+- `recommendation`, `Admission`, `Recommend` and `RecordFailure` are
+  removed. `outcome(received, output:, by:, signals:, proposing:,
+keeping:, in:)` answers the try's `decisions.Outcome`: `Recommend` of
+  the proposal `proposing` builds around the recommendation, or `Failed`
+  with the run's failure. Settle the key's try with it. When the run is
+  the key's only try, expect it with one try, and the failure ends the
+  expectation. The admitting example in the README does this.
+
+```gleam
+// Before
+case decisions_fabric.recommendation(received, output:, by:, signals:, keeping:, in: tx) {
+  Ok(decisions_fabric.Recommend(r)) -> settle(decisions.Recommend(decisions.proposal(context:, recommending: r)))
+  Ok(decisions_fabric.RecordFailure(failure)) -> settle(decisions.Failed(failure))
+  Error(failed) -> Error(failed)
+}
+
+// After
+use outcome <- result.try(decisions_fabric.outcome(received, output:, by:, signals:,
+  proposing: decisions.proposal(context:, recommending: _), keeping:, in: tx))
+decisions.settle(desk, tx, attempt:, with: outcome)
+```
+
 - It requires `fabric >= 0.8.1 and < 0.9.0`: a read's argument is Fabric's
   `tool.read_key`, and a reconciliation is read with `tool.reconciled`. What
   counts as a read and how it is named do not change, so records written

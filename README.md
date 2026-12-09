@@ -314,7 +314,7 @@ pub fn recommend(
     expectation:,
     proposal:,
   ))
-  |> result.try(clinic.recommended)
+  |> result.map(clinic.recommended)
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs
@@ -507,7 +507,7 @@ pub fn arrive(
       ),
     ),
   ))
-  |> result.try(clinic.recommended)
+  |> result.map(clinic.recommended)
 }
 
 ```
@@ -721,7 +721,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
     )
       |> decisions.asked_by("felipe"),
   ))
-  |> result.try(clinic.recommended)
+  |> result.map(clinic.recommended)
 }
 
 pub fn approve(
@@ -1508,8 +1508,13 @@ calls `expect` without `happened` takes no subject lock.
 or `Ended(cause)`. A worker tries with `decisions.attempt(key:)`, which gives
 the next numbered try, runs the model outside any transaction, and settles the
 try with `decisions.settle(attempt:, with:)`: `Recommend(proposal)`,
-`Failed(failure)` to try again later, or `GaveUp(failure)` to stop early. The
-failure of the last of the expectation's tries ends it as `GaveUp` does. The record
+`Failed(failure)` to try again later, `GaveUp(failure)` to stop early, or
+`Abandon(reason)` when the work is moot. The
+failure of the last of the expectation's tries ends it as `GaveUp` does.
+`decisions.work(desk, in:, key:, try:)` is those three steps, the one
+delivery every runtime makes: `attempt` in one transaction of `in`, your
+try outside any transaction, `settle` with what it answered in another,
+and where the key stands as the answer. The record
 keeps at most one failed attempt per try number, so two deliveries of a job
 that hold the same number record their failure once, and at most one
 recommendation per key: the first stands whatever its number, even beside
@@ -1523,7 +1528,7 @@ exactly one way, and never implicitly:
 | Recommended  | `settle` with `Recommend`                                                  | The occurrence begins as usual                                                                              |
 | Lapsed       | its `recommend_by` passing by the store clock                              | `Ended(DeadlinePassed)`; a recommendation after it is kept, starts expired and runs nothing                 |
 | Superseded   | `happened` with a declared event about the subject                         | `Ended(Superseded(event))`, and a try taken after it never runs                                             |
-| Withdrawn    | `decisions.withdraw_expectation(key:, reason:)`                            | `Ended(Withdrawn(reason))`; a recommendation after it is kept, starts expired and runs nothing              |
+| Abandoned    | `settle` with `Abandon(reason)`, from a fresh or a stale try               | `Ended(Abandoned(reason))`; a recommendation after it is kept, starts expired and runs nothing              |
 | Given up     | `settle` with `GaveUp(failure)`, or with `Failed(failure)` on the last try | `Ended(GaveUp(failure))`, with the failure; a recommendation after it is kept, starts expired, runs nothing |
 
 A key has one door. `recommend_once` with the key's expectation and a
@@ -1660,7 +1665,7 @@ the store clock whether or not the wake-up was delivered on time.
 | The wake-up, nothing recommended yet                                                  | The record expires with `DeadlinePassed`; one settlement notice; `wake` answers `LapsedBefore(pending)`                                     |
 | `happened` with a declared event, nothing recommended yet                             | The record expires with `DeadlinePassed` rather than superseded, and is reported in `not_begun`; a later recommendation is recorded expired |
 | `read`, `open` and the other verbs that need an occurrence, before any recommendation | Refused with `EndedBefore(DeadlinePassed)`; nothing written                                                                                 |
-| `expect`, `attempt`, `settle` or `withdraw_expectation` before any recommendation     | `Ok(Ended(DeadlinePassed))`; the expiry is written with its notice if no wake-up wrote it yet. The admitting transaction commits            |
+| `expect`, `attempt` or `settle` before any recommendation                             | `Ok(Ended(DeadlinePassed))`; the expiry is written with its notice if no wake-up wrote it yet. The admitting transaction commits            |
 | `settle` with `Recommend`, from a try taken before                                    | Recorded and expired at once; no policy runs, nothing is shown                                                                              |
 
 A deadline ends the wait for a decision, not a hold: an output accepted
@@ -2257,9 +2262,10 @@ After 20 counted failures the job is set aside. A crashed runtime transaction
 is delivered again uncounted; a handler that raises is counted. The store's
 commits are seen whole by every reader, and `restart` keeps every
 acknowledged commit. A `Control`
-pauses and resumes delivery. `decisions_otp/isolated` runs a model in a process
-of its own with a deadline it cannot ignore, records a failed attempt, and with
-`recommend_when` checks a precondition inside the recommending transaction. The
+pauses and resumes delivery. `runtime.submit` admits a trigger: it expects the
+key and queues its job once, and a job set aside abandons its key.
+`decisions_otp/isolated.try` is the try of a model run in a process of its own
+with a deadline it cannot ignore, for `decisions.work`. The
 in-memory store loses everything when its owner stops; use it for tests and
 for deployments that accept that. See the
 [package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_otp/README.md).
@@ -2382,7 +2388,10 @@ pages of a point's occurrences from heads alone, each on one index.
 `decisions_postgres/live` forwards `NOTIFY` hints; `subscribe` is acknowledged
 and returns the listener's process to monitor, and the listener reconnects when
 its connection drops. A client that must not miss a change also polls
-`queue.positions`. See the [package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_postgres/README.md)
+`queue.positions`. `decisions_postgres/trigger` admits a trigger with
+`submit`, which expects the key and admits its Grind job once, and works it
+with a Grind worker that runs `decisions.work`; a job given up abandons its
+key. See the [package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_postgres/README.md)
 for the schema.
 
 ## A Fabric agent as the recommender
@@ -2401,10 +2410,10 @@ content per read; a record that still gives one read two contents (a
 `tool.bind` tool, a run a Fabric 0.7 node touched, a reconciliation followed
 by a fresh result) is `model.Contradicted`.
 
-The job that admits a finished run asks `decisions_fabric.recommendation`
-what to record, and computes its signals from the same reads, each with its
-content, finding one by its tool and `decisions_fabric.argument`. In the same step, and in the transaction that recommends or
-records the failure, it keeps every read's content as evidence, so the card
+The job that admits a finished run asks `decisions_fabric.outcome` what to
+settle the key's try with, and computes its signals from the same reads, each with its
+content, finding one by its tool and `decisions_fabric.argument`. In the same step, and in the transaction that settles the
+try, it keeps every read's content as evidence, so the card
 and the export resolve the record after Fabric drops the run; the
 recommendation names the run in its explanation (`RunAnswer`, or `RunAction`
 for a handed-over call):
@@ -2460,12 +2469,15 @@ pub fn admit(
     )
     use standing <- result.try(case standing {
       decisions.Open(attempt) -> {
-        use admission <- result.try(
-          decisions_fabric.recommendation(
+        use outcome <- result.try(
+          decisions_fabric.outcome(
             received,
             output: answer,
             by: teller,
             signals:,
+            proposing: fn(recommendation) {
+              decisions.proposal(context:, recommending: recommendation)
+            },
             keeping: evidence,
             in: tx,
           )
@@ -2473,16 +2485,8 @@ pub fn admit(
             failed.reason
           }),
         )
-        let outcome = case admission {
-          decisions_fabric.Recommend(recommendation) ->
-            decisions.Recommend(decisions.proposal(
-              context:,
-              recommending: recommendation,
-            ))
-          // The run did not answer, or read one question twice with two
-          // contents: the one try failed, so the expectation ends.
-          decisions_fabric.RecordFailure(failure) -> decisions.Failed(failure)
-        }
+        // A run that did not answer, or read one question twice with two
+        // contents, is a failed try; with one try, the expectation ends.
         decisions.settle(desk(), tx, attempt:, with: outcome)
         |> result.map_error(decisions.describe)
       }

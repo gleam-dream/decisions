@@ -61,8 +61,7 @@ this order:
 7. Run each verb through `transaction`, `transaction_with` (a body that also
    fails with the application's own error), `decide` (or `decide_with`, for
    a bundle's verdict), or `refusing` (the same
-   transaction in the shape of a verb, for
-   `decisions_otp/isolated.recommend_when`'s `in:`). They take the pool and
+   transaction in the shape of a verb, for `decisions.work`'s `in:`). They take the pool and
    hand the body a `Tx`, the only value the port accepts: a verb never runs
    outside a transaction, and no helper can be handed a transaction, so none
    commits one early. A helper called inside another's body with the pool
@@ -216,6 +215,34 @@ An application's own worker settles its abandoned jobs the same way with
 Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
+
+## Triggers
+
+`decisions_postgres/trigger` admits and works triggers on Grind, so every
+trigger worked has an expectation and every expectation has its end:
+
+```gleam
+let triggers = trigger.new(grind.named(name)) // trigger.with_attempts(n)
+
+// Where the trigger arrives, in the transaction that learnt of it: expect
+// the key and admit its job, once.
+trigger.submit(triggers, tx, desk, key:, expectation:, payload:)
+
+// On every node that works the point's triggers, before Grind starts:
+grind.with_worker(config, trigger.worker(triggers, desk:, try: fn(submitted) {
+  fn(attempt) { decisions.Recommend(..) } // or Failed, GaveUp, Abandon
+}))
+```
+
+The worker runs `decisions.work` for each job, with its transactions on
+Grind's pool. A key recommended or ended ends the job succeeded. A try that
+failed, or raised, is a counted attempt, retried with Grind's backoff; on the
+last (`with_attempts`, 20 unless set) the key is abandoned with
+`Abandon("set aside: " <> reason)` and the job ends failed, so the
+expectation ends now, with its notice. A refusal is acted on by
+`decisions.handling`, as the other workers do; `SetAside` abandons the key
+too. A delivery whose lease keeps expiring is replayed 10 times, and then
+Grind's settlement abandons the key in Grind's own transaction.
 
 ## Upgrading to decisions 0.6
 
