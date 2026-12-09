@@ -1114,7 +1114,9 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
           sent(ReturnUnjudged("expired"))
         occurrence.Expired(ending.Superseded(event:)) ->
           sent(ReturnUnjudged("superseded by " <> event))
-        // Began expired after its expectation ended: unjudged, with how.
+        // No verb writes a delegate that began expired after its
+        // expectation ended: `take` refuses an expected key and `settle` a
+        // bundle parent. Named for exhaustiveness, unjudged, with how.
         occurrence.Expired(ending.Withdrawn(_) as cause)
         | occurrence.Expired(ending.GaveUp(_) as cause) ->
           sent(ReturnUnjudged(ending.describe(cause)))

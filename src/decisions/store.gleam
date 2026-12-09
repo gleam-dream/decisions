@@ -83,12 +83,26 @@ pub type Head {
     may_not_decide: List(String),
     /// Sampled, released, and not yet reviewed.
     review_pending: Bool,
-    /// The failed attempts on the record. They all come before the
-    /// recommendation, so the count stops growing once it exists.
-    attempts: Int,
-    /// The cause of the last failed attempt, `None` when there is none.
-    last_failure: Option(Cause),
+    /// The failed attempts on the record, `None` when no attempt failed.
+    /// They all come before the recommendation, so they stop growing once
+    /// it exists.
+    failures: Option(Failures),
   )
+}
+
+/// The failed attempts on a record that has any: how many, at least one,
+/// and the cause of the last. One value, so a head cannot hold a count
+/// without a cause or a cause without a count.
+pub type Failures {
+  Failures(count: Int, last: Cause)
+}
+
+/// How many attempts failed: 0 when none did.
+pub fn failed_attempts(failures: Option(Failures)) -> Int {
+  case failures {
+    Some(Failures(count:, ..)) -> count
+    None -> 0
+  }
 }
 
 /// Where an occurrence stands, as its head keeps it: the nine statuses of

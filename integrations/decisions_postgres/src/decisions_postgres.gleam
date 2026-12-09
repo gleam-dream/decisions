@@ -122,6 +122,7 @@ import decisions/vocabulary.{
   type Ref, type Stop, type Subject, type Verdict, Subject,
 }
 import decisions/wire
+import decisions_postgres/internal/columns
 import decisions_postgres/internal/migrations
 import decisions_postgres/internal/sql
 import decisions_postgres/telemetry
@@ -442,10 +443,12 @@ fn append(
         fn(ended) { pog.text(json.to_string(ending.to_json(ended))) },
         store.ending_of(head.status),
       ))
-      |> pog.parameter(pog.int(head.attempts))
+      |> pog.parameter(pog.int(store.failed_attempts(head.failures)))
       |> pog.parameter(pog.nullable(
-        fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
-        head.last_failure,
+        fn(failures: store.Failures) {
+          pog.text(json.to_string(model.cause_to_json(failures.last)))
+        },
+        head.failures,
       ))
       |> pog.parameter(pog.nullable(
         pog.text,
@@ -757,17 +760,14 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use point <- decode.field(at, decode.string)
   use kind <- decode.field(at + 1, decode.string)
   use id <- decode.field(at + 2, decode.string)
-  use name <- decode.field(at + 3, decode.string)
   use awaiting <- decode.field(at + 4, decode.list(decode.string))
   use due <- decode.field(at + 5, decode.optional(sql.time()))
   use arrived <- decode.field(at + 6, sql.time())
   use approved <- decode.field(at + 7, decode.list(decode.string))
   use may_not_decide <- decode.field(at + 8, decode.list(decode.string))
   use review_pending <- decode.field(at + 9, decode.bool)
-  use ended <- decode.field(at + 10, json_column(ending.decoder()))
-  use status <- decode.then(status_of(name, ended))
-  use attempts <- decode.field(at + 11, decode.int)
-  use last_failure <- decode.field(at + 12, json_column(model.cause_decoder()))
+  use status <- decode.then(columns.status(name: at + 3, ended: at + 10))
+  use failures <- decode.then(columns.failures(attempts: at + 11, last: at + 12))
   decode.success(Head(
     point:,
     subject: Subject(kind:, id:),
@@ -778,44 +778,8 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
     approved:,
     may_not_decide:,
     review_pending:,
-    attempts:,
-    last_failure:,
+    failures:,
   ))
-}
-
-/// A nullable column of JSON text, decoded with `inner`.
-fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
-  use text <- decode.then(decode.optional(decode.string))
-  case text {
-    None -> decode.success(None)
-    Some(text) ->
-      case json.parse(text, inner) {
-        Ok(value) -> decode.success(Some(value))
-        Error(_) -> decode.failure(None, "a JSON column")
-      }
-  }
-}
-
-/// A head's status from its `status` column at `name` and its `ended`
-/// column at `ended`: an expired status with its ending, any other
-/// without one.
-pub fn status_decoder(
-  name name: Int,
-  ended ended: Int,
-) -> decode.Decoder(store.Status) {
-  use name <- decode.field(name, decode.string)
-  use ended <- decode.field(ended, json_column(ending.decoder()))
-  status_of(name, ended)
-}
-
-fn status_of(
-  name: String,
-  ended: Option(ending.Ending),
-) -> decode.Decoder(store.Status) {
-  case store.status_of(name, ended:) {
-    Ok(status) -> decode.success(status)
-    Error(Nil) -> decode.failure(store.Pending, "a head status with its ending")
-  }
 }
 
 // -- Migrations ------------------------------------------------------------------------

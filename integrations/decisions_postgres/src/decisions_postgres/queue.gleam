@@ -21,13 +21,13 @@
 //// then gets `decisions.AlreadyDecided`, which the page cannot prevent.
 
 import decisions/key.{type Key}
-import decisions/model
 import decisions/store.{type Status}
 import decisions/vocabulary.{
   type Subject, type Trigger, type Validator, Subject, Trigger,
 }
 import decisions/wire
 import decisions_postgres.{type Pool}
+import decisions_postgres/internal/columns
 import decisions_postgres/internal/sql
 import gleam/dynamic/decode
 import gleam/int
@@ -161,6 +161,16 @@ pub type Count {
   Count(status: String, count: Int)
 }
 
+/// A status's name, refused unless a status has it
+/// (`store.status_names`).
+fn status_name_decoder() -> decode.Decoder(String) {
+  use name <- decode.then(decode.string)
+  case list.contains(store.status_names, name) {
+    True -> decode.success(name)
+    False -> decode.failure(name, "a status name")
+  }
+}
+
 /// How many occurrences of `point` have each status, by status name.
 ///
 /// Index: `decisions_occurrences_status (point, status)`, read without the
@@ -173,7 +183,7 @@ pub fn counts(db: Pool, point: String) -> Result(List(Count), pog.QueryError) {
   )
   |> pog.parameter(pog.text(point))
   |> pog.returning({
-    use status <- decode.field(0, decode.string)
+    use status <- decode.field(0, status_name_decoder())
     use count <- decode.field(1, decode.int)
     decode.success(Count(status:, count:))
   })
@@ -341,9 +351,9 @@ pub type Expectation {
     trigger: Trigger,
     /// When it lapses.
     recommend_by: Timestamp,
-    /// Its failed attempts, and the last one's cause.
-    attempts: Int,
-    last_failure: Option(model.Cause),
+    /// Its failed attempts, and the last one's cause; `None` when no
+    /// attempt failed.
+    failures: Option(store.Failures),
   )
 }
 
@@ -389,15 +399,13 @@ pub fn expectations(
       json_text(wire.trigger_decoder(), Trigger("", "")),
     )
     use recommend_by <- decode.field(4, sql.time())
-    use attempts <- decode.field(5, decode.int)
-    use last_failure <- decode.field(6, json_column(model.cause_decoder()))
+    use failures <- decode.then(columns.failures(attempts: 5, last: 6))
     decode.success(Expectation(
       key:,
       subject: Subject(kind:, id: subject_id),
       trigger:,
       recommend_by:,
-      attempts:,
-      last_failure:,
+      failures:,
     ))
   })
   |> rows(db)
@@ -417,19 +425,6 @@ fn json_text(inner: decode.Decoder(a), zero: a) -> decode.Decoder(a) {
   case json.parse(text, inner) {
     Ok(value) -> decode.success(value)
     Error(_) -> decode.failure(zero, "a JSON column")
-  }
-}
-
-/// A nullable column of JSON text, decoded with `inner`.
-fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
-  use text <- decode.then(decode.optional(decode.string))
-  case text {
-    None -> decode.success(None)
-    Some(text) ->
-      case json.parse(text, inner) {
-        Ok(value) -> decode.success(Some(value))
-        Error(_) -> decode.failure(None, "a JSON column")
-      }
   }
 }
 
@@ -505,10 +500,7 @@ pub fn settled_since(
   |> pog.returning({
     use occurrence <- decode.field(0, key_column())
     use point <- decode.field(1, decode.string)
-    use status <- decode.then(decisions_postgres.status_decoder(
-      name: 2,
-      ended: 6,
-    ))
+    use status <- decode.then(columns.status(name: 2, ended: 6))
     use at <- decode.field(3, sql.time())
     use transaction <- decode.field(4, decode.int)
     use row <- decode.field(5, decode.int)
@@ -527,7 +519,7 @@ pub fn settled_since(
 fn summary_decoder() -> decode.Decoder(Summary) {
   use occurrence <- decode.field(0, key_column())
   use point <- decode.field(1, decode.string)
-  use status <- decode.then(decisions_postgres.status_decoder(name: 2, ended: 5))
+  use status <- decode.then(columns.status(name: 2, ended: 5))
   use arrived <- decode.field(3, sql.time())
   use due <- decode.field(4, decode.optional(sql.time()))
   decode.success(Summary(occurrence:, point:, status:, arrived:, due:))

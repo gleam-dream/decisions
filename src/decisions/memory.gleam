@@ -475,9 +475,21 @@ fn head_to_json(head: Head) -> Json {
     #("may_not_decide", json.array(head.may_not_decide, json.string)),
     #("review_pending", json.bool(head.review_pending)),
     #("ended", wire.optional(store.ending_of(head.status), ending.to_json)),
-    #("attempts", json.int(head.attempts)),
-    #("last_failure", wire.optional(head.last_failure, model.cause_to_json)),
+    #("failures", wire.optional(head.failures, failures_to_json)),
   ])
+}
+
+fn failures_to_json(failures: store.Failures) -> Json {
+  json.object([
+    #("count", json.int(failures.count)),
+    #("last", model.cause_to_json(failures.last)),
+  ])
+}
+
+fn failures_decoder() -> Decoder(store.Failures) {
+  use count <- decode.field("count", decode.int)
+  use last <- decode.field("last", model.cause_decoder())
+  decode.success(store.Failures(count:, last:))
 }
 
 fn head_decoder() -> Decoder(Head) {
@@ -498,11 +510,7 @@ fn head_decoder() -> Decoder(Head) {
     Ok(status) -> decode.success(status)
     Error(Nil) -> decode.failure(store.Pending, "a status with its ending")
   })
-  use attempts <- decode.field("attempts", decode.int)
-  use last_failure <- decode.field(
-    "last_failure",
-    decode.optional(model.cause_decoder()),
-  )
+  use failures <- decode.field("failures", decode.optional(failures_decoder()))
   decode.success(Head(
     point:,
     subject:,
@@ -513,8 +521,7 @@ fn head_decoder() -> Decoder(Head) {
     approved:,
     may_not_decide:,
     review_pending:,
-    attempts:,
-    last_failure:,
+    failures:,
   ))
 }
 
