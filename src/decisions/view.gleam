@@ -31,7 +31,7 @@
 import decisions.{type Card}
 import decisions/entry
 import decisions/item_policy
-import decisions/key
+import decisions/key.{type Key}
 import decisions/model.{type Failure, type Reader, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy
@@ -72,7 +72,7 @@ pub type Alternative {
 /// What a card shows.
 pub type View(output) {
   View(
-    occurrence: String,
+    occurrence: Key,
     /// The entry that showed the card. With `occurrence` it is the ticket a
     /// verdict comes back with.
     seen: Int,
@@ -177,7 +177,7 @@ pub fn of(card: Card(o), content content: Resolver) -> View(o) {
     _ -> #([], Approvals(by: [], alternatives: []))
   }
   View(
-    occurrence: key.to_string(shown.id),
+    occurrence: shown.id,
     seen: decisions.ticket(card).seen,
     point: shown.point,
     subject: shown.subject,
@@ -266,7 +266,7 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
   )
   use occurrence <- blueprint.field(
     "occurrence",
-    blueprint.string(),
+    key.codec(),
     get: fn(v: View(o)) { v.occurrence },
   )
   use seen <- blueprint.field("seen", blueprint.int(), get: fn(v: View(o)) {
@@ -642,16 +642,7 @@ pub fn verdict_to_json(
 
 /// The ticket fields of a card document, read back by a client.
 pub fn ticket_decoder() -> decode.Decoder(decisions.Ticket) {
-  use occurrence <- decode.field(
-    "occurrence",
-    decode.string
-      |> decode.then(fn(text) {
-        case key.new(text) {
-          Ok(found) -> decode.success(found)
-          Error(_) -> decode.failure(key.stored(""), "Key")
-        }
-      }),
-  )
+  use occurrence <- decode.field("occurrence", key.decoder())
   use seen <- decode.field("seen", decode.int)
   decode.success(decisions.Ticket(occurrence:, seen:))
 }

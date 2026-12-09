@@ -128,7 +128,7 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
         list.try_map(entries, entry.to_stored(_, wire.text()))
       memory.port().append(
         tx,
-        "split",
+        proposing.key_of("split"),
         occurrence.pending_head(pending),
         stored,
       )

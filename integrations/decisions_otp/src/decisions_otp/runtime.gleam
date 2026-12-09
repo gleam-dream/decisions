@@ -113,7 +113,7 @@ import sinal
 pub opaque type Wired(tx) {
   Wired(
     name: String,
-    wake: fn(tx, String) -> Result(Option(Timestamp), Refusal),
+    wake: fn(tx, Key) -> Result(Option(Timestamp), Refusal),
     settled: fn(tx, Key) -> Result(Nil, Fault),
   )
 }
@@ -603,14 +603,16 @@ fn sweep(config: Config(tx), skips: Skips) -> #(Bool, Skips) {
 fn deliver_wake(config: Config(tx), wake: Wake) -> Bool {
   let backlog = config.backlog
   let started = monotonic_us()
-  case find(config, wake.point) {
-    Error(Nil) ->
+  case find(config, wake.point), key.from_store(wake.occurrence) {
+    Error(Nil), _ ->
       set_aside_now(
         config,
         WakeJob(wake),
         "no point named " <> wake.point <> " is wired",
       )
-    Ok(wired) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> set_aside_now(config, WakeJob(wake), reason)
+    Ok(wired), Ok(id) -> {
       let delivered =
         run(config, fn(tx) {
           use taken <- result.try(
@@ -619,7 +621,7 @@ fn deliver_wake(config: Config(tx), wake: Wake) -> Bool {
           case taken {
             False -> Ok(Gone)
             True ->
-              case wired.wake(tx, wake.occurrence) {
+              case wired.wake(tx, id) {
                 Ok(None) -> Ok(Acted(None))
                 Ok(Some(until)) ->
                   backlog.add_wake(tx, Wake(..wake, at: until))
@@ -675,14 +677,16 @@ fn deliver_notice(config: Config(tx), pending: Pending) -> Bool {
   let backlog = config.backlog
   let notice = pending.notice
   let started = monotonic_us()
-  case find(config, notice.point) {
-    Error(Nil) ->
+  case find(config, notice.point), key.from_store(notice.occurrence) {
+    Error(Nil), _ ->
       set_aside_now(
         config,
         NoticeJob(pending),
         "no point named " <> notice.point <> " is wired",
       )
-    Ok(wired) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> set_aside_now(config, NoticeJob(pending), reason)
+    Ok(wired), Ok(id) -> {
       let delivered =
         run(config, fn(tx) {
           use taken <- result.try(
@@ -691,7 +695,7 @@ fn deliver_notice(config: Config(tx), pending: Pending) -> Bool {
           case taken {
             False -> Ok(Gone)
             True ->
-              wired.settled(tx, key.stored(notice.occurrence))
+              wired.settled(tx, id)
               |> result.replace(Acted(None))
           }
         })

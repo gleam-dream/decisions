@@ -105,11 +105,17 @@ the year 9999, no `decide_by` earlier than `recommend_by`.
 
 ### The head says how a record ended
 
-`store.Head` gains `ended: Option(ending.Ending)`, `attempts: Int` and
-`last_failure: Option(model.Cause)`. `ended` is
+`store.Status.Expired` carries how the record ended, `Expired(ending)`,
+and `store.Head` gains `attempts: Int` and
+`last_failure: Option(model.Cause)`. The ending is
 `BeforeRecommendation(cause)` when the expectation ended and
-`AfterRecommendation(cause)` when the occurrence expired after it began,
-and is set exactly when the status is `Expired`. A stage admits only some causes
+`AfterRecommendation(cause)` when the occurrence expired after it began;
+no other status has one. A store keeps it beside the status's name:
+`store.ending_of(status)` gives it, and `store.status_of(name, ended:)`
+reads both back, refusing an expired name without an ending or an ending
+beside another name. `store.status_names` replaces `store.statuses`, and
+`parse_status` is gone. `decisions_postgres/queue.Count.status` is the
+status's name. A stage admits only some causes
 (`ending.admits`): `Withdrawn` and `GaveUp` end only an expectation,
 `Recalled` only an occurrence; `ending.decoder` refuses any other pair. A constructor of a head
 adds the three fields. An adapter of your own stores and returns them: the
@@ -255,15 +261,29 @@ A record's key is its id, and every verb that names a record takes a
 `assess` and the rest. `decisions.key(text)` makes one, and refuses the empty
 text (`EmptyKey`), text over 255 bytes (`KeyTooLong(bytes:)`) and text
 that holds U+0000 (`KeyHoldsNul`): no store keeps such a key.
-`decisions.new_key(desk, tx)` takes a fresh one from the store, and
+`decisions.new_key(desk, tx)` takes a fresh one from the store, as a
+`Result(Key, Refusal)` that is `Unreadable` when the store gives text
+that is not a key, and
 `decisions.key_to_string` gives the text back. What gives a record's id
 gives a `Key` too: `Occurrence.id`, `occurrence_of(released)`, a
 hand-over's and a return's keys, a PostgreSQL follower's id, the in-memory
 and OTP stores' reads (`entries`, `head`, `heads`, the queues, the review
 queues, the pages of `occurrences_of` and `settled_since`, `tamper`),
 PostgreSQL's `head`, `set_aside` and `decisions_postgres/queue` rows, and
-both runtimes' live hints and topics. `decisions_postgres.max_name_bytes`
-is `decisions/key.max_bytes`. A store's port keeps the id as text.
+both runtimes' live hints and topics, a card's `View.occurrence`, a
+parent's id (`ParentOccurrence`, `ParentBundle`, `ReservedParent`'s
+bundle), `testing.Violation.occurrence` (now `Option(Key)`, `None` for a
+violation of the point as a whole, beside a new `point` field), the
+handler `waker` returns (and `decisions_postgres.Waker`), and
+`subject_lock`. `decisions_postgres.max_name_bytes` is
+`decisions/key.max_bytes`.
+
+A port adapter takes a `Key` in `load`, `append`, `schedule`, `settled`
+and the inspection's `head`: call `key.to_string` at the boundary. The
+rows it hands back keep the id as text (`waiting`, `new_id`, the
+inspection's `occurrences`, `Wake`, `Notice`); the core reads each once
+with `decisions/key.from_store`, and one that is not a key is a corrupt
+record. `decisions/key.stored` is gone.
 
 ```gleam
 // Before
@@ -302,9 +322,10 @@ decisions.recommend(desk, tx, proposal)
 decisions.recommend_once(desk, tx, key:, proposal:)
 
 // After
+use key <- result.try(decisions.new_key(desk, tx))
 decisions.recommend_once(
   desk, tx,
-  key: decisions.new_key(desk, tx),
+  key:,
   expectation: decisions.expectation(
     trigger:, about: subject, recommend_by: decisions.Within(duration.hours(1)),
     tries:,

@@ -57,6 +57,7 @@
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/ending
 import decisions/internal/rescue
+import decisions/key.{type Key}
 import decisions/model
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding, Ask, Never, Proceed}
@@ -216,7 +217,9 @@ fn first_entry_once(adapter: Adapter(tx)) -> Result(Nil, String) {
   let written = head(adapter, "p")
   refused(
     adapter,
-    fn(tx) { adapter.port.append(tx, id, written, [stored(1, "recommended")]) },
+    fn(tx) {
+      adapter.port.append(tx, key_of(id), written, [stored(1, "recommended")])
+    },
     "a second first entry",
   )
 }
@@ -251,7 +254,9 @@ fn repeated_sequence(adapter: Adapter(tx)) -> Result(Nil, String) {
   )
   use Nil <- result.try(refused(
     adapter,
-    fn(tx) { adapter.port.append(tx, id, written, [stored(2, "opened")]) },
+    fn(tx) {
+      adapter.port.append(tx, key_of(id), written, [stored(2, "opened")])
+    },
     "a repeated sequence number",
   ))
   use found <- reading(adapter, id)
@@ -266,7 +271,9 @@ fn gap_refused(adapter: Adapter(tx)) -> Result(Nil, String) {
   )
   refused(
     adapter,
-    fn(tx) { adapter.port.append(tx, id, written, [stored(3, "opened")]) },
+    fn(tx) {
+      adapter.port.append(tx, key_of(id), written, [stored(3, "opened")])
+    },
     "a gap",
   )
 }
@@ -282,14 +289,16 @@ fn second_release(adapter: Adapter(tx)) -> Result(Nil, String) {
   )
   use Nil <- result.try(refused(
     adapter,
-    fn(tx) { adapter.port.append(tx, id, written, [stored(3, "released")]) },
+    fn(tx) {
+      adapter.port.append(tx, key_of(id), written, [stored(3, "released")])
+    },
     "a second release",
   ))
   let other = fresh_id(adapter, "release")
   refused(
     adapter,
     fn(tx) {
-      adapter.port.append(tx, other, written, [
+      adapter.port.append(tx, key_of(other), written, [
         stored(1, "recommended"),
         stored(2, "released"),
         stored(3, "released"),
@@ -309,11 +318,12 @@ fn rollback_leaves_nothing(adapter: Adapter(tx)) -> Result(Nil, String) {
         append(adapter, tx, id, written, [stored(1, "recommended")]),
       )
       use Nil <- result.try(
-        adapter.port.schedule(tx, "p", id, [later])
+        adapter.port.schedule(tx, "p", key_of(id), [later])
         |> result.map_error(store.describe),
       )
       use Nil <- result.try(
-        adapter.port.settled(tx, "p", id) |> result.map_error(store.describe),
+        adapter.port.settled(tx, "p", key_of(id))
+        |> result.map_error(store.describe),
       )
       Error("roll back")
     })
@@ -324,7 +334,7 @@ fn rollback_leaves_nothing(adapter: Adapter(tx)) -> Result(Nil, String) {
   use tx <- within(adapter)
   use found <- result.try(load(adapter, tx, id))
   use head <- result.try(
-    adapter.inspect.head(tx, id) |> result.map_error(store.describe),
+    adapter.inspect.head(tx, key_of(id)) |> result.map_error(store.describe),
   )
   use wakes <- result.try(
     adapter.inspect.wakes(tx) |> result.map_error(store.describe),
@@ -354,7 +364,7 @@ fn savepoint_rolls_back(adapter: Adapter(tx)) -> Result(Nil, String) {
       use ran <- result.try(
         adapter.port.atomically(tx, fn(tx) {
           case
-            adapter.port.append(tx, inner, head(adapter, "p"), [
+            adapter.port.append(tx, key_of(inner), head(adapter, "p"), [
               stored(1, "recommended"),
             ])
           {
@@ -427,7 +437,7 @@ fn savepoint_raises(adapter: Adapter(tx)) -> Result(Nil, String) {
         rescue.rescue(fn() {
           adapter.port.atomically(tx, fn(tx) {
             let _ =
-              adapter.port.append(tx, inner, head(adapter, "p"), [
+              adapter.port.append(tx, key_of(inner), head(adapter, "p"), [
                 stored(1, "recommended"),
               ])
             panic as "the tool raised after writing"
@@ -494,7 +504,6 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: ["bia"],
       may_not_decide: ["felipe", "bia"],
       review_pending: False,
-      ended: None,
       attempts: 2,
       last_failure: Some(model.ProviderFailed("llm", "timed out")),
     )
@@ -513,9 +522,7 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
   let third =
     Head(
       ..second,
-      status: store.Expired,
-      review_pending: False,
-      ended: Some(
+      status: store.Expired(
         ending.BeforeRecommendation(
           ending.GaveUp(model.Failure(
             cause: model.Undecodable("not json"),
@@ -524,11 +531,12 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
           )),
         ),
       ),
+      review_pending: False,
     )
   let fourth =
     Head(
       ..third,
-      ended: Some(ending.AfterRecommendation(ending.Recalled)),
+      status: store.Expired(ending.AfterRecommendation(ending.Recalled)),
       attempts: 0,
       last_failure: None,
     )
@@ -591,7 +599,6 @@ fn pending_due(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: None,
       attempts: 1,
       last_failure: Some(model.Raised("down")),
     )
@@ -600,13 +607,13 @@ fn pending_due(adapter: Adapter(tx)) -> Result(Nil, String) {
       use Nil <- result.try(
         append(adapter, tx, id, written, [stored(1, "expected")]),
       )
-      adapter.port.schedule(tx, point, id, [deadline])
+      adapter.port.schedule(tx, point, key_of(id), [deadline])
       |> result.map_error(store.describe)
     }),
   )
   use tx <- within(adapter)
   use read <- result.try(
-    adapter.inspect.head(tx, id) |> result.map_error(store.describe),
+    adapter.inspect.head(tx, key_of(id)) |> result.map_error(store.describe),
   )
   use Nil <- result.try(expect(
     read == Some(written),
@@ -638,17 +645,23 @@ fn waiting(adapter: Adapter(tx)) -> Result(Nil, String) {
       store.Pending -> Some(base.arrived)
       _ -> None
     }
-    let ended = case status {
-      store.Expired -> Some(ending.AfterRecommendation(ending.Recalled))
-      _ -> None
-    }
-    Head(..base, status:, subject:, due:, ended:)
+    Head(..base, status:, subject:, due:)
   }
+  // Every status a store keeps by name, an expired one with its ending.
+  let statuses =
+    list.map(store.status_names, fn(name) {
+      let ended = case name {
+        "expired" -> Some(ending.AfterRecommendation(ending.Recalled))
+        _ -> None
+      }
+      let assert Ok(status) = store.status_of(name, ended:)
+      status
+    })
   // One record of the point about Ana in every status, written in an order
   // that is not the id order, plus one about someone else and one of
   // another point.
   let records =
-    list.index_map(list.reverse(store.statuses), fn(status, index) {
+    list.index_map(list.reverse(statuses), fn(status, index) {
       #(
         fresh_id(adapter, "w" <> int.to_string(100 - index)),
         with(status, ana, point),
@@ -697,7 +710,7 @@ fn wakes_replaced(adapter: Adapter(tx)) -> Result(Nil, String) {
   }
   let schedule = fn(id, times) {
     use tx <- within(adapter)
-    adapter.port.schedule(tx, "p", id, times)
+    adapter.port.schedule(tx, "p", key_of(id), times)
     |> result.map_error(store.describe)
   }
   // The wake-ups of `id`, read in a transaction of their own.
@@ -737,12 +750,14 @@ fn notices(adapter: Adapter(tx)) -> Result(Nil, String) {
   let second = fresh_id(adapter, "settled")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      adapter.port.settled(tx, "p", first) |> result.map_error(store.describe)
+      adapter.port.settled(tx, "p", key_of(first))
+      |> result.map_error(store.describe)
     }),
   )
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      adapter.port.settled(tx, "q", second) |> result.map_error(store.describe)
+      adapter.port.settled(tx, "q", key_of(second))
+      |> result.map_error(store.describe)
     }),
   )
   use tx <- within(adapter)
@@ -1121,13 +1136,13 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
   // Loading the lock id, alone in a transaction that commits.
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      use found <- result.try(load(adapter, tx, lock))
+      use found <- result.try(load(adapter, tx, key.to_string(lock)))
       expect(found == [], "the subject lock loaded entries")
     }),
   )
   use Nil <- result.try({
     use tx <- within(adapter)
-    use found <- result.try(load(adapter, tx, lock))
+    use found <- result.try(load(adapter, tx, key.to_string(lock)))
     use Nil <- result.try(expect(found == [], "the subject lock holds entries"))
     use after <- result.try(waiting(tx))
     expect(
@@ -1140,7 +1155,7 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
   // A second admission, after the first committed, supersedes it.
   use Nil <- result.try(admit(fresh_key(adapter, "second"), [first]))
   use Nil <- result.try({
-    use found <- reading(adapter, lock)
+    use found <- reading(adapter, key.to_string(lock))
     expect(found == [], "the subject lock holds entries")
   })
   invariants(adapter, desk)
@@ -1263,6 +1278,20 @@ fn proposal_reading(
 
 // -- Helpers ---------------------------------------------------------------------------
 
+/// An id the checks made, as the key the port takes.
+fn key_of(id: String) -> Key {
+  case key.new(id) {
+    Ok(found) -> found
+    Error(error) ->
+      panic as {
+        "decisions/conformance: "
+        <> id
+        <> " is not a key: "
+        <> key.describe(error)
+      }
+  }
+}
+
 fn fresh_id(adapter: Adapter(tx), prefix: String) -> String {
   prefix
   <> "-"
@@ -1307,7 +1336,6 @@ fn head(_adapter: Adapter(tx), point: String) -> Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    ended: None,
     attempts: 0,
     last_failure: None,
   )
@@ -1331,7 +1359,7 @@ fn load(
   tx: tx,
   id: String,
 ) -> Result(List(Stored), String) {
-  adapter.port.load(tx, id) |> result.map_error(store.describe)
+  adapter.port.load(tx, key_of(id)) |> result.map_error(store.describe)
 }
 
 fn append(
@@ -1341,7 +1369,8 @@ fn append(
   head: Head,
   entries: List(Stored),
 ) -> Result(Nil, String) {
-  adapter.port.append(tx, id, head, entries) |> result.map_error(store.describe)
+  adapter.port.append(tx, key_of(id), head, entries)
+  |> result.map_error(store.describe)
 }
 
 /// Whether `write`, in a transaction of its own that then rolls back, is
@@ -1419,7 +1448,7 @@ fn head_of(
 ) -> Result(Nil, String) {
   use tx <- within(adapter)
   use read <- result.try(
-    adapter.inspect.head(tx, id) |> result.map_error(store.describe),
+    adapter.inspect.head(tx, key_of(id)) |> result.map_error(store.describe),
   )
   check(read)
 }

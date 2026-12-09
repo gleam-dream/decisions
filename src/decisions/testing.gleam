@@ -44,7 +44,7 @@
 import decisions.{type Desk}
 import decisions/ending
 import decisions/entry.{type Entry}
-import decisions/key
+import decisions/key.{type Key}
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{type Head, type Inspection, type Notice, type Wake}
 import decisions/tries as budget
@@ -62,7 +62,7 @@ import gleam/time/timestamp.{type Timestamp}
 pub opaque type Audit(tx) {
   Audit(
     point: String,
-    read: fn(tx, String) -> Result(Option(Seen), String),
+    read: fn(tx, Key) -> Result(Option(Seen), String),
     effects: fn(tx) -> Result(Option(Int), String),
   )
 }
@@ -70,7 +70,7 @@ pub opaque type Audit(tx) {
 /// What one occurrence looked like to its audit.
 type Seen {
   Seen(
-    id: String,
+    id: Key,
     status: String,
     settled: Bool,
     released: Bool,
@@ -80,9 +80,16 @@ type Seen {
   )
 }
 
-/// A broken invariant.
+/// A broken invariant, of `point`, and of one of its records when it is
+/// about one: `None` for what holds across the point (I1's count of
+/// effects, a store that cannot be inspected, an id that is not a key).
 pub type Violation {
-  Violation(invariant: String, occurrence: String, detail: String)
+  Violation(
+    invariant: String,
+    point: String,
+    occurrence: Option(Key),
+    detail: String,
+  )
 }
 
 /// What the checker saw when every invariant held.
@@ -110,7 +117,7 @@ fn build(
 ) -> Audit(tx) {
   let point = decisions.name(decisions.point_of(desk))
   Audit(point:, effects:, read: fn(tx, id) {
-    case decisions.read_record(desk, tx, key: key.stored(id)) {
+    case decisions.read_record(desk, tx, key: id) {
       Ok(decisions.Begun(known)) -> Ok(Some(see(known)))
       Ok(decisions.NotBegun(pending)) -> Ok(Some(see_pending(pending)))
       Error(refusal) -> Error(decisions.describe(refusal))
@@ -146,7 +153,9 @@ fn check_point(
   audit: Audit(tx),
 ) -> List(#(Result(Seen, Nil), List(Violation))) {
   let broken = fn(invariant, id, detail) {
-    #(Error(Nil), [Violation(invariant:, occurrence: id, detail:)])
+    #(Error(Nil), [
+      Violation(invariant:, point: audit.point, occurrence: id, detail:),
+    ])
   }
   case
     inspect.occurrences(tx, audit.point),
@@ -156,14 +165,16 @@ fn check_point(
     Ok(ids), Ok(wakes), Ok(notices) -> {
       let each =
         list.map(ids, fn(id) {
+          use id <- with_key(id, fn(reason) { broken("readable", None, reason) })
           case audit.read(tx, id), inspect.head(tx, id) {
             Ok(None), _ -> #(Error(Nil), [])
             Ok(Some(seen)), Ok(head) -> #(
               Ok(seen),
               stored(audit.point, seen, head, wakes, notices),
             )
-            Error(reason), _ -> broken("readable", id, reason)
-            _, Error(error) -> broken("readable", id, store.describe(error))
+            Error(reason), _ -> broken("readable", Some(id), reason)
+            _, Error(error) ->
+              broken("readable", Some(id), store.describe(error))
           }
         })
       let released =
@@ -177,7 +188,8 @@ fn check_point(
         Ok(Some(count)) if count != released -> [
           Violation(
             invariant: "I1",
-            occurrence: audit.point,
+            point: audit.point,
+            occurrence: None,
             detail: int.to_string(count)
               <> " effects for "
               <> int.to_string(released)
@@ -186,13 +198,18 @@ fn check_point(
         ]
         Ok(_) -> []
         Error(reason) -> [
-          Violation(invariant: "I1", occurrence: audit.point, detail: reason),
+          Violation(
+            invariant: "I1",
+            point: audit.point,
+            occurrence: None,
+            detail: reason,
+          ),
         ]
       }
       [#(Error(Nil), effects), ..each]
     }
     _, _, _ -> [
-      broken("readable", audit.point, "the store could not be inspected"),
+      broken("readable", None, "the store could not be inspected"),
     ]
   }
 }
@@ -206,11 +223,11 @@ fn stored(
   notices: List(Notice),
 ) -> List(Violation) {
   let violation = fn(invariant, detail) {
-    Violation(invariant:, occurrence: seen.id, detail:)
+    Violation(invariant:, point:, occurrence: Some(seen.id), detail:)
   }
   let pending =
     list.filter_map(wakes, fn(wake) {
-      case wake.point == point && wake.occurrence == seen.id {
+      case wake.point == point && wake.occurrence == key.to_string(seen.id) {
         True -> Ok(wake.at)
         False -> Error(Nil)
       }
@@ -228,7 +245,7 @@ fn stored(
   }
   let notified =
     list.count(notices, fn(notice) {
-      notice.point == point && notice.occurrence == seen.id
+      notice.point == point && notice.occurrence == key.to_string(seen.id)
     })
   let i6 = case seen.settled, notified {
     True, 1 | False, 0 -> []
@@ -263,7 +280,7 @@ fn stored(
 fn see_pending(pending: occurrence.Pending) -> Seen {
   let head = occurrence.pending_head(pending)
   Seen(
-    id: key.to_string(pending.id),
+    id: pending.id,
     status: store.status_name(head.status),
     settled: pending.ended != None,
     released: False,
@@ -281,7 +298,14 @@ fn within_tries(pending: occurrence.Pending) -> List(Violation) {
   let tries = budget.count(pending.tries)
   let failed = list.length(pending.attempts)
   let violation = fn(detail) {
-    [Violation(invariant: "I9", occurrence: key.to_string(pending.id), detail:)]
+    [
+      Violation(
+        invariant: "I9",
+        point: pending.point,
+        occurrence: Some(pending.id),
+        detail:,
+      ),
+    ]
   }
   let counted =
     int.to_string(failed) <> " failed attempts on " <> int.to_string(tries)
@@ -299,7 +323,12 @@ fn within_tries(pending: occurrence.Pending) -> List(Violation) {
 /// I1, I2, I3, I4 and I7, from the record alone.
 fn see(known: Occurrence(o)) -> Seen {
   let violation = fn(invariant, detail) {
-    Violation(invariant:, occurrence: key.to_string(known.id), detail:)
+    Violation(
+      invariant:,
+      point: known.point,
+      occurrence: Some(known.id),
+      detail:,
+    )
   }
   let entries = known.entries
   let kinds = list.map(entries, fn(e) { entry.kind(e.event) })
@@ -351,7 +380,7 @@ fn see(known: Occurrence(o)) -> Seen {
     )
   let must_wake = occurrence.wake_times(known)
   Seen(
-    id: key.to_string(known.id),
+    id: known.id,
     status: occurrence.status_name(known.status),
     settled: occurrence.is_settled(known.status),
     released: releases == 1,
@@ -465,4 +494,13 @@ fn one_verdict_each(
 
 fn prefixes(entries: List(a)) -> List(List(a)) {
   list.index_map(entries, fn(_, index) { list.take(entries, index + 1) })
+}
+
+/// An id the inspection gave back, read once as a key; `corrupt` reports
+/// one that is not.
+fn with_key(id: String, corrupt: fn(String) -> a, then: fn(Key) -> a) -> a {
+  case key.from_store(id) {
+    Ok(found) -> then(found)
+    Error(reason) -> corrupt(reason)
+  }
 }

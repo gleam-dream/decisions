@@ -747,13 +747,13 @@ fn load_entries(
   id: String,
 ) -> Result(List(Stored), String) {
   use tx <- transaction(target)
-  target.adapter.port.load(tx, id) |> store_text
+  target.adapter.port.load(tx, to_key(id)) |> store_text
 }
 
 fn status_of(target: Target(tx), id: String) -> Result(String, String) {
   use head <- result.try(
     transaction(target, fn(tx) {
-      target.adapter.inspect.head(tx, id) |> store_text
+      target.adapter.inspect.head(tx, to_key(id)) |> store_text
     }),
   )
   case head {
@@ -767,9 +767,16 @@ fn status_of(target: Target(tx), id: String) -> Result(String, String) {
 fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
   let desk =
     desk(target, point(unique(target, "refund"), None), asking("finance"))
-  use endings <- result.try(
-    list.try_map(numbers(1, load.a1_trials), fn(trial) {
+  use Nil <- result.try(
+    list.try_each(numbers(1, load.a1_trials), fn(trial) {
       let key = unique(target, "refund-" <> int.to_string(trial))
+      // The verdict is chosen per trial, before the race: every decider
+      // of a trial gives it, so the race only decides who takes the lock,
+      // and the trials alternate between a release and a rejection.
+      let #(verdict, verdict_ends) = case trial % 2 {
+        0 -> #(Approve, "released")
+        _ -> #(Reject(Reason("not_due", None)), "rejected")
+      }
       use _ <- result.try(
         within(target, recommend(
           desk,
@@ -788,10 +795,6 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
             _ if n <= 40 -> {
               let validator =
                 Validator(subject: "v" <> int.to_string(n), holds: ["finance"])
-              let verdict = case n % 2 {
-                0 -> Approve
-                _ -> Reject(Reason("not_due", None))
-              }
               within(target, open_and_decide(desk, _, key, validator, verdict))
               |> result.replace(Nil)
             }
@@ -833,23 +836,23 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
         stood == list.length(verdicts),
         int.to_string(stood) <> " verdicts returned Ok",
       ))
-      use Nil <- result.try(
-        list.try_each(results, fn(outcome) {
-          case outcome {
-            Ok(Nil) -> Ok(Nil)
-            Error(Refused(decisions.AlreadyDecided(_)))
-            | Error(Refused(decisions.NotAwaiting)) -> Ok(Nil)
-            Error(other) -> Error("a loser was told " <> said(other))
-          }
-        }),
-      )
-      Ok(occurrence.status_name(final.status))
+      use Nil <- result.try(expect(
+        stood == 0 || occurrence.status_name(final.status) == verdict_ends,
+        "a trial whose verdict ends "
+          <> verdict_ends
+          <> " ended "
+          <> occurrence.status_name(final.status),
+      ))
+      list.try_each(results, fn(outcome) {
+        case outcome {
+          Ok(Nil) -> Ok(Nil)
+          Error(Refused(decisions.AlreadyDecided(_)))
+          | Error(Refused(decisions.NotAwaiting)) -> Ok(Nil)
+          Error(other) -> Error("a loser was told " <> said(other))
+        }
+      })
     }),
   )
-  use Nil <- result.try(expect(
-    list.length(list.unique(endings)) >= 2,
-    "every trial ended " <> string.join(list.unique(endings), ", "),
-  ))
   invariants(target, [desk])
 }
 
@@ -1390,7 +1393,7 @@ fn admissions(target: Target(tx), _load: Load) -> Result(Nil, String) {
     }),
   )
   let lock = decisions.subject_lock(point: name, subject: about)
-  use held <- result.try(load_entries(target, lock))
+  use held <- result.try(load_entries(target, decisions.key_to_string(lock)))
   use head <- result.try(
     transaction(target, fn(tx) {
       target.adapter.inspect.head(tx, lock) |> store_text
@@ -1411,8 +1414,8 @@ fn admissions(target: Target(tx), _load: Load) -> Result(Nil, String) {
   use Nil <- result.try(expect(
     held == []
       && head == None
-      && !list.contains(waiting, lock)
-      && !list.contains(ids, lock),
+      && !list.contains(waiting, decisions.key_to_string(lock))
+      && !list.contains(ids, decisions.key_to_string(lock)),
     "the subject lock's id is visible: "
       <> string.inspect(#(held, head, waiting, ids)),
   ))
@@ -1561,7 +1564,9 @@ fn waits(target: Target(tx), existing: Bool) -> Result(Nil, String) {
   let steps = process.new_subject()
   let #(_, go) =
     holder(target, steps, fn(tx) {
-      use found <- result.try(target.adapter.port.load(tx, id) |> store_text)
+      use found <- result.try(
+        target.adapter.port.load(tx, to_key(id)) |> store_text,
+      )
       append(target, tx, id, name, [
         stored_entry(list.length(found) + 1, "opened"),
       ])
@@ -1576,7 +1581,9 @@ fn waits(target: Target(tx), existing: Bool) -> Result(Nil, String) {
     let loaded =
       transaction(target, fn(tx) {
         process.send(second, Trying)
-        use found <- result.try(target.adapter.port.load(tx, id) |> store_text)
+        use found <- result.try(
+          target.adapter.port.load(tx, to_key(id)) |> store_text,
+        )
         process.send(second, Loaded(list.length(found), at: monotonic_us()))
         Ok(Nil)
       })
@@ -1642,7 +1649,6 @@ fn head(target: Target(tx), name: String, status: store.Status) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    ended: None,
     attempts: 0,
     last_failure: None,
   )
@@ -1657,7 +1663,7 @@ fn append(
 ) -> Result(Nil, String) {
   target.adapter.port.append(
     tx,
-    id,
+    to_key(id),
     head(target, name, store.Recommended),
     entries,
   )
@@ -1677,9 +1683,9 @@ fn write_everything(
     append(target, tx, id, name, [stored_entry(1, "recommended")]),
   )
   use Nil <- result.try(
-    port.schedule(tx, name, id, [target.backlog.now()]) |> store_text,
+    port.schedule(tx, name, to_key(id), [target.backlog.now()]) |> store_text,
   )
-  use Nil <- result.try(port.settled(tx, name, id) |> store_text)
+  use Nil <- result.try(port.settled(tx, name, to_key(id)) |> store_text)
   use Nil <- result.try(target.add(tx, name, id))
   target.add(tx, name, id <> "-second")
 }
@@ -1692,7 +1698,7 @@ fn traces(
 ) -> Result(List(String), String) {
   use handle <- transaction(target)
   let inspect = target.adapter.inspect
-  use head <- result.try(inspect.head(handle, id) |> store_text)
+  use head <- result.try(inspect.head(handle, to_key(id)) |> store_text)
   use wakes <- result.try(inspect.wakes(handle) |> store_text)
   use notices <- result.try(inspect.notices(handle) |> store_text)
   use waiting <- result.try(
@@ -2032,7 +2038,7 @@ fn wall_clock(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let steps = process.new_subject()
   let #(_, go) =
     holder(target, steps, fn(tx) {
-      use _ <- result.try(port.load(tx, id) |> store_text)
+      use _ <- result.try(port.load(tx, to_key(id)) |> store_text)
       use first <- result.try(port.now(tx) |> store_text)
       process.sleep(30)
       use second <- result.try(port.now(tx) |> store_text)
@@ -2059,7 +2065,7 @@ fn wall_clock(target: Target(tx), _load: Load) -> Result(Nil, String) {
     let _ =
       transaction(target, fn(tx) {
         process.send(waited, Waiting)
-        use _ <- result.try(port.load(tx, id) |> store_text)
+        use _ <- result.try(port.load(tx, to_key(id)) |> store_text)
         use now <- result.try(port.now(tx) |> store_text)
         process.send(waited, Locked(now))
         Ok(Nil)
@@ -2112,7 +2118,7 @@ fn delivered_alone(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let latest = at(120)
   use Nil <- result.try(
     transaction(target, fn(tx) {
-      port.schedule(tx, name, id, [first]) |> store_text
+      port.schedule(tx, name, to_key(id), [first]) |> store_text
     }),
   )
   let wake = store.Wake(point: name, occurrence: id, at: first)
@@ -2131,7 +2137,7 @@ fn delivered_alone(target: Target(tx), _load: Load) -> Result(Nil, String) {
     process.send(
       scheduled,
       transaction(target, fn(tx) {
-        port.schedule(tx, name, id, [first, later]) |> store_text
+        port.schedule(tx, name, to_key(id), [first, later]) |> store_text
       }),
     )
   })
@@ -2177,7 +2183,7 @@ fn delivered_alone(target: Target(tx), _load: Load) -> Result(Nil, String) {
   )
   use Nil <- result.try(
     transaction(target, fn(tx) {
-      port.schedule(tx, name, id, [later, latest])
+      port.schedule(tx, name, to_key(id), [later, latest])
       |> store_text
     }),
   )
@@ -2654,15 +2660,17 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
   use supervisor <- result.try(start_runtime(config))
   let status = fn(id) {
     transaction(again, fn(tx) {
-      again.adapter.inspect.head(tx, id) |> store_text
+      again.adapter.inspect.head(tx, to_key(id)) |> store_text
     })
-    |> result.map(option.map(_, fn(head: store.Head) { head.status }))
+    |> result.map(
+      option.map(_, fn(head: store.Head) { store.status_name(head.status) }),
+    )
   }
   let expired =
     wait_until(
       fn() {
         list.all([failing, waiting, late, late_first], fn(id) {
-          status(id) == Ok(Some(store.Expired))
+          status(id) == Ok(Some("expired"))
         })
       },
       within: 20_000,
@@ -2695,7 +2703,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
   )
   let history = fn() {
     transaction(again, fn(tx) {
-      again.adapter.port.load(tx, failing) |> store_text
+      again.adapter.port.load(tx, to_key(failing)) |> store_text
     })
   }
   use before <- result.try(history())
@@ -2864,10 +2872,14 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
           // The head first: a lapse and its notice commit together, so
           // an empty backlog read after it holds no notice of the lapse.
           transaction(target, fn(tx) {
-            target.adapter.inspect.head(tx, lapsed) |> store_text
+            target.adapter.inspect.head(tx, to_key(lapsed)) |> store_text
           })
-          |> result.map(option.map(_, fn(head: store.Head) { head.status }))
-          == Ok(Some(store.Expired))
+          |> result.map(
+            option.map(_, fn(head: store.Head) {
+              store.status_name(head.status)
+            }),
+          )
+          == Ok(Some("expired"))
           && target.backlog.undelivered(100) == Ok([])
         }
       },

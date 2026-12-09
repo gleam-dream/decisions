@@ -745,7 +745,9 @@ pub fn deliver_due(store: Memory) -> List(Option(Timestamp)) {
   let #(_point, wake) = decisions.waker(desk())
   memory.take_due(store)
   |> list.filter_map(fn(due) {
-    let delivered = memory.transaction(store, wake(_, due.occurrence))
+    // The row holds the id as text, and only a key was scheduled.
+    let assert Ok(id) = decisions.key(due.occurrence)
+    let delivered = memory.transaction(store, wake(_, id))
     case delivered {
       Ok(Some(until)) -> memory.snooze(store, due, until)
       _ -> Nil

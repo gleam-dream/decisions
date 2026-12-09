@@ -215,8 +215,8 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
   let assert Ok(2) =
     decisions_postgres.deliver_due(later, env.pool, late_wakers, limit: 10)
   let assert Ok(Some(head)) =
-    kit.within(env, decisions_postgres.inspection().head(_, failing))
-  assert head.status == store.Expired
+    kit.within(env, decisions_postgres.inspection().head(_, kit.key_of(failing)))
+  assert store.status_name(head.status) == "expired"
   let assert Ok(decisions.Recommended(recorded)) =
     kit.tx(env, decisions.settle(
       late_desk,
@@ -474,7 +474,7 @@ pub fn a_verb_that_waited_for_the_lock_is_stamped_after_it_test() {
   process.spawn(fn() {
     let _ =
       decisions_postgres.transaction(env.pool, fn(tx) {
-        let _ = port.load(tx, decisions.key_to_string(waiting.id))
+        let _ = port.load(tx, waiting.id)
         process.send(holding, Nil)
         process.sleep(300)
         Ok(Nil)
@@ -530,7 +530,6 @@ pub fn the_transaction_helper_classifies_failures_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: None,
       attempts: 0,
       last_failure: None,
     )
@@ -543,7 +542,8 @@ pub fn the_transaction_helper_classifies_failures_test() {
     ),
   ]
   let append = fn(tx) {
-    port.append(tx, id, head, first) |> result.map_error(decisions.StoreFailed)
+    port.append(tx, kit.key_of(id), head, first)
+    |> result.map_error(decisions.StoreFailed)
   }
   let assert Ok(Nil) = kit.tx(env, append)
   let assert Error(Conflict(_)) = kit.tx(env, append)
@@ -553,7 +553,7 @@ pub fn the_transaction_helper_classifies_failures_test() {
   let holder = process.new_subject()
   process.spawn_unlinked(fn() {
     decisions_postgres.transaction(env.pool, fn(tx) {
-      let _ = port.load(tx, decisions.key_to_string(waiting.id))
+      let _ = port.load(tx, waiting.id)
       let release = process.new_subject()
       process.send(holder, release)
       let _ = process.receive(release, 10_000)

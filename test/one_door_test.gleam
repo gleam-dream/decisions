@@ -7,7 +7,10 @@ import decisions/ending
 import decisions/key
 import decisions/memory
 import decisions/occurrence
+import decisions/store
+import decisions/testing
 import gleam/list
+import gleam/option.{None}
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
@@ -130,4 +133,47 @@ pub fn new_key_takes_a_fresh_key_test() {
       ))
     })
   assert one != two
+}
+
+/// An id a store hands back that is not a key is a corrupt record: a
+/// verb that reads its ids from the store refuses it as unreadable
+/// instead of acting on it, and the invariant check reports it.
+pub fn a_stored_id_that_is_not_a_key_is_a_corrupt_record_test() {
+  let memory = fresh()
+  let corrupt =
+    store.Port(
+      ..memory.port(),
+      waiting: fn(_, _, _) { Ok([""]) },
+      new_id: fn(_) { "" },
+    )
+  let desk =
+    decisions.desk(
+      decisions.point_of(replies.desk()),
+      drives: fn(_) {
+        decisions.Gated(
+          name: "send",
+          guard: fn(_, _) { Ok([]) },
+          execute: fn(_, _) { Ok(Nil) },
+        )
+      },
+      under: fn(_) { Error("unused") },
+      over: corrupt,
+    )
+  let assert Error(decisions.Unreadable(_)) =
+    memory.transaction(memory, decisions.happened(
+      desk,
+      _,
+      "superseded",
+      about: { replies.proposal("any") }.about,
+    ))
+  let assert Error(decisions.Unreadable(_)) =
+    memory.transaction(memory, decisions.new_key(desk, _))
+  let inspection =
+    store.Inspection(..memory.inspection(), occurrences: fn(_, _) { Ok([""]) })
+  let assert Ok(Error([
+    testing.Violation(invariant: "readable", occurrence: None, ..),
+  ])) =
+    memory.transaction(memory, fn(tx) {
+      Ok(testing.check(tx, inspection, [testing.audit_record(replies.desk())]))
+    })
 }

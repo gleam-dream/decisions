@@ -2062,7 +2062,8 @@ pub fn a_hand_over_taken_again_makes_no_second_delegate_test() {
   assert world.all(w.db, "taken") == ["order-136/invoice/1"]
   let taken = world.read(w, finance, proposing.key_of("order-136/invoice/1"))
   assert kinds(taken) == ["expected", "recommended", "policy_applied"]
-  assert taken.parent == Some(vocabulary.ParentBundle("order-136"))
+  assert taken.parent
+    == Some(vocabulary.ParentBundle(proposing.key_of("order-136")))
   assert taken.recommendation.output == IssueInvoice(1200)
 }
 
@@ -2139,7 +2140,9 @@ pub fn an_occurrence_of_the_applications_own_is_never_a_delegate_test() {
         reads: vocabulary.no_reads,
       ),
     )
-    |> proposing.hanging_from(vocabulary.ParentOccurrence("order-1"))
+    |> proposing.hanging_from(
+      vocabulary.ParentOccurrence(proposing.key_of("order-1")),
+    )
   let assert Ok(_) =
     world.in_tx(w, proposing.recommend_once(
       finance,
@@ -2169,16 +2172,18 @@ pub fn an_occurrence_of_the_applications_own_is_never_a_delegate_test() {
         reads: vocabulary.no_reads,
       ),
     )
-    |> proposing.hanging_from(vocabulary.ParentBundle("order-1"))
+    |> proposing.hanging_from(
+      vocabulary.ParentBundle(proposing.key_of("order-1")),
+    )
   assert world.in_tx(w, proposing.recommend(finance, _, forged))
-    == Error(decisions.ReservedParent("order-1"))
+    == Error(decisions.ReservedParent(proposing.key_of("order-1")))
   assert world.in_tx(w, proposing.recommend_once(
       finance,
       _,
       key: "order-1/invoice/1",
       proposal: forged,
     ))
-    == Error(decisions.ReservedParent("order-1"))
+    == Error(decisions.ReservedParent(proposing.key_of("order-1")))
 }
 
 /// An item goes only to a delegate point the bundle point declares: an
@@ -4061,7 +4066,8 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
     })
   let _ = recommend(w, d, "order-136", reply_and_invoice())
   let key = "order-136/invoice/1"
-  let reserved = Error(decisions.ReservedParent(bundle: "order-136"))
+  let reserved =
+    Error(decisions.ReservedParent(bundle: proposing.key_of("order-136")))
   let expectation =
     decisions.expectation(
       trigger: vocabulary.Trigger("app", key),
