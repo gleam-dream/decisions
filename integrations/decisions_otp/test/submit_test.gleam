@@ -66,6 +66,46 @@ pub fn submit_expects_the_key_and_queues_its_job_once_test() {
   assert queued(s) == [lab.key_of("k-1")]
 }
 
+/// Eight processes admit one trigger at once, each in its own
+/// transaction: the key's lock lets one of them expect it and queue its
+/// job, and the others find it expected.
+pub fn submits_racing_on_one_key_queue_one_job_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("submit.race", None), lab.proceeding())
+  let ready = process.new_subject()
+  let answers = process.new_subject()
+  list.each(lab.numbers(1, 8), fn(_) {
+    process.spawn(fn() {
+      let go = process.new_subject()
+      process.send(ready, go)
+      let _ = process.receive(go, 5000)
+      process.send(answers, submit(s, desk, "k-race"))
+    })
+  })
+  let gates =
+    list.map(lab.numbers(1, 8), fn(_) {
+      let assert Ok(go) = process.receive(ready, 5000)
+      go
+    })
+  list.each(gates, process.send(_, Nil))
+  let answered =
+    list.map(lab.numbers(1, 8), fn(_) {
+      let assert Ok(answer) = process.receive(answers, 5000)
+      answer
+    })
+  assert list.all(answered, fn(answer) {
+    case answer {
+      Ok(decisions.Open(_)) -> True
+      _ -> False
+    }
+  })
+  assert list.map(store.entries(s, lab.key_of("k-race")), fn(stored) {
+      stored.kind
+    })
+    == ["expected"]
+  assert queued(s) == [lab.key_of("k-race")]
+}
+
 pub fn submit_queues_nothing_for_a_key_that_is_not_open_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("submit.done", None), lab.proceeding())

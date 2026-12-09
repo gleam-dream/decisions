@@ -82,6 +82,29 @@ pub fn submit_expects_the_key_and_admits_one_job_test() {
   kit.check(env, [desk])
 }
 
+/// Eight connections admit one trigger at once, each in its own
+/// transaction: the key's row lock lets one of them expect it and admit
+/// its job, and the others find it expected.
+pub fn submits_racing_on_one_key_admit_one_job_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_race"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers = trigger.new(grind.named(name))
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let answered =
+    kit.race(8, 10_000, fn(_) { submit(env, triggers, desk, "k-race") })
+  assert list.all(answered, fn(answer) {
+    case answer {
+      Ok(decisions.Open(_)) -> True
+      _ -> False
+    }
+  })
+  assert list.length(kit.jobs(env, trigger.worker_id(desk))) == 1
+  let assert decisions.NotBegun(occurrence.Pending(attempts: [], ..)) =
+    standing(env, desk, "k-race")
+  kit.check(env, [desk])
+}
+
 pub fn the_worker_recommends_from_the_try_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_works"), policy: kit.proceed())
