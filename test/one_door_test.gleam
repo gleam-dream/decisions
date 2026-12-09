@@ -7,7 +7,9 @@ import decisions/ending
 import decisions/key
 import decisions/memory
 import decisions/occurrence
+import decisions/store
 import gleam/list
+import gleam/option.{Some}
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
@@ -130,4 +132,50 @@ pub fn new_key_takes_a_fresh_key_test() {
       ))
     })
   assert one != two
+}
+
+/// A record the store holds under text that is not a key is a corrupt
+/// record: a verb that reads its id from the store refuses it as
+/// unreadable instead of acting on it.
+pub fn a_stored_id_that_is_not_a_key_is_a_corrupt_record_test() {
+  let memory = fresh()
+  let assert Ok(decisions.Open(_)) =
+    memory.transaction(memory, decisions.expect(
+      replies.desk(),
+      _,
+      key: proposing.key_of("whole"),
+      expectation: replies.expectation(
+        "whole",
+        decisions.Within(duration.hours(1)),
+      ),
+    ))
+  let whole = proposing.key_of("whole")
+  let assert Ok(Nil) =
+    memory.transaction(memory, fn(tx) {
+      let assert Ok(Some(head)) =
+        memory.inspection().head(tx, key.to_string(whole))
+      memory.port().append(tx, "", head, memory.entries(memory, whole))
+    })
+  let assert Error(decisions.Unreadable(_)) =
+    memory.transaction(memory, decisions.happened(
+      replies.desk(),
+      _,
+      "superseded",
+      about: { replies.proposal("whole") }.about,
+    ))
+  let nameless =
+    decisions.desk(
+      decisions.point_of(replies.desk()),
+      drives: fn(_) {
+        decisions.Gated(
+          name: "send",
+          guard: fn(_, _) { Ok([]) },
+          execute: fn(_, _) { Ok(Nil) },
+        )
+      },
+      under: fn(_) { Error("unused") },
+      over: store.Port(..memory.port(), new_id: fn(_) { "" }),
+    )
+  let assert Error(decisions.Unreadable(_)) =
+    memory.transaction(memory, decisions.new_key(nameless, _))
 }
