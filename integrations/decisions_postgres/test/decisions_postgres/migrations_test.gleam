@@ -14,6 +14,7 @@ import decisions_postgres
 import decisions_postgres/internal/migrations
 import decisions_postgres/queue
 import gleam/dynamic/decode
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -531,4 +532,31 @@ pub fn a_first_entry_holding_a_nul_is_appended_test() {
     queue.expectations(env.pool, point: spec.name, limit: 10, after: None)
   assert listed.key == key
   assert listed.trigger == Some(trigger)
+}
+
+/// A first recommendation whose output is an exact number past a float's
+/// range (`1e400`) keeps its trigger on the head: the append reads only
+/// the trigger, never the output.
+pub fn a_first_recommendation_of_an_exact_number_keeps_its_trigger_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let spec = kit.spec("huge_first")
+  let desk = kit.number_desk(env.store, spec)
+  let trigger = vocabulary.Trigger("test", kit.tag("huge"))
+  let key = kit.tag("huge")
+  let assert Ok(_) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key:,
+      proposal: kit.proposal_of(kit.huge(), trigger:, about: kit.ana),
+    ))
+  assert kit.scalar(
+      env.db,
+      "SELECT coalesce(first_trigger, '') FROM decisions_occurrences
+        WHERE id = $1",
+      [pog.text(key)],
+      decode.string,
+    )
+    == json.to_string(wire.trigger(trigger))
 }

@@ -32,6 +32,8 @@ import gleam/time/timestamp
 import grind
 import grind/queue
 import grind/worker
+import json/blueprint/codec
+import json/blueprint/number.{type Number}
 import pog
 import support/policies
 
@@ -425,6 +427,47 @@ pub fn spec(prefix: String) -> Spec {
 
 pub fn desk(store: Store, spec: Spec) -> Desk(String, Ordinary, Tx) {
   desk_over(decisions_postgres.port(store), spec)
+}
+
+/// A desk whose outputs are exact numbers, which a float cannot hold
+/// (`1e400`); its tool does nothing.
+pub fn number_desk(store: Store, spec: Spec) -> Desk(Number, Ordinary, Tx) {
+  decisions.desk(
+    decisions.point(spec.name, wire.codec(codec.number())),
+    drives: fn(_) {
+      Gated(name: "number_tool", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) { Ok(spec.policy) },
+    over: decisions_postgres.port(store),
+  )
+}
+
+/// A number past a float's range, which `gleam/json` refuses on Erlang.
+pub fn huge() -> Number {
+  let assert Ok(parsed) = number.parse("1e400", number.default_limits())
+  parsed
+}
+
+/// A proposal of `output` with its own trigger.
+pub fn proposal_of(
+  output: o,
+  trigger trigger: vocabulary.Trigger,
+  about subject: Subject,
+) -> decisions.Proposal(o) {
+  decisions.proposal(
+    trigger:,
+    about: subject,
+    context: Manifest(refs: [], renderer: "test-1"),
+    recommending: Recommendation(
+      output:,
+      by: Rules("test", "1"),
+      explanation: RuleFired("test"),
+      signals: [],
+      reads: vocabulary.no_reads,
+    ),
+  )
 }
 
 /// A desk over a port a test changed, such as one with a skewed clock.

@@ -139,6 +139,7 @@ import grind/abandoned.{type Abandoned}
 import grind/admin
 import grind/job
 import grind/worker
+import json/blueprint/value
 import pog
 import sinal
 
@@ -458,12 +459,26 @@ fn append(
 /// begin the record: the append keeps it on the head, for
 /// `queue.expectations`. It is read in Gleam, not by PostgreSQL's `json`
 /// operators, which refuse an escaped U+0000 anywhere in the event; as
-/// JSON text it keeps whatever the trigger holds. `None` when the entries
-/// do not begin the record, or the first holds no trigger.
+/// JSON text it keeps whatever the trigger holds. The event is parsed as
+/// an exact value and only its `trigger` member is decoded, so an output
+/// `gleam/json` refuses (a number past a float's range, `1e400`) does not
+/// hide it. `None` when the entries do not begin the record, or the first
+/// holds no trigger.
 fn first_trigger(entries: List(Stored)) -> Option(String) {
   case entries {
     [Stored(seq: 1, event:, ..), ..] ->
-      json.parse(event, decode.at(["trigger"], wire.trigger_decoder()))
+      value.parse(event, value.unlimited())
+      |> result.replace_error(Nil)
+      |> result.try(fn(raw) {
+        case raw {
+          value.Object(members) -> list.key_find(members, "trigger")
+          _ -> Error(Nil)
+        }
+      })
+      |> result.try(fn(trigger) {
+        json.parse(value.to_string(trigger), wire.trigger_decoder())
+        |> result.replace_error(Nil)
+      })
       |> result.map(fn(trigger) { json.to_string(wire.trigger(trigger)) })
       |> option.from_result
     _ -> None
