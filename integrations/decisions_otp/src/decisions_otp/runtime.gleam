@@ -136,7 +136,7 @@ pub opaque type Wired(tx) {
 ///   expired with `DeadlinePassed`.
 /// - `NotBegun(pending)`: the record ended before it began, superseded by
 ///   a newer event, lapsed at its own deadline (its `recommend_by`),
-///   withdrawn or given up;
+///   abandoned or given up;
 ///   the cause is in `pending.ended`. Its outcome is final: a superseded
 ///   record never begins, and a lapsed one may still receive a late
 ///   recommendation, recorded expired, which admits no second notice. Do

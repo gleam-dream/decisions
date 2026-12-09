@@ -238,7 +238,7 @@ pub fn scenarios() -> List(Scenario(tx)) {
       s21_duplicated_deliveries,
     ),
     Scenario(
-      "S21e one job delivered to eight workers through isolated.recommend",
+      "S21e one job delivered to eight workers through isolated.try",
       s21_shipped_helper,
     ),
   ]

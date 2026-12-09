@@ -294,7 +294,7 @@
       [not begun], [`settle` with `GaveUp`, or with `Failed` from a fresh last try], [given up before it began, head status `expired`; one settlement notice], [`attempt_failed` from a fresh try, then `expired`],
       [not begun], [`settle` with `Abandon(reason)`], [abandoned before it began, head status `expired`; one settlement notice], [`expired`],
       [nothing or not begun], [`expect` with a `recommend_by` already passed], [lapsed before it began; one settlement notice], [`expected`, `expired`],
-      [not begun, with a deadline], [`wake` at or after the deadline], [lapsed before it began, head status `expired`; one settlement notice; `read` and every verb that needs an occurrence are then refused with `EndedBefore(DeadlinePassed)`; `expect`, `attempt`, `settle` and `withdraw_expectation` answer `Ended(DeadlinePassed)`, or write the expiry first when no wake-up did], [`expired`],
+      [not begun, with a deadline], [`wake` at or after the deadline], [lapsed before it began, head status `expired`; one settlement notice; `read` and every verb that needs an occurrence are then refused with `EndedBefore(DeadlinePassed)`; `expect`, `attempt` and `settle` answer `Ended(DeadlinePassed)`, or write the expiry first when no wake-up did], [`expired`],
       [nothing, or not begun before its own deadline], [`recommend_once` with a decision deadline already passed], [expired, deadline passed; no policy runs; one settlement notice], [`expected`, `recommended`, `expired`],
       [not begun or lapsed before it began, its deadline passed], [`settle` with `Recommend`, from a try taken before], [expired, deadline passed; no policy runs; a settlement notice only when this write ends the record], [`expired` unless the record already holds it, then `recommended`],
       [abandoned or given up before it began], [`settle` with `Recommend`, from a try taken before], [expired with that cause; no policy runs and no second notice], [`recommended`],
@@ -329,7 +329,7 @@
       [`released`], [the desk on release], [The release key, the gated tool's name and the evidence its guard and release check relied on.],
       [`effected`], [`report`], [What the release did outside the database.],
       [`refused`], [the desk on release], [A refusal by the guard, the release check or the tool with nobody waiting.],
-      [`expired`], [`wake`, `happened`], [Deadline passed, or superseded by a named event; also on a held occurrence or a record not yet begun, which a wake-up expires at its own deadline. Before a recommendation it may also say the expectation was withdrawn, with a reason, or given up, with the failure given up on (#adr(92)); a recommendation may follow a lapse, a withdrawal or a give-up, and the occurrence then starts expired with that cause.],
+      [`expired`], [`wake`, `happened`], [Deadline passed, or superseded by a named event; also on a held occurrence or a record not yet begun, which a wake-up expires at its own deadline. Before a recommendation it may also say the expectation was abandoned, with a reason, or given up, with the failure given up on (#adr(92), #adr(101)); a recommendation may follow a lapse, an abandon or a give-up, and the occurrence then starts expired with that cause.],
       [`assessed`], [`assess`], [What proved true later.],
     ))
     #points([`decisions/entry.kinds` lists the twenty kind names in this order, for a store's column constraint. `Event`, `Status`, `Refusal`, `Outcome` and `Eligible` may gain variants in a minor release, so code that matches them keeps a catch-all branch.])

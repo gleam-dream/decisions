@@ -1346,8 +1346,8 @@ pub type Refusal {
   /// The key's expectation ended before anything was recommended under it,
   /// with this cause: it lapsed at its own deadline by the store clock
   /// (`DeadlinePassed`; the instant is on the record), a newer event
-  /// superseded it (`Superseded`), the application withdrew it
-  /// (`Withdrawn`) or gave up on it (`GaveUp`, with the failure). Nothing
+  /// superseded it (`Superseded`), the application abandoned it
+  /// (`Abandoned`) or gave up on it (`GaveUp`, with the failure). Nothing
   /// can be decided under the key. Nothing was written. `read` and every
   /// verb that needs an occurrence refuse such a key this way. A runtime
   /// drops the job as done.
@@ -1769,7 +1769,7 @@ pub fn recommend_once(
 pub type Once(output) {
   /// The key's occurrence: the one just recommended, or the one the same
   /// trigger already made. It began expired when it came after a lapse,
-  /// a withdrawal or a give-up: read its status.
+  /// an abandon or a give-up: read its status.
   OnceRecommended(Occurrence(output))
   /// The key's expectation ended before anything was recommended, with
   /// this cause.
