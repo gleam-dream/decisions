@@ -1567,6 +1567,7 @@ has been expected and not yet recommended has the head status `pending`; `decisi
 ```gleam
 import decisions
 import decisions/memory.{type Memory, type Tx}
+import decisions/model
 import decisions/policy.{AnyoneHolding}
 import decisions/vocabulary.{
   Classifier, Manifest, Receipt, Recommendation, Ref, Trigger,
@@ -1644,6 +1645,30 @@ pub fn recommend(
             reads: vocabulary.no_reads,
           ),
         )),
+      ))
+    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
+  }
+}
+
+/// The classifier's job when the classifier fails: the try is settled
+/// `Failed`. With tries left the key answers `Open` for the next delivery;
+/// the failure of the last answers `Ended(GaveUp(failure))`.
+pub fn classifier_failed(
+  store: Memory,
+  fee: String,
+  failure: model.Failure,
+) -> Result(decisions.Standing(Refund), decisions.Refusal) {
+  let key = "refund:" <> fee
+  use standing <- result.try(
+    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
+  )
+  case standing {
+    decisions.Open(try) ->
+      memory.transaction(store, decisions.settle(
+        desk(),
+        _,
+        attempt: try,
+        with: decisions.Failed(failure),
       ))
     decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
   }

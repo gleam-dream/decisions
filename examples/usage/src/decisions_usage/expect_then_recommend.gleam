@@ -3,11 +3,14 @@
 //// corrected statement arrives for the same company. The line's record is
 //// expected in the transaction that received it, so the correction
 //// supersedes it before it begins, and the classifier's late
-//// recommendation is refused: nothing is shown or released.
+//// recommendation is refused: nothing is shown or released. A classifier
+//// that keeps failing spends the expectation's tries, and the failure of
+//// the last ends the key given up: the job never counts its deliveries.
 
 // snips-start: expect-then-recommend
 import decisions
 import decisions/memory.{type Memory, type Tx}
+import decisions/model
 import decisions/policy.{AnyoneHolding}
 import decisions/vocabulary.{
   Classifier, Manifest, Receipt, Recommendation, Ref, Trigger,
@@ -90,6 +93,30 @@ pub fn recommend(
   }
 }
 
+/// The classifier's job when the classifier fails: the try is settled
+/// `Failed`. With tries left the key answers `Open` for the next delivery;
+/// the failure of the last answers `Ended(GaveUp(failure))`.
+pub fn classifier_failed(
+  store: Memory,
+  fee: String,
+  failure: model.Failure,
+) -> Result(decisions.Standing(Refund), decisions.Refusal) {
+  let key = "refund:" <> fee
+  use standing <- result.try(
+    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
+  )
+  case standing {
+    decisions.Open(try) ->
+      memory.transaction(store, decisions.settle(
+        desk(),
+        _,
+        attempt: try,
+        with: decisions.Failed(failure),
+      ))
+    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
+  }
+}
+
 // snips-end: expect-then-recommend
 
 /// The whole topic: the line expected, the correction superseding it, and
@@ -102,4 +129,18 @@ pub fn run() -> #(
   let assert Ok(Nil) = receive(store, "fee-7")
   let superseded = correct(store)
   #(superseded, recommend(store, "fee-7"))
+}
+
+/// A classifier down for good: the line is expected with three tries, and
+/// the third failure gives the key up. Each delivery's answer, in order.
+pub fn run_down() -> List(Result(decisions.Standing(Refund), decisions.Refusal)) {
+  let store = memory.new()
+  let assert Ok(Nil) = receive(store, "fee-8")
+  let down = model.failure(model.ProviderFailed("classifier", "down"))
+  [
+    classifier_failed(store, "fee-8", down),
+    classifier_failed(store, "fee-8", down),
+    classifier_failed(store, "fee-8", down),
+    classifier_failed(store, "fee-8", down),
+  ]
 }
