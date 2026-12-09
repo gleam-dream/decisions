@@ -2,6 +2,8 @@
 
 <a id="adr-0098"></a>
 
+`withdraw_expectation` is replaced by the outcome `Abandon(reason)` ([ADR-0101](0101-one-work-per-delivery-and-abandon-is-an-outcome.md#adr-0101)).
+
 Recorded on 2026-12-09. Builds on [ADR-0094](0094-a-try-is-an-attempt-settled-by-one-rule-table.md#adr-0094) and [ADR-0097](0097-0-6-is-a-fresh-baseline-with-no-upgrade-path.md#adr-0097). Replaces the `KeyExpected` refusal of [ADR-0095](0095-the-old-expectation-verbs-are-removed-and-the-call-scope-helper-is-named.md#adr-0095).
 
 ## Decision

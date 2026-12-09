@@ -2,6 +2,8 @@
 
 <a id="adr-0085"></a>
 
+`isolated.recommend` is replaced by `decisions.work` with `isolated.try` ([ADR-0101](0101-one-work-per-delivery-and-abandon-is-an-outcome.md#adr-0101)); the reads a killed model received are on the failure `isolated.try` answers.
+
 Its public `model.carried`, and its count of suspensions that a killed child never lowered, are superseded by [ADR-0088](0088-a-suspension-ends-with-its-process.md#adr-0088): a suspension ends with the process that made it, and carrying a run is internal.
 
 Recorded on 2026-12-03. Supersedes [ADR-0079](0079-a-run-keeps-what-it-received.md#adr-0079)'s consequence that a model run in an isolated process and killed at its deadline loses the reads it made, and keeps ADR-0079's rule that a model keeps its way of counting inside another model.

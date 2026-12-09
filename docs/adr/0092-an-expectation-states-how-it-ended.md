@@ -2,6 +2,8 @@
 
 <a id="adr-0092"></a>
 
+`Withdrawn(reason)` is renamed `Abandoned(reason)`, and comes from `settle` with the outcome `Abandon(reason)` in place of `withdraw_expectation` ([ADR-0101](0101-one-work-per-delivery-and-abandon-is-an-outcome.md#adr-0101)).
+
 Its rules for records 0.5.0 wrote are superseded by [ADR-0097](0097-0-6-is-a-fresh-baseline-with-no-upgrade-path.md#adr-0097): 0.6 reads only what it writes.
 
 Recorded on 2026-12-06. Builds on [ADR-0050](0050-a-trigger-is-admitted-before-the-model-runs.md#adr-0050) and [ADR-0054](0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054); its stored deadlines are [ADR-0093](0093-an-expectation-has-two-deadlines.md#adr-0093).

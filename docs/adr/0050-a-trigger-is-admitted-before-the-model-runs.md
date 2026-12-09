@@ -2,6 +2,8 @@
 
 <a id="adr-0050"></a>
 
+The recipe and `recommend_when` it kept for a key not expected first are removed by [ADR-0101](0101-one-work-per-delivery-and-abandon-is-an-outcome.md#adr-0101): every trigger is expected first.
+
 Recorded on 2026-11-16. Settles the open question of [ADR-0034](0034-the-superseding-window-is-closed-by-a-recipe-and-a-precondition.md#adr-0034).
 
 ## Decision

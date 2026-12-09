@@ -2,6 +2,8 @@
 
 <a id="adr-0034"></a>
 
+Superseded by [ADR-0101](0101-one-work-per-delivery-and-abandon-is-an-outcome.md#adr-0101): the precondition and `recommend_when` are removed. Every trigger is expected when it arrives, and `happened`'s subject lock closes the window ([ADR-0050](0050-a-trigger-is-admitted-before-the-model-runs.md#adr-0050)); a try that finds its work moot settles `Abandon(reason)`.
+
 ## Decision
 
 - `happened` supersedes what waits when it runs. A worker that recommends from an older trigger and commits after `happened` creates an occurrence nothing supersedes.
