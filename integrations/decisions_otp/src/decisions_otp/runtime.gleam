@@ -146,7 +146,7 @@ pub opaque type Wired(tx) {
 /// return `Ok(Nil)`. `decisions.recommend_once` writes a key's
 /// expectation and recommendation together, or settles the try of a key
 /// already expected; on a key whose expectation ended, such as a
-/// superseded one, it answers `Ended(cause)`, and `work` returns
+/// superseded one, it answers `OnceEnded(cause)`, and `work` returns
 /// `Ok(Nil)`. A verb that meets `EndedBefore` returns
 /// `DeskRefused(refusal)` from `work`, and the trigger is dropped with the
 /// refusal as its reason.
