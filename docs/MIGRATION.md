@@ -564,7 +564,8 @@ let work = fn(submitted: backlog.Submitted) {
   discarded job. `trigger.submit`
   answers `Result(Standing(o), trigger.SubmitRefusal)`: `Refused(refusal)`
   for a desk refusal, and `TriesAboveSnoozeLimit(tries:, limit:)`, with
-  nothing written, for an expectation whose tries exceed the snooze limit.
+  nothing written, for an expectation whose tries exceed the snooze limit
+  by more than one.
   `decisions.expectation_tries` reads an expectation's tries.
 
 ## decisions_fabric

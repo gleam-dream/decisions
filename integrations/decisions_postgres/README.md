@@ -253,7 +253,8 @@ last: " <> reason`), and is discarded, so it
 never ends on Grind's own snooze limit with the key still open; an abandon
 the store refuses there is a counted failure instead, retried until it
 commits or the attempts run out. `submit`
-refuses an expectation whose tries exceed that limit,
+refuses an expectation whose tries exceed that limit by more than one (the
+last try's failure ends the key without a snooze),
 `TriesAboveSnoozeLimit(tries:, limit:)`, and writes nothing, so the limit
 never cuts a key's tries short; it answers a desk refusal as
 `Refused(refusal)`. A delivery whose lease keeps expiring is replayed 10 times,

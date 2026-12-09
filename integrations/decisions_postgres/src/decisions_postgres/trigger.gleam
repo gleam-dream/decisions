@@ -80,7 +80,7 @@ pub fn with_attempts(triggers: Triggers, attempts: Int) -> Triggers {
 /// unavailable) before it is set aside and its key abandoned; 1 000 unless
 /// set, at least 1. Each is a Grind snooze, which uses no attempt. It
 /// bounds how long one job keeps a key's work going, not the key's tries:
-/// `submit` refuses an expectation with more tries than the limit.
+/// `submit` refuses an expectation with more than one try above the limit.
 pub fn with_snooze_limit(triggers: Triggers, limit: Int) -> Triggers {
   Triggers(..triggers, snooze_limit: int.max(1, limit))
 }
@@ -90,9 +90,10 @@ pub type SubmitRefusal {
   /// The desk refused: `expect`, or the job's admission
   /// (`StoreFailed(Unavailable)`).
   Refused(refusal: Refusal)
-  /// The expectation allows more tries than the triggers' snooze limit.
-  /// Each failed try is one delivery without an outcome, so the limit
-  /// would abandon the key before its tries gave up. Nothing is written.
+  /// The expectation allows more tries than one above the triggers'
+  /// snooze limit. Each failed try before the last is one delivery without
+  /// an outcome (the last ends the key given up), so the limit would
+  /// abandon the key before its tries gave up. Nothing is written.
   TriesAboveSnoozeLimit(tries: Int, limit: Int)
 }
 
@@ -113,9 +114,11 @@ pub fn worker_id(desk: Desk(o, k, Tx)) -> String {
 /// newly expected. Answers where the key stands.
 ///
 /// An expectation whose tries exceed the snooze limit
-/// (`with_snooze_limit`) is refused `TriesAboveSnoozeLimit`, before
-/// anything is written: its failed tries would reach the limit, and the
-/// key would end abandoned instead of given up.
+/// (`with_snooze_limit`) by more than one is refused
+/// `TriesAboveSnoozeLimit`, before anything is written: its failed tries
+/// would reach the limit, and the key would end abandoned instead of given
+/// up. The last try's failure ends the key without a delivery again, so
+/// one try above the limit is admitted.
 ///
 /// Safe to repeat: a key already expected, recommended or ended gets no
 /// second job, and `expect` still applies an earlier deadline. A refusal
@@ -133,7 +136,7 @@ pub fn submit(
 ) -> Result(Standing(o), SubmitRefusal) {
   let tries = tries.count(decisions.expectation_tries(expectation))
   use <- bool.guard(
-    tries > triggers.snooze_limit,
+    tries > triggers.snooze_limit + 1,
     Error(TriesAboveSnoozeLimit(tries:, limit: triggers.snooze_limit)),
   )
   decisions.admit(desk, tx, key:, expectation:, enqueue: fn() {
