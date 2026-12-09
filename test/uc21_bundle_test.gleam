@@ -259,9 +259,13 @@ fn card(
   let assert Ok(card) =
     world.in_tx(
       w,
-      decisions.open(d, _, occurrence: key, by:, latest: fn(ref) {
-        ref.revision
-      }),
+      decisions.open(
+        d,
+        _,
+        occurrence: proposing.key_of(key),
+        by:,
+        latest: fn(ref) { ref.revision },
+      ),
     )
   card
 }
@@ -305,7 +309,7 @@ fn reject(w: World, key: String) -> Occurrence(Bundle(Command)) {
         decisions.open(
           desk(),
           tx,
-          occurrence: key,
+          occurrence: proposing.key_of(key),
           by: world.felipe,
           latest: fn(ref) { ref.revision },
         ),
@@ -483,13 +487,15 @@ pub fn a_reason_for_an_unknown_item_is_refused_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-13", deploy_9())
   let shown = card(w, desk(), "deploy-13", world.felipe)
-  let assert Ok(before) = world.in_tx(w, decisions.read(desk(), _, "deploy-13"))
+  let assert Ok(before) =
+    world.in_tx(w, decisions.read(desk(), _, proposing.key_of("deploy-13")))
   assert decide_on(w, desk(), shown, deploy_9_final(), [
       #("rollback", "why not"),
     ])
     == Error(decisions.UnknownItem("rollback"))
   // The refused verdict wrote nothing.
-  let assert Ok(after) = world.in_tx(w, decisions.read(desk(), _, "deploy-13"))
+  let assert Ok(after) =
+    world.in_tx(w, decisions.read(desk(), _, proposing.key_of("deploy-13")))
   assert after.entries == before.entries
 }
 
@@ -1146,7 +1152,7 @@ fn consulting_desk() {
     proposing.recommend_once(
       check_desk(),
       tx,
-      key: "check:" <> consultation.occurrence,
+      key: "check:" <> decisions.key_to_string(consultation.occurrence),
       proposal: proposal("check", consultation.recommendation.output),
     )
     |> result.replace(Nil)
@@ -1167,7 +1173,11 @@ pub fn a_later_consultation_sends_the_corrected_list_test() {
   let _ = world.deliver_due(w, [decisions.waker(d)])
   // The consulted point is handed the corrected list, exactly.
   let assert Ok(checking) =
-    world.in_tx(w, decisions.read(check_desk(), _, "check:deploy-32"))
+    world.in_tx(w, decisions.read(
+      check_desk(),
+      _,
+      proposing.key_of("check:deploy-32"),
+    ))
   assert checking.recommendation.output == reply_and_bill()
 }
 
@@ -1323,7 +1333,8 @@ pub fn a_reask_that_falls_back_from_a_consult_keeps_its_later_steps_test() {
     == [policy.Step(after: 60, outcome: Proceed(Never, None))]
   world.at(w, duration.minutes(61))
   let _ = world.deliver_due(w, [decisions.waker(d)])
-  let assert Ok(after) = world.in_tx(w, decisions.read(d, _, "reply-40"))
+  let assert Ok(after) =
+    world.in_tx(w, decisions.read(d, _, proposing.key_of("reply-40")))
   let assert occurrence.Released(final:, ..) = after.status
   assert final == reply_and_bill()
 }
@@ -1367,7 +1378,7 @@ fn credit_desk() -> Desk(Bundle(Command), Bundled, Tx) {
     proposing.recommend_once(
       check_desk(),
       tx,
-      key: "check:" <> consultation.occurrence,
+      key: "check:" <> decisions.key_to_string(consultation.occurrence),
       proposal: proposal("check", consultation.recommendation.output),
     )
     |> result.replace(Nil)
@@ -1385,9 +1396,15 @@ pub fn a_correction_after_a_consultation_drops_the_answer_test() {
   let assert Ok(cleared) =
     world.in_tx(
       w,
-      decisions.inform(d, _, occurrence: "bill-1", from: "deploy.check", facts: [
-        fact.set(credit_ok(), True),
-      ]),
+      decisions.inform(
+        d,
+        _,
+        occurrence: proposing.key_of("bill-1"),
+        from: "deploy.check",
+        facts: [
+          fact.set(credit_ok(), True),
+        ],
+      ),
     )
   assert cleared.status == occurrence.Awaiting(AnyoneHolding("operators"))
   // An operator corrects it to 50 000. The answer cleared the invoice of
@@ -1463,7 +1480,8 @@ pub fn a_reask_that_makes_an_acceptance_wait_replays_test() {
     ])
   assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
   // The record alone folds to the same occurrence.
-  assert occurrence.fold("reply-50", corrected.entries) == Ok(corrected)
+  assert occurrence.fold(proposing.key_of("reply-50"), corrected.entries)
+    == Ok(corrected)
   // Up to the correction, the operator's verdict met the eligibility that
   // stood: the record folds as accepted, and the policy answer that
   // follows is what makes it wait.
@@ -1471,7 +1489,8 @@ pub fn a_reask_that_makes_an_acceptance_wait_replays_test() {
     entry.Entry(event: entry.PolicyApplied(outcome: Ask(_), ..), ..),
     ..before
   ] = list.reverse(corrected.entries)
-  let assert Ok(accepted) = occurrence.fold("reply-50", list.reverse(before))
+  let assert Ok(accepted) =
+    occurrence.fold(proposing.key_of("reply-50"), list.reverse(before))
   let assert occurrence.Accepted(final:, by: occurrence.ByValidator("oscar")) =
     accepted.status
   assert final == reply_and_bill()
@@ -1505,7 +1524,8 @@ pub fn a_point_that_allows_no_correction_refuses_a_changed_list_test() {
     |> result.replace(Nil)
     == Error(decisions.VerdictNotAllowed)
   // Nothing was written, and the list as shown is still approved.
-  let assert Ok(waiting) = world.in_tx(w, decisions.read(d, _, "deploy-60"))
+  let assert Ok(waiting) =
+    world.in_tx(w, decisions.read(d, _, proposing.key_of("deploy-60")))
   assert occurrence.verdicts(waiting) == []
   assert world.all(w.db, "deployed") == []
   let assert Ok(approved) = decide_on(w, d, shown, deploy_9(), [])

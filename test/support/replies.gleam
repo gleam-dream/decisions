@@ -45,13 +45,13 @@ pub fn desk() -> Desk(String, Ordinary, Tx) {
 /// A proposal for `key`.
 pub fn proposal(key: String) -> proposing.Proposed(String) {
   proposing.proposal(
-    trigger: Trigger("mixed", key),
+    trigger: Trigger("replies", key),
     about: Subject("person", key),
-    context: Manifest(refs: [], renderer: "mixed-1"),
+    context: Manifest(refs: [], renderer: "replies-1"),
     recommending: Recommendation(
       output: "hello " <> key,
-      by: Rules("mixed", "1"),
-      explanation: RuleFired("mixed"),
+      by: Rules("replies", "1"),
+      explanation: RuleFired("replies"),
       signals: [],
       reads: vocabulary.no_reads,
     ),
@@ -64,7 +64,7 @@ pub fn expectation(
   by: decisions.Deadline,
 ) -> decisions.Expectation {
   decisions.expectation(
-    trigger: Trigger("mixed", key),
+    trigger: Trigger("replies", key),
     about: Subject("person", key),
     recommend_by: by,
     tries: proposing.tries(20),

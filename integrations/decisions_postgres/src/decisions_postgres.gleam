@@ -51,6 +51,8 @@
 //// | At most one release per occurrence | Unique index `decisions_entries_one_release` on released entries |
 //// | Only known entry kinds | Check `decisions_entries_kind`, equal to `decisions/entry.kinds` |
 //// | Only known head statuses | Check `decisions_occurrences_status`, equal to `decisions/store.statuses` |
+//// | A head holds how it ended exactly when it is expired, and a last failure exactly when it has failed attempts | Checks `decisions_occurrences_ended` and `decisions_occurrences_last_failure` |
+//// | A schema an earlier release made is never taken as this one | The version table, `decisions_postgres_migrations`, has a name no earlier release used, so on such a schema the baseline fails on its existing tables |
 //// | One admission per id, under concurrent deliveries | `load` locks the head row, or an advisory lock on the id when there is no row yet |
 //// | A tool that writes and refuses leaves nothing | `atomically` is a savepoint |
 //// | The store's clock | `clock_timestamp()` at the moment of the call (never `now()`, the transaction's start), truncated to the millisecond that entries keep |
@@ -107,8 +109,9 @@
 //// `search_path` and are named without a schema, so every connection that
 //// uses the port must resolve them through its `search_path`.
 
-import decisions.{type Card, type Desk, type Ordinary, type Refusal}
+import decisions.{type Card, type Desk, type Key, type Ordinary, type Refusal}
 import decisions/ending
+import decisions/key
 import decisions/model
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{
@@ -326,8 +329,11 @@ fn in_transaction(
 ///   the queue rows and a `NOTIFY` on channel `decisions_changed`. The
 ///   database refuses a repeated sequence number, a gap and a second
 ///   release, which the port reports as `store.Conflict`. An occurrence id
-///   or point name longer than `max_name_bytes` (255) is refused at once
-///   with a `store.Conflict` that says so. With no entries, the head is
+///   or point name longer than `decisions/key.max_bytes` (255), the
+///   longest key, is refused at once with a `store.Conflict` that says so,
+///   so that the `NOTIFY` payload, which PostgreSQL limits to 8 000 bytes,
+///   stays bounded; so is a first entry that holds no trigger, since every
+///   record begins with its expectation. With no entries, the head is
 ///   replaced. It also writes the head's ending, failed attempts and
 ///   last failure.
 /// - `schedule` keeps the pending wake-ups whose time is still wanted,
@@ -389,13 +395,6 @@ fn load(
   |> sql.run(tx)
 }
 
-/// The longest occurrence id and point name the store keeps, in bytes.
-/// Checked before every append (and by the constraints
-/// `decisions_occurrences_id_length` and `decisions_occurrences_point_length`)
-/// so that the `NOTIFY` payload, which PostgreSQL limits to 8 000 bytes,
-/// stays bounded.
-pub const max_name_bytes = 255
-
 fn append(
   tx: pog.Connection,
   id: String,
@@ -408,16 +407,19 @@ fn append(
       <> " is "
       <> int.to_string(string.byte_size(value))
       <> " bytes; the store keeps at most "
-      <> int.to_string(max_name_bytes),
+      <> int.to_string(key.max_bytes),
     )
   }
   case
-    string.byte_size(id) > max_name_bytes,
-    string.byte_size(head.point) > max_name_bytes
+    string.byte_size(id) > key.max_bytes,
+    string.byte_size(head.point) > key.max_bytes,
+    begins_untriggered(entries)
   {
-    True, _ -> Error(too_long("the occurrence id", id))
-    _, True -> Error(too_long("the point name", head.point))
-    False, False ->
+    True, _, _ -> Error(too_long("the occurrence id", id))
+    _, True, _ -> Error(too_long("the point name", head.point))
+    _, _, True ->
+      Error(store.Conflict("the record's first entry holds no trigger"))
+    False, False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
         "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
@@ -446,7 +448,10 @@ fn append(
         fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
         head.last_failure,
       ))
-      |> pog.parameter(pog.nullable(pog.text, first_trigger(entries)))
+      |> pog.parameter(pog.nullable(
+        pog.text,
+        first_trigger(entries) |> option.from_result,
+      ))
       |> sql.run(tx)
       |> result.replace(Nil)
   }
@@ -459,9 +464,9 @@ fn append(
 /// JSON text it keeps whatever the trigger holds. The event is parsed as
 /// an exact value and only its `trigger` member is decoded, so an output
 /// `gleam/json` refuses (a number past a float's range, `1e400`) does not
-/// hide it. `None` when the entries do not begin the record, or the first
-/// holds no trigger.
-fn first_trigger(entries: List(Stored)) -> Option(String) {
+/// hide it. `Error(Nil)` when the entries do not begin the record, or the
+/// first holds no trigger.
+fn first_trigger(entries: List(Stored)) -> Result(String, Nil) {
   case entries {
     [Stored(seq: 1, event:, ..), ..] ->
       value.parse(event, value.unlimited())
@@ -477,8 +482,15 @@ fn first_trigger(entries: List(Stored)) -> Option(String) {
         |> result.replace_error(Nil)
       })
       |> result.map(fn(trigger) { json.to_string(wire.trigger(trigger)) })
-      |> option.from_result
-    _ -> None
+    _ -> Error(Nil)
+  }
+}
+
+/// Whether `entries` begin a record with an entry that holds no trigger.
+fn begins_untriggered(entries: List(Stored)) -> Bool {
+  case entries {
+    [Stored(seq: 1, ..), ..] -> first_trigger(entries) == Error(Nil)
+    _ -> False
   }
 }
 
@@ -679,11 +691,8 @@ fn atomically(
 /// occurrence does not delay it, and what it returns may be out of date a
 /// moment later. A verb reads the record again under its lock, and no verb
 /// takes a head, so a decision is never made on what this returned.
-pub fn head(
-  db: Pool,
-  occurrence id: String,
-) -> Result(Option(Head), StoreError) {
-  head_in(sql.pool_connection(db), id)
+pub fn head(db: Pool, occurrence id: Key) -> Result(Option(Head), StoreError) {
+  head_in(sql.pool_connection(db), key.to_string(id))
 }
 
 fn head_in(
@@ -817,7 +826,7 @@ pub fn describe_migrate_error(error: MigrateError) -> String {
 
 /// Bring the tables up to date: apply, in one transaction, each numbered
 /// migration not applied yet, and record each in
-/// `decisions_schema_migrations`. Safe to run again and from several nodes
+/// `decisions_postgres_migrations`. Safe to run again and from several nodes
 /// at once: an advisory lock serialises them, and a later one finds
 /// nothing to do. A database migrated further by a newer version of this
 /// package is left as it is.
@@ -838,7 +847,9 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
     use Nil <- result.try(run("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
     use Nil <- result.try(run(migrations.lock))
     use marked <- result.try(
-      pog.query("SELECT to_regclass('decisions_schema_migrations') IS NOT NULL")
+      pog.query(
+        "SELECT to_regclass('decisions_postgres_migrations') IS NOT NULL",
+      )
       |> pog.returning(decode.at([0], decode.bool))
       |> pog.execute(tx)
       |> result.map(fn(returned) { returned.rows == [True] }),
@@ -847,7 +858,7 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
       False -> Ok(0)
       True ->
         pog.query(
-          "SELECT coalesce(max(version), 0) FROM decisions_schema_migrations",
+          "SELECT coalesce(max(version), 0) FROM decisions_postgres_migrations",
         )
         |> pog.returning(decode.at([0], decode.int))
         |> pog.execute(tx)
@@ -1094,10 +1105,10 @@ pub fn decide_with(
 /// by itself.
 pub fn set_aside(
   db: Pool,
-  occurrence id: String,
+  occurrence id: Key,
   because reason: String,
 ) -> Result(Option(String), StoreError) {
-  occurrence_aside(sql.pool_connection(db), id, reason)
+  occurrence_aside(sql.pool_connection(db), key.to_string(id), reason)
 }
 
 fn occurrence_aside(
@@ -2183,7 +2194,7 @@ pub fn with_settlement(
 /// in `decisions.DeskRefused`, and the application's own failure, such as
 /// a call to another system, in `decisions.ApplicationFailed`.
 pub type Follower =
-  #(String, fn(Tx, String) -> Result(Nil, decisions.HandlerFailure))
+  #(String, fn(Tx, Key) -> Result(Nil, decisions.HandlerFailure))
 
 /// The Grind worker that delivers settlement notices to what follows them.
 /// Register it with the follower of every point named with `following`.
@@ -2351,7 +2362,7 @@ fn notice_one(
             NoticeLocked -> {
               // A follower that raises is an application failure.
               let followed = case
-                sql.rescue(fn() { follow(Tx(tx), input.occurrence) })
+                sql.rescue(fn() { follow(Tx(tx), key.stored(input.occurrence)) })
               {
                 Ok(followed) -> followed
                 Error(raised) ->

@@ -20,15 +20,19 @@
 //// on a page may be decided by someone else a moment later; the verdict
 //// then gets `decisions.AlreadyDecided`, which the page cannot prevent.
 
+import decisions/key.{type Key}
 import decisions/model
 import decisions/store.{type Status}
-import decisions/vocabulary.{type Subject, type Trigger, type Validator, Subject}
+import decisions/vocabulary.{
+  type Subject, type Trigger, type Validator, Subject, Trigger,
+}
 import decisions/wire
 import decisions_postgres.{type Pool}
 import decisions_postgres/internal/sql
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/time/timestamp.{type Timestamp}
@@ -37,7 +41,7 @@ import pog
 /// One card in a validator's queue.
 pub type Queued {
   Queued(
-    occurrence: String,
+    occurrence: Key,
     point: String,
     /// When its validity ends; `None` when it has none.
     due: Option(Timestamp),
@@ -91,7 +95,12 @@ fn page_of(
 ) -> Result(List(Queued), pog.QueryError) {
   let #(start, due, arrived, id) = case after {
     None -> #(True, None, timestamp.unix_epoch, "")
-    Some(last) -> #(False, last.due, last.arrived, last.occurrence)
+    Some(last) -> #(
+      False,
+      last.due,
+      last.arrived,
+      key.to_string(last.occurrence),
+    )
   }
   let only_point = case point {
     Some(_) -> "AND a.point = $8"
@@ -136,7 +145,7 @@ fn page_of(
   }
   query
   |> pog.returning({
-    use occurrence <- decode.field(0, decode.string)
+    use occurrence <- decode.field(0, key_column())
     use point <- decode.field(1, decode.string)
     use due <- decode.field(2, decode.optional(sql.time()))
     use arrived <- decode.field(3, sql.time())
@@ -172,7 +181,7 @@ pub fn counts(db: Pool, point: String) -> Result(List(Count), pog.QueryError) {
 /// An occurrence as its head describes it.
 pub type Summary {
   Summary(
-    occurrence: String,
+    occurrence: Key,
     point: String,
     status: Status,
     arrived: Timestamp,
@@ -200,7 +209,7 @@ pub fn about(
   |> pog.parameter(pog.text(subject.id))
   |> pog.parameter(pog.int(limit))
   |> pog.returning({
-    use occurrence <- decode.field(0, decode.string)
+    use occurrence <- decode.field(0, key_column())
     use point <- decode.field(1, decode.string)
     use status <- decode.field(2, decisions_postgres.status_decoder())
     use arrived <- decode.field(3, sql.time())
@@ -219,7 +228,7 @@ pub fn review_queue(
   db: Pool,
   point: String,
   limit limit: Int,
-) -> Result(List(String), pog.QueryError) {
+) -> Result(List(Key), pog.QueryError) {
   pog.query(
     "SELECT id FROM decisions_occurrences
      WHERE point = $1 AND review_pending
@@ -227,7 +236,7 @@ pub fn review_queue(
   )
   |> pog.parameter(pog.text(point))
   |> pog.parameter(pog.int(limit))
-  |> pog.returning(decode.at([0], decode.string))
+  |> pog.returning(decode.at([0], key_column()))
   |> rows(db)
 }
 
@@ -266,7 +275,7 @@ pub fn occurrences_of(
   db: Pool,
   point point: String,
   limit limit: Int,
-  after after: Option(String),
+  after after: Option(Key),
 ) -> Result(List(Summary), pog.QueryError) {
   pog.query(
     "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due)
@@ -275,7 +284,9 @@ pub fn occurrences_of(
      ORDER BY point, id LIMIT $3",
   )
   |> pog.parameter(pog.text(point))
-  |> pog.parameter(pog.text(option.unwrap(after, "")))
+  |> pog.parameter(pog.text(
+    option.map(after, key.to_string) |> option.unwrap(""),
+  ))
   |> pog.parameter(pog.int(limit))
   |> pog.returning(summary_decoder())
   |> rows(db)
@@ -301,7 +312,7 @@ pub fn pending(
 ) -> Result(List(Summary), pog.QueryError) {
   let #(start, arrived, id) = case after {
     None -> #(True, timestamp.unix_epoch, "")
-    Some(last) -> #(False, last.arrived, last.occurrence)
+    Some(last) -> #(False, last.arrived, key.to_string(last.occurrence))
   }
   pog.query(
     "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due)
@@ -325,12 +336,10 @@ pub fn pending(
 /// expectation not yet recommended.
 pub type Expectation {
   Expectation(
-    key: String,
+    key: Key,
     subject: Subject,
-    /// The trigger of the record's first entry: every record the desk
-    /// writes has one; `None` only on a record written through the port
-    /// whose first entry holds none.
-    trigger: Option(Trigger),
+    /// The trigger of the record's first entry, its expectation's.
+    trigger: Trigger,
     /// When it lapses.
     recommend_by: Timestamp,
     /// Its failed attempts, and the last one's cause.
@@ -354,7 +363,7 @@ pub fn expectations(
 ) -> Result(List(Expectation), pog.QueryError) {
   let #(start, due, id) = case after {
     None -> #(True, None, "")
-    Some(last) -> #(False, Some(last.recommend_by), last.key)
+    Some(last) -> #(False, Some(last.recommend_by), key.to_string(last.key))
   }
   pog.query(
     "SELECT id, subject_kind, subject_id, first_trigger,
@@ -373,10 +382,13 @@ pub fn expectations(
   |> pog.parameter(pog.text(id))
   |> pog.parameter(pog.int(limit))
   |> pog.returning({
-    use key <- decode.field(0, decode.string)
+    use key <- decode.field(0, key_column())
     use kind <- decode.field(1, decode.string)
     use subject_id <- decode.field(2, decode.string)
-    use trigger <- decode.field(3, json_column(wire.trigger_decoder()))
+    use trigger <- decode.field(
+      3,
+      json_text(wire.trigger_decoder(), Trigger("", "")),
+    )
     use recommend_by <- decode.field(4, sql.time())
     use attempts <- decode.field(5, decode.int)
     use last_failure <- decode.field(6, json_column(model.cause_decoder()))
@@ -390,6 +402,21 @@ pub fn expectations(
     ))
   })
   |> rows(db)
+}
+
+/// A column holding a record's id, which only a key was written as.
+fn key_column() -> decode.Decoder(Key) {
+  decode.string |> decode.map(key.stored)
+}
+
+/// A column of JSON text, decoded with `inner`; `zero` stands in for a
+/// value that does not decode.
+fn json_text(inner: decode.Decoder(a), zero: a) -> decode.Decoder(a) {
+  use text <- decode.then(decode.string)
+  case json.parse(text, inner) {
+    Ok(value) -> decode.success(value)
+    Error(_) -> decode.failure(zero, "a JSON column")
+  }
 }
 
 /// A nullable column of JSON text, decoded with `inner`.
@@ -408,7 +435,7 @@ fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
 /// An occurrence that settled, and when its settlement was recorded.
 pub type Settlement {
   Settlement(
-    occurrence: String,
+    occurrence: Key,
     point: String,
     /// The status it settled in, as its head holds it now.
     status: Status,
@@ -475,7 +502,7 @@ pub fn settled_since(
   |> pog.parameter(sql.at(since))
   |> pog.parameter(pog.int(limit))
   |> pog.returning({
-    use occurrence <- decode.field(0, decode.string)
+    use occurrence <- decode.field(0, key_column())
     use point <- decode.field(1, decode.string)
     use status <- decode.field(2, decisions_postgres.status_decoder())
     use at <- decode.field(3, sql.time())
@@ -493,7 +520,7 @@ pub fn settled_since(
 }
 
 fn summary_decoder() -> decode.Decoder(Summary) {
-  use occurrence <- decode.field(0, decode.string)
+  use occurrence <- decode.field(0, key_column())
   use point <- decode.field(1, decode.string)
   use status <- decode.field(2, decisions_postgres.status_decoder())
   use arrived <- decode.field(3, sql.time())
@@ -508,15 +535,15 @@ fn summary_decoder() -> decode.Decoder(Summary) {
 /// Index: the primary key of `decisions_occurrences`.
 pub fn positions(
   db: Pool,
-  ids: List(String),
-) -> Result(List(#(String, Int)), pog.QueryError) {
+  ids: List(Key),
+) -> Result(List(#(Key, Int)), pog.QueryError) {
   pog.query(
     "SELECT id, last_seq FROM decisions_occurrences
      WHERE id = ANY ($1::text[]) ORDER BY id",
   )
-  |> pog.parameter(pog.array(pog.text, ids))
+  |> pog.parameter(pog.array(pog.text, list.map(ids, key.to_string)))
   |> pog.returning({
-    use id <- decode.field(0, decode.string)
+    use id <- decode.field(0, key_column())
     use seq <- decode.field(1, decode.int)
     decode.success(#(id, seq))
   })
@@ -525,7 +552,7 @@ pub fn positions(
 
 /// An occurrence set aside because its record does not decode.
 pub type Aside {
-  Aside(occurrence: String, point: String, reason: String, at: Timestamp)
+  Aside(occurrence: Key, point: String, reason: String, at: Timestamp)
 }
 
 /// The occurrences set aside (`decisions_postgres.set_aside`), the most
@@ -545,7 +572,7 @@ pub fn set_aside(
   )
   |> pog.parameter(pog.int(limit))
   |> pog.returning({
-    use occurrence <- decode.field(0, decode.string)
+    use occurrence <- decode.field(0, key_column())
     use point <- decode.field(1, decode.string)
     use reason <- decode.field(2, decode.string)
     use at <- decode.field(3, sql.time())

@@ -56,7 +56,9 @@ pub fn submit_expects_the_key_and_queues_its_job_once_test() {
   assert decisions.attempt_number(first) == 1
   // Admitted again, the key is expected already: no second job.
   let assert Ok(decisions.Open(_)) = submit(s, desk, "k-1")
-  assert list.map(store.entries(s, "k-1"), fn(stored) { stored.kind })
+  assert list.map(store.entries(s, lab.key_of("k-1")), fn(stored) {
+      stored.kind
+    })
     == ["expected"]
   assert queued(s) == [lab.key_of("k-1")]
 }
@@ -206,7 +208,9 @@ pub fn a_trigger_set_aside_abandons_its_key_test() {
     store.transaction(s, decisions.read_record(desk, _, key: lab.key_of("k-6")))
   assert string.starts_with(reason, "set aside: ")
   assert list.length(attempts) == 2
-  assert list.map(store.entries(s, "k-6"), fn(stored) { stored.kind })
+  assert list.map(store.entries(s, lab.key_of("k-6")), fn(stored) {
+      stored.kind
+    })
     == ["expected", "attempt_failed", "attempt_failed", "expired"]
   assert list.length(store.notices(s)) == 1
 }
@@ -252,7 +256,8 @@ pub fn expectations_lists_the_keys_still_expected_test() {
       try: fn(_) { decisions.Abandon("moot") },
     )
   let first = store.expectations(s, point: name, limit: 2, after: None)
-  assert list.map(first, fn(listed) { listed.key }) == ["soon", "middle"]
+  assert list.map(first, fn(listed) { decisions.key_to_string(listed.key) })
+    == ["soon", "middle"]
   let assert [soon, middle] = first
   assert soon.trigger == Some(Trigger("lab", "soon"))
   assert soon.subject == lab.ana
@@ -260,7 +265,8 @@ pub fn expectations_lists_the_keys_still_expected_test() {
   assert middle.attempts == 1
   assert middle.last_failure == Some(model.Raised("down"))
   let next = store.expectations(s, point: name, limit: 2, after: Some(middle))
-  assert list.map(next, fn(listed) { listed.key }) == ["late"]
+  assert list.map(next, fn(listed) { decisions.key_to_string(listed.key) })
+    == ["late"]
   assert store.expectations(s, point: "submit.elsewhere", limit: 5, after: None)
     == []
 }

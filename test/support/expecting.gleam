@@ -232,7 +232,8 @@ pub fn newer_attempt(w: World) -> Attempt {
 }
 
 pub fn kinds(w: World) -> List(String) {
-  memory.entries(w.db, key) |> list.map(fn(stored) { stored.kind })
+  memory.entries(w.db, proposing.key_of(key))
+  |> list.map(fn(stored) { stored.kind })
 }
 
 pub fn notices(w: World) -> Int {
@@ -246,7 +247,7 @@ pub fn wake_times(w: World) -> List(Timestamp) {
 }
 
 pub fn head(w: World) -> store.Head {
-  let assert Ok(head) = list.key_find(memory.heads(w.db), key)
+  let assert Ok(head) = list.key_find(memory.heads(w.db), proposing.key_of(key))
   head
 }
 

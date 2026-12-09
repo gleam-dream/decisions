@@ -101,7 +101,7 @@ pub fn the_dispatcher_killed_mid_delivery_loses_nothing_test() {
       }
       _ -> Nil
     }
-    store.add(tx, "followed", known.id)
+    store.add(tx, "followed", decisions.key_to_string(known.id))
     Ok(Nil)
   }
   let assert Ok(_) =
@@ -231,7 +231,7 @@ pub fn a_verdict_is_followed_once_test() {
         points: [
           runtime.point(desk, settled: fn(tx, record) {
             let assert decisions.Begun(known) = record
-            store.add(tx, "followed", known.id)
+            store.add(tx, "followed", decisions.key_to_string(known.id))
             Ok(Nil)
           }),
         ],
@@ -253,7 +253,7 @@ pub fn a_verdict_is_followed_once_test() {
     store.transaction(s, lab.open_and_decide(
       desk,
       _,
-      "refund-1",
+      lab.key_of("refund-1"),
       lab.bia,
       Approve,
     ))
@@ -378,7 +378,7 @@ pub fn a_contended_store_is_retried_without_counting_test() {
         points: [
           runtime.point(flaky, settled: fn(tx, record) {
             let assert decisions.Begun(known) = record
-            store.add(tx, "followed", known.id)
+            store.add(tx, "followed", decisions.key_to_string(known.id))
             Ok(Nil)
           }),
         ],

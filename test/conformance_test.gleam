@@ -181,7 +181,7 @@ pub fn each_check_catches_its_broken_adapter_test() {
             && { pair.1 }.subject == subject
             && { pair.1 }.status != store.Released
           })
-          |> list.map(fn(pair) { pair.0 })
+          |> list.map(fn(pair) { decisions.key_to_string(pair.0) })
           |> list.sort(string.compare)
           |> Ok
         })

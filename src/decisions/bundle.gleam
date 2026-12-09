@@ -27,6 +27,7 @@
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
+import decisions/key.{type Key}
 import decisions/vocabulary.{type Item, type Reason}
 import decisions/wire.{type Codec}
 import gleam/bool
@@ -332,7 +333,7 @@ fn int_max(a: Int, b: Int) -> Int {
 /// added twice) is found then, and refused.
 pub opaque type Judgment(o) {
   Judgment(
-    occurrence: String,
+    occurrence: Key,
     seen: Int,
     /// What the operator did, the latest first.
     acts: List(Act(o)),
@@ -390,13 +391,13 @@ pub type JudgmentFault {
 /// A judgment that names nothing yet, answering the showing numbered
 /// `seen` of the occurrence named. `decisions.judging(card)` starts one
 /// from a card; given with another card it is refused.
-pub fn judging(occurrence occurrence: String, seen seen: Int) -> Judgment(o) {
+pub fn judging(occurrence occurrence: Key, seen seen: Int) -> Judgment(o) {
   Judgment(occurrence:, seen:, acts: [])
 }
 
 /// The showing a judgment answers: the occurrence and the sequence number
 /// of the card's `opened` entry.
-pub fn showing(judgment: Judgment(o)) -> #(String, Int) {
+pub fn showing(judgment: Judgment(o)) -> #(Key, Int) {
   #(judgment.occurrence, judgment.seen)
 }
 

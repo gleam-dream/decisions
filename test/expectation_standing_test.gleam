@@ -9,6 +9,7 @@ import decisions.{
   Recommended,
 }
 import decisions/ending.{DeadlinePassed, Superseded}
+import decisions/key.{type Key}
 import decisions/memory
 import decisions/model
 import decisions/occurrence
@@ -145,12 +146,12 @@ fn open15(w: World) -> Attempt {
   opened(expect(w, expectation(decisions.Within(minutes(15)))))
 }
 
-fn kinds_of(w: World, id: String) -> List(String) {
+fn kinds_of(w: World, id: Key) -> List(String) {
   memory.entries(w.db, id) |> list.map(fn(stored) { stored.kind })
 }
 
 fn kinds(w: World) -> List(String) {
-  kinds_of(w, key)
+  kinds_of(w, proposing.key_of(key))
 }
 
 fn notices(w: World) -> Int {
@@ -164,7 +165,7 @@ fn wake_times(w: World) -> List(Timestamp) {
 }
 
 fn head(w: World) -> store.Head {
-  let assert Ok(head) = list.key_find(memory.heads(w.db), key)
+  let assert Ok(head) = list.key_find(memory.heads(w.db), proposing.key_of(key))
   head
 }
 
@@ -368,7 +369,7 @@ pub fn s05_an_earlier_decided_by_clamps_recommend_by_test() {
   assert head(w).due == Some(t(minutes(30)))
   assert wake_times(w) == [t(minutes(30))]
   // Both deadlines are stored, each in its own member.
-  let assert [stored] = memory.entries(w.db, key)
+  let assert [stored] = memory.entries(w.db, proposing.key_of(key))
   assert string.contains(stored.event, "\"recommend_by\"")
   assert string.contains(stored.event, "\"decide_by\"")
   let assert Ok(decisions.NotBegun(pending)) = read(w)
@@ -805,7 +806,11 @@ pub fn s12_a_lost_wake_up_is_made_good_by_attempt_test() {
   assert notices(w) == 1
   let assert Ok(Ended(DeadlinePassed)) = attempt(w)
   assert kinds(w) == ["expected", "expired"]
-  assert world.in_tx(w, decisions.wake(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.wake(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Ok(decisions.NothingDue)
   assert notices(w) == 1
   invariants(w)
@@ -818,7 +823,7 @@ fn superseded_in_flight(outcome) {
   let a = open15(w)
   let assert Ok(supersession) =
     world.in_tx(w, decisions.happened(desk(), _, "newer_message", about: ana))
-  assert supersession.not_begun == [key]
+  assert supersession.not_begun == [proposing.key_of(key)]
   let written = kinds(w)
   assert written == ["expected", "expired"]
   let assert Ok(Ended(Superseded("newer_message"))) = settle(w, a, outcome)
@@ -886,7 +891,7 @@ pub fn s14_a_try_settled_after_an_abandon_is_kept_late_test() {
       expectation: expectation(decisions.Within(minutes(15))),
       proposal: proposing.bare(proposal()),
     ))
-    == Ok(Ended(ending.Abandoned("customer left")))
+    == Ok(decisions.OnceEnded(ending.Abandoned("customer left")))
   let assert Ok(Recommended(occ)) =
     settle(w, a, Recommend(proposing.bare(proposal())))
   assert occ.status == occurrence.Expired(ending.Abandoned("customer left"))
@@ -964,7 +969,7 @@ pub fn s15_gave_up_records_and_ends_in_one_write_test() {
   let a2 = opened(settle(w, a1, failed()))
   let assert Ok(Ended(ending.GaveUp(_))) = settle(w, a2, gave_up())
   assert kinds(w) == ["expected", "attempt_failed", "attempt_failed", "expired"]
-  let assert [_, _, third, fourth] = memory.entries(w.db, key)
+  let assert [_, _, third, fourth] = memory.entries(w.db, proposing.key_of(key))
   // One write: the failure and the ending carry the same instant.
   assert third.at == fourth.at
   assert notices(w) == 1
@@ -1141,7 +1146,7 @@ pub fn recommend_once_on_an_expected_key_is_its_redelivery_test() {
       expectation: expectation(decisions.Within(minutes(15))),
       proposal: proposing.bare(proposal()),
     ))
-    == Ok(Ended(ending.Abandoned("moot")))
+    == Ok(decisions.OnceEnded(ending.Abandoned("moot")))
 }
 
 /// An entry is stamped when the desk wrote it, also an expiry written late
@@ -1153,7 +1158,7 @@ pub fn a_lazily_written_expiry_is_stamped_when_it_was_written_test() {
   let _ = open15(w)
   world.at(w, duration.hours(5))
   let assert Ok(Ended(DeadlinePassed)) = attempt(w)
-  let assert [_, expired] = memory.entries(w.db, key)
+  let assert [_, expired] = memory.entries(w.db, proposing.key_of(key))
   assert expired.kind == "expired"
   assert expired.at == t(duration.hours(5))
   let assert Ok(decisions.NotBegun(pending)) = read(w)

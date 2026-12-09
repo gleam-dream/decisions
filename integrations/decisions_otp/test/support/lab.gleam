@@ -181,6 +181,12 @@ pub fn recommend(
         ),
         proposal:,
       )
+      |> result.map(fn(once) {
+        case once {
+          decisions.OnceRecommended(known) -> decisions.Recommended(known)
+          decisions.OnceEnded(cause) -> decisions.Ended(cause)
+        }
+      })
     other -> other
   }
   case standing {
@@ -194,7 +200,7 @@ pub fn recommend(
 pub fn open_and_decide(
   desk: Desk(String, Ordinary, Tx),
   tx: Tx,
-  id: String,
+  id: decisions.Key,
   validator: vocabulary.Validator,
   verdict: vocabulary.Verdict(String),
 ) -> Result(Occurrence(String), decisions.Refusal) {

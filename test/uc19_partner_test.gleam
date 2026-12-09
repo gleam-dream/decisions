@@ -4,6 +4,7 @@
 
 import decisions.{type Desk, type Ordinary}
 import decisions/ending.{DeadlinePassed}
+import decisions/key.{type Key}
 import decisions/memory.{type Tx}
 import decisions/model
 import decisions/occurrence
@@ -16,6 +17,7 @@ import gleam/result
 import gleam/time/duration
 import support/payout.{Payout}
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 const risk_service = Validator(subject: "risk-service", holds: ["partner-risk"])
@@ -32,7 +34,7 @@ fn desk() -> Desk(payout.Payout, Ordinary, Tx) {
 }
 
 /// Our side, outbound: open the card for the partner and send the document.
-fn send_card(w: World, id: String) -> String {
+fn send_card(w: World, id: Key) -> String {
   let assert Ok(text) =
     world.in_tx(w, fn(tx) {
       use card <- result.try(world.open(desk(), tx, id, risk_service))
@@ -108,7 +110,7 @@ pub fn a_callback_that_arrives_twice_decides_once_test() {
       payout: Payout("clinica-x", 50_000),
     ))
   let #(ticket, answer) = partner_decides(send_card(w, waiting.id))
-  assert ticket.occurrence == "payout-30"
+  assert ticket.occurrence == proposing.key_of("payout-30")
 
   assert callback(w, ticket, answer) == Ok("released")
   // The same callback again: the verdict stood, and nothing ran twice.

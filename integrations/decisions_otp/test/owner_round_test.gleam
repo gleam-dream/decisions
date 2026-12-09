@@ -75,7 +75,9 @@ pub fn a_try_that_abandons_ends_its_key_test() {
       try: fn(_) { decisions.Abandon("a later trigger arrived") },
     )
     == Ok(decisions.Ended(ending.Abandoned("a later trigger arrived")))
-  assert list.map(store.entries(s, "k-1"), fn(stored) { stored.kind })
+  assert list.map(store.entries(s, lab.key_of("k-1")), fn(stored) {
+      stored.kind
+    })
     == ["expected", "expired"]
   assert list.length(store.notices(s)) == 1
 }
@@ -153,7 +155,9 @@ pub fn the_runtime_delivers_a_failed_try_again_test() {
     )
   assert lab.wait_until(
     fn() {
-      list.map(store.entries(s, "check-1"), fn(stored) { stored.kind })
+      list.map(store.entries(s, lab.key_of("check-1")), fn(stored) {
+        stored.kind
+      })
       |> list.contains("recommended")
       && store.backlog(s).claim_trigger() == Ok(None)
     },
@@ -162,12 +166,16 @@ pub fn the_runtime_delivers_a_failed_try_again_test() {
   lab.stop_runtime(tree)
   // Two failed tries with three attempts allowed: delivered again, not
   // set aside; the abandoned one is done.
-  assert list.map(store.entries(s, "check-1"), fn(stored) { stored.kind })
+  assert list.map(store.entries(s, lab.key_of("check-1")), fn(stored) {
+      stored.kind
+    })
     == [
       "expected", "attempt_failed", "attempt_failed", "recommended",
       "policy_applied",
     ]
-  assert list.map(store.entries(s, "skip-1"), fn(stored) { stored.kind })
+  assert list.map(store.entries(s, lab.key_of("skip-1")), fn(stored) {
+      stored.kind
+    })
     == ["expected", "expired"]
   assert store.backlog(s).aside() == Ok([])
 }
@@ -202,7 +210,7 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
       isolated.model(undecodable, within: duration.seconds(1), heap: lab.heap()),
     )
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
-    store.transaction(s, decisions.read(desk, _, occurrence: "ev-1"))
+    store.transaction(s, decisions.read(desk, _, occurrence: lab.key_of("ev-1")))
   assert recorded.failure.evidence == [exchange]
 }
 
@@ -251,7 +259,9 @@ pub fn a_key_superseded_while_its_model_runs_records_nothing_test() {
     })
   let assert Ok(decisions.Ended(ending.Superseded("superseded"))) =
     work(s, desk, "sw-1", superseding)
-  assert list.map(store.entries(s, "sw-1"), fn(stored) { stored.kind })
+  assert list.map(store.entries(s, lab.key_of("sw-1")), fn(stored) {
+      stored.kind
+    })
     == ["expected", "expired"]
   assert store.queue(s, "finance") == []
 }
@@ -347,7 +357,11 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
       model.new(fn(_, _) {
         store.advance(s, duration.minutes(2))
         let assert Ok(decisions.LapsedBefore(_)) =
-          store.transaction(s, decisions.wake(desk, _, occurrence: "lr-1"))
+          store.transaction(s, decisions.wake(
+            desk,
+            _,
+            occurrence: lab.key_of("lr-1"),
+          ))
         Ok(answer())
       }),
     )

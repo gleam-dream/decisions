@@ -147,7 +147,7 @@ pub fn arrive(
       ),
     ),
   ))
-  |> result.map(clinic.recommended)
+  |> result.try(clinic.recommended)
 }
 
 // snips-end: autonomy-ladder

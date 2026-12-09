@@ -137,7 +137,7 @@ pub fn run() -> List(#(String, ReadTally)) {
           decisions.open(
             first_point.desk(),
             tx,
-            occurrence: fee,
+            occurrence: clinic.key(fee),
             by: clinic.bia,
             latest: fn(r) { r.revision },
           ),

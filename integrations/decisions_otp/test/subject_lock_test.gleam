@@ -51,7 +51,7 @@ pub fn a_lock_id_holds_nothing_test() {
   process.send(gate, Nil)
   let assert Ok(loaded) = process.receive(waited, 5000)
   assert loaded >= released
-  assert store.entries(s, lock) == []
+  assert store.entries(s, lab.key_of(lock)) == []
   assert store.heads(s) == []
   assert store.transaction(s, store.port().waiting(_, "p", about)) == Ok([])
   assert store.queue(s, "finance") == []

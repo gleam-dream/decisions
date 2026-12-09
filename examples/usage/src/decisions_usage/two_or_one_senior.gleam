@@ -37,7 +37,11 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   )
 }
 
-pub fn approve(store: Memory, id: String, by validator: Validator) -> String {
+pub fn approve(
+  store: Memory,
+  id: decisions.Key,
+  by validator: Validator,
+) -> String {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
       decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
@@ -52,7 +56,7 @@ pub fn approve(store: Memory, id: String, by validator: Validator) -> String {
 
 // snips-end: either-several
 
-pub fn ask(store: Memory, fee: String) -> String {
+pub fn ask(store: Memory, fee: String) -> decisions.Key {
   let assert Ok(waiting) =
     memory.transaction(store, fn(tx) {
       decisions.recommend_once(
@@ -76,7 +80,7 @@ pub fn ask(store: Memory, fee: String) -> String {
           ),
         ),
       )
-      |> result.map(clinic.recommended)
+      |> result.try(clinic.recommended)
     })
   waiting.id
 }

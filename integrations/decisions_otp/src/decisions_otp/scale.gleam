@@ -22,6 +22,7 @@ import decisions/policy.{
   type Policy, AnyoneHolding, Never, PerCent, Proceed, When,
 }
 import decisions/store
+import decisions/tries as budget
 import decisions/vocabulary.{
   type Manifest, type Recommender, Approve, ApproveRejectOrCorrect, Assessment,
   Classifier, Manifest, Person, Recommendation, Ref, Right, RuleFired, Rules,
@@ -121,7 +122,7 @@ fn recommend(
   key: String,
   by: Recommender,
   value: Float,
-) -> Result(decisions.Standing(String), decisions.Refusal) {
+) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
   decisions.recommend_once(
     desk,
     tx,
@@ -130,7 +131,7 @@ fn recommend(
       trigger: Trigger(kind: "scale", id: key),
       about: ana,
       recommend_by: decisions.Within(duration.hours(24)),
-      tries: tries(),
+      tries: budget.plenty,
     ),
     proposal: decisions.proposal(
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "scale-1"),
@@ -143,6 +144,7 @@ fn recommend(
       ),
     ),
   )
+  |> result.try(recommended)
 }
 
 fn keys(prefix: String, count: Int) -> List(String) {
@@ -268,7 +270,7 @@ pub fn h2(
                   decisions.open(
                     desk,
                     tx,
-                    occurrence: key,
+                    occurrence: to_key(key),
                     by: validator,
                     latest: fn(ref) { ref.revision },
                   ),
@@ -317,7 +319,7 @@ pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
       within(target, decisions.assess(
         desk,
         _,
-        occurrence: key,
+        occurrence: to_key(key),
         finding: Assessment(
           finding: Right,
           evidence: Ref("audit", int.to_string(n), "1"),
@@ -332,7 +334,7 @@ pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
       list.try_each(numbers(1, 20), fn(_) {
         use known <- result.try(
           stress.transaction(target, fn(tx) {
-            decisions.read(desk, tx, occurrence: key)
+            decisions.read(desk, tx, occurrence: to_key(key))
             |> result.map_error(decisions.describe)
           }),
         )
@@ -397,7 +399,7 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
               trigger: Trigger(kind: "scale", id: int.to_string(n)),
               about: about,
               recommend_by: decisions.Within(duration.hours(24)),
-              tries: tries(),
+              tries: budget.plenty,
             ),
             proposal: decisions.proposal(
               context: Manifest(refs: [], renderer: "scale-1"),
@@ -532,7 +534,7 @@ pub fn h6(
     list.try_map(all, fn(key) {
       use known <- result.try(
         stress.transaction(target, fn(tx) {
-          decisions.read(desk, tx, occurrence: key)
+          decisions.read(desk, tx, occurrence: to_key(key))
           |> result.map_error(decisions.describe)
         }),
       )
@@ -640,7 +642,7 @@ pub fn moderation(
       within(target, decisions.assess(
         desk,
         _,
-        occurrence: id,
+        occurrence: to_key(id),
         finding: Assessment(
           finding: case n <= 30 {
             True -> Wrong(None)
@@ -677,7 +679,7 @@ fn read_all(
 ) -> Result(List(occurrence.Occurrence(String)), String) {
   list.try_map(posts, fn(n) {
     use tx <- stress.transaction(target)
-    decisions.read(desk, tx, occurrence: "post-" <> int.to_string(n))
+    decisions.read(desk, tx, occurrence: to_key("post-" <> int.to_string(n)))
     |> result.map_error(decisions.describe)
   })
 }
@@ -698,10 +700,12 @@ fn to_key(text: String) -> decisions.Key {
   key
 }
 
-/// The tries an expectation of this harness allows: more than it fails.
-fn tries() -> decisions.Tries {
-  case decisions.tries(20) {
-    Ok(tries) -> tries
-    Error(_) -> panic as "a positive count is at least one try"
+/// The occurrence a standing holds, or the ending that refuses it.
+fn recommended(
+  once: decisions.Once(String),
+) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
+  case once {
+    decisions.OnceRecommended(known) -> Ok(known)
+    decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
   }
 }

@@ -81,8 +81,10 @@ this order:
 
 The tables are named without a schema and resolved through the connection's
 `search_path`. An occurrence id and a point name are at most 255 bytes
-(`max_name_bytes`); a longer point name is refused with `Conflict`. A record's
-key is a `decisions.Key`, which already holds no more than that and no NUL.
+(`decisions/key.max_bytes`); a longer point name is refused with `Conflict`.
+A record's key is a `decisions.Key`, which already holds no more than that
+and no NUL, and every row of `decisions_postgres/queue` and every live change
+names its record by one.
 
 ### Lock waits and pog's 5-second checkout
 

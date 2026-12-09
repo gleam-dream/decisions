@@ -91,20 +91,33 @@ fn late_is_inert(ending: Ending) {
   assert memory.review_queue(w.db) == []
   // No card opens, and no ticket resumes.
   let assert Error(decisions.NotAwaiting) =
-    world.in_tx(w, world.open(desk(), _, key, world.caio_in_support))
+    world.in_tx(w, world.open(
+      desk(),
+      _,
+      proposing.key_of(key),
+      world.caio_in_support,
+    ))
   let assert Error(decisions.NeverShown) =
     world.in_tx(w, decisions.resume(
       desk(),
       _,
-      Ticket(occurrence: key, seen: list.length(written)),
+      Ticket(occurrence: proposing.key_of(key), seen: list.length(written)),
       by: world.caio_in_support,
     ))
   // wake: nothing due, now or a year on; nothing delivered.
-  assert world.in_tx(w, decisions.wake(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.wake(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Ok(decisions.NothingDue)
   world.at(w, duration.hours(24 * 365))
   assert deliver(w) == 0
-  assert world.in_tx(w, decisions.wake(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.wake(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Ok(decisions.NothingDue)
   // happened: not superseded again.
   let assert Ok(supersession) =
@@ -115,15 +128,26 @@ fn late_is_inert(ending: Ending) {
   let assert Error(_) =
     world.in_tx(
       w,
-      decisions.inform(desk(), _, occurrence: key, from: "x", facts: []),
+      decisions.inform(
+        desk(),
+        _,
+        occurrence: proposing.key_of(key),
+        from: "x",
+        facts: [],
+      ),
     )
   let assert Error(decisions.NotHeld) =
-    world.in_tx(w, decisions.withdraw(desk(), _, occurrence: key, by: "caio"))
+    world.in_tx(w, decisions.withdraw(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+      by: "caio",
+    ))
   let assert Error(decisions.NotReleased) =
     world.in_tx(w, decisions.report(
       desk(),
       _,
-      occurrence: key,
+      occurrence: proposing.key_of(key),
       effect: vocabulary.NotPerformed("x"),
     ))
   // Every other verb on the key answers the late occurrence, writing nothing.
@@ -150,7 +174,7 @@ fn late_is_inert(ending: Ending) {
   assert sent(w) == []
   // read and read_record answer the expired occurrence.
   let assert Ok(known) =
-    world.in_tx(w, decisions.read(desk(), _, occurrence: key))
+    world.in_tx(w, decisions.read(desk(), _, occurrence: proposing.key_of(key)))
   assert known.status == occurrence.Expired(cause)
   let assert Ok(decisions.Begun(begun)) = read(w)
   assert begun.status == occurrence.Expired(cause)
@@ -178,13 +202,13 @@ pub fn late_after_an_unwritten_lapse_is_inert_test() {
 pub fn recommend_once_after_a_give_up_writes_nothing_test() {
   let w = world.new()
   let _ = ended(w, GaveUpBy)
-  assert world.in_tx(w, proposing.recommend_once_standing(
+  assert world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key:,
       proposal: proposal(),
     ))
-    == Ok(Ended(ending.GaveUp(expecting.gave_up_failure())))
+    == Error(decisions.EndedBefore(ending.GaveUp(expecting.gave_up_failure())))
   assert kinds(w) == ["expected", "attempt_failed", "expired"]
   assert notices(w) == 1
   invariants(w)
@@ -313,14 +337,22 @@ fn follower(ending: Ending, refused: decisions.Refusal) {
   assert notice == store.Notice(point: "exp.reply", occurrence: key)
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.ended == Some(cause)
-  assert world.in_tx(w, decisions.read(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.read(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Error(refused)
   case settle(w, a, Recommend(proposing.bare(proposal()))) {
     Ok(Recommended(late)) -> {
       assert late.status == occurrence.Expired(cause)
       let assert Ok(decisions.Begun(_)) = read(w)
       let assert Ok(known) =
-        world.in_tx(w, decisions.read(desk(), _, occurrence: key))
+        world.in_tx(w, decisions.read(
+          desk(),
+          _,
+          occurrence: proposing.key_of(key),
+        ))
       assert known.status == occurrence.Expired(cause)
     }
     Ok(Ended(Superseded(_))) -> Nil
@@ -358,7 +390,11 @@ pub fn follower_of_a_give_up_reads_a_give_up_test() {
   let w = world.new()
   let _ = open15(w)
   let assert Ok(Ended(_)) = abandon(w, "gave up")
-  assert world.in_tx(w, decisions.read(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.read(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Error(decisions.EndedBefore(ending.Abandoned("gave up")))
 }
 
@@ -385,7 +421,7 @@ pub fn audit_of_a_good_output_after_a_give_up_test() {
   world.at(w, minutes(4))
   let assert Ok(Recommended(late)) =
     settle(w, b, Recommend(proposing.bare(proposal())))
-  let stored = memory.entries(w.db, key)
+  let stored = memory.entries(w.db, proposing.key_of(key))
   assert list.map(stored, fn(s) { #(s.seq, s.kind) })
     == [
       #(1, "expected"),
@@ -449,7 +485,7 @@ pub fn coverage_counts_the_give_up_whatever_came_after_test() {
   let assert Ok(before) = read(w)
   assert learning.coverage([before])
     == learning.Coverage(
-      expected: 1,
+      records: 1,
       recommended_in_time: 0,
       superseded_before: 0,
       lapsed_before: 0,
@@ -475,7 +511,7 @@ pub fn an_assessment_of_a_late_output_counts_test() {
     world.in_tx(w, decisions.assess(
       desk(),
       _,
-      occurrence: key,
+      occurrence: proposing.key_of(key),
       finding: vocabulary.Assessment(
         finding: vocabulary.Right,
         evidence: vocabulary.Ref("audit", "a1", "1"),
@@ -522,7 +558,7 @@ pub fn an_older_try_gives_up_with_its_own_failure_test() {
   let assert [only] = pending.attempts
   assert only.failure == model.failure(model.Raised("provider timed out"))
   assert pending.ended == Some(ending.GaveUp(expecting.gave_up_failure()))
-  assert list.any(memory.entries(w.db, key), fn(s) {
+  assert list.any(memory.entries(w.db, proposing.key_of(key)), fn(s) {
     s.kind == "expired" && string.contains(s.event, "provider gone")
   })
 }

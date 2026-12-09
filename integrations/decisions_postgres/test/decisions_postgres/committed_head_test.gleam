@@ -16,7 +16,10 @@ pub fn a_committed_head_is_read_without_waiting_for_the_lock_test() {
   use env <- kit.run(name, s, kit.options(), [], [])
   let assert Ok(waiting) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  assert decisions_postgres.head(env.pool, occurrence: "no-such-occurrence")
+  assert decisions_postgres.head(
+      env.pool,
+      occurrence: kit.key_of("no-such-occurrence"),
+    )
     == Ok(None)
   // This transaction holds the occurrence's lock and has not committed;
   // the head is read on another connection of the pool, at once.

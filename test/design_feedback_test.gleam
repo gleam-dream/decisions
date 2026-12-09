@@ -2,6 +2,7 @@
 //// assessment before settlement, and one rule for what is judged.
 
 import decisions.{type Desk, type Ordinary, Gated}
+import decisions/key.{type Key}
 import decisions/learning.{Archive}
 import decisions/memory.{type Memory, type Tx}
 import decisions/model
@@ -84,7 +85,7 @@ fn propose(db: Memory, desk, output: String, by) -> Occurrence(String) {
   w
 }
 
-fn decide(db: Memory, desk, id: String, verdict) {
+fn decide(db: Memory, desk, id: Key, verdict) {
   memory.transaction(db, world.open_and_decide(desk, _, id, bia, verdict))
 }
 

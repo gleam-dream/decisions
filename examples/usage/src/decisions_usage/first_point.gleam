@@ -69,14 +69,14 @@ pub fn recommend(
     expectation:,
     proposal:,
   ))
-  |> result.map(clinic.recommended)
+  |> result.try(clinic.recommended)
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs
 /// here; if the tool refused, the whole transaction would roll back.
 pub fn approve(
   store: Memory,
-  id: String,
+  id: decisions.Key,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(

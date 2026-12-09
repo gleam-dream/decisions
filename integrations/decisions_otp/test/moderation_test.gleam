@@ -67,7 +67,7 @@ pub fn moderation_at_volume_test() {
       store.transaction(s, decisions.assess(
         desk,
         _,
-        occurrence: id,
+        occurrence: lab.key_of(id),
         finding: Assessment(
           finding:,
           evidence: Ref("appeal", id, "1"),

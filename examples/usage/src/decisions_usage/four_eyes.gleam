@@ -76,12 +76,12 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
     )
       |> decisions.asked_by("felipe"),
   ))
-  |> result.map(clinic.recommended)
+  |> result.try(clinic.recommended)
 }
 
 pub fn approve(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   by validator: Validator,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {

@@ -42,7 +42,11 @@ pub fn ids_are_not_reused_after_a_supervised_restart_test() {
   let assert Ok(after) = store.transaction(again, recommend(desk, _))
   assert before.id != after.id
   // A UUID version 7: ids made later sort later.
-  assert string.compare(before.id, after.id) == order.Lt
+  assert string.compare(
+      decisions.key_to_string(before.id),
+      decisions.key_to_string(after.id),
+    )
+    == order.Lt
   lab.stop_runtime(tree)
 }
 
@@ -70,8 +74,8 @@ fn recommend(desk, tx) {
       ),
     )
   {
-    Ok(decisions.Recommended(known)) -> Ok(known)
-    Ok(_) -> Error(decisions.NotExpected)
+    Ok(decisions.OnceRecommended(known)) -> Ok(known)
+    Ok(decisions.OnceEnded(cause)) -> Error(decisions.EndedBefore(cause))
     Error(refusal) -> Error(refusal)
   }
 }

@@ -87,6 +87,7 @@ import decisions.{
   type Desk, type Expectation, type HandlerFailure, type Key, type Record,
   type Refusal, type Standing,
 }
+import decisions/key
 import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
@@ -114,7 +115,7 @@ pub opaque type Wired(tx) {
   Wired(
     name: String,
     wake: fn(tx, String) -> Result(Option(Timestamp), Refusal),
-    settled: fn(tx, String) -> Result(Nil, Fault),
+    settled: fn(tx, Key) -> Result(Nil, Fault),
     /// Abandon the open expectation under a key, when the key is this
     /// point's; nothing otherwise.
     abandon: fn(tx, Key, String) -> Result(Nil, Fault),
@@ -164,14 +165,7 @@ pub fn point(
   Wired(
     name:,
     wake:,
-    settled: fn(tx, id) {
-      use key <- result.try(
-        decisions.key(id)
-        |> result.replace_error(Fault(
-          decisions.SetAside,
-          "the store holds an id that is not a key: " <> id,
-        )),
-      )
+    settled: fn(tx, key) {
       use record <- result.try(
         decisions.read_record(desk, tx, key:) |> result.map_error(refused),
       )
@@ -793,7 +787,7 @@ fn deliver_notice(config: Config(tx), pending: Pending) -> Bool {
           case taken {
             False -> Ok(Gone)
             True ->
-              wired.settled(tx, notice.occurrence)
+              wired.settled(tx, key.stored(notice.occurrence))
               |> result.replace(Acted(None))
           }
         })

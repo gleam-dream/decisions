@@ -5,11 +5,16 @@ import decisions.{Ended, Open, Recommended}
 import decisions/ending
 import decisions/entry
 import decisions/memory
+import decisions/model
 import decisions/store.{type Stored, Stored}
+import decisions/testing
+import decisions/tries
 import decisions/wire
 import gleam/list
 import gleam/option.{None}
 import gleam/string
+import gleam/time/duration
+import gleam/time/timestamp
 import support/expecting.{
   ana, attempt, expect, failed, failed_failure, gave_up, gave_up_failure,
   invariants, kinds, m1, minutes, notices, opened, proposal_saying, read, settle,
@@ -17,7 +22,9 @@ import support/expecting.{
 }
 
 import support/proposing
+import support/replies
 import support/world
+import support/written
 
 fn within(minutes_: Int, n: Int) -> decisions.Expectation {
   decisions.expectation(
@@ -29,8 +36,8 @@ fn within(minutes_: Int, n: Int) -> decisions.Expectation {
 }
 
 pub fn tries_below_one_are_refused_test() {
-  assert decisions.tries(0) == Error(decisions.TooFewTries(0))
-  assert decisions.tries(-3) == Error(decisions.TooFewTries(-3))
+  assert decisions.tries(0) == Error(tries.TooFewTries(0))
+  assert decisions.tries(-3) == Error(tries.TooFewTries(-3))
   let assert Ok(_) = decisions.tries(1)
 }
 
@@ -40,7 +47,7 @@ pub fn the_expectation_stores_its_tries_test() {
   let assert [stored] = world_entries(w)
   assert string.contains(stored.event, "\"tries\":3")
   let assert Ok(decisions.NotBegun(pending)) = read(w)
-  assert pending.tries == 3
+  assert pending.tries == proposing.tries(3)
 }
 
 pub fn a_repeated_expectation_keeps_the_first_tries_test() {
@@ -51,7 +58,11 @@ pub fn a_repeated_expectation_keeps_the_first_tries_test() {
   assert kinds(w) == ["expected", "expected"]
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.recommend_by == t(minutes(10))
-  assert pending.tries == 3
+  assert pending.tries == proposing.tries(3)
+  // Every expected entry states the budget in force, not the one asked.
+  assert list.all(world_entries(w), fn(stored) {
+    string.contains(stored.event, "\"tries\":3")
+  })
   // And the one try the second asked for is not the last.
   let assert Ok(Open(next)) = settle(w, opened(attempt(w)), failed())
   assert decisions.attempt_number(next) == 2
@@ -123,7 +134,7 @@ pub fn an_expected_entry_without_tries_does_not_decode_test() {
         subject: ana,
         recommend_by: t(minutes(15)),
         decide_by: None,
-        tries: 2,
+        tries: proposing.tries(2),
       ),
     )
   let assert Ok(stored) = entry.to_stored(written, wire.text())
@@ -138,5 +149,50 @@ pub fn an_expected_entry_without_tries_does_not_decode_test() {
 }
 
 fn world_entries(w: world.World) -> List(Stored) {
-  memory.entries(w.db, expecting.key)
+  memory.entries(w.db, proposing.key_of(expecting.key))
+}
+
+/// The checker holds a record to its tries (I9): a record not begun holds
+/// no more failed attempts than its tries, and one that holds as many has
+/// given up with the last one's failure.
+pub fn the_checker_holds_a_record_to_its_tries_test() {
+  let memory = memory.new()
+  memory.set_clock(memory, replies.t0())
+  let by = timestamp.add(replies.t0(), duration.minutes(15))
+  let failure = model.failure(model.Raised("down"))
+  // Two failures on one try.
+  written.write(memory, "over", [
+    written.expected_with("over", by, 1),
+    written.failed("over", failure),
+    written.failed("over", failure),
+    entry.Expired(ending.GaveUp(failure)),
+  ])
+  // Two tries both failed, and the key still open.
+  written.write(memory, "open", [
+    written.expected_with("open", by, 2),
+    written.failed("open", failure),
+    written.failed("open", failure),
+  ])
+  // Two tries both failed, and the key given up with the last failure.
+  written.write(memory, "done", [
+    written.expected_with("done", by, 2),
+    written.failed("done", model.failure(model.Raised("first"))),
+    written.failed("done", failure),
+    entry.Expired(ending.GaveUp(failure)),
+  ])
+  let assert Error(violations) =
+    memory.transaction(
+      memory,
+      testing.check(_, memory.inspection(), [
+        testing.audit_record(replies.desk()),
+      ]),
+    )
+  let i9 =
+    list.filter_map(violations, fn(violation) {
+      case violation.invariant {
+        "I9" -> Ok(violation.occurrence)
+        _ -> Error(Nil)
+      }
+    })
+  assert list.sort(i9, string.compare) == ["open", "over"]
 }

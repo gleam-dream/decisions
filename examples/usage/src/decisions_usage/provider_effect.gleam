@@ -29,7 +29,9 @@ pub fn instruct() -> Gated(Refund, Tx) {
       memory.put(
         tx,
         "instruction:" <> decisions.release_key(released),
-        decisions.occurrence_of(released) <> "|" <> int.to_string(refund.cents),
+        decisions.key_to_string(decisions.occurrence_of(released))
+          <> "|"
+          <> int.to_string(refund.cents),
       )
       Ok(Nil)
     },
@@ -58,7 +60,7 @@ pub type Answer {
 /// report.
 pub fn record(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   key: String,
   answer: Answer,
 ) -> Result(Effect, decisions.Refusal) {
@@ -76,7 +78,7 @@ pub fn record(
 /// The whole topic: released, then uncertain, then settled by a lookup.
 pub fn run() -> List(String) {
   let store = memory.new()
-  let assert Ok(decisions.Recommended(waiting)) =
+  let assert Ok(decisions.OnceRecommended(waiting)) =
     memory.transaction(store, fn(tx) {
       decisions.recommend_once(
         desk(),

@@ -43,7 +43,7 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
 /// Bia takes back a refund the policy let proceed, within its window.
 pub fn take_back(
   store: Memory,
-  id: String,
+  id: decisions.Key,
 ) -> Result(occurrence.Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, decisions.withdraw_as(
     desk(),
@@ -81,7 +81,7 @@ pub fn run() -> List(String) {
           ),
         ),
       )
-      |> result.map(clinic.recommended)
+      |> result.try(clinic.recommended)
     })
   let assert Ok(back) = take_back(store, held.id)
   [occurrence.status_name(held.status), occurrence.status_name(back.status)]

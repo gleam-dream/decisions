@@ -24,7 +24,7 @@ pub fn a_committed_head_is_read_without_waiting_for_the_lock_test() {
       by: Rules("r", "1"),
       score: 0.5,
     ))
-  assert store.head(s, "no-such-occurrence") == None
+  assert store.head(s, lab.key_of("no-such-occurrence")) == None
   // Another transaction holds the occurrence's lock and has not committed.
   let holding = process.new_subject()
   process.spawn(fn() {

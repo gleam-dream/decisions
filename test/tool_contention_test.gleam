@@ -63,7 +63,7 @@ fn waiting(w: world.World, desk: Desk(String, Ordinary, Tx)) -> String {
         ),
       ),
     ))
-  known.id
+  decisions.key_to_string(known.id)
 }
 
 pub fn a_tool_whose_own_lock_is_contended_fails_as_contention_test() {
@@ -72,7 +72,13 @@ pub fn a_tool_whose_own_lock_is_contended_fails_as_contention_test() {
     desk(fn() { Error(vocabulary.Contended("lock wait longer than 4000 ms")) })
   let id = waiting(w, contended)
   let assert Error(refusal) =
-    world.in_tx(w, world.open_and_decide(contended, _, id, world.bia, Approve))
+    world.in_tx(w, world.open_and_decide(
+      contended,
+      _,
+      proposing.key_of(id),
+      world.bia,
+      Approve,
+    ))
   assert refusal
     == decisions.StoreFailed(store.Contended("lock wait longer than 4000 ms"))
   assert decisions.disposition(refusal) == decisions.Transient
@@ -81,7 +87,13 @@ pub fn a_tool_whose_own_lock_is_contended_fails_as_contention_test() {
   // free.
   let free = desk(fn() { Ok(Nil) })
   let assert Ok(_) =
-    world.in_tx(w, world.open_and_decide(free, _, id, world.bia, Approve))
+    world.in_tx(w, world.open_and_decide(
+      free,
+      _,
+      proposing.key_of(id),
+      world.bia,
+      Approve,
+    ))
   assert world.all(w.db, "paid") == ["pay 10"]
 }
 

@@ -93,7 +93,7 @@ pub fn recorded(tx: Tx) -> fn(Ref) -> Result(String, model.Failure) {
 /// page renders, with each input as read and what changed since.
 pub fn card(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   latest: fn(Ref) -> String,
 ) -> Result(#(Dossier, View(Refund)), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
@@ -154,7 +154,7 @@ pub fn run() -> #(Dossier, List(view.Item)) {
         ),
         proposal: decisions.proposal(context:, recommending: recommendation),
       )
-      |> result.map(clinic.recommended)
+      |> result.try(clinic.recommended)
     })
   let assert occurrence.Awaiting(_) = waiting.status
   // The balance is paid after the model read it.

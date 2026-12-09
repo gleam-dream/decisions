@@ -1,6 +1,7 @@
 //// Model calls in processes of their own, and replay over processes.
 
 import decisions
+import decisions/ending
 import decisions/learning.{Archive}
 import decisions/model
 import decisions/vocabulary.{
@@ -333,7 +334,11 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
   assert decisions.attempt_number(next) == 2
   // The attempt on the record says what the model had.
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
-    store.transaction(s, decisions.read(desk, _, occurrence: "m-reads"))
+    store.transaction(s, decisions.read(
+      desk,
+      _,
+      occurrence: lab.key_of("m-reads"),
+    ))
   assert recorded.failure.cause == model.Undecodable("not json")
   assert recorded.failure.reads == lab.reads([ref])
 }
@@ -373,7 +378,7 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
   assert report.occurrence == "m-1"
   assert report.correlation == correlation.from_key("m-1")
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
-    store.transaction(s, decisions.read(desk, _, occurrence: "m-1"))
+    store.transaction(s, decisions.read(desk, _, occurrence: lab.key_of("m-1")))
   let assert model.Deadline(_) = recorded.failure.cause
 }
 
@@ -398,7 +403,13 @@ pub fn a_parallel_replay_tallies_as_the_sequential_one_test() {
           score: 0.5,
         ))
       let assert Ok(decided) =
-        store.transaction(s, lab.open_and_decide(desk, _, key, dora, Approve))
+        store.transaction(s, lab.open_and_decide(
+          desk,
+          _,
+          lab.key_of(key),
+          dora,
+          Approve,
+        ))
       decided
     })
   let archive =
@@ -431,7 +442,7 @@ pub fn a_parallel_replay_tallies_as_the_sequential_one_test() {
   assert parallel == sequential
   assert sequential.tally.judged == 398
   assert list.map(sequential.unanswered, fn(pair) { pair.0 })
-    == ["e-7", "e-250"]
+    == [lab.key_of("e-7"), lab.key_of("e-250")]
 }
 
 pub fn a_bounded_map_keeps_order_and_reports_a_death_test() {
@@ -614,7 +625,7 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
   process.send(second, Nil)
   let assert Ok(Ok(_)) = process.receive(finished, 5000)
   let assert Ok(Ok(_)) = process.receive(finished, 5000)
-  assert list.count(store.entries(s, key), fn(stored) {
+  assert list.count(store.entries(s, lab.key_of(key)), fn(stored) {
       stored.kind == "attempt_failed"
     })
     == 1
@@ -651,8 +662,38 @@ pub fn a_job_delivered_again_after_its_failure_records_the_next_attempt_test() {
   assert decisions.attempt_number(second) == 2
   let assert Ok(decisions.Open(third)) = deliver()
   assert decisions.attempt_number(third) == 3
-  assert list.count(store.entries(s, key), fn(stored) {
+  assert list.count(store.entries(s, lab.key_of(key)), fn(stored) {
       stored.kind == "attempt_failed"
     })
     == 2
+}
+
+/// The failure of the key's last try ends it given up, and `work`
+/// answers so: `Ended(GaveUp(failure))`, not `Open`. The record ends with
+/// the failed attempt and the expiry, and one notice is written.
+pub fn the_failure_of_the_last_try_ends_the_key_given_up_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("lab.last", None), lab.proceeding())
+  let key = "m-last"
+  let assert Ok(_) =
+    store.transaction(s, decisions.expect(
+      desk,
+      _,
+      key: lab.key_of(key),
+      expectation: decisions.expectation(
+        trigger: Trigger("lab", key),
+        about: lab.ana,
+        recommend_by: decisions.Within(duration.hours(1)),
+        tries: lab.tries(1),
+      ),
+    ))
+  let failure = model.failure(model.ProviderFailed("llm", "timed out"))
+  let fails = model.new(fn(_, _) { Error(failure) })
+  let assert Ok(decisions.Ended(ending.GaveUp(gave_up))) =
+    work(s, desk, key, model.recorded(context: [], reads: []), fails)
+  assert gave_up.cause == failure.cause
+  assert list.map(store.entries(s, lab.key_of(key)), fn(stored) { stored.kind })
+    == ["expected", "attempt_failed", "expired"]
+  assert list.count(store.notices(s), fn(notice) { notice.occurrence == key })
+    == 1
 }

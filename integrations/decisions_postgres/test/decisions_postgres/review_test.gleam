@@ -6,6 +6,7 @@
 //// of a real deadlock and a real serialization failure.
 
 import decisions
+import decisions/key
 import decisions/occurrence
 import decisions/store.{Head, Stored}
 import decisions/vocabulary.{Approve}
@@ -67,7 +68,7 @@ pub fn a_follower_that_raises_is_counted_and_set_aside_test() {
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(record) = process.receive(aside, 15_000)
   let _ = sinal.detach(watch)
-  assert record.occurrence == released.id
+  assert record.occurrence == decisions.key_to_string(released.id)
   assert string.contains(record.reason, "the follower broke")
   let assert True =
     kit.eventually(5000, fn() {
@@ -100,7 +101,7 @@ pub fn a_notice_snoozed_to_its_limit_is_set_aside_test() {
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(record) = process.receive(aside, 20_000)
   let _ = sinal.detach(watch)
-  assert record.occurrence == released.id
+  assert record.occurrence == decisions.key_to_string(released.id)
   assert string.contains(record.reason, "delivered again 2 times")
   assert attempts_of(env, "decisions.settlement") <= 1
 }
@@ -137,7 +138,7 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
       "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'swept')",
     )
     |> pog.parameter(pog.text("follow:" <> spec.name))
-    |> pog.parameter(pog.text(id))
+    |> pog.parameter(pog.text(decisions.key_to_string(id)))
     |> pog.execute(decisions_postgres.connection(tx))
     |> result.replace(Nil)
     |> result.map_error(fn(_) { decisions.ApplicationFailed("insert failed") })
@@ -164,13 +165,13 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
     pog.query(
       "UPDATE decisions_wakes SET job_id = NULL WHERE occurrence_id = $1",
     )
-    |> pog.parameter(pog.text(waiting.id))
+    |> pog.parameter(pog.text(decisions.key_to_string(waiting.id)))
     |> pog.execute(env.db)
   // No job exists in this runtime for either, so nothing can deliver them.
   assert kit.jobs(env, "decisions.settlement") == []
   assert kit.jobs(env, "decisions.wake") == []
   assert kit.effects(env.db, "follow:" <> spec.name) == 0
-  assert kit.effects_of(env.db, waiting.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 0
   let assert Ok(swept) = decisions_postgres.sweep(followed, env.pool)
   assert swept.notices == 3
   // The tables are shared by every test in this database, each with its
@@ -184,13 +185,15 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
     kit.scalar(
       env.db,
       "SELECT count(*) FROM test_effects WHERE occurrence = $1 AND key = 'swept'",
-      [pog.text(id)],
+      [pog.text(decisions.key_to_string(id))],
       decode.int,
     )
     == 1
   })
   let assert True =
-    kit.eventually(10_000, fn() { kit.effects_of(env.db, waiting.id) == 1 })
+    kit.eventually(10_000, fn() {
+      kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 1
+    })
   // No notice is left without a job.
   let assert Ok(again) = decisions_postgres.sweep(followed, env.pool)
   assert again.notices == 0
@@ -257,10 +260,9 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
   let desk = kit.desk(store, spec)
   let long_desk = kit.desk(store, long_point)
   use env <- kit.run(name, store, kit.options(), [], [])
-  let key = string.repeat("k", decisions_postgres.max_name_bytes + 1)
+  let long = string.repeat("k", key.max_bytes + 1)
   // A key longer than the store keeps is no key: it never reaches it.
-  assert decisions.key(key)
-    == Error(decisions.KeyTooLong(bytes: decisions_postgres.max_name_bytes + 1))
+  assert decisions.key(long) == Error(key.KeyTooLong(bytes: key.max_bytes + 1))
   let assert Error(decisions_postgres.Conflict(detail)) =
     kit.tx(env, kit.recommend(
       long_desk,
@@ -273,7 +275,7 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
     kit.tx(env, kit.recommend_once(
       desk,
       _,
-      key: string.repeat("k", decisions_postgres.max_name_bytes),
+      key: string.repeat("k", key.max_bytes),
       proposal: kit.proposal(spec.name, kit.ana),
     ))
   // The database refuses it too, whoever writes.
@@ -281,11 +283,12 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
     pog.query(
       "INSERT INTO decisions_occurrences
          (id, point, subject_kind, subject_id, status, awaiting, approved,
-          may_not_decide, arrived, review_pending, last_seq, attempts)
+          may_not_decide, arrived, review_pending, last_seq, attempts,
+          first_trigger)
        VALUES ($1, 'p', 'person', 'ana', 'recommended', '{}', '{}', '{}',
-               clock_timestamp(), false, 1, 0)",
+               clock_timestamp(), false, 1, 0, '{}')",
     )
-    |> pog.parameter(pog.text(key))
+    |> pog.parameter(pog.text(long))
     |> pog.execute(env.db)
   assert constraint == "decisions_occurrences_id_length"
 }
@@ -315,7 +318,14 @@ pub fn an_append_with_no_entries_replaces_the_head_test() {
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, first, [Stored(1, at, "recommended", "{}")]),
+      port.append(_, id, first, [
+        Stored(
+          1,
+          at,
+          "recommended",
+          "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}",
+        ),
+      ]),
     )
   let second = Head(..first, status: store.Awaiting, awaiting: ["finance"])
   let assert Ok(Nil) = kit.within(env, port.append(_, id, second, []))
@@ -364,7 +374,7 @@ pub fn an_application_role_cannot_rewrite_the_record_test() {
     decisions_postgres.transaction(app, kit.open_and_decide(
       desk,
       _,
-      waiting.id,
+      decisions.key_to_string(waiting.id),
       kit.finance("bia"),
       Approve,
     ))
@@ -412,11 +422,11 @@ pub fn a_deadlock_and_a_serialization_failure_are_contention_test() {
     process.spawn(fn() {
       let outcome =
         decisions_postgres.transaction(env.pool, fn(tx) {
-          use _ <- result.try(load(tx, first))
+          use _ <- result.try(load(tx, decisions.key_to_string(first)))
           let go = process.new_subject()
           process.send(locked, go)
           let _ = process.receive(go, 10_000)
-          load(tx, second)
+          load(tx, decisions.key_to_string(second))
         })
       process.send(outcomes, outcome)
     })

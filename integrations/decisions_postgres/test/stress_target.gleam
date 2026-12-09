@@ -143,7 +143,7 @@ fn over(
       advance: fn(by: Duration) {
         offset_add(offset, duration.to_milliseconds(by))
       },
-      poison: fn(id) { poison(db, id) },
+      poison: fn(id) { poison(db, decisions.key_to_string(id)) },
       restart: fn() {
         // A database restart: the runtime and its pool stop; a new pool over
         // the same schema finds what was committed.

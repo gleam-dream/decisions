@@ -115,7 +115,7 @@ pub fn work_on_a_key_nothing_expects_runs_nothing_test() {
   let counter = new_counter()
   assert work(w, counter, failed()) == Error(decisions.NotExpected)
   assert runs(counter) == 0
-  assert memory.entries(w.db, expecting.key) == []
+  assert memory.entries(w.db, proposing.key_of(expecting.key)) == []
 }
 
 pub fn a_stale_abandon_still_ends_the_key_test() {

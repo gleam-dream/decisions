@@ -39,7 +39,9 @@ pub fn store_class() -> Gated(String, Tx) {
       Ok(world.push(
         tx,
         "classes",
-        decisions.occurrence_of(released) <> "=" <> decisions.output(released),
+        decisions.key_to_string(decisions.occurrence_of(released))
+          <> "="
+          <> decisions.output(released),
       ))
     },
   )

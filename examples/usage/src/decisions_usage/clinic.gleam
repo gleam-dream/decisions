@@ -101,11 +101,12 @@ pub fn tries(count: Int) -> decisions.Tries {
   tries
 }
 
-/// The occurrence `recommend_once` recommended. The examples recommend
-/// under a key nothing holds yet, or one their own earlier call
-/// recommended, so the key's standing is always `Recommended`.
-pub fn recommended(standing: decisions.Standing(o)) -> Occurrence(o) {
-  let assert decisions.Recommended(known) = standing
-    as "an example's recommend_once recommends"
-  known
+/// The occurrence `recommend_once` recommended, or why there is none.
+pub fn recommended(
+  once: decisions.Once(o),
+) -> Result(Occurrence(o), decisions.Refusal) {
+  case once {
+    decisions.OnceRecommended(known) -> Ok(known)
+    decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
+  }
 }

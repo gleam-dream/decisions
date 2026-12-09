@@ -109,7 +109,7 @@ pub fn run() -> #(Replay, Replay) {
             ),
             proposal: decisions.proposal(context:, recommending: recommendation),
           )
-          |> result.map(clinic.recommended),
+          |> result.try(clinic.recommended),
         )
         use card <- result.try(
           decisions.open(

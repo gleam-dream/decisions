@@ -4,6 +4,7 @@
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/ending
 import decisions/fact
+import decisions/key.{type Key}
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
 import decisions/model
@@ -82,7 +83,7 @@ fn recommend(db: Memory, desk, output: String) {
   w
 }
 
-fn decide(db: Memory, desk, id: String, who, verdict) {
+fn decide(db: Memory, desk, id: Key, who, verdict) {
   memory.transaction(db, world.open_and_decide(desk, _, id, who, verdict))
 }
 
@@ -375,7 +376,11 @@ pub fn e_a_provider_failure_is_recorded_with_its_evidence_test() {
     })
   // Read back from the store, the evidence is still there.
   let assert Error(decisions.NotRecommended([read_back])) =
-    memory.transaction(db, decisions.read(d, _, occurrence: "app.payout:req-9"))
+    memory.transaction(db, decisions.read(
+      d,
+      _,
+      occurrence: proposing.key_of("app.payout:req-9"),
+    ))
   assert read_back.failure.evidence == [exchange]
 }
 
@@ -489,7 +494,11 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   let assert Ok(decisions.Woken(released)) =
     memory.transaction(db, decisions.wake(d, _, occurrence: held.id))
   assert occurrence.account(released)
-    == occurrence.Done(final: "b", key: "release:" <> held.id, effect: None)
+    == occurrence.Done(
+      final: "b",
+      key: "release:" <> decisions.key_to_string(held.id),
+      effect: None,
+    )
   let assert Ok(uncertain) =
     memory.transaction(db, decisions.report(
       d,
@@ -498,7 +507,11 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
       effect: vocabulary.Uncertain("timeout"),
     ))
   assert occurrence.account(uncertain)
-    == occurrence.Done(final: "b", key: "release:" <> held.id, effect: None)
+    == occurrence.Done(
+      final: "b",
+      key: "release:" <> decisions.key_to_string(held.id),
+      effect: None,
+    )
   let receipt = vocabulary.Performed(Ref("bank", "tx-1", "1"))
   let assert Ok(known) =
     memory.transaction(db, decisions.report(
@@ -510,7 +523,7 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   assert occurrence.account(known)
     == occurrence.Done(
       final: "b",
-      key: "release:" <> held.id,
+      key: "release:" <> decisions.key_to_string(held.id),
       effect: Some(receipt),
     )
   // Expired.

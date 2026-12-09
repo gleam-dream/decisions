@@ -26,9 +26,9 @@ converts one (ADR-0097). To move a deployment:
 3. Keep the old PostgreSQL schema, or a dump of it, for the history.
 4. Run `decisions_postgres.migrate` on a fresh schema, with a
    `search_path` that names it and not the old one, as every 0.6 connection
-   must: the tables are named without a schema, and a migration that finds
-   the old `decisions_schema_migrations` on its path takes it as its own and
-   creates nothing.
+   must: the tables are named without a schema. A migration that finds the
+   old tables on its path fails on them and changes nothing: 0.6 keeps its
+   versions in `decisions_postgres_migrations`, a table 0.5 never had.
 5. Start the 0.6 nodes.
 6. Admit again on 0.6 each key left open on 0.5 whose recommendation is
    still wanted, as any trigger is admitted: `expect` the key and, in the
@@ -232,13 +232,14 @@ settle one try. `Pending.attempts`, `Occurrence.attempts` and
 An application that counted the failed attempts on the record to decide
 when to give up gives the count to the expectation instead.
 `decisions.expectation` takes `tries:`, made by `decisions.tries(count)`,
-which refuses a count below one with `TooFewTries(count)`. A try that fails
+which refuses a count below one with `decisions/tries.TooFewTries(count)`. A try that fails
 with tries left answers `Open` with the next; the last try's `Failed`
 writes the failed attempt and the ending, and answers
 `Ended(GaveUp(failure))`, as `GaveUp` does. `GaveUp(failure)` stays, to stop
 early. A key expected again keeps the tries it was first given, as it keeps
 its earliest deadline. The stored `expected` entry and `occurrence.Pending`
-hold `tries`.
+hold `tries` as a `Tries`; `decisions/tries.count` gives the number.
+`decisions/testing.check` adds I9: a record not begun keeps to its tries.
 
 ```gleam
 // Before
@@ -266,14 +267,21 @@ when the expectation lapses, to plan a backoff within it.
 
 ### A key is a `decisions.Key`
 
-Every verb that names a record by its key takes a `decisions.Key`:
-`recommend_once`, `expect`, `attempt`, `work` and `read_record`. `decisions.key(text)` makes one, and refuses the empty
+A record's key is its id, and every verb that names a record takes a
+`decisions.Key`: `recommend_once`, `expect`, `attempt`,
+`work`, `read_record`, `read`, `open`, `decide`, `report`,
+`assess` and the rest. `decisions.key(text)` makes one, and refuses the empty
 text (`EmptyKey`), text over 255 bytes (`KeyTooLong(bytes:)`) and text
 that holds U+0000 (`KeyHoldsNul`): no store keeps such a key.
 `decisions.new_key(desk, tx)` takes a fresh one from the store, and
-`decisions.key_to_string` gives the text back. The verbs that name an
-occurrence by its id (`read`, `open`, `report`, ...) still take the id as
-text.
+`decisions.key_to_string` gives the text back. What gives a record's id
+gives a `Key` too: `Occurrence.id`, `occurrence_of(released)`, a
+hand-over's and a return's keys, a PostgreSQL follower's id, the in-memory
+and OTP stores' reads (`entries`, `head`, `heads`, the queues, the review
+queues, the pages of `occurrences_of` and `settled_since`, `tamper`),
+PostgreSQL's `head`, `set_aside` and `decisions_postgres/queue` rows, and
+both runtimes' live hints and topics. `decisions_postgres.max_name_bytes`
+is `decisions/key.max_bytes`. A store's port keeps the id as text.
 
 ```gleam
 // Before
@@ -295,9 +303,9 @@ case decisions.key(message.id) {
 beside the proposal. On a key that holds nothing it writes the expectation
 and the recommendation in one append; on a key already expected it is that
 expectation's redelivery and settles the key's open try. It answers where
-the key stands (`Standing`) instead of the occurrence: `Recommended(first)`
-on a recommended key, whatever the proposal, `Ended(cause)` on a key that
-ended before anything was recommended, and `ExpectedOtherwise` for an
+the key stands (`Once`) instead of the occurrence: `OnceRecommended(first)`
+on a recommended key, whatever the proposal, `OnceEnded(cause)` on a key
+that ended before anything was recommended, and `ExpectedOtherwise` for an
 expectation about another subject, or, while the key is open, for another
 trigger. `KeyExpected` is removed.
 
@@ -343,7 +351,8 @@ decisions.proposal(context:, recommending:)
 ### Every record is expected
 
 Every record begins with its expectation, so `occurrence.was_expected` is
-removed, and `learning.coverage` counts every record in `expected`.
+removed, and `learning.Coverage.expected`, which counted every record,
+is `records`.
 
 ### A hand-over's key is not expected
 

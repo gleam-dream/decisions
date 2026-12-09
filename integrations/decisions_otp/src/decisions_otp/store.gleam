@@ -89,6 +89,7 @@
 //// ```
 
 import decisions/entry
+import decisions/key as keys
 import decisions/model.{type Cause, type Evidence, Evidence}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Notice, type Port,
@@ -944,8 +945,8 @@ pub fn evidence() -> Evidence(Tx) {
 // -- What an application and a test read --------------------------------------------
 
 /// The committed entries of a record, in sequence order, without a lock.
-pub fn entries(store: Store, id: String) -> List(Stored) {
-  reading(store, fn(store, open) { entries_in(store, open, id) })
+pub fn entries(store: Store, id: keys.Key) -> List(Stored) {
+  reading(store, fn(store, open) { entries_in(store, open, keys.to_string(id)) })
 }
 
 /// The committed head of a record, `None` when there is none: where it
@@ -954,9 +955,10 @@ pub fn entries(store: Store, id: String) -> List(Stored) {
 /// occurrence does not delay it, and what it returns may be out of date a
 /// moment later. A verb reads the record again under its lock, and no verb
 /// takes a head, so a decision is never made on what this returned.
-pub fn head(store: Store, id: String) -> Option(Head) {
+pub fn head(store: Store, id: keys.Key) -> Option(Head) {
   reading(store, fn(store, open) {
-    case rows.read(store.tables.rows, open.buffer, HeadKey(id, 0)) {
+    let row = HeadKey(keys.to_string(id), 0)
+    case rows.read(store.tables.rows, open.buffer, row) {
       Ok(HeadRow(head:, ..)) -> Some(head)
       _ -> None
     }
@@ -964,21 +966,22 @@ pub fn head(store: Store, id: String) -> Option(Head) {
 }
 
 /// Every committed record's head, by id.
-pub fn heads(store: Store) -> List(#(String, Head)) {
+pub fn heads(store: Store) -> List(#(keys.Key, Head)) {
   reading(store, heads_in)
+  |> list.map(fn(pair) { #(keys.stored(pair.0), pair.1) })
 }
 
 /// The occurrences waiting for a holder of `set`: the soonest due first,
 /// those with no due time last, then in arrival order. Read from an
 /// index kept in queue order, so its cost grows with what it returns.
-pub fn queue(store: Store, set: String) -> List(String) {
+pub fn queue(store: Store, set: String) -> List(keys.Key) {
   queue_page(store, set, 0)
 }
 
 /// The first `limit` of `queue(store, set)`; every one when `limit` is 0.
-pub fn queue_page(store: Store, set: String, limit: Int) -> List(String) {
+pub fn queue_page(store: Store, set: String, limit: Int) -> List(keys.Key) {
   reading(store, fn(store, open) { indexed(store, open, set, limit) })
-  |> list.map(fn(entry) { entry.1 })
+  |> list.map(fn(entry) { keys.stored(entry.1) })
 }
 
 fn indexed(
@@ -1003,7 +1006,7 @@ fn indexed(
 /// The occurrences a validator may decide, in queue order: waiting for a
 /// set they hold, not already approved by them, and not barred from them
 /// (`Head.may_not_decide`, such as the person who asked).
-pub fn queue_for(store: Store, validator: Validator) -> List(String) {
+pub fn queue_for(store: Store, validator: Validator) -> List(keys.Key) {
   queue_page_for(store, validator, 0)
 }
 
@@ -1015,7 +1018,7 @@ pub fn queue_page_for(
   store: Store,
   validator: Validator,
   limit: Int,
-) -> List(String) {
+) -> List(keys.Key) {
   reading(store, fn(store, open) {
     case limit > 0 {
       True -> {
@@ -1037,6 +1040,7 @@ pub fn queue_page_for(
         |> take_allowed(store, open, validator, limit, [])
     }
   })
+  |> list.map(keys.stored)
 }
 
 /// One held set's queue, read a chunk at a time.
@@ -1179,7 +1183,7 @@ fn compare_order(
 
 /// Sampled, released occurrences waiting for a review after the fact,
 /// of every point, by point and then by id. Read from an index.
-pub fn review_queue(store: Store) -> List(String) {
+pub fn review_queue(store: Store) -> List(keys.Key) {
   reading(store, fn(store, open) {
     scan_kind(store, open.buffer, ReviewKey("", ""))
     |> list.filter_map(fn(pair) {
@@ -1189,6 +1193,7 @@ pub fn review_queue(store: Store) -> List(String) {
       }
     })
   })
+  |> list.map(keys.stored)
 }
 
 /// `review_queue` of one point, by id, at most `limit` (every one when
@@ -1197,7 +1202,7 @@ pub fn review_queue_of(
   store: Store,
   point: String,
   limit: Int,
-) -> List(String) {
+) -> List(keys.Key) {
   reading(store, fn(store, open) {
     let probe = ReviewKey(point, "")
     case limit > 0 {
@@ -1211,11 +1216,12 @@ pub fn review_queue_of(
       }
     })
   })
+  |> list.map(keys.stored)
 }
 
 /// One page of occurrence ids, and where the next page starts.
 pub type Page {
-  Page(ids: List(String), next: Option(Cursor))
+  Page(ids: List(keys.Key), next: Option(Cursor))
 }
 
 /// Where the next page of `occurrences_of` or `settled_since` starts.
@@ -1290,7 +1296,9 @@ fn paged(
   }
   let found = range(store, probe, after, limit + 1)
   let shown = list.take(found, limit)
-  let ids = list.filter_map(shown, fn(pair) { id_of(pair.0) })
+  let ids =
+    list.filter_map(shown, fn(pair) { id_of(pair.0) })
+    |> list.map(keys.stored)
   case list.length(found) > limit, list.last(shown) {
     True, Ok(#(last, _)) -> Page(ids:, next: Some(Cursor(last)))
     _, _ -> Page(ids:, next: None)
@@ -1302,7 +1310,7 @@ fn paged(
 /// `decisions_postgres/queue.Expectation`.
 pub type Expectation {
   Expectation(
-    key: String,
+    key: keys.Key,
     subject: About,
     /// The trigger of the record's first entry: every record the desk
     /// writes has one; `None` only on a record written through the port
@@ -1331,7 +1339,10 @@ pub fn expectations(
 ) -> List(Expectation) {
   let after =
     option.map(after, fn(last) {
-      ExpectKey(point, #(wire.milliseconds(last.recommend_by), last.key))
+      ExpectKey(point, #(
+        wire.milliseconds(last.recommend_by),
+        keys.to_string(last.key),
+      ))
     })
   range(store, ExpectKey(point, #(-1, "")), after, int.max(1, limit))
   |> list.filter_map(fn(pair) {
@@ -1343,7 +1354,8 @@ pub fn expectations(
 }
 
 /// The listing of `key`, read from its committed head and entries.
-fn expectation_of(store: Store, key: String) -> Result(Expectation, Nil) {
+fn expectation_of(store: Store, id: String) -> Result(Expectation, Nil) {
+  let key = keys.stored(id)
   case head(store, key) {
     Some(
       port_types.Head(status: port_types.Pending, due: Some(due), ..) as head,
@@ -1416,7 +1428,8 @@ fn notices_in(store: Store, open: Open) -> List(Notice) {
 /// Replace the stored text of one entry, bypassing every rule of the
 /// port, as damage to a database would. It exists to test what happens
 /// around a record that no longer decodes.
-pub fn tamper(store: Store, id: String, seq: Int, text: String) -> Nil {
+pub fn tamper(store: Store, id: keys.Key, seq: Int, text: String) -> Nil {
+  let id = keys.to_string(id)
   // In a transaction of its own; it must commit.
   let assert Ok(Nil) =
     transaction(store, fn(tx) {
