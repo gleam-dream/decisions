@@ -1306,8 +1306,9 @@ pub type Refusal {
   /// (`Withdrawn`) or gave up on it (`GaveUp`, with the failure). Nothing
   /// can be decided under the key. Nothing was written. `read` and every
   /// verb that needs an occurrence refuse such a key this way;
-  /// `recommend_once` does not, except after a supersession: it records
-  /// the late recommendation expired. A runtime drops the job as done.
+  /// `recommend_once` refuses it with `KeyExpected`, and only `settle`
+  /// records a late recommendation, expired. A runtime drops the job as
+  /// done.
   EndedBefore(cause: ending.ExpiryCause)
   /// `recommend_once` on a key that has an expectation, open or ended: such
   /// a key is recommended only by settling its try (`attempt`, `settle`),
@@ -1634,7 +1635,8 @@ pub fn recommend(
 /// A proposal an application recommends hangs from no bundle, and its
 /// reads give each read one content. The library's own proposals (`take`,
 /// which hands a delegate the bundle's stored recommendation) are not
-/// checked: what the store already holds keeps working.
+/// checked: they hang from the bundle by design, and their reads are the
+/// bundle's, which this check passed when the bundle was recommended.
 fn own_proposal(proposal: Proposal(o)) -> Result(Nil, Refusal) {
   use Nil <- result.try(own_parent(proposal))
   let recommendation = proposal.recommendation
@@ -1977,7 +1979,7 @@ pub fn expect(
             False, False -> otherwise(pending.trigger, pending.subject)
             False, True ->
               case
-                !earlier(Some(by), Some(pending.recommend_by))
+                timestamp.compare(by, pending.recommend_by) != order.Lt
                 && !earlier(expectation.decide_by, pending.decide_by)
               {
                 True -> Ok(standing_of(key, pending))
@@ -2326,15 +2328,7 @@ fn begin(
         )
       case recommended.status, own_passed {
         // Expired before it began: kept on the record, and no policy runs.
-        // An ending written before admitted the notice, but nothing had
-        // been handed over then, so the return is sent now.
-        occurrence.Expired(_), _ -> {
-          use current <- result.try(save(desk, tx, draft))
-          case draft.settled {
-            True -> settling(desk, tx, current) |> result.replace(current)
-            False -> Ok(current)
-          }
-        }
+        occurrence.Expired(_), _ -> save(desk, tx, draft)
         // Its own deadline has passed already: expired at once, no policy.
         _, True ->
           add(draft, entry.Expired(ending.DeadlinePassed))
