@@ -87,7 +87,7 @@ Hex later.
 
 ```toml
 [dependencies]
-decisions = ">= 0.5.0 and < 0.6.0"
+decisions = ">= 0.6.0 and < 0.7.0"
 
 # Processes: the in-memory store, the supervised runtime, isolated model calls.
 decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.5.0", path = "integrations/decisions_otp" }
