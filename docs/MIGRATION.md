@@ -540,8 +540,9 @@ let work = fn(submitted: backlog.Submitted) {
   first failure and doubled after each, at most 64, until the
   expectation's tries give the key up. A try that raises is a counted
   attempt (`trigger.with_attempts`, 20 unless set); the last one, a
-  refusal that sets the job aside, and a lease that keeps expiring each
-  abandon the key.
+  refusal that sets the job aside, a job delivered again
+  `trigger.with_snooze_limit` times without an outcome (1 000 unless set),
+  and a lease that keeps expiring each abandon the key.
 
 ## decisions_fabric
 

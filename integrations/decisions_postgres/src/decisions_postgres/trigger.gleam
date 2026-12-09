@@ -35,17 +35,24 @@ import grind/abandoned.{type Abandoned}
 import grind/job
 import grind/worker
 
-/// Where triggers' jobs are admitted and how many counted attempts each
-/// gets. Build it with `new`; `grind.named` gives a handle that is valid
-/// before the runtime starts.
+/// Where triggers' jobs are admitted, how many counted attempts each
+/// gets and how many times each may be delivered again without an
+/// outcome. Build it with `new`; `grind.named` gives a handle that is
+/// valid before the runtime starts.
 pub opaque type Triggers {
-  Triggers(jobs: grind.Grind, queue: String, attempts: Int)
+  Triggers(jobs: grind.Grind, queue: String, attempts: Int, snooze_limit: Int)
 }
 
 /// Triggers admitted through `jobs`, in the queue
-/// `decisions_postgres.default_queue`, with 20 counted attempts each.
+/// `decisions_postgres.default_queue`, with 20 counted attempts each and
+/// a snooze limit of 1 000.
 pub fn new(jobs: grind.Grind) -> Triggers {
-  Triggers(jobs:, queue: decisions_postgres.default_queue, attempts: 20)
+  Triggers(
+    jobs:,
+    queue: decisions_postgres.default_queue,
+    attempts: 20,
+    snooze_limit: 1000,
+  )
 }
 
 /// Run the trigger jobs in `queue`; the workers built from these
@@ -64,6 +71,16 @@ pub fn with_queue(triggers: Triggers, queue: String) -> Triggers {
 /// the triggers that `submit` admits with.
 pub fn with_attempts(triggers: Triggers, attempts: Int) -> Triggers {
   Triggers(..triggers, attempts: int.max(1, attempts))
+}
+
+/// How many times a trigger's job may be delivered again without an
+/// outcome (a failed try with tries left, a store that stays contended or
+/// unavailable) before it is set aside and its key abandoned; 1 000 unless
+/// set, at least 1. Each is a Grind snooze, which uses no attempt. It
+/// bounds how long one job keeps a key's work going, not the key's tries:
+/// keep it above them, or the key is abandoned before it gives up.
+pub fn with_snooze_limit(triggers: Triggers, limit: Int) -> Triggers {
+  Triggers(..triggers, snooze_limit: int.max(1, limit))
 }
 
 /// A trigger's job: the key the trigger is expected under, and the
@@ -127,6 +144,10 @@ pub fn submit(
 /// - A refusal is acted on by `decisions.handling`: `Redeliver` snoozes
 ///   the job for 2 seconds without counting; `Backoff` counts; `Drop`
 ///   ends it succeeded; `SetAside` sets it aside at once.
+/// - A job snoozed `with_snooze_limit` times that would be snoozed again
+///   is set aside instead: the key is abandoned, with the reason, and the
+///   job discarded, so it never ends on Grind's own snooze limit with the
+///   key still open.
 /// - On the last counted attempt (`with_attempts`), or when set aside, the
 ///   key is abandoned (`Abandon("set aside: " <> reason)`) and the job
 ///   ends failed: the expectation ends now, with its notice.
@@ -142,7 +163,7 @@ pub fn worker(
   try try: fn(Submitted) -> fn(Attempt) -> Outcome(o),
 ) -> worker.Worker(Submitted, String, String) {
   definition(triggers, desk, fn(context, submitted) {
-    deliver(desk, try, context, submitted)
+    deliver(triggers, desk, try, context, submitted)
   })
   |> decisions_postgres.with_settlement(fn(tx, job) { settle(desk, tx, job) })
 }
@@ -174,6 +195,9 @@ fn definition(
   |> worker.with_error_codec(text_codec())
   |> worker.with_abandonment(worker.ReplayAfterLeaseExpiry(10))
   |> worker.with_max_attempts(triggers.attempts)
+  // One snooze more than the limit, so the handler abandons the key at
+  // the limit before Grind would end the job with the key still open.
+  |> worker.with_max_snoozes(triggers.snooze_limit + 1)
 }
 
 fn key_decoder() -> decode.Decoder(Key) {
@@ -199,6 +223,7 @@ fn never_runs(
 }
 
 fn deliver(
+  triggers: Triggers,
   desk: Desk(o, k, Tx),
   try: fn(Submitted) -> fn(Attempt) -> Outcome(o),
   context: worker.Context,
@@ -206,6 +231,21 @@ fn deliver(
 ) -> worker.Response(String, String) {
   let pool = sql.pool_of(worker.connection(context))
   let last = worker.attempt(context) >= worker.max_attempts(context)
+  // Delivered again without an outcome as often as the limit allows: the
+  // key is abandoned, with the reason, and the job discarded.
+  let again = fn(after, reason) {
+    case worker.snooze_count(context) >= triggers.snooze_limit {
+      False -> worker.Snoozed(after:, reason:)
+      True -> {
+        let reason =
+          "delivered again "
+          <> int.to_string(triggers.snooze_limit)
+          <> " times without an outcome"
+        abandon(desk, pool, submitted, reason)
+        worker.Discarded(reason)
+      }
+    }
+  }
   let worked =
     sql.rescue(fn() {
       decisions.work(
@@ -223,9 +263,9 @@ fn deliver(
     // end the key, given up with the last failure.
     Ok(Ok(decisions.Open(next))) -> {
       let number = decisions.attempt_number(next)
-      worker.Snoozed(
-        after: again_after(number - 1),
-        reason: "the try failed; try " <> int.to_string(number) <> " is open",
+      again(
+        again_after(number - 1),
+        "the try failed; try " <> int.to_string(number) <> " is open",
       )
     }
     Error(raised) ->
@@ -233,8 +273,7 @@ fn deliver(
     Ok(Error(refusal)) -> {
       let reason = decisions.describe(refusal)
       case decisions.handling(decisions.DeskRefused(refusal)) {
-        decisions.Redeliver ->
-          worker.Snoozed(after: duration.seconds(2), reason:)
+        decisions.Redeliver -> again(duration.seconds(2), reason)
         decisions.Backoff -> counted(desk, pool, submitted, reason, last)
         decisions.Drop -> worker.Succeeded("done: " <> reason)
         decisions.SetAside -> {
