@@ -559,7 +559,11 @@ let work = fn(submitted: backlog.Submitted) {
   attempt (`trigger.with_attempts`, 20 unless set); the last one, a
   refusal that sets the job aside, a job delivered again
   `trigger.with_snooze_limit` times without an outcome (1 000 unless set),
-  and a lease that keeps expiring each abandon the key.
+  and a lease that keeps expiring each abandon the key. `trigger.submit`
+  answers `Result(Standing(o), trigger.SubmitRefusal)`: `Refused(refusal)`
+  for a desk refusal, and `TriesAboveSnoozeLimit(tries:, limit:)`, with
+  nothing written, for an expectation whose tries exceed the snooze limit.
+  `decisions.expectation_tries` reads an expectation's tries.
 
 ## decisions_fabric
 

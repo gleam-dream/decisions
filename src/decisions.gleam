@@ -1963,6 +1963,12 @@ pub fn expectation(
   Expectation(trigger:, subject:, recommend_by:, decide_by: None, tries:)
 }
 
+/// The tries an expectation allows before it gives up. A runtime that
+/// bounds a key's deliveries reads them to refuse a bound below them.
+pub fn expectation_tries(expectation: Expectation) -> Tries {
+  expectation.tries
+}
+
 /// The decision deadline the occurrence that follows is given: one bound
 /// of its effective deadline, with the point's validity counted from the
 /// recommendation and the proposal's own. A `recommend_by` later than it

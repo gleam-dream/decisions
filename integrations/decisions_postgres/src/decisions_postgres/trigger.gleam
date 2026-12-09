@@ -23,8 +23,10 @@ import decisions.{
 }
 import decisions/ending
 import decisions/store
+import decisions/tries
 import decisions_postgres.{type Tx}
 import decisions_postgres/internal/sql
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -78,9 +80,20 @@ pub fn with_attempts(triggers: Triggers, attempts: Int) -> Triggers {
 /// unavailable) before it is set aside and its key abandoned; 1 000 unless
 /// set, at least 1. Each is a Grind snooze, which uses no attempt. It
 /// bounds how long one job keeps a key's work going, not the key's tries:
-/// keep it above them, or the key is abandoned before it gives up.
+/// `submit` refuses an expectation with more tries than the limit.
 pub fn with_snooze_limit(triggers: Triggers, limit: Int) -> Triggers {
   Triggers(..triggers, snooze_limit: int.max(1, limit))
+}
+
+/// Why `submit` admitted nothing.
+pub type SubmitRefusal {
+  /// The desk refused: `expect`, or the job's admission
+  /// (`StoreFailed(Unavailable)`).
+  Refused(refusal: Refusal)
+  /// The expectation allows more tries than the triggers' snooze limit.
+  /// Each failed try is one delivery without an outcome, so the limit
+  /// would abandon the key before its tries gave up. Nothing is written.
+  TriesAboveSnoozeLimit(tries: Int, limit: Int)
 }
 
 /// A trigger's job: the key the trigger is expected under, and the
@@ -99,11 +112,17 @@ pub fn worker_id(desk: Desk(o, k, Tx)) -> String {
 /// under `key`, and admit the trigger's job with `payload` when the key is
 /// newly expected. Answers where the key stands.
 ///
+/// An expectation whose tries exceed the snooze limit
+/// (`with_snooze_limit`) is refused `TriesAboveSnoozeLimit`, before
+/// anything is written: its failed tries would reach the limit, and the
+/// key would end abandoned instead of given up.
+///
 /// Safe to repeat: a key already expected, recommended or ended gets no
 /// second job, and `expect` still applies an earlier deadline. A refusal
 /// of `expect` (`ExpectedOtherwise`, `KeyTaken`, ...) admits nothing. A job
-/// that cannot be admitted fails the transaction with
-/// `StoreFailed(Unavailable)`, so the expectation is not written either.
+/// that cannot be admitted is refused `StoreFailed(Unavailable)`, so the
+/// expectation is not written either. A desk refusal comes back as
+/// `Refused(refusal)`: return it from the transaction to roll it back.
 pub fn submit(
   triggers: Triggers,
   tx: Tx,
@@ -111,7 +130,12 @@ pub fn submit(
   key key: Key,
   expectation expectation: Expectation,
   payload payload: String,
-) -> Result(Standing(o), Refusal) {
+) -> Result(Standing(o), SubmitRefusal) {
+  let tries = tries.count(decisions.expectation_tries(expectation))
+  use <- bool.guard(
+    tries > triggers.snooze_limit,
+    Error(TriesAboveSnoozeLimit(tries:, limit: triggers.snooze_limit)),
+  )
   decisions.admit(desk, tx, key:, expectation:, enqueue: fn() {
     job.new(definition(triggers, desk, never_runs), Submitted(key:, payload:))
     |> job.with_queue(triggers.queue)
@@ -124,6 +148,7 @@ pub fn submit(
       ))
     })
   })
+  |> result.map_error(Refused)
 }
 
 /// The Grind worker that works `desk`'s triggers. Register it with
