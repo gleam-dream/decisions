@@ -158,7 +158,7 @@ pub fn main() -> Nil {
   let assert Ok(cascaded) = model.run(model.cascade([abstaining, answering]), context, moving)
   let assert "rate 1" = cascaded.output
   let assert [vocabulary.Abstention(reason: "rate 1", ..)] = vocabulary.abstained(cascaded.explanation)
-  let assert Ok(decisions.Recommended(waiting)) =
+  let assert Ok(decisions.OnceRecommended(waiting)) =
     memory.transaction(store, fn(tx) {
       decisions.recommend_once(
         desk,
@@ -215,7 +215,7 @@ pub fn main() -> Nil {
       },
       over: memory.port(),
     )
-  let assert Ok(decisions.Recommended(planned)) =
+  let assert Ok(decisions.OnceRecommended(planned)) =
     memory.transaction(store, fn(tx) {
       decisions.recommend_once(
         plan_desk,
