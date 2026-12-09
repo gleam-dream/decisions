@@ -291,6 +291,7 @@ pub fn recommend(
       trigger: Trigger(kind: "message", id: "m-ana-1"),
       about: clinic.ana,
       recommend_by: decisions.Within(duration.hours(1)),
+      tries: clinic.tries(3),
     )
   let proposal =
     decisions.proposal(
@@ -490,6 +491,7 @@ pub fn arrive(
       trigger: Trigger(kind: "statement_line", id: fee),
       about: clinic.clinica_x,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: clinic.tries(3),
     ),
     proposal: decisions.proposal(
       context: Manifest(
@@ -705,6 +707,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
       trigger: Trigger(kind: "request", id: "refund-cx-1"),
       about: clinic.clinica_x,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: clinic.tries(3),
     ),
     proposal: decisions.proposal(
       context: Manifest(refs: [], renderer: "refund-1"),
@@ -1099,6 +1102,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
         trigger: Trigger(kind: "build", id: "9"),
         about: Subject(kind: "service", id: "api"),
         recommend_by: decisions.Within(duration.hours(24)),
+        tries: clinic.tries(3),
       ),
       proposal: decisions.proposal(
         context: Manifest(refs: [], renderer: "deploy-1"),
@@ -1407,6 +1411,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
         trigger: Trigger("message", "m-77"),
         about: Subject("customer", "c-4411"),
         recommend_by: decisions.Within(duration.hours(24)),
+        tries: clinic.tries(3),
       ),
       proposal: decisions.proposal(
         context: Manifest(
@@ -1487,9 +1492,9 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
 A model can take a while, and a newer event about the same subject can arrive
 meanwhile. In the transaction that receives a trigger, call
 `decisions.expect` with the trigger's key and an expectation: the trigger, the
-subject, and the instant a recommendation must exist by
-(`decisions.expectation(trigger:, about:, recommend_by: Within(duration))`, or
-`At(instant)`). From then on a later `happened` supersedes the expected record
+subject, the instant a recommendation must exist by, and how many tries may
+fail (`decisions.expectation(trigger:, about:, recommend_by: Within(duration), tries:)`,
+or `At(instant)`; `decisions.tries(count)` refuses a count below one). From then on a later `happened` supersedes the expected record
 before it begins. When the trigger is itself an event the point declares with
 `superseded_by`, the same transaction also calls `decisions.happened` for it,
 and calls it before `expect`. `happened` first takes a lock per point and
@@ -1503,7 +1508,8 @@ calls `expect` without `happened` takes no subject lock.
 or `Ended(cause)`. A worker tries with `decisions.attempt(key:)`, which gives
 the next numbered try, runs the model outside any transaction, and settles the
 try with `decisions.settle(attempt:, with:)`: `Recommend(proposal)`,
-`Failed(failure)` to try again later, or `GaveUp(failure)` to stop. The record
+`Failed(failure)` to try again later, or `GaveUp(failure)` to stop early. The
+failure of the last of the expectation's tries ends it as `GaveUp` does. The record
 keeps at most one failed attempt per try number, so two deliveries of a job
 that hold the same number record their failure once, and at most one
 recommendation per key: the first stands whatever its number, even beside
@@ -1512,13 +1518,13 @@ after a failure committed holds the next number, and its failure is
 recorded as the next attempt. An expectation ends
 exactly one way, and never implicitly:
 
-| How it ended | By                                                 | Then                                                                                                        |
-| ------------ | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Recommended  | `settle` with `Recommend`                          | The occurrence begins as usual                                                                              |
-| Lapsed       | its `recommend_by` passing by the store clock      | `Ended(DeadlinePassed)`; a recommendation after it is kept, starts expired and runs nothing                 |
-| Superseded   | `happened` with a declared event about the subject | `Ended(Superseded(event))`, and a try taken after it never runs                                             |
-| Withdrawn    | `decisions.withdraw_expectation(key:, reason:)`    | `Ended(Withdrawn(reason))`; a recommendation after it is kept, starts expired and runs nothing              |
-| Given up     | `settle` with `GaveUp(failure)`                    | `Ended(GaveUp(failure))`, with the failure; a recommendation after it is kept, starts expired, runs nothing |
+| How it ended | By                                                                         | Then                                                                                                        |
+| ------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Recommended  | `settle` with `Recommend`                                                  | The occurrence begins as usual                                                                              |
+| Lapsed       | its `recommend_by` passing by the store clock                              | `Ended(DeadlinePassed)`; a recommendation after it is kept, starts expired and runs nothing                 |
+| Superseded   | `happened` with a declared event about the subject                         | `Ended(Superseded(event))`, and a try taken after it never runs                                             |
+| Withdrawn    | `decisions.withdraw_expectation(key:, reason:)`                            | `Ended(Withdrawn(reason))`; a recommendation after it is kept, starts expired and runs nothing              |
+| Given up     | `settle` with `GaveUp(failure)`, or with `Failed(failure)` on the last try | `Ended(GaveUp(failure))`, with the failure; a recommendation after it is kept, starts expired, runs nothing |
 
 A key has one door. `recommend_once` with the key's expectation and a
 proposal writes both in one append on a key that holds nothing, and such a
@@ -1530,8 +1536,10 @@ for another subject, so it cannot take the key from the expectation's own
 redelivery. The proposal names no trigger or subject: the occurrence's are
 its expectation's.
 
-A failed try ends nothing: `Failed` answers `Open` with the next try, and how
-often and when to try again is the delivery layer's choice.
+A failed try ends nothing while tries are left: `Failed` answers `Open` with
+the next try, and when to try again is the delivery layer's choice. The
+failure of the last try answers `Ended(GaveUp(failure))`, so no caller counts
+attempts. Expected again, a key keeps the tries it was first given.
 `model.repeat_may_differ(cause)` says whether repeating the same call could
 answer differently; it says nothing about the expectation.
 
@@ -1577,6 +1585,7 @@ pub fn receive(store: Memory, fee: String) -> Result(Nil, decisions.Refusal) {
       trigger: Trigger(kind: "statement_line", id: fee),
       about: clinic.clinica_x,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: clinic.tries(3),
     ),
   ))
   |> result.replace(Nil)
@@ -1722,6 +1731,7 @@ pub fn receive(
       trigger: Trigger(kind: "message", id: message),
       about: Subject("party", "ana"),
       recommend_by: decisions.At(closes),
+      tries: clinic.tries(3),
     )
       |> decisions.decided_by(at: closes),
   ))
@@ -2414,9 +2424,9 @@ pub type Admitted {
 /// Admit a run that finished: what its model received, kept as evidence,
 /// and its answer recommended; or, for a run that did not answer, the
 /// failed attempt with the reads it received, kept the same way. The run
-/// is the key's one try, so a failed run gives up: its expectation ends,
-/// and a delivery again finds it ended and writes nothing. Safe to deliver
-/// again.
+/// is the key's one try, so its expectation allows one: a failed run ends
+/// it, and a delivery again finds it ended and writes nothing. Safe to
+/// deliver again.
 pub fn admit(
   store: Memory,
   evidence: Evidence(Tx),
@@ -2431,6 +2441,9 @@ pub fn admit(
     decisions.key(key(snapshot))
     |> result.replace_error("the run's key is no key"),
   )
+  use one <- result.try(
+    decisions.tries(1) |> result.replace_error("one try is a try"),
+  )
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
   memory.transaction(store, fn(tx) {
@@ -2439,6 +2452,7 @@ pub fn admit(
         trigger:,
         about:,
         recommend_by: decisions.Within(duration.hours(1)),
+        tries: one,
       )
     use standing <- result.try(
       decisions.expect(desk(), tx, key:, expectation:)
@@ -2466,8 +2480,8 @@ pub fn admit(
               recommending: recommendation,
             ))
           // The run did not answer, or read one question twice with two
-          // contents.
-          decisions_fabric.RecordFailure(failure) -> decisions.GaveUp(failure)
+          // contents: the one try failed, so the expectation ends.
+          decisions_fabric.RecordFailure(failure) -> decisions.Failed(failure)
         }
         decisions.settle(desk(), tx, attempt:, with: outcome)
         |> result.map_error(decisions.describe)

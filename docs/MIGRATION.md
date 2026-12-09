@@ -127,7 +127,8 @@ A constructor or a pattern that names every field adds the three.
 
 `expect` takes one `Expectation`, built by `decisions.expectation`, which
 always carries `recommend_by`: `Within(duration)`, counted on the store clock
-after the key's lock, or `At(instant)`. It answers where the key stands
+after the key's lock, or `At(instant)`, and its `tries` (see "An expectation
+holds its tries"). It answers where the key stands
 (`Standing`) instead of `Nil`. `expect_until` and the deadline-less `expect`
 are removed (ADR-0095).
 
@@ -145,6 +146,7 @@ use _standing <- result.try(decisions.expect(
   desk, tx, key:,
   expectation: decisions.expectation(
     trigger:, about: subject, recommend_by: decisions.Within(duration.hours(1)),
+    tries:,
   ),
 ))
 // One instant that ends the expectation and bounds the decision, as
@@ -152,7 +154,7 @@ use _standing <- result.try(decisions.expect(
 use _standing <- result.try(decisions.expect(
   desk, tx, key:,
   expectation: decisions.expectation(
-    trigger:, about: subject, recommend_by: decisions.At(closes),
+    trigger:, about: subject, recommend_by: decisions.At(closes), tries:,
   )
     |> decisions.decided_by(at: closes),
 ))
@@ -190,8 +192,8 @@ case decisions.attempt(desk, tx, key:) {
 }
 // ...
 decisions.settle(desk, tx, attempt:, with: decisions.Failed(failure))
-// Ok(Open(next)) to try again later; GaveUp(failure) to stop for good;
-// Recommend(proposal) for an answer.
+// Ok(Open(next)) to try again later, or Ended(GaveUp(failure)) after the
+// last try; GaveUp(failure) to stop early; Recommend(proposal) for an answer.
 ```
 
 `record_failure_with(.., evidence:)` is the failure's own `evidence`:
@@ -204,10 +206,18 @@ unchanged), so it is not mistaken for `decisions.Attempt`, the right to
 settle one try. `Pending.attempts`, `Occurrence.attempts` and
 `NotRecommended(attempts)` hold `FailedAttempt`s.
 
-### The try number comes from the attempt
+### An expectation holds its tries
 
-An application that counted the failed attempts on the record to number its
-next try, or to decide to give up, reads the number from the attempt.
+An application that counted the failed attempts on the record to decide
+when to give up gives the count to the expectation instead.
+`decisions.expectation` takes `tries:`, made by `decisions.tries(count)`,
+which refuses a count below one with `TooFewTries(count)`. A try that fails
+with tries left answers `Open` with the next; the last try's `Failed`
+writes the failed attempt and the ending, and answers
+`Ended(GaveUp(failure))`, as `GaveUp` does. `GaveUp(failure)` stays, to stop
+early. A key expected again keeps the tries it was first given, as it keeps
+its earliest deadline. The stored `expected` entry and `occurrence.Pending`
+hold `tries`.
 
 ```gleam
 // Before
@@ -220,17 +230,18 @@ case tries > budget {
   False -> try_again(tries)
 }
 
-// After
-let assert Ok(decisions.Open(attempt)) = decisions.attempt(desk, tx, key:)
-case decisions.attempt_number(attempt) >= budget {
-  // The last try: settle it GaveUp(failure) if it fails.
-  True -> last_try(attempt)
-  False -> try_again(attempt)
-}
+// After: once, from configuration
+use tries <- result.try(decisions.tries(budget))
+// In the transaction that receives the trigger
+decisions.expectation(trigger:, about: subject, recommend_by:, tries:)
+// And for every try
+decisions.settle(desk, tx, attempt:, with: decisions.Failed(failure))
+// Ok(Open(next)) while tries are left; Ok(Ended(GaveUp(failure))) after
+// the last.
 ```
 
-`attempt_due(attempt)` is when the expectation lapses, to plan a backoff
-within it.
+`attempt_number(attempt)` is the try's number, and `attempt_due(attempt)`
+when the expectation lapses, to plan a backoff within it.
 
 ### A key is a `decisions.Key`
 
@@ -286,6 +297,7 @@ decisions.recommend_once(
   key: decisions.new_key(desk, tx),
   expectation: decisions.expectation(
     trigger:, about: subject, recommend_by: decisions.Within(duration.hours(1)),
+    tries:,
   ),
   proposal:,
 )
@@ -411,9 +423,9 @@ Ok(isolated.Ended(_cause)) -> done()
 ## decisions_fabric
 
 - `Admission`'s `RecordFailure(failure)` is settled as a try: expect the
-  run's key and settle its try with `decisions.Failed(failure)`, or with
-  `decisions.GaveUp(failure)` when the run is the key's only try. The
-  admitting example in the README does the latter.
+  run's key and settle its try with `decisions.Failed(failure)`. When the
+  run is the key's only try, expect it with one try, and the failure ends
+  the expectation. The admitting example in the README does this.
 - It requires `fabric >= 0.8.1 and < 0.9.0`: a read's argument is Fabric's
   `tool.read_key`, and a reconciliation is read with `tool.reconciled`. What
   counts as a read and how it is named do not change, so records written
