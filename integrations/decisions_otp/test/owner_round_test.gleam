@@ -1,6 +1,6 @@
-//// The owner's round: `expect`, a precondition that can say "could not
-//// check", a failed model with its evidence, and a lone worker that does
-//// not loop on a redelivered trigger.
+//// The owner's round: `expect`, a try that abandons or fails and is
+//// delivered again, a failed model with its evidence, and a lone worker
+//// that does not loop on a redelivered trigger.
 
 import decisions
 import decisions/ending
@@ -24,20 +24,26 @@ import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
 import sinal
 import support/lab
 
-fn request(key: String) -> isolated.Request {
-  isolated.Request(
-    source: "owner_round",
+/// One delivery of `key`: `decisions.work` with the isolated try of
+/// `chosen`.
+fn work(s: store.Store, desk, key: String, chosen: model.Model(String)) {
+  decisions.work(
+    desk,
+    in: store.transaction(s, _),
     key: lab.key_of(key),
-    trigger: Trigger("lab", key),
-    about: Subject("person", key),
-    context: Manifest(refs: [], renderer: "lab-1"),
-    sources: model.recorded(context: [], reads: []),
+    try: isolated.try(
+      desk,
+      source: "owner_round",
+      key: lab.key_of(key),
+      context: Manifest(refs: [], renderer: "lab-1"),
+      sources: model.recorded(context: [], reads: []),
+      model: chosen,
+    ),
   )
 }
 
@@ -55,35 +61,23 @@ fn calls(counter: store.Store, name: String) -> Int {
   |> list.count(fn(pair) { pair.1 == name })
 }
 
-/// Issue 01. "Skip this" and "could not check" are told apart.
-pub fn a_precondition_says_skip_or_could_not_check_test() {
+/// A try that stops for a reason that is no failure abandons its key:
+/// the expectation ends with the reason and one notice, and no failed
+/// attempt is written.
+pub fn a_try_that_abandons_ends_its_key_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.skip", None), lab.asking("finance"))
   expect(s, desk, "k-1")
-  expect(s, desk, "k-2")
-  let assert Ok(isolated.Skipped("a later trigger arrived")) =
-    isolated.recommend_when(
+  assert decisions.work(
       desk,
       in: store.transaction(s, _),
-      request: request("k-1"),
-      model: sound(),
-      holds: fn(_) { Error(isolated.Skip("a later trigger arrived")) },
+      key: lab.key_of("k-1"),
+      try: fn(_) { decisions.Abandon("a later trigger arrived") },
     )
-  let assert Error(decisions.StoreFailed(port_types.Contended("busy"))) =
-    isolated.recommend_when(
-      desk,
-      in: store.transaction(s, _),
-      request: request("k-2"),
-      model: sound(),
-      holds: fn(_) {
-        Error(isolated.CouldNotCheck(port_types.Contended("busy")))
-      },
-    )
-  // Neither wrote anything after its expectation.
-  assert list.map(["k-1", "k-2"], fn(key) {
-      list.map(store.entries(s, key), fn(stored) { stored.kind })
-    })
-    == [["expected"], ["expected"]]
+    == Ok(decisions.Ended(ending.Abandoned("a later trigger arrived")))
+  assert list.map(store.entries(s, "k-1"), fn(stored) { stored.kind })
+    == ["expected", "expired"]
+  assert list.length(store.notices(s)) == 1
 }
 
 /// `decisions.expect` for `key`, due within a day, about the request's
@@ -100,48 +94,61 @@ fn expect(s: store.Store, desk, key: String) -> Nil {
   Nil
 }
 
-/// Issue 01, in the runtime: a precondition that could not check is
-/// delivered again without counting and then recommends; one that says
-/// skip ends its trigger as done.
-pub fn the_runtime_retries_a_precondition_that_could_not_check_test() {
+/// In the runtime: a try that fails is counted and delivered again, and
+/// then recommends; one that abandons ends its trigger as done.
+pub fn the_runtime_delivers_a_failed_try_again_test() {
   let s = lab.start()
   let counter = lab.start()
   let desk = lab.desk(lab.point("owner.check", None), lab.asking("finance"))
   let work = fn(submitted: backlog.Submitted) {
-    let holds = fn(_) {
-      case submitted.key, calls(counter, submitted.key) {
-        "skip-1", _ -> Error(isolated.Skip("not wanted"))
-        _, n if n <= 2 ->
-          Error(isolated.CouldNotCheck(port_types.Contended("busy")))
-        _, _ -> Ok(Nil)
-      }
-    }
-    case
-      isolated.recommend_when(
-        desk,
-        in: store.transaction(s, _),
-        request: request(submitted.key),
-        model: sound(),
-        holds:,
-      )
-    {
-      Ok(_) -> Ok(Nil)
-      Error(refusal) -> Error(decisions.DeskRefused(refusal))
-    }
+    let key = decisions.key_to_string(submitted.key)
+    decisions.work(
+      desk,
+      in: store.transaction(s, _),
+      key: submitted.key,
+      try: fn(_) {
+        case key, calls(counter, key) {
+          "skip-1", _ -> decisions.Abandon("not wanted")
+          _, n if n <= 2 -> decisions.Failed(model.failure(model.Raised("busy")))
+          _, _ ->
+            decisions.Recommend(decisions.proposal(
+              context: Manifest(refs: [], renderer: "lab-1"),
+              recommending: answer(),
+            ))
+        }
+      },
+    )
+    |> runtime.handled
   }
-  expect(s, desk, "check-1")
-  expect(s, desk, "skip-1")
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
-      use Nil <- result.try(store.backlog(s).submit(tx, "check-1", ""))
-      store.backlog(s).submit(tx, "skip-1", "")
+      list.try_each(["check-1", "skip-1"], fn(key) {
+        runtime.submit(
+          store.backlog(s),
+          tx,
+          desk,
+          key: lab.key_of(key),
+          expectation: decisions.expectation(
+            trigger: Trigger("lab", key),
+            about: Subject("person", key),
+            recommend_by: decisions.Within(duration.hours(24)),
+            tries: lab.tries(20),
+          ),
+          payload: "",
+        )
+        |> result.replace(Nil)
+      })
     })
   let tree =
     lab.start_runtime(
       runtime.Config(
-        ..runtime.config(store.backlog(s), points: [], work:),
+        ..runtime.config(
+          store.backlog(s),
+          points: [runtime.point(desk, settled: runtime.nothing_follows)],
+          work:,
+        ),
         poll: duration.milliseconds(5),
-        attempts: 2,
+        attempts: 3,
       ),
     )
   assert lab.wait_until(
@@ -153,8 +160,15 @@ pub fn the_runtime_retries_a_precondition_that_could_not_check_test() {
     within: 5000,
   )
   lab.stop_runtime(tree)
-  // Two contended checks with two attempts allowed: not counted, so not
-  // set aside.
+  // Two failed tries with three attempts allowed: delivered again, not
+  // set aside; the abandoned one is done.
+  assert list.map(store.entries(s, "check-1"), fn(stored) { stored.kind })
+    == [
+      "expected", "attempt_failed", "attempt_failed", "recommended",
+      "policy_applied",
+    ]
+  assert list.map(store.entries(s, "skip-1"), fn(stored) { stored.kind })
+    == ["expected", "expired"]
   assert store.backlog(s).aside() == Ok([])
 }
 
@@ -180,26 +194,20 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
       trigger: Trigger("lab", "ev-1"),
       about: Subject("person", "ev-1"),
     ))
-  let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =
-    isolated.recommend(
+  let assert Ok(decisions.Open(_)) =
+    work(
+      s,
       desk,
-      in: store.transaction(s, _),
-      request: request("ev-1"),
-      model: isolated.model(
-        undecodable,
-        within: duration.seconds(1),
-        heap: lab.heap(),
-      ),
+      "ev-1",
+      isolated.model(undecodable, within: duration.seconds(1), heap: lab.heap()),
     )
-  assert failure.evidence == [exchange]
-  assert attempt.failure.evidence == [exchange]
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
     store.transaction(s, decisions.read(desk, _, occurrence: "ev-1"))
   assert recorded.failure.evidence == [exchange]
 }
 
-/// `expect` with `isolated.recommend`: a key superseded before its model
-/// answered is `Superseded`, and nothing is written.
+/// `expect` with `decisions.work`: a key superseded before its try is
+/// `Ended(Superseded)`, and nothing is written.
 pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.expect", None), lab.asking("finance"))
@@ -214,20 +222,15 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
     ))
   let assert Ok(_) =
     store.transaction(s, decisions.happened(desk, _, "superseded", about:))
-  let assert Ok(isolated.Ended(ending.Superseded("superseded"))) =
-    isolated.recommend(
-      desk,
-      in: store.transaction(s, _),
-      request: isolated.Request(..request("ex-1"), about:),
-      model: sound(),
-    )
+  let assert Ok(decisions.Ended(ending.Superseded("superseded"))) =
+    work(s, desk, "ex-1", sound())
   assert store.queue(s, "finance") == []
 }
 
-/// `expect` with `isolated.recommend`: a newer event supersedes the key
-/// while its model runs. The try was taken before, so the settle answers
+/// `expect` with `decisions.work`: a newer event supersedes the key while
+/// its model runs. The try was taken before, so the settle answers
 /// `Ended(Superseded)`, and the model's answer is not recorded: an expired
-/// recommendation follows only a lapse, a withdrawal or a give-up.
+/// recommendation follows only a lapse, an abandon or a give-up.
 pub fn a_key_superseded_while_its_model_runs_records_nothing_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.during", None), lab.asking("finance"))
@@ -246,19 +249,14 @@ pub fn a_key_superseded_while_its_model_runs_records_nothing_test() {
         store.transaction(s, decisions.happened(desk, _, "superseded", about:))
       Ok(answer())
     })
-  let assert Ok(isolated.Ended(ending.Superseded("superseded"))) =
-    isolated.recommend(
-      desk,
-      in: store.transaction(s, _),
-      request: isolated.Request(..request("sw-1"), about:),
-      model: superseding,
-    )
+  let assert Ok(decisions.Ended(ending.Superseded("superseded"))) =
+    work(s, desk, "sw-1", superseding)
   assert list.map(store.entries(s, "sw-1"), fn(stored) { stored.kind })
     == ["expected", "expired"]
   assert store.queue(s, "finance") == []
 }
 
-/// An expectation with its own deadline, and `isolated.recommend`: after
+/// An expectation with its own deadline, and `decisions.work`: after
 /// the deadline a failed model is `Ended(DeadlinePassed)`, and only the
 /// missing expiry is written, never the failure; a model that answers late
 /// is recorded, already expired.
@@ -283,12 +281,12 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
   })
   // A model whose try was taken before the deadline and that answers after
   // it: its recommendation is kept, already expired.
-  let assert Ok(isolated.Recommended(late)) =
-    isolated.recommend(
+  let assert Ok(decisions.Recommended(late)) =
+    work(
+      s,
       desk,
-      in: store.transaction(s, _),
-      request: request("od-2"),
-      model: model.new(fn(_, _) {
+      "od-2",
+      model.new(fn(_, _) {
         store.advance(s, duration.minutes(2))
         Ok(answer())
       }),
@@ -304,13 +302,8 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
       process.send(ran, Nil)
       Error(model.failure(model.Raised("down")))
     })
-  let assert Ok(isolated.Ended(ending.DeadlinePassed)) =
-    isolated.recommend(
-      desk,
-      in: store.transaction(s, _),
-      request: request("od-1"),
-      model: watched,
-    )
+  let assert Ok(decisions.Ended(ending.DeadlinePassed)) =
+    work(s, desk, "od-1", watched)
   assert process.receive(ran, 0) == Error(Nil)
   let assert Ok(decisions.NotBegun(was)) = before
   assert store.transaction(s, decisions.read_record(
@@ -346,12 +339,12 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
     ))
   // The try is taken before the deadline; the wake-up expires the record
   // while the model runs, and the model answers after it.
-  let assert Ok(isolated.Recommended(late)) =
-    isolated.recommend(
+  let assert Ok(decisions.Recommended(late)) =
+    work(
+      s,
       desk,
-      in: store.transaction(s, _),
-      request: request("lr-1"),
-      model: model.new(fn(_, _) {
+      "lr-1",
+      model.new(fn(_, _) {
         store.advance(s, duration.minutes(2))
         let assert Ok(decisions.LapsedBefore(_)) =
           store.transaction(s, decisions.wake(desk, _, occurrence: "lr-1"))
@@ -378,27 +371,29 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
 }
 
 /// A worker on an expected key that a newer event superseded before it was
-/// recommended: the shipped helper answers `Ended(Superseded)`, `work`
-/// acknowledges it with `Ok(Nil)`, and the trigger is done, neither dropped
-/// as refused nor set aside.
+/// recommended: `decisions.work` answers `Ended(Superseded)`,
+/// `runtime.handled` acknowledges it with `Ok(Nil)`, and the trigger is
+/// done, neither dropped as refused nor set aside.
 pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.dropped", None), lab.asking("finance"))
   let about = Subject("person", "dr-1")
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
-      use Nil <- result.try(
-        lab.expect(
-          desk,
-          tx,
-          key: "dr-1",
+      runtime.submit(
+        store.backlog(s),
+        tx,
+        desk,
+        key: lab.key_of("dr-1"),
+        expectation: decisions.expectation(
           trigger: Trigger("lab", "dr-1"),
           about:,
-        )
-        |> result.map_error(decisions.describe),
+          recommend_by: decisions.Within(duration.hours(24)),
+          tries: lab.tries(20),
+        ),
+        payload: "",
       )
-      store.backlog(s).submit(tx, "dr-1", "")
-      |> result.map_error(port_types.describe)
+      |> result.replace(Nil)
     })
   let assert Ok(_) =
     store.transaction(s, decisions.happened(desk, _, "superseded", about:))
@@ -420,17 +415,9 @@ pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
   let answered = process.new_subject()
   let work = fn(submitted: backlog.Submitted) {
     let attempted =
-      isolated.recommend(
-        desk,
-        in: store.transaction(s, _),
-        request: isolated.Request(..request(submitted.key), about:),
-        model: sound(),
-      )
+      work(s, desk, decisions.key_to_string(submitted.key), sound())
     process.send(answered, attempted)
-    case attempted {
-      Ok(isolated.Ended(_)) -> Ok(Nil)
-      other -> Error(decisions.ApplicationFailed(string.inspect(other)))
-    }
+    runtime.handled(attempted)
   }
   let tree =
     lab.start_runtime(
@@ -450,7 +437,7 @@ pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
   lab.stop_runtime(tree)
   let _ = sinal.detach(attachment)
   let _ = sinal.detach(worked_attachment)
-  assert attempted == Ok(isolated.Ended(ending.Superseded("superseded")))
+  assert attempted == Ok(decisions.Ended(ending.Superseded("superseded")))
   assert process.receive(dropped, 0) == Error(Nil)
   assert store.backlog(s).aside() == Ok([])
   // With no worker left, nothing holds a claim: no trigger remains.
@@ -465,7 +452,7 @@ pub fn a_lone_worker_does_not_loop_on_a_redelivered_trigger_test() {
   let desk = lab.desk(lab.point("owner.lone", None), lab.proceeding())
   let tries = process.new_subject()
   let work = fn(submitted: backlog.Submitted) {
-    case submitted.key {
+    case decisions.key_to_string(submitted.key) {
       "stuck" -> {
         process.send(tries, monotonic_us() / 1000)
         Error(
@@ -490,9 +477,9 @@ pub fn a_lone_worker_does_not_loop_on_a_redelivered_trigger_test() {
   }
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
-      use Nil <- result.try(store.backlog(s).submit(tx, "stuck", ""))
+      use Nil <- result.try(store.backlog(s).submit(tx, lab.key_of("stuck"), ""))
       list.try_each(lab.numbers(1, 5), fn(n) {
-        store.backlog(s).submit(tx, "t-" <> int.to_string(n), "")
+        store.backlog(s).submit(tx, lab.key_of("t-" <> int.to_string(n)), "")
       })
     })
   let tree =

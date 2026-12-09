@@ -1,0 +1,266 @@
+//// A trigger's door (ADR 0101): `runtime.submit` expects its key and
+//// queues its job once; `runtime.handled` says what `decisions.work`
+//// answered; a trigger set aside abandons its key; `store.expectations`
+//// lists the keys still expected.
+
+import decisions
+import decisions/ending
+import decisions/model
+import decisions/occurrence
+import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules, Trigger}
+import decisions_otp/backlog
+import decisions_otp/runtime
+import decisions_otp/store
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/string
+import gleam/time/duration
+import support/lab
+
+fn expectation(key: String) -> decisions.Expectation {
+  decisions.expectation(
+    trigger: Trigger("lab", key),
+    about: lab.ana,
+    recommend_by: decisions.Within(duration.hours(1)),
+    tries: lab.tries(3),
+  )
+}
+
+fn submit(s: store.Store, desk, key: String) {
+  store.transaction(s, runtime.submit(
+    store.backlog(s),
+    _,
+    desk,
+    key: lab.key_of(key),
+    expectation: expectation(key),
+    payload: "p-" <> key,
+  ))
+}
+
+fn queued(s: store.Store) -> List(decisions.Key) {
+  case store.backlog(s).claim_trigger() {
+    Ok(Some(submitted)) -> {
+      store.backlog(s).release(submitted)
+      let assert Ok(True) =
+        store.transaction(s, store.backlog(s).finish_trigger(_, submitted))
+      [submitted.key, ..queued(s)]
+    }
+    _ -> []
+  }
+}
+
+pub fn submit_expects_the_key_and_queues_its_job_once_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("submit.once", None), lab.proceeding())
+  let assert Ok(decisions.Open(first)) = submit(s, desk, "k-1")
+  assert decisions.attempt_number(first) == 1
+  // Admitted again, the key is expected already: no second job.
+  let assert Ok(decisions.Open(_)) = submit(s, desk, "k-1")
+  assert list.map(store.entries(s, "k-1"), fn(stored) { stored.kind })
+    == ["expected"]
+  assert queued(s) == [lab.key_of("k-1")]
+}
+
+pub fn submit_queues_nothing_for_a_key_that_is_not_open_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("submit.done", None), lab.proceeding())
+  let assert Ok(decisions.Recommended(_)) =
+    store.transaction(s, lab.recommend(
+      desk,
+      _,
+      "k-2",
+      about: lab.ana,
+      output: "done",
+      by: Rules("r", "1"),
+      score: 1.0,
+    ))
+    |> fn(made) {
+      case made {
+        Ok(known) -> Ok(decisions.Recommended(known))
+        Error(refusal) -> Error(refusal)
+      }
+    }
+  let assert Ok(decisions.Recommended(_)) = submit(s, desk, "k-2")
+  // Another trigger under a key expected for another one is refused, and
+  // nothing is queued.
+  let assert Ok(decisions.Open(_)) = submit(s, desk, "k-3")
+  let _ = queued(s)
+  let assert Error(decisions.ExpectedOtherwise(..)) =
+    store.transaction(s, runtime.submit(
+      store.backlog(s),
+      _,
+      desk,
+      key: lab.key_of("k-3"),
+      expectation: decisions.expectation(
+        trigger: Trigger("lab", "another"),
+        about: lab.ana,
+        recommend_by: decisions.Within(duration.hours(1)),
+        tries: lab.tries(3),
+      ),
+      payload: "",
+    ))
+  assert queued(s) == []
+}
+
+pub fn handled_says_what_work_answered_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("submit.handled", None), lab.proceeding())
+  let assert Ok(decisions.Open(_)) = submit(s, desk, "k-4")
+  let failed =
+    decisions.work(
+      desk,
+      in: store.transaction(s, _),
+      key: lab.key_of("k-4"),
+      try: fn(_) { decisions.Failed(model.failure(model.Raised("down"))) },
+    )
+  let assert Error(decisions.ApplicationFailed(reason)) =
+    runtime.handled(failed)
+  assert string.contains(reason, "try 2")
+  let recommended =
+    decisions.work(
+      desk,
+      in: store.transaction(s, _),
+      key: lab.key_of("k-4"),
+      try: fn(_) {
+        decisions.Recommend(decisions.proposal(
+          context: Manifest(refs: [], renderer: "lab-1"),
+          recommending: Recommendation(
+            "ok",
+            Rules("r", "1"),
+            RuleFired("r"),
+            [],
+            vocabulary.no_reads,
+          ),
+        ))
+      },
+    )
+  assert runtime.handled(recommended) == Ok(Nil)
+  let abandoned =
+    decisions.work(
+      desk,
+      in: store.transaction(s, _),
+      key: lab.key_of("nothing-expects-this"),
+      try: fn(_) { decisions.Abandon("unreachable") },
+    )
+  assert runtime.handled(abandoned)
+    == Error(decisions.DeskRefused(decisions.NotExpected))
+  let assert Ok(decisions.Open(_)) = submit(s, desk, "k-5")
+  let ended =
+    decisions.work(
+      desk,
+      in: store.transaction(s, _),
+      key: lab.key_of("k-5"),
+      try: fn(_) { decisions.Abandon("the input is gone") },
+    )
+  assert ended == Ok(decisions.Ended(ending.Abandoned("the input is gone")))
+  assert runtime.handled(ended) == Ok(Nil)
+}
+
+/// A trigger whose tries keep failing is set aside after its attempts,
+/// and its key's expectation is abandoned in the same transaction, with
+/// the reason: it ends now, with its notice, instead of lapsing silently.
+pub fn a_trigger_set_aside_abandons_its_key_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("submit.aside", None), lab.proceeding())
+  let other = lab.desk(lab.point("submit.other", None), lab.proceeding())
+  let assert Ok(decisions.Open(_)) = submit(s, desk, "k-6")
+  let work = fn(submitted: backlog.Submitted) {
+    decisions.work(
+      desk,
+      in: store.transaction(s, _),
+      key: submitted.key,
+      try: fn(_) { decisions.Failed(model.failure(model.Raised("down"))) },
+    )
+    |> runtime.handled
+  }
+  let tree =
+    lab.start_runtime(
+      runtime.Config(
+        ..runtime.config(
+          store.backlog(s),
+          points: [
+            runtime.point(other, settled: runtime.nothing_follows),
+            runtime.point(desk, settled: runtime.nothing_follows),
+          ],
+          work:,
+        ),
+        poll: duration.milliseconds(5),
+        attempts: 2,
+      ),
+    )
+  assert lab.wait_until(
+    fn() {
+      case store.backlog(s).aside() {
+        Ok([_]) -> True
+        _ -> False
+      }
+    },
+    within: 5000,
+  )
+  lab.stop_runtime(tree)
+  let assert Ok(decisions.NotBegun(occurrence.Pending(
+    ended: Some(ending.Abandoned(reason)),
+    attempts:,
+    ..,
+  ))) =
+    store.transaction(s, decisions.read_record(desk, _, key: lab.key_of("k-6")))
+  assert string.starts_with(reason, "set aside: ")
+  assert list.length(attempts) == 2
+  assert list.map(store.entries(s, "k-6"), fn(stored) { stored.kind })
+    == ["expected", "attempt_failed", "attempt_failed", "expired"]
+  assert list.length(store.notices(s)) == 1
+}
+
+/// `store.expectations` lists a point's keys that have not begun, the
+/// soonest `recommend_by` first, page by page; one recommended or ended
+/// leaves the list.
+pub fn expectations_lists_the_keys_still_expected_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("submit.listed", None), lab.proceeding())
+  let name = decisions.name(decisions.point_of(desk))
+  let expect_within = fn(key, minutes) {
+    let assert Ok(_) =
+      store.transaction(s, decisions.expect(
+        desk,
+        _,
+        key: lab.key_of(key),
+        expectation: decisions.expectation(
+          trigger: Trigger("lab", key),
+          about: lab.ana,
+          recommend_by: decisions.Within(duration.minutes(minutes)),
+          tries: lab.tries(3),
+        ),
+      ))
+    Nil
+  }
+  expect_within("late", 30)
+  expect_within("soon", 10)
+  expect_within("middle", 20)
+  expect_within("gone", 15)
+  let assert Ok(decisions.Open(_)) =
+    decisions.work(
+      desk,
+      in: store.transaction(s, _),
+      key: lab.key_of("middle"),
+      try: fn(_) { decisions.Failed(model.failure(model.Raised("down"))) },
+    )
+  let assert Ok(decisions.Ended(_)) =
+    decisions.work(
+      desk,
+      in: store.transaction(s, _),
+      key: lab.key_of("gone"),
+      try: fn(_) { decisions.Abandon("moot") },
+    )
+  let first = store.expectations(s, point: name, limit: 2, after: None)
+  assert list.map(first, fn(listed) { listed.key }) == ["soon", "middle"]
+  let assert [soon, middle] = first
+  assert soon.trigger == Some(Trigger("lab", "soon"))
+  assert soon.subject == lab.ana
+  assert soon.attempts == 0
+  assert middle.attempts == 1
+  assert middle.last_failure == Some(model.Raised("down"))
+  let next = store.expectations(s, point: name, limit: 2, after: Some(middle))
+  assert list.map(next, fn(listed) { listed.key }) == ["late"]
+  assert store.expectations(s, point: "submit.elsewhere", limit: 5, after: None)
+    == []
+}

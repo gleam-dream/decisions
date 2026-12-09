@@ -156,7 +156,7 @@ pub fn a_worker_killed_while_it_works_loses_nothing_test() {
     store.transaction(s, lab.recommend(
       desk,
       _,
-      submitted.key,
+      decisions.key_to_string(submitted.key),
       about: lab.ana,
       output: "done",
       by: Rules("rules", "1"),
@@ -166,7 +166,9 @@ pub fn a_worker_killed_while_it_works_loses_nothing_test() {
     |> result.map_error(decisions.DeskRefused)
   }
   let assert Ok(Nil) =
-    store.transaction(s, fn(tx) { store.backlog(s).submit(tx, "t-1", "") })
+    store.transaction(s, fn(tx) {
+      store.backlog(s).submit(tx, lab.key_of("t-1"), "")
+    })
   let tree =
     lab.start_runtime(
       runtime.Config(
@@ -296,7 +298,9 @@ pub fn the_runtime_reports_through_sinal_test() {
       score: 1.0,
     ))
   let assert Ok(Nil) =
-    store.transaction(s, fn(tx) { store.backlog(s).submit(tx, "t-9", "") })
+    store.transaction(s, fn(tx) {
+      store.backlog(s).submit(tx, lab.key_of("t-9"), "")
+    })
   store.advance(s, duration.minutes(2))
   let tree =
     lab.start_runtime(

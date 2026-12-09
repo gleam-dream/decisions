@@ -299,7 +299,7 @@ pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
       list.try_each(lab.numbers(1, 300), fn(n) {
-        jobs.submit(tx, "old-" <> int.to_string(n), "")
+        jobs.submit(tx, lab.key_of("old-" <> int.to_string(n)), "")
       })
     })
   // Claim each and count a failure: each backs off for an hour.
@@ -312,9 +312,9 @@ pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
     jobs.release(submitted)
   })
   let assert Ok(Nil) =
-    store.transaction(s, fn(tx) { jobs.submit(tx, "new", "") })
+    store.transaction(s, fn(tx) { jobs.submit(tx, lab.key_of("new"), "") })
   let assert Ok(Some(found)) = jobs.claim_trigger()
-  assert found.key == "new"
+  assert found.key == lab.key_of("new")
 }
 
 /// O6. A page of a validator's queue is the head of their whole queue.

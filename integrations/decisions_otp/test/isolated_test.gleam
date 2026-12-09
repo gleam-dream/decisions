@@ -26,6 +26,24 @@ fn context() -> Manifest {
   Manifest(refs: [], renderer: "lab-1")
 }
 
+/// One delivery of `key`: `decisions.work` with the isolated try of
+/// `chosen`, given `sources`.
+fn work(s, desk, key: String, sources: model.Sources, chosen) {
+  decisions.work(
+    desk,
+    in: store.transaction(s, _),
+    key: lab.key_of(key),
+    try: isolated.try(
+      desk,
+      source: "isolated_test",
+      key: lab.key_of(key),
+      context: context(),
+      sources:,
+      model: chosen,
+    ),
+  )
+}
+
 pub fn a_model_that_raises_is_raised_and_the_caller_lives_test() {
   let raises = model.new(fn(_, _) { panic as "the model raised" })
   let assert Error(model.Failure(cause: model.Raised(_), ..)) =
@@ -304,29 +322,19 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
       trigger: Trigger("lab", "m-reads"),
       about: lab.ana,
     ))
-  let assert Ok(isolated.Failed(failure:, attempts: [attempt])) =
-    isolated.recommend(
+  let assert Ok(decisions.Open(next)) =
+    work(
+      s,
       desk,
-      in: store.transaction(s, _),
-      request: isolated.Request(
-        source: "isolated_test",
-        key: lab.key_of("m-reads"),
-        trigger: Trigger("lab", "m-reads"),
-        about: lab.ana,
-        context: context(),
-        sources: model.recorded(context: [], reads: [#(ref, "Ana")]),
-      ),
-      model: isolated.model(
-        fails,
-        within: duration.seconds(1),
-        heap: lab.heap(),
-      ),
+      "m-reads",
+      model.recorded(context: [], reads: [#(ref, "Ana")]),
+      isolated.model(fails, within: duration.seconds(1), heap: lab.heap()),
     )
-  assert failure.reads == lab.reads([ref])
+  assert decisions.attempt_number(next) == 2
   // The attempt on the record says what the model had.
-  assert attempt.failure == failure
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
     store.transaction(s, decisions.read(desk, _, occurrence: "m-reads"))
+  assert recorded.failure.cause == model.Undecodable("not json")
   assert recorded.failure.reads == lab.reads([ref])
 }
 
@@ -338,15 +346,6 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
     sinal.observe(telemetry.model_failed(), fn(_, metadata) {
       process.send(reports, metadata)
     })
-  let request =
-    isolated.Request(
-      source: "isolated_test",
-      key: lab.key_of("m-1"),
-      trigger: Trigger("lab", "m-1"),
-      about: lab.ana,
-      context: context(),
-      sources: model.recorded(context: [], reads: []),
-    )
   let hangs =
     model.new(fn(_, _) {
       process.sleep_forever()
@@ -360,27 +359,22 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
       trigger: Trigger("lab", "m-1"),
       about: lab.ana,
     ))
-  let assert Ok(isolated.Failed(
-    failure: model.Failure(cause: model.Deadline(_), ..),
-    attempts: [_],
-  )) =
-    isolated.recommend(
+  let assert Ok(decisions.Open(_)) =
+    work(
+      s,
       desk,
-      in: store.transaction(s, _),
-      request:,
-      model: isolated.model(
-        hangs,
-        within: duration.milliseconds(20),
-        heap: lab.heap(),
-      ),
+      "m-1",
+      model.recorded(context: [], reads: []),
+      isolated.model(hangs, within: duration.milliseconds(20), heap: lab.heap()),
     )
   let _ = sinal.detach(attachment)
   let assert Ok(report) = process.receive(reports, 100)
   assert report.failure == telemetry.ModelDeadline
   assert report.occurrence == "m-1"
   assert report.correlation == correlation.from_key("m-1")
-  let assert Error(decisions.NotRecommended(attempts: [_])) =
+  let assert Error(decisions.NotRecommended(attempts: [recorded])) =
     store.transaction(s, decisions.read(desk, _, occurrence: "m-1"))
+  let assert model.Deadline(_) = recorded.failure.cause
 }
 
 pub fn a_parallel_replay_tallies_as_the_sequential_one_test() {
@@ -606,24 +600,10 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
       let assert Ok(Nil) = process.receive(release, 5000)
       Error(model.failure(model.ProviderFailed("llm", "timed out")))
     })
-  let request =
-    isolated.Request(
-      source: "isolated_test",
-      key: lab.key_of(key),
-      trigger: Trigger("lab", key),
-      about: lab.ana,
-      context: context(),
-      sources: model.recorded(context: [], reads: []),
-    )
   list.each([1, 2], fn(_) {
     process.spawn(fn() {
       let outcome =
-        isolated.recommend(
-          desk,
-          in: store.transaction(s, _),
-          request:,
-          model: fails,
-        )
+        work(s, desk, key, model.recorded(context: [], reads: []), fails)
       process.send(finished, outcome)
     })
   })
@@ -664,25 +644,13 @@ pub fn a_job_delivered_again_after_its_failure_records_the_next_attempt_test() {
     model.new(fn(_, _) {
       Error(model.failure(model.ProviderFailed("llm", "timed out")))
     })
-  let request =
-    isolated.Request(
-      source: "isolated_test",
-      key: lab.key_of(key),
-      trigger: Trigger("lab", key),
-      about: lab.ana,
-      context: context(),
-      sources: model.recorded(context: [], reads: []),
-    )
   let deliver = fn() {
-    isolated.recommend(
-      desk,
-      in: store.transaction(s, _),
-      request:,
-      model: fails,
-    )
+    work(s, desk, key, model.recorded(context: [], reads: []), fails)
   }
-  let assert Ok(isolated.Failed(attempts: [_], ..)) = deliver()
-  let assert Ok(isolated.Failed(attempts: [_, _], ..)) = deliver()
+  let assert Ok(decisions.Open(second)) = deliver()
+  assert decisions.attempt_number(second) == 2
+  let assert Ok(decisions.Open(third)) = deliver()
+  assert decisions.attempt_number(third) == 3
   assert list.count(store.entries(s, key), fn(stored) {
       stored.kind == "attempt_failed"
     })
