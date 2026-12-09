@@ -251,7 +251,8 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
             ))
             |> result.map(fn(standing) {
               case standing {
-                decisions.Recommended(known) -> "recommended:" <> known.id
+                decisions.Recommended(known) ->
+                  "recommended:" <> decisions.key_to_string(known.id)
                 other -> string.inspect(other)
               }
             })
@@ -332,7 +333,10 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
       case
         kit.tx(env, decisions.read_record(desk, _, key: kit.key_of(item.0)))
       {
-        Ok(decisions.Begun(known)) -> #(item.0, "recommended:" <> known.id)
+        Ok(decisions.Begun(known)) -> #(
+          item.0,
+          "recommended:" <> decisions.key_to_string(known.id),
+        )
         _ -> #(item.0, "none")
       }
     })
@@ -493,7 +497,7 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
     decisions_postgres.deliver_due(pg, env.pool, wakers, limit: 10)
   let assert Ok(#(Ended(ending.DeadlinePassed), 0)) = audit(env, desk, b)
   let assert Ok(decisions.NothingDue) =
-    kit.tx(env, decisions.wake(desk, _, occurrence: b))
+    kit.tx(env, decisions.wake(desk, _, occurrence: kit.key_of(b)))
   // ADR 0045 over the whole schema: no pending row without a job.
   assert kit.scalar(
       env.db,

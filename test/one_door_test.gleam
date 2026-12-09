@@ -4,6 +4,7 @@
 
 import decisions
 import decisions/ending
+import decisions/key
 import decisions/memory
 import decisions/occurrence
 import gleam/list
@@ -14,7 +15,8 @@ import support/proposing
 import support/replies
 
 fn kinds(memory: memory.Memory, key: String) -> List(String) {
-  memory.entries(memory, key) |> list.map(fn(stored) { stored.kind })
+  memory.entries(memory, proposing.key_of(key))
+  |> list.map(fn(stored) { stored.kind })
 }
 
 fn fresh() -> memory.Memory {
@@ -97,7 +99,7 @@ pub fn the_stored_recommendation_repeats_no_trigger_or_subject_test() {
   let assert Ok(decisions.Recommended(made)) =
     once(memory, "plain", decisions.Within(duration.hours(1)))
   let assert Ok(recommended) =
-    memory.entries(memory, "plain")
+    memory.entries(memory, proposing.key_of("plain"))
     |> list.find(fn(stored) { stored.kind == "recommended" })
   assert !string.contains(recommended.event, "\"trigger\"")
   assert !string.contains(recommended.event, "\"subject\"")
@@ -109,10 +111,10 @@ pub fn the_stored_recommendation_repeats_no_trigger_or_subject_test() {
 /// A key is text a store can hold: not empty, at most 255 bytes, and no
 /// U+0000.
 pub fn a_key_is_text_a_store_can_hold_test() {
-  assert decisions.key("") == Error(decisions.EmptyKey)
+  assert decisions.key("") == Error(key.EmptyKey)
   assert decisions.key(string.repeat("é", 128))
-    == Error(decisions.KeyTooLong(bytes: 256))
-  assert decisions.key("a\u{0}b") == Error(decisions.KeyHoldsNul)
+    == Error(key.KeyTooLong(bytes: 256))
+  assert decisions.key("a\u{0}b") == Error(key.KeyHoldsNul)
   let assert Ok(key) = decisions.key(string.repeat("a", 255))
   assert decisions.key_to_string(key) == string.repeat("a", 255)
 }

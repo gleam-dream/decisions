@@ -62,11 +62,11 @@ pub fn a_follower_killed_after_the_provider_accepted_pays_once_test() {
   // The provider is reached on the pool, outside the follower's
   // transaction.
   let follower = #(spec.name, fn(tx, id) {
-    let key = "release:" <> id
+    let key = "release:" <> decisions.key_to_string(id)
     let receipt = provider_pay(grind.connection(grind.named(name)), key)
     // The first delivery is lost after the provider accepted, before the
     // report: a worker killed at that moment.
-    case kit.once("payout:" <> id) {
+    case kit.once("payout:" <> decisions.key_to_string(id)) {
       True -> process.kill(process.self())
       False -> Nil
     }
@@ -93,12 +93,12 @@ pub fn a_follower_killed_after_the_provider_accepted_pays_once_test() {
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
-      waiting.id,
+      decisions.key_to_string(waiting.id),
       kit.finance("bia"),
       Approve,
     ))
   let assert occurrence.Released(key:, ..) = released.status
-  assert kit.effects_of(env.db, waiting.id) == 1
+  assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 1
   let assert True =
     kit.eventually(20_000, fn() {
       case kit.tx(env, decisions.read(desk, _, occurrence: waiting.id)) {
@@ -130,7 +130,7 @@ pub fn an_unknown_outcome_is_recorded_and_settled_by_a_lookup_test() {
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
-      waiting.id,
+      decisions.key_to_string(waiting.id),
       kit.finance("bia"),
       Approve,
     ))

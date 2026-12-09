@@ -139,7 +139,11 @@ pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
         name: "invoicer",
         guard: fn(_, _) { Ok([]) },
         execute: fn(tx, released) {
-          memory.put(tx, "invoiced", decisions.occurrence_of(released))
+          memory.put(
+            tx,
+            "invoiced",
+            decisions.key_to_string(decisions.occurrence_of(released)),
+          )
           Ok(Nil)
         },
       )
@@ -205,7 +209,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       use card <- result.try(decisions.open(
         orders(),
         tx,
-        occurrence: "order-77",
+        occurrence: clinic.key("order-77"),
         by: Validator("ana", ["operators"]),
         latest:,
       ))
@@ -225,7 +229,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       use card <- result.try(decisions.open(
         invoice_review(),
         tx,
-        occurrence: "order-77/invoice/1",
+        occurrence: clinic.key("order-77/invoice/1"),
         by: Validator("bo", ["finance"]),
         latest:,
       ))
@@ -243,10 +247,14 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
     memory.transaction(store, decisions.wake(
       orders(),
       _,
-      occurrence: "order-77",
+      occurrence: clinic.key("order-77"),
     ))
   let assert Ok(order) =
-    memory.transaction(store, decisions.read(orders(), _, "order-77"))
+    memory.transaction(store, decisions.read(
+      orders(),
+      _,
+      clinic.key("order-77"),
+    ))
   let assert Ok(sent) =
     memory.transaction(store, fn(tx) { Ok(memory.get(tx, "sent")) })
   let assert [#(_, tally)] = learning.bundle_tally([order])

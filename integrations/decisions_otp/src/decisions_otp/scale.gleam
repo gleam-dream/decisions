@@ -268,7 +268,7 @@ pub fn h2(
                   decisions.open(
                     desk,
                     tx,
-                    occurrence: key,
+                    occurrence: to_key(key),
                     by: validator,
                     latest: fn(ref) { ref.revision },
                   ),
@@ -317,7 +317,7 @@ pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
       within(target, decisions.assess(
         desk,
         _,
-        occurrence: key,
+        occurrence: to_key(key),
         finding: Assessment(
           finding: Right,
           evidence: Ref("audit", int.to_string(n), "1"),
@@ -332,7 +332,7 @@ pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
       list.try_each(numbers(1, 20), fn(_) {
         use known <- result.try(
           stress.transaction(target, fn(tx) {
-            decisions.read(desk, tx, occurrence: key)
+            decisions.read(desk, tx, occurrence: to_key(key))
             |> result.map_error(decisions.describe)
           }),
         )
@@ -531,7 +531,7 @@ pub fn h6(
     list.try_map(all, fn(key) {
       use known <- result.try(
         stress.transaction(target, fn(tx) {
-          decisions.read(desk, tx, occurrence: key)
+          decisions.read(desk, tx, occurrence: to_key(key))
           |> result.map_error(decisions.describe)
         }),
       )
@@ -639,7 +639,7 @@ pub fn moderation(
       within(target, decisions.assess(
         desk,
         _,
-        occurrence: id,
+        occurrence: to_key(id),
         finding: Assessment(
           finding: case n <= 30 {
             True -> Wrong(None)
@@ -676,7 +676,7 @@ fn read_all(
 ) -> Result(List(occurrence.Occurrence(String)), String) {
   list.try_map(posts, fn(n) {
     use tx <- stress.transaction(target)
-    decisions.read(desk, tx, occurrence: "post-" <> int.to_string(n))
+    decisions.read(desk, tx, occurrence: to_key("post-" <> int.to_string(n)))
     |> result.map_error(decisions.describe)
   })
 }

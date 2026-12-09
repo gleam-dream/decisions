@@ -65,10 +65,12 @@ pub fn a_held_occurrence_superseded_releases_nothing_test() {
     kit.tx(env, decisions.happened(desk, _, "closed", about:))
   assert list.map(superseded.expired, fn(o) { o.id }) == [held.id]
   let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
-  assert !list.any(wakes, fn(w) { w.occurrence == held.id })
+  assert !list.any(wakes, fn(w) {
+    w.occurrence == decisions.key_to_string(held.id)
+  })
   // The hold's job arrives at its time and does nothing.
   let assert [#("succeeded", 1)] = kit.finished_jobs(env, "decisions.wake")
-  assert kit.effects_of(env.db, held.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 0
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: held.id))
   let assert occurrence.Expired(_) = known.status
@@ -174,7 +176,7 @@ pub fn an_expected_key_superseded_is_refused_at_its_try_test() {
   // While the model runs, the newer event arrives.
   let assert Ok(superseded) =
     kit.tx(env, decisions.happened(desk, _, "closed", about:))
-  assert superseded.not_begun == [key]
+  assert superseded.not_begun == [kit.key_of(key)]
   let port = decisions_postgres.port(store)
   let assert Ok(before) = kit.within(env, port.load(_, key))
   let assert Error(decisions_postgres.Refused(decisions.EndedBefore(ending.Superseded(
@@ -231,7 +233,8 @@ pub fn pending_records_are_found_and_kept_out_of_queues_test() {
       limit: 50,
       after: None,
     )
-  assert list.map(page, fn(c) { c.occurrence }) == [waiting.id]
+  assert list.map(page, fn(c) { c.occurrence })
+    == [decisions.key_to_string(waiting.id)]
   let assert Ok(counts) = queue.counts(env.pool, spec.name)
   assert list.contains(counts, queue.Count(store.Pending, 3))
   kit.check(env, [desk])
@@ -280,7 +283,7 @@ pub fn a_follower_that_meets_superseded_before_ends_done_test() {
     env.db,
     "SELECT delivered_at IS NOT NULL AND set_aside_at IS NULL
      FROM decisions_settled WHERE occurrence_id = $1",
-    [pog.text(released.id)],
+    [pog.text(decisions.key_to_string(released.id))],
     decode.bool,
   )
   kit.check(env, [desk, next_desk])
@@ -301,7 +304,7 @@ pub fn refusing_keeps_refusals_and_store_classifications_test() {
     decisions_postgres.refusing(env.pool, decisions.read(
       desk,
       _,
-      occurrence: kit.tag("absent"),
+      occurrence: kit.key_of(kit.tag("absent")),
     ))
   let assert Ok(made) =
     decisions_postgres.refusing(env.pool, kit.recommend(
@@ -315,7 +318,7 @@ pub fn refusing_keeps_refusals_and_store_classifications_test() {
   process.spawn_unlinked(fn() {
     let _ =
       decisions_postgres.transaction(env.pool, fn(tx) {
-        let _ = port.load(tx, made.id)
+        let _ = port.load(tx, decisions.key_to_string(made.id))
         let release = process.new_subject()
         process.send(holder, release)
         let _ = process.receive(release, 10_000)
@@ -364,7 +367,7 @@ pub fn a_notice_for_a_record_that_never_began_ends_done_test() {
     ))
   let assert Ok(superseded) =
     kit.tx(env, decisions.happened(desk, _, "closed", about:))
-  assert superseded.not_begun == [key]
+  assert superseded.not_begun == [kit.key_of(key)]
   let assert Ok(Error(decisions.EndedBefore(ending.Superseded(_)))) =
     process.receive(seen, 10_000)
   let assert [#("succeeded", 1)] =
@@ -393,7 +396,7 @@ pub fn every_notice_reaches_the_follower_as_not_begun_test() {
   let followed = spec.name <> ".followed"
   let follower = #(spec.name, fn(tx, id) {
     use record <- result.try(
-      decisions.read_record(desk, tx, key: kit.key_of(id))
+      decisions.read_record(desk, tx, key: id)
       |> result.map_error(decisions.DeskRefused),
     )
     let handed = case record {
@@ -405,7 +408,7 @@ pub fn every_notice_reaches_the_follower_as_not_begun_test() {
     pog.query(
       "INSERT INTO test_effects (occurrence, key, point) VALUES ($1, $2, $3)",
     )
-    |> pog.parameter(pog.text(id))
+    |> pog.parameter(pog.text(decisions.key_to_string(id)))
     |> pog.parameter(pog.text(handed))
     |> pog.parameter(pog.text(followed))
     |> pog.execute(decisions_postgres.connection(tx))

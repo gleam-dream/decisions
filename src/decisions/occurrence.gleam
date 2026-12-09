@@ -37,6 +37,7 @@
 import decisions/ending.{type ExpiryCause}
 import decisions/entry.{type Entry, type Event}
 import decisions/item_policy
+import decisions/key.{type Key}
 import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
@@ -107,7 +108,8 @@ pub type FailedAttempt {
 /// An occurrence: the record and everything folded from it.
 pub type Occurrence(output) {
   Occurrence(
-    id: String,
+    /// The key of its record.
+    id: Key,
     /// The decision point it is an occurrence of.
     point: String,
     /// Every entry, failed attempts included, in sequence order.
@@ -142,7 +144,8 @@ pub type Occurrence(output) {
 /// starts expired.
 pub type Pending {
   Pending(
-    id: String,
+    /// The key of its record.
+    id: Key,
     point: String,
     subject: Subject,
     /// The trigger of the record's first entry.
@@ -181,7 +184,7 @@ pub type NotBegun {
 /// Fold a record. An expectation, failed attempts and a supersession may
 /// come first; the recommendation, when there is one, follows them.
 pub fn fold(
-  id: String,
+  id: Key,
   entries: List(Entry(o)),
 ) -> Result(Occurrence(o), NotBegun) {
   let #(prefix, rest) =
@@ -312,7 +315,7 @@ fn expiry(entry: Entry(o)) -> Result(ExpiryCause, Nil) {
 }
 
 fn pending(
-  id: String,
+  id: Key,
   first: Entry(o),
   prefix: List(Entry(o)),
   attempts: List(FailedAttempt),

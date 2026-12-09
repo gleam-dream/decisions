@@ -141,9 +141,9 @@ fn read_until_done(
   wrong: Int,
 ) -> #(Int, Int) {
   let seen = store.queue(s, "s")
-  let wrong = case seen {
-    ["occ-x"] -> wrong
-    _ -> wrong + 1
+  let wrong = case seen == [lab.key_of("occ-x")] {
+    True -> wrong
+    False -> wrong + 1
   }
   case process.receive(done, 0) {
     Ok(Nil) -> #(reads + 1, wrong)
@@ -186,8 +186,8 @@ pub fn a_page_reader_does_not_skip_a_late_commit_test() {
     })
   let page = store.settled_since(s, "q", since:, after: None, limit: 10)
   let points = store.occurrences_of(s, "q", after: None, limit: 10)
-  assert page.ids == ["b"]
-  assert points.ids == ["b"]
+  assert page.ids == [lab.key_of("b")]
+  assert points.ids == [lab.key_of("b")]
   process.send(gate, Nil)
   let monitor = process.monitor(first)
   let assert Ok(_) =
@@ -199,12 +199,12 @@ pub fn a_page_reader_does_not_skip_a_late_commit_test() {
       store.settled_since(s, "q", since:, after:, limit: 1)
     })
   let next = store.settled_since(s, "q", since:, after: cursor, limit: 10)
-  assert next.ids == ["a"]
+  assert next.ids == [lab.key_of("a")]
   let point_cursor =
     last_cursor(fn(after) { store.occurrences_of(s, "q", after:, limit: 1) })
   assert point_cursor != None
   let all = store.occurrences_of(s, "q", after: None, limit: 10)
-  assert all.ids == ["b", "a"]
+  assert all.ids == [lab.key_of("b"), lab.key_of("a")]
 }
 
 /// The cursor after the first page of one.

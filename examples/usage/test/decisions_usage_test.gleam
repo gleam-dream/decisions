@@ -8,6 +8,7 @@ import decisions_usage/autonomy_ladder
 import decisions_usage/bundle
 import decisions_usage/bundle_policies
 import decisions_usage/card_document
+import decisions_usage/clinic
 import decisions_usage/deadline_per_occurrence
 import decisions_usage/expect_then_recommend
 import decisions_usage/first_point
@@ -97,7 +98,7 @@ pub fn either_alternatives_are_judged_on_the_approvals_test() {
 pub fn a_late_recommendation_for_a_superseded_line_is_dropped_test() {
   assert expect_then_recommend.run()
     == #(
-      Ok(["refund:fee-7"]),
+      Ok([clinic.key("refund:fee-7")]),
       Ok(decisions.Ended(ending.Superseded("statement_corrected"))),
     )
 }

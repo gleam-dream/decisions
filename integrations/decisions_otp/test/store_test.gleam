@@ -174,9 +174,9 @@ pub fn the_asker_does_not_see_their_own_card_test() {
           |> decisions.asked_by("bia"),
       )
     })
-  assert store.queue(s, "finance") == ["refund-1"]
+  assert store.queue(s, "finance") == [lab.key_of("refund-1")]
   assert store.queue_for(s, lab.bia) == []
-  assert store.queue_page_for(s, lab.felipe, 50) == ["refund-1"]
+  assert store.queue_page_for(s, lab.felipe, 50) == [lab.key_of("refund-1")]
 }
 
 @external(erlang, "probe_ffi", "mailbox")

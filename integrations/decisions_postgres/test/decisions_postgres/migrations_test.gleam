@@ -171,7 +171,7 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
         Stored(2, at, "attempt_failed", "{}"),
       ]),
     )
-  assert decisions_postgres.head(env.pool, id) == Ok(Some(failed))
+  assert decisions_postgres.head(env.pool, kit.key_of(id)) == Ok(Some(failed))
   let gave_up =
     Head(
       ..failed,
@@ -184,7 +184,7 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
       env,
       port.append(_, id, gave_up, [Stored(3, at, "expired", "{}")]),
     )
-  assert decisions_postgres.head(env.pool, id) == Ok(Some(gave_up))
+  assert decisions_postgres.head(env.pool, kit.key_of(id)) == Ok(Some(gave_up))
 }
 
 /// Whatever an entry can store, the append takes as a record's first

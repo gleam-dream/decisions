@@ -41,7 +41,13 @@ pub fn forty_verdicts_eight_wakes_and_a_supersession_test() {
             }
             #(
               "verdict",
-              kit.tx(env, kit.open_and_decide(desk, _, id, validator, verdict))
+              kit.tx(env, kit.open_and_decide(
+                desk,
+                _,
+                decisions.key_to_string(id),
+                validator,
+                verdict,
+              ))
                 |> result_kind,
             )
           }
@@ -65,7 +71,7 @@ pub fn forty_verdicts_eight_wakes_and_a_supersession_test() {
     })
     assert list.all(results, fn(r) { r.1 != "store" })
     let assert Ok(known) = kit.tx(env, decisions.read(desk, _, occurrence: id))
-    let effects = kit.effects_of(env.db, id)
+    let effects = kit.effects_of(env.db, decisions.key_to_string(id))
     case known.status {
       occurrence.Released(..) -> {
         assert won == 1
@@ -117,7 +123,7 @@ pub fn concurrent_recommend_once_makes_one_occurrence_test() {
     assert list.all(results, fn(result) {
       case result {
         Ok(found) ->
-          found.id == key
+          found.id == kit.key_of(key)
           && case found.status {
             occurrence.Released(..) -> True
             _ -> False
@@ -186,7 +192,7 @@ pub fn withdraw_races_the_wake_up_test() {
         })
       let assert Ok(known) =
         kit.tx(env, decisions.read(desk, _, occurrence: held.id))
-      let effects = kit.effects_of(env.db, held.id)
+      let effects = kit.effects_of(env.db, decisions.key_to_string(held.id))
       case known.status {
         occurrence.Withdrawn(_) -> {
           assert effects == 0
@@ -227,7 +233,7 @@ pub fn supersede_against_decide_never_deadlocks_test() {
             kit.tx(env, kit.open_and_decide(
               desk,
               _,
-              id,
+              decisions.key_to_string(id),
               kit.finance("v" <> int.to_string(n)),
               Approve,
             ))

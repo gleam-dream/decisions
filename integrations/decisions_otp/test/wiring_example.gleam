@@ -45,7 +45,11 @@ pub fn tell_the_customer(
 ) -> Result(Nil, decisions.HandlerFailure) {
   case record {
     decisions.Begun(refund) -> {
-      store.add(tx, "outbox", "your refund " <> refund.id <> " is settled")
+      store.add(
+        tx,
+        "outbox",
+        "your refund " <> decisions.key_to_string(refund.id) <> " is settled",
+      )
       Ok(Nil)
     }
     decisions.NotBegun(_) -> Ok(Nil)

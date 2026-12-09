@@ -93,7 +93,7 @@ pub fn recorded(tx: Tx) -> fn(Ref) -> Result(String, model.Failure) {
 /// page renders, with each input as read and what changed since.
 pub fn card(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   latest: fn(Ref) -> String,
 ) -> Result(#(Dossier, View(Refund)), decisions.Refusal) {
   memory.transaction(store, fn(tx) {

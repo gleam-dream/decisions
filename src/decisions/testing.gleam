@@ -42,6 +42,7 @@
 
 import decisions.{type Desk}
 import decisions/entry.{type Entry}
+import decisions/key
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{type Head, type Inspection, type Notice, type Wake}
 import decisions/vocabulary.{Correct}
@@ -106,14 +107,10 @@ fn build(
 ) -> Audit(tx) {
   let point = decisions.name(decisions.point_of(desk))
   Audit(point:, effects:, read: fn(tx, id) {
-    case decisions.key(id) {
-      Error(_) -> Error("the store holds an id that is not a key: " <> id)
-      Ok(key) ->
-        case decisions.read_record(desk, tx, key:) {
-          Ok(decisions.Begun(known)) -> Ok(Some(see(known)))
-          Ok(decisions.NotBegun(pending)) -> Ok(Some(see_pending(pending)))
-          Error(refusal) -> Error(decisions.describe(refusal))
-        }
+    case decisions.read_record(desk, tx, key: key.stored(id)) {
+      Ok(decisions.Begun(known)) -> Ok(Some(see(known)))
+      Ok(decisions.NotBegun(pending)) -> Ok(Some(see_pending(pending)))
+      Error(refusal) -> Error(decisions.describe(refusal))
     }
   })
 }
@@ -263,7 +260,7 @@ fn stored(
 fn see_pending(pending: occurrence.Pending) -> Seen {
   let head = occurrence.pending_head(pending)
   Seen(
-    id: pending.id,
+    id: key.to_string(pending.id),
     status: store.status_name(head.status),
     settled: pending.ended != None,
     released: False,
@@ -276,7 +273,7 @@ fn see_pending(pending: occurrence.Pending) -> Seen {
 /// I1, I2, I3, I4 and I7, from the record alone.
 fn see(known: Occurrence(o)) -> Seen {
   let violation = fn(invariant, detail) {
-    Violation(invariant:, occurrence: known.id, detail:)
+    Violation(invariant:, occurrence: key.to_string(known.id), detail:)
   }
   let entries = known.entries
   let kinds = list.map(entries, fn(e) { entry.kind(e.event) })
@@ -328,7 +325,7 @@ fn see(known: Occurrence(o)) -> Seen {
     )
   let must_wake = occurrence.wake_times(known)
   Seen(
-    id: known.id,
+    id: key.to_string(known.id),
     status: occurrence.status_name(known.status),
     settled: occurrence.is_settled(known.status),
     released: releases == 1,

@@ -6,6 +6,7 @@
 
 import decisions.{type Card, type Desk, type Ordinary, type Refusal}
 import decisions/conformance
+import decisions/key.{type Key}
 import decisions/memory.{type Memory, type Tx}
 import decisions/model.{type Sources, Sources}
 import decisions/occurrence.{type Occurrence}
@@ -235,7 +236,7 @@ pub fn unchanged(ref: Ref) -> String {
 pub fn open(
   desk: Desk(o, k, Tx),
   tx: Tx,
-  id: String,
+  id: Key,
   validator: Validator,
 ) -> Result(Card(o), Refusal) {
   decisions.open(desk, tx, occurrence: id, by: validator, latest: unchanged)
@@ -245,7 +246,7 @@ pub fn open(
 pub fn open_and_decide(
   desk: Desk(o, Ordinary, Tx),
   tx: Tx,
-  id: String,
+  id: Key,
   validator: Validator,
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
@@ -253,7 +254,7 @@ pub fn open_and_decide(
   decisions.decide(desk, tx, card, verdict)
 }
 
-pub fn read(world: World, desk: Desk(o, k, Tx), id: String) -> Occurrence(o) {
+pub fn read(world: World, desk: Desk(o, k, Tx), id: Key) -> Occurrence(o) {
   let assert Ok(known) = in_tx(world, decisions.read(desk, _, occurrence: id))
   known
 }

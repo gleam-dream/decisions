@@ -104,7 +104,7 @@ pub fn a_withdrawn_expectation_ends_with_its_reason_test() {
   assert memory.transaction(memory, decisions.read(
       replies.desk(),
       _,
-      occurrence: "w",
+      occurrence: proposing.key_of("w"),
     ))
     == Error(decisions.EndedBefore(ending.Withdrawn("customer left")))
 }
@@ -138,7 +138,7 @@ pub fn read_on_a_key_given_up_refuses_it_as_given_up_test() {
     memory.transaction(memory, decisions.read(
       replies.desk(),
       _,
-      occurrence: "g",
+      occurrence: proposing.key_of("g"),
     ))
   assert refusal == Error(decisions.EndedBefore(ending.GaveUp(give_up())))
   let assert Error(ended) = refusal
@@ -189,7 +189,8 @@ pub fn nothing_follows_a_supersession_test() {
         event: written.recommended("s", Some(in15())),
       ),
     ]
-    assert occurrence.fold("s", entries) == Error(occurrence.NoRecommendation)
+    assert occurrence.fold(proposing.key_of("s"), entries)
+      == Error(occurrence.NoRecommendation)
   })
 }
 
@@ -207,7 +208,8 @@ pub fn a_record_begins_with_its_expectation_test() {
       [entry(1, lapsed), entry(2, recommended)],
     ],
     fn(entries) {
-      assert occurrence.fold("f", entries) == Error(occurrence.NoRecommendation)
+      assert occurrence.fold(proposing.key_of("f"), entries)
+        == Error(occurrence.NoRecommendation)
     },
   )
 }
@@ -342,9 +344,9 @@ pub fn a_delegate_ended_before_it_began_returns_to_its_bundle_test() {
         ),
       ),
     ]
-    let assert Ok(handed) = occurrence.fold("d", entries)
+    let assert Ok(handed) = occurrence.fold(proposing.key_of("d"), entries)
     let assert Some(returned) = decisions.return_of(handed)
-    assert decisions.return_bundle(returned) == "bundle-1"
+    assert decisions.return_bundle(returned) == proposing.key_of("bundle-1")
     assert decisions.return_outcome(returned) == decisions.ReturnUnjudged(said)
   })
 }
@@ -382,5 +384,6 @@ pub fn an_ending_holds_only_a_cause_its_stage_admits_test() {
     entry.Entry(seq: 1, at: replies.t0(), event: written.expected("r", in15())),
     entry.Entry(seq: 2, at: replies.t0(), event: entry.Expired(ending.Recalled)),
   ]
-  assert occurrence.fold("r", entries) == Error(occurrence.NoRecommendation)
+  assert occurrence.fold(proposing.key_of("r"), entries)
+    == Error(occurrence.NoRecommendation)
 }

@@ -37,6 +37,7 @@
 //// `Map`).
 
 import decisions/ending
+import decisions/key.{type Key}
 import decisions/model.{type Evidence, Evidence}
 import decisions/store.{
   type Head, type Inspection, type Notice, type Port, type StoreError,
@@ -124,7 +125,7 @@ pub fn put(tx: Tx, key: String, value: String) -> Nil {
 /// The storage port over a `Memory`, inside a `transaction`.
 pub fn port() -> Port(Tx) {
   Port(
-    load: fn(tx: Tx, id) { Ok(entries(tx.memory, id)) },
+    load: fn(tx: Tx, id) { Ok(stored_entries(tx.memory, id)) },
     append:,
     waiting: fn(tx: Tx, point, subject) {
       Ok(waiting(tx.memory, point, subject))
@@ -161,7 +162,7 @@ pub fn inspection() -> Inspection(Tx) {
   Inspection(
     occurrences: fn(tx: Tx, point) {
       Ok(
-        heads(tx.memory)
+        stored_heads(tx.memory)
         |> list.filter(fn(pair) { { pair.1 }.point == point })
         |> list.map(fn(pair) { pair.0 }),
       )
@@ -213,12 +214,21 @@ pub fn advance(memory: Memory, by: Duration) -> Nil {
 // -- What a test may read --------------------------------------------------------
 
 /// The stored entries of a record, in sequence order.
-pub fn entries(memory: Memory, id: String) -> List(Stored) {
+pub fn entries(memory: Memory, id: Key) -> List(Stored) {
+  stored_entries(memory, key.to_string(id))
+}
+
+fn stored_entries(memory: Memory, id: String) -> List(Stored) {
   read_list(memory, "entries:" <> id, stored_decoder())
 }
 
 /// Every record's head, in the order the records were first written.
-pub fn heads(memory: Memory) -> List(#(String, Head)) {
+pub fn heads(memory: Memory) -> List(#(Key, Head)) {
+  stored_heads(memory)
+  |> list.map(fn(pair) { #(key.stored(pair.0), pair.1) })
+}
+
+fn stored_heads(memory: Memory) -> List(#(String, Head)) {
   read_list(memory, "ids", decode.string)
   |> list.filter_map(fn(id) {
     head(memory, id) |> option.to_result(Nil) |> result.map(fn(h) { #(id, h) })
@@ -235,7 +245,7 @@ fn head(memory: Memory, id: String) -> Option(Head) {
 
 /// The occurrences waiting for a holder of `set`: the soonest due first,
 /// those with no due time last, then in arrival order.
-pub fn queue(memory: Memory, set: String) -> List(String) {
+pub fn queue(memory: Memory, set: String) -> List(Key) {
   heads(memory)
   |> list.filter(fn(pair) { list.contains({ pair.1 }.awaiting, set) })
   |> in_queue_order
@@ -245,7 +255,7 @@ pub fn queue(memory: Memory, set: String) -> List(String) {
 /// not already approved by them, and not among those the head says may
 /// not decide (their own request under `SomeoneElseHolding`), in queue
 /// order.
-pub fn queue_for(memory: Memory, validator: Validator) -> List(String) {
+pub fn queue_for(memory: Memory, validator: Validator) -> List(Key) {
   heads(memory)
   |> list.filter(fn(pair) {
     let head = pair.1
@@ -256,7 +266,7 @@ pub fn queue_for(memory: Memory, validator: Validator) -> List(String) {
   |> in_queue_order
 }
 
-fn in_queue_order(pairs: List(#(String, Head))) -> List(String) {
+fn in_queue_order(pairs: List(#(Key, Head))) -> List(Key) {
   pairs
   |> list.sort(fn(a, b) {
     let #(_, first) = a
@@ -276,7 +286,7 @@ fn in_queue_order(pairs: List(#(String, Head))) -> List(String) {
 }
 
 /// Sampled occurrences waiting for a review after the fact.
-pub fn review_queue(memory: Memory) -> List(String) {
+pub fn review_queue(memory: Memory) -> List(Key) {
   heads(memory)
   |> list.filter(fn(pair) { { pair.1 }.review_pending })
   |> list.map(fn(pair) { pair.0 })
@@ -320,9 +330,10 @@ pub fn notices(memory: Memory) -> List(Notice) {
 
 /// Replace the stored text of one entry, bypassing every rule of the
 /// port. It exists to test what a desk does with a record it cannot read.
-pub fn tamper(memory: Memory, id: String, seq: Int, text: String) -> Nil {
+pub fn tamper(memory: Memory, id: Key, seq: Int, text: String) -> Nil {
+  let id = key.to_string(id)
   let changed =
-    list.map(entries(memory, id), fn(stored) {
+    list.map(stored_entries(memory, id), fn(stored) {
       case stored.seq == seq {
         True -> Stored(..stored, event: text)
         False -> stored
@@ -340,7 +351,7 @@ fn append(
   fresh: List(Stored),
 ) -> Result(Nil, StoreError) {
   let memory = tx.memory
-  let held = entries(memory, id)
+  let held = stored_entries(memory, id)
   let last = list.length(held)
   let in_order =
     list.index_map(fresh, fn(stored, index) { stored.seq == last + index + 1 })
@@ -379,7 +390,7 @@ fn append(
 }
 
 fn waiting(memory: Memory, point: String, subject: Subject) -> List(String) {
-  heads(memory)
+  stored_heads(memory)
   |> list.filter(fn(pair) {
     let Head(point: of, subject: about, status:, ..) = pair.1
     of == point && about == subject && store.is_waiting(status)

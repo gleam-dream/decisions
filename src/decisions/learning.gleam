@@ -32,6 +32,7 @@ import decisions/ending
 import decisions/entry
 import decisions/internal/exact
 import decisions/item_policy
+import decisions/key.{type Key}
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
@@ -1082,7 +1083,7 @@ pub fn example_to_json(
   let plain = fn(name: String, item: Json) { #(name, exact.from_json(item)) }
   value.Object([
     plain("format", json.string("decision-example.v2")),
-    plain("occurrence", json.string(known.id)),
+    plain("occurrence", json.string(key.to_string(known.id))),
     plain("point", json.string(known.point)),
     plain("as_of", wire.time(example.as_of)),
     plain("renderer", json.string(known.context.renderer)),
@@ -1306,7 +1307,7 @@ pub type Replay {
     tally: Tally,
     /// Occurrences the candidate could not answer, as
     /// `#(occurrence, failure)`: a read the record does not hold, for one.
-    unanswered: List(#(String, Failure)),
+    unanswered: List(#(Key, Failure)),
   )
 }
 
@@ -1368,7 +1369,7 @@ pub type BundleReplay {
     tally: BundleTally,
     /// Occurrences the candidate could not answer, as in `Replay`. They
     /// count nowhere in `tally`, not even in `proposed`.
-    unanswered: List(#(String, Failure)),
+    unanswered: List(#(Key, Failure)),
   )
 }
 

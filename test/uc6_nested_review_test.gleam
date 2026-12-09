@@ -49,7 +49,11 @@ fn outer() -> Desk(Refund, Ordinary, Tx) {
     policy(),
   )
   |> decisions.consulting(with: fn(tx, consultation) {
-    Ok(world.push(tx, "reviews_to_run", consultation.occurrence))
+    Ok(world.push(
+      tx,
+      "reviews_to_run",
+      decisions.key_to_string(consultation.occurrence),
+    ))
   })
 }
 
@@ -69,7 +73,7 @@ fn review() -> Desk(String, Ordinary, Tx) {
           decisions.inform(
             outer(),
             tx,
-            occurrence: consulted_by,
+            occurrence: proposing.key_of(consulted_by),
             from: "billing.refund_review",
             facts: [fact.set(opinion(), decisions.output(released))],
           )
@@ -125,7 +129,7 @@ fn run_reviews(w: World, verdict: String) -> List(String) {
         |> result.map(fn(reviewed) { reviewed.id })
       })
     })
-  reviews
+  list.map(reviews, decisions.key_to_string)
 }
 
 fn agent_recommends(w: World) {
@@ -155,8 +159,9 @@ pub fn an_approving_review_lets_the_policy_proceed_test() {
   assert refund.refunds(w) == ["fee-300:30000"]
 
   // The review is its own occurrence, hanging from the outer one.
-  let reviewed = world.read(w, review(), review_id)
-  assert reviewed.parent == Some(ParentOccurrence(recommended.id))
+  let reviewed = world.read(w, review(), proposing.key_of(review_id))
+  assert reviewed.parent
+    == Some(ParentOccurrence(decisions.key_to_string(recommended.id)))
   let assert occurrence.Released(final: "approve", ..) = reviewed.status
 
   // A reviewing model's opinion is not a verdict.

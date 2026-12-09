@@ -59,14 +59,14 @@ fn read_with(
       }
       None -> Nil
     }
-    decisions.read(desk, tx, occurrence: id)
+    decisions.read(desk, tx, occurrence: kit.key_of(id))
   })
 }
 
 fn made(env: kit.Env, desk, spec: kit.Spec) -> String {
   let assert Ok(made) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  made.id
+  decisions.key_to_string(made.id)
 }
 
 /// With the default (4 s), a lock held past it ends the wait as
@@ -140,7 +140,7 @@ pub fn the_store_timeout_overrides_the_caller_setting_test() {
       >= 1
     })
   let assert Ok(Ok(found)) = process.receive(outcomes, 10_000)
-  assert found.id == id
+  assert found.id == kit.key_of(id)
 }
 
 /// The shortest timeout there is, one millisecond, still ends a long wait

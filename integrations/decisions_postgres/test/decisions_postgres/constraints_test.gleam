@@ -144,11 +144,11 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
   let undue = kit.tag("undue")
   assert append_head(env, undue, Head(..pending, due: None))
     == "decisions_occurrences_pending_due"
-  assert decisions_postgres.head(env.pool, undue) == Ok(None)
+  assert decisions_postgres.head(env.pool, kit.key_of(undue)) == Ok(None)
   let negative = kit.tag("negative")
   assert append_head(env, negative, Head(..pending, attempts: -1))
     == "decisions_occurrences_attempts_check"
-  assert decisions_postgres.head(env.pool, negative) == Ok(None)
+  assert decisions_postgres.head(env.pool, kit.key_of(negative)) == Ok(None)
   let unended = kit.tag("unended")
   assert append_head(
       env,
@@ -156,7 +156,7 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
       Head(..pending, status: store.Expired, due: None),
     )
     == "decisions_occurrences_ended"
-  assert decisions_postgres.head(env.pool, unended) == Ok(None)
+  assert decisions_postgres.head(env.pool, kit.key_of(unended)) == Ok(None)
   let stray = kit.tag("stray")
   assert append_head(
       env,
@@ -170,7 +170,7 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
   let uncaused = kit.tag("uncaused")
   assert append_head(env, uncaused, Head(..pending, attempts: 1))
     == "decisions_occurrences_last_failure"
-  assert decisions_postgres.head(env.pool, uncaused) == Ok(None)
+  assert decisions_postgres.head(env.pool, kit.key_of(uncaused)) == Ok(None)
   let unattempted = kit.tag("unattempted")
   assert append_head(
       env,
@@ -180,5 +180,6 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
     == "decisions_occurrences_last_failure"
   let valid = kit.tag("valid")
   assert append_head(env, valid, pending) == "accepted"
-  assert decisions_postgres.head(env.pool, valid) == Ok(Some(pending))
+  assert decisions_postgres.head(env.pool, kit.key_of(valid))
+    == Ok(Some(pending))
 }

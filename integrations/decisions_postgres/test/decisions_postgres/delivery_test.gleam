@@ -49,14 +49,16 @@ pub fn a_hold_ends_and_grind_releases_it_test() {
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(wake) = process.receive(delivered, 10_000)
   let _ = sinal.detach(watch)
-  assert wake.occurrence == held.id
+  assert wake.occurrence == decisions.key_to_string(held.id)
   assert wake.lag_ms >= 0
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: held.id))
   let assert occurrence.Released(..) = known.status
-  assert kit.effects_of(env.db, held.id) == 1
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
   let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
-  assert !list.any(wakes, fn(w) { w.occurrence == held.id })
+  assert !list.any(wakes, fn(w) {
+    w.occurrence == decisions.key_to_string(held.id)
+  })
   kit.check(env, [desk])
 }
 
@@ -83,19 +85,36 @@ pub fn schedule_leaves_a_delivered_wake_up_alone_test() {
   let port = decisions_postgres.port(store)
   let later = timestamp.add(kit.now(env), duration.hours(1))
   let assert Ok(Nil) =
-    kit.within(env, port.schedule(_, spec.name, held.id, [later]))
+    kit.within(
+      env,
+      port.schedule(_, spec.name, decisions.key_to_string(held.id), [later]),
+    )
   let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
-  assert list.filter(wakes, fn(w) { w.occurrence == held.id })
-    == [store.Wake(point: spec.name, occurrence: held.id, at: later)]
+  assert list.filter(wakes, fn(w) {
+      w.occurrence == decisions.key_to_string(held.id)
+    })
+    == [
+      store.Wake(
+        point: spec.name,
+        occurrence: decisions.key_to_string(held.id),
+        at: later,
+      ),
+    ]
   // The later wake-up is a new job, scheduled an hour away; the delivered
   // one stays as it was.
   let assert [#("succeeded", 1), #("scheduled", 0)] =
     kit.jobs(env, "decisions.wake")
-  assert kit.effects_of(env.db, held.id) == 1
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
   // Cancelling removes only the pending one.
-  let assert Ok(Nil) = kit.within(env, port.schedule(_, spec.name, held.id, []))
+  let assert Ok(Nil) =
+    kit.within(
+      env,
+      port.schedule(_, spec.name, decisions.key_to_string(held.id), []),
+    )
   let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
-  assert !list.any(wakes, fn(w) { w.occurrence == held.id })
+  assert !list.any(wakes, fn(w) {
+    w.occurrence == decisions.key_to_string(held.id)
+  })
   kit.check(env, [desk])
 }
 
@@ -124,7 +143,7 @@ pub fn a_cancelled_wake_up_does_nothing_when_its_job_arrives_test() {
     kit.eventually(10_000, fn() {
       kit.jobs(env, "decisions.wake") == [#("succeeded", 1)]
     })
-  assert kit.effects_of(env.db, held.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 0
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: held.id))
   let assert occurrence.Withdrawn(_) = known.status
@@ -144,7 +163,7 @@ pub fn a_settlement_reaches_its_follower_once_test() {
       "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'followed')",
     )
     |> pog.parameter(pog.text("follow:" <> spec.name))
-    |> pog.parameter(pog.text(id))
+    |> pog.parameter(pog.text(decisions.key_to_string(id)))
     |> pog.execute(decisions_postgres.connection(tx))
     |> result.replace(Nil)
     |> result.map_error(fn(_) { decisions.ApplicationFailed("insert failed") })
@@ -162,7 +181,7 @@ pub fn a_settlement_reaches_its_follower_once_test() {
     kit.scalar(
       env.db,
       "SELECT id FROM decisions_settled WHERE occurrence_id = $1",
-      [pog.text(released.id)],
+      [pog.text(decisions.key_to_string(released.id))],
       decode.int,
     )
   let context =
@@ -175,7 +194,7 @@ pub fn a_settlement_reaches_its_follower_once_test() {
       decisions_postgres.NoticeJob(
         notice:,
         point: spec.name,
-        occurrence: released.id,
+        occurrence: decisions.key_to_string(released.id),
       ),
     )
   assert kit.effects(env.db, "follow:" <> spec.name) == 1
@@ -190,7 +209,7 @@ pub fn a_follower_that_meets_contention_is_delivered_again_test() {
   let store = decisions_postgres.following(store, spec.name)
   let desk = kit.desk(store, spec)
   let follower = #(spec.name, fn(tx, id) {
-    case kit.once("contended:" <> id) {
+    case kit.once("contended:" <> decisions.key_to_string(id)) {
       True ->
         Error(
           decisions.DeskRefused(
@@ -202,7 +221,7 @@ pub fn a_follower_that_meets_contention_is_delivered_again_test() {
           "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'followed')",
         )
         |> pog.parameter(pog.text("follow:" <> spec.name))
-        |> pog.parameter(pog.text(id))
+        |> pog.parameter(pog.text(decisions.key_to_string(id)))
         |> pog.execute(decisions_postgres.connection(tx))
         |> result.replace(Nil)
         |> result.map_error(fn(_) {
@@ -221,7 +240,7 @@ pub fn a_follower_that_meets_contention_is_delivered_again_test() {
     env.db,
     "SELECT set_aside_at IS NULL AND delivered_at IS NOT NULL
        FROM decisions_settled WHERE occurrence_id = $1",
-    [pog.text(released.id)],
+    [pog.text(decisions.key_to_string(released.id))],
     decode.bool,
   )
   kit.check(env, [desk])
@@ -251,12 +270,12 @@ pub fn a_notice_whose_follower_finds_poison_is_set_aside_test() {
   let assert Ok(record) = process.receive(aside, 10_000)
   let _ = sinal.detach(watch)
   assert record.kind == telemetry.Notice
-  assert record.occurrence == released.id
+  assert record.occurrence == decisions.key_to_string(released.id)
   assert string.contains(
     kit.scalar(
       env.db,
       "SELECT set_aside_reason FROM decisions_settled WHERE occurrence_id = $1",
-      [pog.text(released.id)],
+      [pog.text(decisions.key_to_string(released.id))],
       decode.string,
     ),
     "downstream is broken",
@@ -291,7 +310,7 @@ pub fn an_application_failure_is_counted_then_set_aside_test() {
   let assert Ok(record) = process.receive(aside, 10_000)
   let _ = sinal.detach(watch)
   assert record.kind == telemetry.Notice
-  assert record.occurrence == released.id
+  assert record.occurrence == decisions.key_to_string(released.id)
   assert record.source == decisions_postgres.default_name
   // Three attempts were made and counted by Grind before it was set aside.
   let assert True =
@@ -387,7 +406,13 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
   // The first good one is decided; the other two expire at their deadline.
   let assert [first, ..] = good
   let assert Ok(_) =
-    kit.tx(env, kit.open_and_decide(desk, _, first, bia, Approve))
+    kit.tx(env, kit.open_and_decide(
+      desk,
+      _,
+      decisions.key_to_string(first),
+      bia,
+      Approve,
+    ))
   let kinds = [
     process.receive(aside, 10_000),
     process.receive(aside, 10_000),
@@ -419,7 +444,7 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
   let assert Ok(set_aside) = queue.set_aside(env.pool, limit: 100)
   assert list.any(set_aside, fn(record) { record.occurrence == bad })
   let assert Error(decisions_postgres.Refused(decisions.Unreadable(_))) =
-    kit.tx(env, decisions.read(poisoned_desk, _, occurrence: bad))
+    kit.tx(env, decisions.read(poisoned_desk, _, occurrence: kit.key_of(bad)))
   kit.check(env, [desk])
 }
 
@@ -454,7 +479,10 @@ pub fn deliver_due_delivers_an_escalation_once_after_a_restart_test() {
   let assert Ok(waiting) =
     kit.tx(first, kit.recommend(first_desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(Some(head)) =
-    kit.within(first, decisions_postgres.inspection().head(_, waiting.id))
+    kit.within(first, decisions_postgres.inspection().head(
+      _,
+      decisions.key_to_string(waiting.id),
+    ))
   assert head.awaiting == ["finance"]
   kit.stop(first)
   // A new runtime, with the store's clock an hour ahead.
@@ -476,13 +504,16 @@ pub fn deliver_due_delivers_an_escalation_once_after_a_restart_test() {
     kit.scalar(
       second.db,
       "SELECT id FROM decisions_wakes WHERE occurrence_id = $1",
-      [pog.text(waiting.id)],
+      [pog.text(decisions.key_to_string(waiting.id))],
       decode.int,
     )
   let assert Ok(1) =
     decisions_postgres.deliver_due(later, second.pool, wakers, limit: 100)
   let assert Ok(Some(head)) =
-    kit.within(second, decisions_postgres.inspection().head(_, waiting.id))
+    kit.within(second, decisions_postgres.inspection().head(
+      _,
+      decisions.key_to_string(waiting.id),
+    ))
   assert head.awaiting == ["managers"]
   // Nothing else is due, and the Grind job, when it comes, does nothing.
   let assert Ok(0) =
@@ -498,7 +529,7 @@ pub fn deliver_due_delivers_an_escalation_once_after_a_restart_test() {
       decisions_postgres.WakeJob(
         wake:,
         point: spec.name,
-        occurrence: waiting.id,
+        occurrence: decisions.key_to_string(waiting.id),
         at_ms: 0,
       ),
     )
@@ -557,7 +588,7 @@ pub fn a_wake_up_that_cannot_consult_is_counted_and_set_aside_test() {
   let assert Ok(record) = process.receive(aside, 15_000)
   let _ = sinal.detach(watch)
   assert record.kind == telemetry.WakeUp
-  assert record.occurrence == waiting.id
+  assert record.occurrence == decisions.key_to_string(waiting.id)
   let assert True =
     kit.eventually(5000, fn() {
       case kit.jobs(env, "decisions.wake") {
@@ -587,7 +618,12 @@ pub fn a_wake_up_that_meets_an_unsure_tool_is_retried_and_releases_once_test() {
       policy: kit.proceed(),
       hold: Some(duration.milliseconds(100)),
       execute: fn(tx, released) {
-        case kit.once("unsure:" <> decisions.occurrence_of(released)) {
+        case
+          kit.once(
+            "unsure:"
+            <> decisions.key_to_string(decisions.occurrence_of(released)),
+          )
+        {
           True -> Error(vocabulary.Unsure("the registry did not answer"))
           False -> kit.record_effect(tx, released)
         }
@@ -598,7 +634,9 @@ pub fn a_wake_up_that_meets_an_unsure_tool_is_retried_and_releases_once_test() {
   let assert Ok(held) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert True =
-    kit.eventually(10_000, fn() { kit.effects_of(env.db, held.id) == 1 })
+    kit.eventually(10_000, fn() {
+      kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
+    })
   let assert True =
     kit.eventually(5000, fn() {
       case kit.jobs(env, "decisions.wake") {
@@ -619,7 +657,7 @@ pub fn a_wake_up_that_meets_an_unsure_tool_is_retried_and_releases_once_test() {
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: held.id))
   let assert occurrence.Released(..) = known.status
-  assert kit.effects_of(env.db, held.id) == 1
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
   kit.check(env, [desk])
 }
 
@@ -636,7 +674,7 @@ pub fn a_notice_held_by_another_delivery_is_not_waited_for_test() {
       "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'followed')",
     )
     |> pog.parameter(pog.text("follow:" <> spec.name))
-    |> pog.parameter(pog.text(id))
+    |> pog.parameter(pog.text(decisions.key_to_string(id)))
     |> pog.execute(decisions_postgres.connection(tx))
     |> result.replace(Nil)
     |> result.map_error(fn(_) { decisions.ApplicationFailed("insert failed") })
@@ -648,14 +686,14 @@ pub fn a_notice_held_by_another_delivery_is_not_waited_for_test() {
     kit.scalar(
       env.db,
       "SELECT id FROM decisions_settled WHERE occurrence_id = $1",
-      [pog.text(released.id)],
+      [pog.text(decisions.key_to_string(released.id))],
       decode.int,
     )
   let job =
     decisions_postgres.NoticeJob(
       notice:,
       point: spec.name,
-      occurrence: released.id,
+      occurrence: decisions.key_to_string(released.id),
     )
   let worker = decisions_postgres.settlement_worker(store, [follower])
   let context =

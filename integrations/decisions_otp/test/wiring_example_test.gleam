@@ -50,7 +50,7 @@ pub fn the_wiring_example_follows_a_refund_test() {
     store.transaction(s, lab.open_and_decide(
       desk,
       _,
-      "refund-1",
+      lab.key_of("refund-1"),
       Validator("bia", ["finance"]),
       Approve,
     ))

@@ -83,7 +83,10 @@
 //// |> static_supervisor.add(runtime.supervised(config))
 //// ```
 
-import decisions.{type Desk, type HandlerFailure, type Record, type Refusal}
+import decisions.{
+  type Desk, type HandlerFailure, type Key, type Record, type Refusal,
+}
+import decisions/key
 import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
@@ -111,7 +114,7 @@ pub opaque type Wired(tx) {
   Wired(
     name: String,
     wake: fn(tx, String) -> Result(Option(Timestamp), Refusal),
-    settled: fn(tx, String) -> Result(Nil, Fault),
+    settled: fn(tx, Key) -> Result(Nil, Fault),
   )
 }
 
@@ -142,24 +145,20 @@ pub opaque type Wired(tx) {
 /// does both); when either answers `Ended(cause)`, the trigger is done:
 /// return `Ok(Nil)`. `decisions.recommend_once` writes a key's
 /// expectation and recommendation together, or settles the try of a key
-/// already expected. A verb that meets `EndedBefore`, such as
-/// `recommend_once` on a superseded key, returns `DeskRefused(refusal)`
-/// from `work`, and the trigger is dropped with the refusal as its reason.
+/// already expected; on a key whose expectation ended, such as a
+/// superseded one, it answers `Ended(cause)`, and `work` returns
+/// `Ok(Nil)`. A verb that meets `EndedBefore` returns
+/// `DeskRefused(refusal)` from `work`, and the trigger is dropped with the
+/// refusal as its reason.
 pub fn point(
   desk: Desk(o, k, tx),
   settled settled: fn(tx, Record(o)) -> Result(Nil, HandlerFailure),
 ) -> Wired(tx) {
   let #(name, wake) = decisions.waker(desk)
   Wired(name:, wake:, settled: fn(tx, id) {
-    use key <- result.try(
-      decisions.key(id)
-      |> result.replace_error(Fault(
-        decisions.SetAside,
-        "the store holds an id that is not a key: " <> id,
-      )),
-    )
     use record <- result.try(
-      decisions.read_record(desk, tx, key:) |> result.map_error(refused),
+      decisions.read_record(desk, tx, key: id)
+      |> result.map_error(refused),
     )
     settled(tx, record) |> result.map_error(from_handler)
   })
@@ -692,7 +691,7 @@ fn deliver_notice(config: Config(tx), pending: Pending) -> Bool {
           case taken {
             False -> Ok(Gone)
             True ->
-              wired.settled(tx, notice.occurrence)
+              wired.settled(tx, key.stored(notice.occurrence))
               |> result.replace(Acted(None))
           }
         })

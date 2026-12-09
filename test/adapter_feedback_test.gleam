@@ -3,6 +3,7 @@
 //// classifies a refusal.
 
 import decisions.{Gated}
+import decisions/key.{type Key}
 import decisions/memory.{type Memory, type Tx}
 import decisions/policy.{
   AnyoneHolding, Either, Never, Proceed, Several, SomeoneElseHolding,
@@ -52,7 +53,7 @@ fn proposal(by) {
   )
 }
 
-fn head_of(db: Memory, id: String) -> store.Head {
+fn head_of(db: Memory, id: Key) -> store.Head {
   let assert Ok(head) = list.key_find(memory.heads(db), id)
   head
 }

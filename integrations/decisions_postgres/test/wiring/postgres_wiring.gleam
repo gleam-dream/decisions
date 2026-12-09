@@ -101,7 +101,7 @@ fn refund_tool(
 
 fn notify_customer(
   _tx: decisions_postgres.Tx,
-  _occurrence: String,
+  _occurrence: decisions.Key,
 ) -> Result(Nil, decisions.HandlerFailure) {
   Ok(Nil)
 }

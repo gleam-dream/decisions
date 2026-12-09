@@ -196,7 +196,7 @@ pub fn recommend(
 pub fn open_and_decide(
   desk: Desk(String, Ordinary, Tx),
   tx: Tx,
-  id: String,
+  id: decisions.Key,
   validator: vocabulary.Validator,
   verdict: vocabulary.Verdict(String),
 ) -> Result(Occurrence(String), decisions.Refusal) {

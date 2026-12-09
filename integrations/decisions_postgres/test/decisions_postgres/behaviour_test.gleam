@@ -63,7 +63,7 @@ pub fn a_tool_that_writes_then_refuses_a_verdict_leaves_nothing_test() {
       decisions.resume(desk, _, ticket, by: bia),
       Approve,
     )
-  assert kit.effects_of(env.db, waiting.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 0
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: waiting.id))
   let assert occurrence.Awaiting(_) = known.status
@@ -92,7 +92,7 @@ pub fn a_tool_that_writes_then_refuses_after_a_hold_leaves_nothing_test() {
   let assert Ok(decisions.Woken(woken)) =
     kit.tx(env, decisions.wake(desk, _, occurrence: held.id))
   assert woken.status == occurrence.Refused("the registry refuses")
-  assert kit.effects_of(env.db, held.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 0
   kit.check(env, [desk])
 }
 
@@ -125,7 +125,7 @@ pub fn a_tool_whose_statement_fails_after_a_hold_ends_refused_test() {
     kit.tx(env, decisions.wake(desk, _, occurrence: held.id))
   let assert occurrence.Refused(reason) = woken.status
   assert string.contains(reason, "22012")
-  assert kit.effects_of(env.db, held.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 0
   kit.check(env, [desk])
 }
 
@@ -146,14 +146,16 @@ pub fn a_verdict_after_the_deadline_is_refused_before_any_wake_up_test() {
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
-      waiting.id,
+      decisions.key_to_string(waiting.id),
       kit.finance("bia"),
       Approve,
     ))
-  assert kit.effects_of(env.db, waiting.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 0
   // Its wake-up is still pending: nothing has delivered it.
   let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
-  assert list.any(wakes, fn(wake) { wake.occurrence == waiting.id })
+  assert list.any(wakes, fn(wake) {
+    wake.occurrence == decisions.key_to_string(waiting.id)
+  })
   let assert Ok(decisions.Woken(expired)) =
     kit.tx(env, decisions.wake(desk, _, occurrence: waiting.id))
   let assert occurrence.Expired(_) = expired.status
@@ -200,7 +202,7 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
   let assert Ok(late_try) = kit.tx(env, kit.take_try(desk, _, key: late))
   // Before the deadline the wake-up says when to come back, and nothing is
   // due on the store's clock.
-  assert kit.tx(env, decisions.wake(desk, _, occurrence: failing))
+  assert kit.tx(env, decisions.wake(desk, _, occurrence: kit.key_of(failing)))
     == Ok(decisions.NotDue(deadline))
   let assert Ok(0) =
     decisions_postgres.deliver_due(
@@ -317,7 +319,7 @@ pub fn a_wake_up_racing_a_late_recommendation_leaves_one_notice_test() {
     kit.within(env, decisions_postgres.inspection().notices)
   list.each(keys, fn(key) {
     let assert Ok(known) =
-      kit.tx(env, decisions.read(late_desk, _, occurrence: key))
+      kit.tx(env, decisions.read(late_desk, _, occurrence: kit.key_of(key)))
     assert known.status == occurrence.Expired(ending.DeadlinePassed)
     assert kinds(known) == ["expected", "expired", "recommended"]
     assert list.count(notices, fn(notice) { notice.occurrence == key }) == 1
@@ -405,16 +407,16 @@ pub fn a_store_clock_behind_the_job_queue_is_waited_for_test() {
     decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10)
   let assert Ok(early) = process.receive(rescheduled, 5000)
   let _ = sinal.detach(watch)
-  assert early.occurrence == held.id
+  assert early.occurrence == decisions.key_to_string(held.id)
   assert early.until_ms == wire.milliseconds(until)
-  assert kit.effects_of(env.db, held.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 0
   // The store's clock catches up; the wake-up, delivered now through the
   // worker's code path, releases it once.
   offset_add(behind, 600_000)
   kit.wait_for_store_clock(env, until)
   let assert Ok(1) =
     decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10)
-  assert kit.effects_of(env.db, held.id) == 1
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: held.id))
   let assert occurrence.Released(..) = known.status
@@ -472,7 +474,7 @@ pub fn a_verb_that_waited_for_the_lock_is_stamped_after_it_test() {
   process.spawn(fn() {
     let _ =
       decisions_postgres.transaction(env.pool, fn(tx) {
-        let _ = port.load(tx, waiting.id)
+        let _ = port.load(tx, decisions.key_to_string(waiting.id))
         process.send(holding, Nil)
         process.sleep(300)
         Ok(Nil)
@@ -488,7 +490,7 @@ pub fn a_verb_that_waited_for_the_lock_is_stamped_after_it_test() {
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
-      waiting.id,
+      decisions.key_to_string(waiting.id),
       kit.finance("bia"),
       Approve,
     ))
@@ -508,7 +510,11 @@ pub fn the_transaction_helper_classifies_failures_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let assert Error(Refused(decisions.UnknownOccurrence)) =
-    kit.tx(env, decisions.read(desk, _, occurrence: kit.tag("absent")))
+    kit.tx(env, decisions.read(
+      desk,
+      _,
+      occurrence: kit.key_of(kit.tag("absent")),
+    ))
   // Two transactions append the first entry of one id without loading it:
   // the database refuses the second.
   let id = kit.tag("conflict")
@@ -547,7 +553,7 @@ pub fn the_transaction_helper_classifies_failures_test() {
   let holder = process.new_subject()
   process.spawn_unlinked(fn() {
     decisions_postgres.transaction(env.pool, fn(tx) {
-      let _ = port.load(tx, waiting.id)
+      let _ = port.load(tx, decisions.key_to_string(waiting.id))
       let release = process.new_subject()
       process.send(holder, release)
       let _ = process.receive(release, 10_000)
@@ -588,7 +594,8 @@ pub fn a_transaction_keeps_the_application_error_typed_test() {
         |> decisions_postgres.desk,
       )
       use Nil <- result.try(
-        save(tx, made.id) |> result.map_error(decisions_postgres.Own),
+        save(tx, decisions.key_to_string(made.id))
+        |> result.map_error(decisions_postgres.Own),
       )
       Ok(made)
     })
@@ -609,9 +616,10 @@ pub fn a_transaction_keeps_the_application_error_typed_test() {
   ))) =
     decisions_postgres.transaction_with(env.pool, fn(tx) {
       use _ <- result.try(
-        save(tx, made.id) |> result.map_error(decisions_postgres.Own),
+        save(tx, decisions.key_to_string(made.id))
+        |> result.map_error(decisions_postgres.Own),
       )
-      decisions.read(desk, tx, occurrence: kit.tag("absent"))
+      decisions.read(desk, tx, occurrence: kit.key_of(kit.tag("absent")))
       |> decisions_postgres.desk
     })
   assert kit.effects(env.db, "own:" <> spec.name) == 1
@@ -669,6 +677,6 @@ pub fn an_offset_store_delivers_its_wake_ups_on_time_test() {
   // handler's transaction committed), then claim everything about it: one
   // delivery, and one release.
   let assert [#("succeeded", 1)] = kit.finished_jobs(env, "decisions.wake")
-  assert kit.effects_of(env.db, held.id) == 1
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
   kit.check(env, [desk])
 }

@@ -121,7 +121,7 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
         )
       let entries = [entry.Entry(seq: 1, at: replies.t0(), event:)]
       let assert Error(occurrence.NotYet(pending)) =
-        occurrence.fold("split", entries)
+        occurrence.fold(proposing.key_of("split"), entries)
       let assert Ok(stored) =
         list.try_map(entries, entry.to_stored(_, wire.text()))
       memory.port().append(

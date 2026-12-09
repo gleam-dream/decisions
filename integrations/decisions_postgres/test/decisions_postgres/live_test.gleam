@@ -32,7 +32,7 @@ pub fn a_committed_append_notifies_its_subscribers_test() {
   let assert Ok(made) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(change) = process.receive(by_point, 5000)
-  assert change.occurrence == made.id
+  assert change.occurrence == decisions.key_to_string(made.id)
   assert change.point == spec.name
   assert change.status == "awaiting"
   assert change.seq == 3
@@ -44,22 +44,26 @@ pub fn a_committed_append_notifies_its_subscribers_test() {
   let assert Ok(after_other) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(next) = process.receive(by_point, 5000)
-  assert next.occurrence == after_other.id
+  assert next.occurrence == decisions.key_to_string(after_other.id)
   // An occurrence's subscriber hears of its verdict.
   let by_occurrence = process.new_subject()
   let assert Ok(_) =
-    live.subscribe(listener, by_occurrence, to: live.Occurrence(made.id))
+    live.subscribe(
+      listener,
+      by_occurrence,
+      to: live.Occurrence(decisions.key_to_string(made.id)),
+    )
   let assert Ok(_) =
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
-      made.id,
+      decisions.key_to_string(made.id),
       kit.finance("bia"),
       Approve,
     ))
   let assert Ok(opened) = process.receive(by_occurrence, 5000)
-  assert opened.occurrence == made.id
-  drain_until(by_point, made.id, "released")
+  assert opened.occurrence == decisions.key_to_string(made.id)
+  drain_until(by_point, decisions.key_to_string(made.id), "released")
   // A transaction that rolls back notifies nobody: the next change the
   // point's subscriber receives is the one committed after it.
   let assert Error(_) =
@@ -71,7 +75,7 @@ pub fn a_committed_append_notifies_its_subscribers_test() {
   let assert Ok(committed) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(next) = process.receive(by_point, 5000)
-  assert next.occurrence == committed.id
+  assert next.occurrence == decisions.key_to_string(committed.id)
   process.unlink(started.pid)
   process.kill(started.pid)
 }
@@ -167,7 +171,7 @@ pub fn the_listener_reconnects_and_polling_shows_what_was_missed_test() {
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
-      first.id,
+      decisions.key_to_string(first.id),
       kit.finance("bia"),
       Approve,
     ))
@@ -184,7 +188,8 @@ pub fn the_listener_reconnects_and_polling_shows_what_was_missed_test() {
   assert heard
   // Polling the positions of the cards a client holds shows the change it
   // may have missed: the last sequence number moved past what it saw.
-  let assert Ok([#(_, seq)]) = queue.positions(env.pool, [first.id])
+  let assert Ok([#(_, seq)]) =
+    queue.positions(env.pool, [decisions.key_to_string(first.id)])
   assert seq == list.length(decided.entries)
   assert seq > 2
   process.unlink(started.pid)

@@ -92,14 +92,34 @@ pub fn a_page_orders_by_due_time_and_leaves_out_what_is_not_mine_test() {
     ))
   // Bia gives the first of two approvals.
   let assert Ok(_) =
-    kit.tx(env, kit.open_and_decide(four_desk, _, four_1, bia, Approve))
+    kit.tx(env, kit.open_and_decide(
+      four_desk,
+      _,
+      decisions.key_to_string(four_1),
+      bia,
+      Approve,
+    ))
   let ids = fn(validator) {
     let assert Ok(page) =
       queue.page(env.pool, for: validator, limit: 50, after: None)
     list.map(page, fn(card) { card.occurrence })
   }
-  assert ids(bia) == [short_1, short_2, long_1, open_1, asked.id]
-  assert ids(caio) == [short_1, short_2, long_1, open_1, four_1]
+  assert ids(bia)
+    == [
+      decisions.key_to_string(short_1),
+      decisions.key_to_string(short_2),
+      decisions.key_to_string(long_1),
+      decisions.key_to_string(open_1),
+      decisions.key_to_string(asked.id),
+    ]
+  assert ids(caio)
+    == [
+      decisions.key_to_string(short_1),
+      decisions.key_to_string(short_2),
+      decisions.key_to_string(long_1),
+      decisions.key_to_string(open_1),
+      decisions.key_to_string(four_1),
+    ]
   // Pages follow on from the last card.
   let assert Ok([first, second]) =
     queue.page(env.pool, for: caio, limit: 2, after: None)
@@ -113,9 +133,10 @@ pub fn a_page_orders_by_due_time_and_leaves_out_what_is_not_mine_test() {
     == ids(caio)
   let assert Ok(next) =
     queue.page(env.pool, for: caio, limit: 2, after: Some(second))
-  assert list.map(next, fn(c) { c.occurrence }) == [long_1, open_1]
+  assert list.map(next, fn(c) { c.occurrence })
+    == [decisions.key_to_string(long_1), decisions.key_to_string(open_1)]
   // Neither card Caio may not decide is anywhere on his pages.
-  assert !list.contains(ids(caio), asked.id)
+  assert !list.contains(ids(caio), decisions.key_to_string(asked.id))
   // A validator holding no set sees nothing.
   assert ids(Validator(kit.tag("nobody"), [])) == []
   kit.check(env, desks)
@@ -160,7 +181,7 @@ pub fn counts_subjects_reviews_and_positions_test() {
     kit.tx(env, kit.open_and_decide(
       waiting_desk,
       _,
-      one,
+      decisions.key_to_string(one),
       kit.finance("bia"),
       Approve,
     ))
@@ -170,12 +191,16 @@ pub fn counts_subjects_reviews_and_positions_test() {
   let assert Ok(about) = queue.about(env.pool, subject, limit: 10)
   assert list.length(about) == 4
   let assert Ok(last) = list.last(about)
-  assert last.occurrence == released.id
+  assert last.occurrence == decisions.key_to_string(released.id)
   let assert Ok(reviews) = queue.review_queue(env.pool, sampled.name, limit: 10)
-  assert reviews == [released.id]
-  let assert Ok(positions) = queue.positions(env.pool, [one, kit.tag("absent")])
+  assert reviews == [decisions.key_to_string(released.id)]
+  let assert Ok(positions) =
+    queue.positions(env.pool, [
+      decisions.key_to_string(one),
+      kit.tag("absent"),
+    ])
   let assert [#(id, seq)] = positions
-  assert id == one
+  assert id == decisions.key_to_string(one)
   assert seq >= 4
   kit.check(env, [sampled_desk, waiting_desk])
 }
@@ -221,11 +246,14 @@ pub fn point_pages_reviews_and_exports_test() {
       limit: 50,
       after: Some(last),
     )
-  assert list.map(list.append(page, rest), fn(c) { c.occurrence }) == mine
+  assert list.map(list.append(page, rest), fn(c) { c.occurrence })
+    == list.map(mine, decisions.key_to_string)
   // Reviews across points.
   let reviewed = recommend(sampled_desk, sampled)
   let assert Ok(reviews) = queue.review_queue_all(env.pool, limit: 1000)
-  assert list.any(reviews, fn(r) { r.occurrence == reviewed })
+  assert list.any(reviews, fn(r) {
+    r.occurrence == decisions.key_to_string(reviewed)
+  })
   // Every record of a point, two at a time.
   let all =
     page_through(
@@ -237,13 +265,20 @@ pub fn point_pages_reviews_and_exports_test() {
       None,
       [],
     )
-  assert all == list.sort(mine, string.compare)
+  assert all
+    == list.sort(list.map(mine, decisions.key_to_string), string.compare)
   // Settled since a time: decide three, then read them in pages of two.
   let since = kit.now(env)
   let decided =
     list.map(list.take(mine, 3), fn(id) {
       let assert Ok(_) =
-        kit.tx(env, kit.open_and_decide(one_desk, _, id, viewer, Approve))
+        kit.tx(env, kit.open_and_decide(
+          one_desk,
+          _,
+          decisions.key_to_string(id),
+          viewer,
+          Approve,
+        ))
       id
     })
   let assert Ok(first) =
@@ -265,7 +300,7 @@ pub fn point_pages_reviews_and_exports_test() {
     )
   let settled = list.append(first, second)
   assert list.sort(list.map(settled, fn(s) { s.occurrence }), string.compare)
-    == list.sort(decided, string.compare)
+    == list.sort(list.map(decided, decisions.key_to_string), string.compare)
   assert list.all(settled, fn(s) { s.status == store.Released })
   kit.check(env, [one_desk, other_desk, sampled_desk])
 }

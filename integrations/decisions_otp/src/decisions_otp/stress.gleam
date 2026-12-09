@@ -93,12 +93,12 @@ pub type Target(tx) {
     rows: fn(tx, String) -> Result(List(String), String),
     /// The first occurrences of a decision set's queue, at most the given
     /// number, in queue order: the soonest due first, then by arrival.
-    queue: fn(String, Int) -> Result(List(String), String),
+    queue: fn(String, Int) -> Result(List(decisions.Key), String),
     /// Move the store's clock forward. Every process sees the move.
     advance: fn(Duration) -> Nil,
     /// Damage the first stored entry of an occurrence so that it no longer
     /// decodes, bypassing the port.
-    poison: fn(String) -> Result(Nil, String),
+    poison: fn(decisions.Key) -> Result(Nil, String),
     /// Stop the store and start it again over what it committed, as a
     /// database restarts. Returns the target over the restarted store.
     restart: fn() -> Result(Target(tx), String),
@@ -676,9 +676,13 @@ fn open_and_decide(
   verdict: vocabulary.Verdict(String),
 ) -> Result(occurrence.Occurrence(String), Refusal) {
   use card <- result.try(
-    decisions.open(desk, tx, occurrence: id, by: validator, latest: fn(ref) {
-      ref.revision
-    }),
+    decisions.open(
+      desk,
+      tx,
+      occurrence: to_key(id),
+      by: validator,
+      latest: fn(ref) { ref.revision },
+    ),
   )
   decisions.decide(desk, tx, card, verdict)
 }
@@ -689,7 +693,7 @@ fn read(
   id: String,
 ) -> Result(occurrence.Occurrence(String), String) {
   use tx <- transaction(target)
-  decisions.read(desk, tx, occurrence: id)
+  decisions.read(desk, tx, occurrence: to_key(id))
   |> result.map_error(decisions.describe)
 }
 
@@ -783,7 +787,7 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
               |> result.replace(Nil)
             }
             _ if n <= 48 ->
-              within(target, decisions.wake(desk, _, occurrence: key))
+              within(target, decisions.wake(desk, _, occurrence: to_key(key)))
               |> result.replace(Nil)
             _ ->
               within(target, decisions.happened(
@@ -948,23 +952,27 @@ fn a3(target: Target(tx), load: Load) -> Result(Nil, String) {
               within(target, decisions.withdraw(
                 desk,
                 _,
-                occurrence: key,
+                occurrence: to_key(key),
                 by: "bia",
               ))
               |> result.replace(Nil)
             1 ->
-              within(target, decisions.wake(desk, _, occurrence: key))
+              within(target, decisions.wake(desk, _, occurrence: to_key(key)))
               |> result.replace(Nil)
             // The clock passes the hold while the occurrence is locked, so
             // the three are ordered by the lock, as equals.
             _ ->
               within(target, fn(tx) {
-                use _ <- result.try(decisions.read(desk, tx, occurrence: key))
+                use _ <- result.try(decisions.read(
+                  desk,
+                  tx,
+                  occurrence: to_key(key),
+                ))
                 Ok(target.advance(duration.minutes(3)))
               })
           }
         })
-      let _ = within(target, decisions.wake(desk, _, occurrence: key))
+      let _ = within(target, decisions.wake(desk, _, occurrence: to_key(key)))
       use final <- result.try(read(target, desk, key))
       use rows <- result.try(effects(target, desk))
       let sent =
@@ -1040,13 +1048,13 @@ fn a4(target: Target(tx), load: Load) -> Result(Nil, String) {
             within(target, decisions.withdraw(
               desk,
               _,
-              occurrence: id,
+              occurrence: to_key(id),
               by: "v" <> int.to_string(int.random(6)),
             ))
             |> result.replace(Nil)
           6 -> {
             target.advance(duration.seconds(20))
-            within(target, decisions.wake(desk, _, occurrence: id))
+            within(target, decisions.wake(desk, _, occurrence: to_key(id)))
             |> result.replace(Nil)
           }
           7 ->
@@ -1056,7 +1064,7 @@ fn a4(target: Target(tx), load: Load) -> Result(Nil, String) {
             within(target, decisions.assess(
               desk,
               _,
-              occurrence: id,
+              occurrence: to_key(id),
               finding: vocabulary.Assessment(
                 finding: Right,
                 evidence: Ref("audit", id, "1"),
@@ -1152,7 +1160,7 @@ fn held_superseded(target: Target(tx), load: Load) -> Result(Nil, String) {
         race([0, 1], fn(n) {
           case n {
             0 ->
-              within(target, decisions.wake(desk, _, occurrence: key))
+              within(target, decisions.wake(desk, _, occurrence: to_key(key)))
               |> result.replace(Nil)
             _ ->
               within(target, decisions.happened(desk, _, "superseded", about:))
@@ -1168,7 +1176,7 @@ fn held_superseded(target: Target(tx), load: Load) -> Result(Nil, String) {
         }),
       )
       // What the sweeper would deliver after the race.
-      let _ = within(target, decisions.wake(desk, _, occurrence: key))
+      let _ = within(target, decisions.wake(desk, _, occurrence: to_key(key)))
       use final <- result.try(read(target, desk, key))
       use rows <- result.try(effects(target, desk))
       let sent =
@@ -1433,7 +1441,7 @@ fn admit(
         trigger: Trigger("stress", key),
         about:,
       ))
-      Ok(done.not_begun)
+      Ok(list.map(done.not_begun, decisions.key_to_string))
     })
   case attempt {
     Ok(not_begun) -> Ok(not_begun)
@@ -1473,7 +1481,7 @@ fn one_key(target: Target(tx), _load: Load) -> Result(Nil, String) {
     }),
   )
   use Nil <- result.try(expect(
-    list.unique(ids) == [key],
+    list.unique(ids) == [to_key(key)],
     "the deliveries saw " <> string.inspect(list.unique(ids)),
   ))
   use Nil <- result.try(expect(
@@ -2808,7 +2816,7 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
   // delivery, as begun.
   target.advance(duration.minutes(2))
   use _ <- result.try(
-    within(target, decisions.wake(desk, _, occurrence: woken))
+    within(target, decisions.wake(desk, _, occurrence: to_key(woken)))
     |> result.map_error(said),
   )
   use _ <- result.try(
@@ -2910,11 +2918,11 @@ fn handed(record: decisions.Record(String)) -> String {
   }
   case record {
     decisions.NotBegun(pending) ->
-      pending.id
+      decisions.key_to_string(pending.id)
       <> " not begun, "
       <> option.map(pending.ended, cause) |> option.unwrap("not ended")
     decisions.Begun(known) ->
-      known.id
+      decisions.key_to_string(known.id)
       <> " begun, "
       <> occurrence.status_name(known.status)
       <> case known.status {
@@ -2927,8 +2935,8 @@ fn handed(record: decisions.Record(String)) -> String {
 /// The key of a record handed to a follower.
 fn key_of(record: decisions.Record(o)) -> String {
   case record {
-    decisions.Begun(known) -> known.id
-    decisions.NotBegun(pending) -> pending.id
+    decisions.Begun(known) -> decisions.key_to_string(known.id)
+    decisions.NotBegun(pending) -> decisions.key_to_string(pending.id)
   }
 }
 
@@ -3259,11 +3267,11 @@ fn b6(target: Target(tx), _load: Load) -> Result(Nil, String) {
       target.backlog.submit(tx, doomed, "") |> store_text
     }),
   )
-  use Nil <- result.try(target.poison(bad))
+  use Nil <- result.try(target.poison(to_key(bad)))
   // The bad record is visible as what it is: a typed refusal, not a crash.
   use Nil <- result.try(
     transaction(target, fn(tx) {
-      case decisions.read(poisoned, tx, occurrence: bad) {
+      case decisions.read(poisoned, tx, occurrence: to_key(bad)) {
         Error(decisions.Unreadable(_)) -> Ok(Nil)
         other -> Error("the poisoned record read as " <> string.inspect(other))
       }
@@ -3579,7 +3587,7 @@ type Audited {
     output: Option(String),
     occurrence_status: Option(String),
     /// The id of the one recommended occurrence, if any.
-    id: Option(String),
+    id: Option(decisions.Key),
   )
 }
 
@@ -4179,7 +4187,7 @@ fn s21_wake_races_late_settle(
           case kind {
             "wake" ->
               Error(
-                within(target, decisions.wake(desk, _, occurrence: key))
+                within(target, decisions.wake(desk, _, occurrence: to_key(key)))
                 |> result.map(fn(_) { Nil })
                 |> result.map_error(said),
               )
@@ -4226,7 +4234,7 @@ fn s21_wake_races_late_settle(
       let answers = result.values(raced)
       // Deliver what is still due, as a runtime would.
       use _ <- result.try(
-        within(target, decisions.wake(desk, _, occurrence: key))
+        within(target, decisions.wake(desk, _, occurrence: to_key(key)))
         |> result.map_error(said),
       )
       use audited <- result.try(ex_audit(target, desk, key))

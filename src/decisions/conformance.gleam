@@ -771,7 +771,7 @@ fn unique_ids(adapter: Adapter(tx)) -> Result(Nil, String) {
 fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
   let #(desk, name) = conformance_desk(adapter, ask(), None, None)
   let bia = Validator("bia", ["finance"])
-  let key = fresh_id(adapter, "key")
+  let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
       recommended_once(desk, tx, key, name, proposal())
@@ -813,7 +813,7 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
 
 fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
   let #(desk, name) = conformance_desk(adapter, ask(), None, None)
-  let key = fresh_id(adapter, "reads")
+  let key = fresh_key(adapter, "reads")
   let read = fn(name, argument, content) {
     model.reference(name:, argument:, content:)
   }
@@ -881,7 +881,7 @@ fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
     Error(vocabulary.Refuse("the registry refuses"))
   }
   let #(desk, name) = conformance_desk(adapter, proceed(), None, Some(tool))
-  let key = fresh_id(adapter, "key")
+  let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
       recommended_once(desk, tx, key, name, proposal())
@@ -913,7 +913,7 @@ fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
 fn early_wake(adapter: Adapter(tx)) -> Result(Nil, String) {
   let #(desk, name) =
     conformance_desk(adapter, proceed(), Some(duration.hours(1)), None)
-  let key = fresh_id(adapter, "key")
+  let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
       recommended_once(desk, tx, key, name, proposal())
@@ -943,7 +943,9 @@ fn early_wake(adapter: Adapter(tx)) -> Result(Nil, String) {
       adapter.inspect.wakes(tx) |> result.map_error(store.describe),
     )
     expect(
-      list.any(pending, fn(wake) { wake.occurrence == key && wake.at == until }),
+      list.any(pending, fn(wake) {
+        wake.occurrence == decisions.key_to_string(key) && wake.at == until
+      }),
       "the hold's end was not scheduled",
     )
   })
@@ -986,7 +988,7 @@ fn desk_wakes(adapter: Adapter(tx)) -> Result(Nil, String) {
       under: fn(_) { Ok(escalating) },
       over: adapter.port,
     )
-  let key = fresh_id(adapter, "key")
+  let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
       recommended_once(desk, tx, key, name, proposal())
@@ -999,7 +1001,9 @@ fn desk_wakes(adapter: Adapter(tx)) -> Result(Nil, String) {
     |> result.map_error(store.describe)
     |> result.map(fn(wakes) {
       list.filter_map(wakes, fn(wake) {
-        case wake.occurrence == key && wake.point == name {
+        case
+          wake.occurrence == decisions.key_to_string(key) && wake.point == name
+        {
           True -> Ok(wake.at)
           False -> Error(Nil)
         }
@@ -1078,9 +1082,9 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
         use _ <- result.map(decisions.expect(
           desk,
           tx,
-          key: to_key(key),
+          key:,
           expectation: decisions.expectation(
-            trigger: Trigger("message", key),
+            trigger: Trigger("message", decisions.key_to_string(key)),
             about: ana,
             recommend_by: decisions.Within(duration.hours(24)),
           ),
@@ -1100,13 +1104,13 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
     adapter.port.waiting(tx, name, ana)
     |> result.map_error(store.describe)
   }
-  let first = fresh_id(adapter, "first")
+  let first = fresh_key(adapter, "first")
   use Nil <- result.try(admit(first, []))
   use Nil <- result.try({
     use tx <- within(adapter)
     use before <- result.try(waiting(tx))
     expect(
-      before == [first],
+      before == [decisions.key_to_string(first)],
       "waiting returned "
         <> string.inspect(before)
         <> " before loading the subject lock",
@@ -1125,14 +1129,14 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
     use Nil <- result.try(expect(found == [], "the subject lock holds entries"))
     use after <- result.try(waiting(tx))
     expect(
-      after == [first],
+      after == [decisions.key_to_string(first)],
       "waiting returned "
         <> string.inspect(after)
         <> " after loading the subject lock",
     )
   })
   // A second admission, after the first committed, supersedes it.
-  use Nil <- result.try(admit(fresh_id(adapter, "second"), [first]))
+  use Nil <- result.try(admit(fresh_key(adapter, "second"), [first]))
   use Nil <- result.try({
     use found <- reading(adapter, lock)
     expect(found == [], "the subject lock holds entries")
@@ -1210,7 +1214,7 @@ fn well_formed(
 fn recommended_once(
   desk: decisions.Desk(String, k, tx),
   tx: tx,
-  key: String,
+  key: decisions.Key,
   name: String,
   proposal: decisions.Proposal(String),
 ) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
@@ -1220,15 +1224,7 @@ fn recommended_once(
       about: Subject("company", "clinica-x"),
       recommend_by: decisions.Within(duration.hours(24)),
     )
-  case
-    decisions.recommend_once(
-      desk,
-      tx,
-      key: to_key(key),
-      expectation:,
-      proposal:,
-    )
-  {
+  case decisions.recommend_once(desk, tx, key:, expectation:, proposal:) {
     Ok(decisions.Recommended(found)) -> Ok(found)
     Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
     Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
@@ -1236,9 +1232,10 @@ fn recommended_once(
   }
 }
 
-/// A key the check made: never empty, short and without U+0000.
-fn to_key(id: String) -> decisions.Key {
-  let assert Ok(key) = decisions.key(id) as "a check's key is a key"
+/// A fresh key: a fresh id, never empty, short and without U+0000.
+fn fresh_key(adapter: Adapter(tx), prefix: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(fresh_id(adapter, prefix))
+    as "a check's key is a key"
   key
 }
 
@@ -1425,7 +1422,7 @@ fn head_of(
 fn read_occurrence(
   adapter: Adapter(tx),
   desk: Desk(String, Ordinary, tx),
-  key: String,
+  key: decisions.Key,
   check: fn(occurrence.Occurrence(String)) -> Result(Nil, String),
 ) -> Result(Nil, String) {
   use tx <- within(adapter)

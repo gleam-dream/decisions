@@ -109,8 +109,9 @@
 //// `search_path` and are named without a schema, so every connection that
 //// uses the port must resolve them through its `search_path`.
 
-import decisions.{type Card, type Desk, type Ordinary, type Refusal}
+import decisions.{type Card, type Desk, type Key, type Ordinary, type Refusal}
 import decisions/ending
+import decisions/key
 import decisions/model
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{
@@ -328,8 +329,10 @@ fn in_transaction(
 ///   the queue rows and a `NOTIFY` on channel `decisions_changed`. The
 ///   database refuses a repeated sequence number, a gap and a second
 ///   release, which the port reports as `store.Conflict`. An occurrence id
-///   or point name longer than `max_name_bytes` (255) is refused at once
-///   with a `store.Conflict` that says so. With no entries, the head is
+///   or point name longer than `decisions/key.max_bytes` (255), the
+///   longest key, is refused at once with a `store.Conflict` that says so,
+///   so that the `NOTIFY` payload, which PostgreSQL limits to 8 000 bytes,
+///   stays bounded. With no entries, the head is
 ///   replaced. It also writes the head's ending, failed attempts and
 ///   last failure.
 /// - `schedule` keeps the pending wake-ups whose time is still wanted,
@@ -391,13 +394,6 @@ fn load(
   |> sql.run(tx)
 }
 
-/// The longest occurrence id and point name the store keeps, in bytes.
-/// Checked before every append (and by the constraints
-/// `decisions_occurrences_id_length` and `decisions_occurrences_point_length`)
-/// so that the `NOTIFY` payload, which PostgreSQL limits to 8 000 bytes,
-/// stays bounded.
-pub const max_name_bytes = 255
-
 fn append(
   tx: pog.Connection,
   id: String,
@@ -410,12 +406,12 @@ fn append(
       <> " is "
       <> int.to_string(string.byte_size(value))
       <> " bytes; the store keeps at most "
-      <> int.to_string(max_name_bytes),
+      <> int.to_string(key.max_bytes),
     )
   }
   case
-    string.byte_size(id) > max_name_bytes,
-    string.byte_size(head.point) > max_name_bytes
+    string.byte_size(id) > key.max_bytes,
+    string.byte_size(head.point) > key.max_bytes
   {
     True, _ -> Error(too_long("the occurrence id", id))
     _, True -> Error(too_long("the point name", head.point))
@@ -681,11 +677,8 @@ fn atomically(
 /// occurrence does not delay it, and what it returns may be out of date a
 /// moment later. A verb reads the record again under its lock, and no verb
 /// takes a head, so a decision is never made on what this returned.
-pub fn head(
-  db: Pool,
-  occurrence id: String,
-) -> Result(Option(Head), StoreError) {
-  head_in(sql.pool_connection(db), id)
+pub fn head(db: Pool, occurrence id: Key) -> Result(Option(Head), StoreError) {
+  head_in(sql.pool_connection(db), key.to_string(id))
 }
 
 fn head_in(
@@ -1099,10 +1092,10 @@ pub fn decide_with(
 /// by itself.
 pub fn set_aside(
   db: Pool,
-  occurrence id: String,
+  occurrence id: Key,
   because reason: String,
 ) -> Result(Option(String), StoreError) {
-  occurrence_aside(sql.pool_connection(db), id, reason)
+  occurrence_aside(sql.pool_connection(db), key.to_string(id), reason)
 }
 
 fn occurrence_aside(
@@ -2188,7 +2181,7 @@ pub fn with_settlement(
 /// in `decisions.DeskRefused`, and the application's own failure, such as
 /// a call to another system, in `decisions.ApplicationFailed`.
 pub type Follower =
-  #(String, fn(Tx, String) -> Result(Nil, decisions.HandlerFailure))
+  #(String, fn(Tx, Key) -> Result(Nil, decisions.HandlerFailure))
 
 /// The Grind worker that delivers settlement notices to what follows them.
 /// Register it with the follower of every point named with `following`.
@@ -2356,7 +2349,7 @@ fn notice_one(
             NoticeLocked -> {
               // A follower that raises is an application failure.
               let followed = case
-                sql.rescue(fn() { follow(Tx(tx), input.occurrence) })
+                sql.rescue(fn() { follow(Tx(tx), key.stored(input.occurrence)) })
               {
                 Ok(followed) -> followed
                 Error(raised) ->

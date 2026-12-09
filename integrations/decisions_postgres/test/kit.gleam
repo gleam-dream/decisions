@@ -458,7 +458,9 @@ pub fn record_effect(
   pog.query(
     "INSERT INTO test_effects (occurrence, key, point) VALUES ($1, $2, $3)",
   )
-  |> pog.parameter(pog.text(decisions.occurrence_of(released)))
+  |> pog.parameter(
+    pog.text(decisions.key_to_string(decisions.occurrence_of(released))),
+  )
   |> pog.parameter(pog.text(decisions.release_key(released)))
   |> pog.parameter(pog.text(point_of_key(released)))
   |> pog.execute(decisions_postgres.connection(tx))
@@ -578,9 +580,13 @@ pub fn open_and_decide(
   verdict: vocabulary.Verdict(String),
 ) {
   use card <- result.try(
-    decisions.open(desk, tx, occurrence: id, by: validator, latest: fn(ref) {
-      ref.revision
-    }),
+    decisions.open(
+      desk,
+      tx,
+      occurrence: key_of(id),
+      by: validator,
+      latest: fn(ref) { ref.revision },
+    ),
   )
   decisions.decide(desk, tx, card, verdict)
 }

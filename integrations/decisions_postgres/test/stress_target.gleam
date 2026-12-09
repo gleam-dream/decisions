@@ -16,6 +16,7 @@
 //// PostgreSQL recovers; the test script owns the cluster and cannot
 //// restart it under a running suite.
 
+import decisions
 import decisions/conformance
 import decisions/store.{type StoreError, type Wake, Notice, Wake}
 import decisions/vocabulary.{Validator}
@@ -136,13 +137,13 @@ fn over(
           limit:,
           after: None,
         )
-        |> result.map(list.map(_, fn(card) { card.occurrence }))
+        |> result.map(list.map(_, fn(card) { kit.key_of(card.occurrence) }))
         |> result.map_error(string.inspect)
       },
       advance: fn(by: Duration) {
         offset_add(offset, duration.to_milliseconds(by))
       },
-      poison: fn(id) { poison(db, id) },
+      poison: fn(id) { poison(db, decisions.key_to_string(id)) },
       restart: fn() {
         // A database restart: the runtime and its pool stop; a new pool over
         // the same schema finds what was committed.

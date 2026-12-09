@@ -326,7 +326,11 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
   // The attempt on the record says what the model had.
   assert attempt.failure == failure
   let assert Error(decisions.NotRecommended(attempts: [recorded])) =
-    store.transaction(s, decisions.read(desk, _, occurrence: "m-reads"))
+    store.transaction(s, decisions.read(
+      desk,
+      _,
+      occurrence: lab.key_of("m-reads"),
+    ))
   assert recorded.failure.reads == lab.reads([ref])
 }
 
@@ -380,7 +384,7 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
   assert report.occurrence == "m-1"
   assert report.correlation == correlation.from_key("m-1")
   let assert Error(decisions.NotRecommended(attempts: [_])) =
-    store.transaction(s, decisions.read(desk, _, occurrence: "m-1"))
+    store.transaction(s, decisions.read(desk, _, occurrence: lab.key_of("m-1")))
 }
 
 pub fn a_parallel_replay_tallies_as_the_sequential_one_test() {
@@ -404,7 +408,13 @@ pub fn a_parallel_replay_tallies_as_the_sequential_one_test() {
           score: 0.5,
         ))
       let assert Ok(decided) =
-        store.transaction(s, lab.open_and_decide(desk, _, key, dora, Approve))
+        store.transaction(s, lab.open_and_decide(
+          desk,
+          _,
+          lab.key_of(key),
+          dora,
+          Approve,
+        ))
       decided
     })
   let archive =
@@ -437,7 +447,7 @@ pub fn a_parallel_replay_tallies_as_the_sequential_one_test() {
   assert parallel == sequential
   assert sequential.tally.judged == 398
   assert list.map(sequential.unanswered, fn(pair) { pair.0 })
-    == ["e-7", "e-250"]
+    == [lab.key_of("e-7"), lab.key_of("e-250")]
 }
 
 pub fn a_bounded_map_keeps_order_and_reports_a_death_test() {
@@ -634,7 +644,7 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
   process.send(second, Nil)
   let assert Ok(Ok(_)) = process.receive(finished, 5000)
   let assert Ok(Ok(_)) = process.receive(finished, 5000)
-  assert list.count(store.entries(s, key), fn(stored) {
+  assert list.count(store.entries(s, lab.key_of(key)), fn(stored) {
       stored.kind == "attempt_failed"
     })
     == 1
@@ -683,7 +693,7 @@ pub fn a_job_delivered_again_after_its_failure_records_the_next_attempt_test() {
   }
   let assert Ok(isolated.Failed(attempts: [_], ..)) = deliver()
   let assert Ok(isolated.Failed(attempts: [_, _], ..)) = deliver()
-  assert list.count(store.entries(s, key), fn(stored) {
+  assert list.count(store.entries(s, lab.key_of(key)), fn(stored) {
       stored.kind == "attempt_failed"
     })
     == 2

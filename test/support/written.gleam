@@ -14,6 +14,7 @@ import decisions/wire
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/time/timestamp.{type Timestamp}
+import support/proposing
 
 /// The point `support/replies.desk` declares.
 pub const point = "replies"
@@ -36,7 +37,7 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
       let assert Ok(stored) =
         list.try_map(added, entry.to_stored(_, wire.text()))
       let #(head, wakes) = case
-        occurrence.fold(key, list.append(prior, added))
+        occurrence.fold(proposing.key_of(key), list.append(prior, added))
       {
         Ok(known) -> #(occurrence.head(known), occurrence.wake_times(known))
         Error(occurrence.NotYet(pending)) -> #(

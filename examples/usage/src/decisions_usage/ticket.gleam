@@ -14,7 +14,7 @@ import gleam/result
 /// First request: show the card, and give the page its ticket.
 pub fn show(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   to validator: Validator,
 ) -> Result(Ticket, decisions.Refusal) {
   memory.transaction(store, fn(tx) {
