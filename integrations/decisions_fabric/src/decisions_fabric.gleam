@@ -17,7 +17,7 @@
 ////   Ok(Recommend(recommendation)) ->
 ////     decisions.settle(desk, tx, attempt:, with: decisions.Recommend(..))
 ////   Ok(RecordFailure(failure)) ->
-////     decisions.settle(desk, tx, attempt:, with: decisions.GaveUp(failure))
+////     decisions.settle(desk, tx, attempt:, with: decisions.Failed(failure))
 ////   Error(store) -> Error(store)
 //// }
 //// ```
@@ -343,9 +343,10 @@ pub type EvidenceFailed {
 pub type Admission(output) {
   /// Recommend it: settle the key's try with `decisions.Recommend`.
   Recommend(Recommendation(output))
-  /// The run failed: settle the key's try with `decisions.Failed`, or with
-  /// `decisions.GaveUp` when the run is the key's only try (a run that
-  /// ended is not run again).
+  /// The run failed: settle the key's try with `decisions.Failed`. The
+  /// expectation's tries say whether another run may follow: one that
+  /// allows a single try, since a run that ended is not run again, ends
+  /// at this failure.
   RecordFailure(Failure)
 }
 

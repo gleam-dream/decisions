@@ -80,9 +80,10 @@ contents; the run's failure is then `model.Contradicted`, which
 
 `test/admit_example.gleam` is the job that admits a finished run, compiled and
 tested; the root README quotes it (region `fabric-admit`). In one
-transaction the job expects the run's key, takes its one try,
+transaction the job expects the run's key with one try, takes it,
 `recommendation` keeps the evidence and says what to record, and the job
-settles the try: it recommends, or gives up with the failed attempt, once.
+settles the try: it recommends, or records the failed attempt, which ends
+the expectation, since it allowed one try.
 The key is expected in the admitting transaction, so its deadline is
 counted from then and the run's output is never refused as late. With the evidence kept, the export needs no
 `Archive.reads`: the record's reads resolve through the evidence. When the evidence
