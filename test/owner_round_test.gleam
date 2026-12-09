@@ -229,7 +229,14 @@ pub fn a_released_occurrence_is_not_superseded_test() {
     memory.transaction(db, proposing.recommend(d, _, proposal("80")))
   let assert occurrence.Released(..) = released.status
   assert supersede(db, d)
-    == Ok(decisions.Supersession(expired: [], not_begun: [], unreadable: []))
+    == Ok(
+      decisions.Supersession(
+        expired: [],
+        not_begun: [],
+        unreadable: [],
+        corrupt: [],
+      ),
+    )
   audit(db, d)
 }
 
@@ -272,6 +279,7 @@ pub fn an_expected_key_superseded_while_the_model_runs_is_refused_test() {
     expired: [],
     not_begun: [not_begun],
     unreadable: [],
+    corrupt: [],
   )) = supersede(db, d)
   assert not_begun == proposing.key_of("owner:req-1")
   // The model for req-1 finishes: refused, nothing written or released.

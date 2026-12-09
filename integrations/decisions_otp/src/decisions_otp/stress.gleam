@@ -795,8 +795,8 @@ fn status_of(target: Target(tx), id: String) -> Result(String, String) {
 fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
   let desk =
     desk(target, point(unique(target, "refund"), None), asking("finance"))
-  use Nil <- result.try(
-    list.try_each(numbers(1, load.a1_trials), fn(trial) {
+  use stood_endings <- result.try(
+    list.try_map(numbers(1, load.a1_trials), fn(trial) {
       let key = unique(target, "refund-" <> int.to_string(trial))
       // The verdict is chosen per trial, before the race: every decider
       // of a trial gives it, so the race only decides who takes the lock,
@@ -871,16 +871,31 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
           <> " ended "
           <> occurrence.status_name(final.status),
       ))
-      list.try_each(results, fn(outcome) {
-        case outcome {
-          Ok(Nil) -> Ok(Nil)
-          Error(Refused(decisions.AlreadyDecided(_)))
-          | Error(Refused(decisions.NotAwaiting)) -> Ok(Nil)
-          Error(other) -> Error("a loser was told " <> said(other))
-        }
+      use Nil <- result.try(
+        list.try_each(results, fn(outcome) {
+          case outcome {
+            Ok(Nil) -> Ok(Nil)
+            Error(Refused(decisions.AlreadyDecided(_)))
+            | Error(Refused(decisions.NotAwaiting)) -> Ok(Nil)
+            Error(other) -> Error("a loser was told " <> said(other))
+          }
+        }),
+      )
+      Ok(case stood {
+        0 -> None
+        _ -> Some(occurrence.status_name(final.status))
       })
     }),
   )
+  // The race is not vacuous: among the trials where a verdict stood, one
+  // ended released and one rejected, so a lock nobody can take fails.
+  let stood_endings = option.values(stood_endings)
+  use Nil <- result.try(expect(
+    list.contains(stood_endings, "released")
+      && list.contains(stood_endings, "rejected"),
+    "no released and rejected trial among those where a verdict stood: "
+      <> string.inspect(stood_endings),
+  ))
   invariants(target, [desk])
 }
 
@@ -1686,8 +1701,7 @@ fn head(target: Target(tx), name: String, status: store.Status) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    attempts: 0,
-    last_failure: None,
+    failures: None,
   )
 }
 

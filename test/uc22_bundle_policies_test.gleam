@@ -4092,4 +4092,26 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
       proposal: proposal("order-140", reply_and_invoice()),
     ))
     == Error(decisions.KeyTaken(point: "invoice-review"))
+  // Expected at another point and not begun, the key is refused to the
+  // hand-over too, naming the point that holds it (S17).
+  let elsewhere = "order-141/invoice/1"
+  let assert Ok(_) =
+    world.in_tx(w, decisions.expect(
+      d,
+      _,
+      key: proposing.key_of(elsewhere),
+      expectation: decisions.expectation(
+        trigger: vocabulary.Trigger("app", elsewhere),
+        about: world.clinica,
+        recommend_by: decisions.Within(duration.hours(1)),
+        tries: proposing.tries(20),
+      ),
+    ))
+  assert world.in_tx(w, proposing.recommend_once(
+      d,
+      _,
+      key: "order-141",
+      proposal: proposal("order-141", reply_and_invoice()),
+    ))
+    == Error(decisions.KeyTaken(point: "order.reply"))
 }

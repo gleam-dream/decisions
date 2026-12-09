@@ -320,41 +320,6 @@ fn partition(c: learning.Coverage) -> Int {
   + c.still_expected
 }
 
-/// A delegate occurrence that began expired after its expectation was
-/// abandoned or given up still returns to its bundle, unjudged, with the
-/// ending: its bundle never waits for ever.
-pub fn a_delegate_ended_before_it_began_returns_to_its_bundle_test() {
-  let endings = [
-    #(ending.Abandoned("customer left"), "abandoned: customer left"),
-    #(ending.GaveUp(give_up()), "gave up: the provider llm failed: timed out"),
-  ]
-  list.each(endings, fn(pair) {
-    let #(cause, said) = pair
-    let assert entry.Recommended(..) as recommended =
-      written.recommended("d", Some(in15()))
-    let entries = [
-      entry.Entry(
-        seq: 1,
-        at: replies.t0(),
-        event: written.expected("d", in15()),
-      ),
-      entry.Entry(seq: 2, at: replies.t0(), event: entry.Expired(cause)),
-      entry.Entry(
-        seq: 3,
-        at: replies.t0(),
-        event: entry.Recommended(
-          ..recommended,
-          parent: Some(vocabulary.ParentBundle(proposing.key_of("bundle-1"))),
-        ),
-      ),
-    ]
-    let assert Ok(handed) = occurrence.fold(proposing.key_of("d"), entries)
-    let assert Some(returned) = decisions.return_of(handed)
-    assert decisions.return_bundle(returned) == proposing.key_of("bundle-1")
-    assert decisions.return_outcome(returned) == decisions.ReturnUnjudged(said)
-  })
-}
-
 /// Only a cause its stage admits is an ending: before a recommendation an
 /// expectation lapses, is superseded, abandoned or given up; after it an
 /// occurrence's validity passes, it is superseded, or its bundle recalls

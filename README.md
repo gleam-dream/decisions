@@ -183,7 +183,6 @@ here. The gated tool's executor accepts nothing but a released refund.
 import decisions.{type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
-import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Policy}
 import decisions/vocabulary.{ApproveRejectOrCorrect, Subject, Validator}
 import decisions/wire
@@ -314,7 +313,7 @@ pub fn recommend(
     expectation:,
     proposal:,
   ))
-  |> result.try(clinic.recommended)
+  |> result.try(decisions.once_occurrence)
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs
@@ -507,7 +506,7 @@ pub fn arrive(
       ),
     ),
   ))
-  |> result.try(clinic.recommended)
+  |> result.try(decisions.once_occurrence)
 }
 
 ```
@@ -721,7 +720,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
     )
       |> decisions.asked_by("felipe"),
   ))
-  |> result.try(clinic.recommended)
+  |> result.try(decisions.once_occurrence)
 }
 
 pub fn approve(
@@ -1550,7 +1549,9 @@ proposal writes both in one append on a key that holds nothing, and such a
 recommendation is never late, even when its `recommend_by` has passed. On a
 key already expected, `recommend_once` is the expectation's redelivery: it
 settles the open try with the proposal, answers `OnceRecommended(first)`
-or `OnceEnded(cause)` when the key has settled, and is refused
+or `OnceEnded(cause)` when the key has settled
+(`decisions.once_occurrence` turns either into the occurrence or
+`EndedBefore(cause)`), and is refused
 `ExpectedOtherwise`
 for another subject, so it cannot take the key from the expectation's own
 redelivery. The proposal names no trigger or subject: the occurrence's are
@@ -2672,7 +2673,7 @@ and [ADR-0091](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0091-
 | Only the executor receives a released output                         | The release check receives a `ToRelease` value no executor accepts; the compiler refuses the other way round            |
 | An approval counts only for the alternative that admits it           | Each verdict records the sets its validator held; eligibility is judged per alternative                                 |
 
-`decisions/testing.check` checks the eight invariants behind this table over
+`decisions/testing.check` checks the nine invariants behind this table over
 any store, and `decisions/conformance` runs twenty-three checks of the storage port
 against any adapter.
 

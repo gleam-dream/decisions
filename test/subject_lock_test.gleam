@@ -105,6 +105,7 @@ pub fn the_subject_lock_comes_before_waiting_and_every_record_test() {
     expired: [_],
     not_begun: [not_begun],
     unreadable: [],
+    corrupt: [],
   )) =
     memory.transaction(db, decisions.happened(
       desk(),
@@ -131,7 +132,14 @@ pub fn an_undeclared_event_loads_nothing_test() {
       "something_else",
       about: subject,
     ))
-    == Ok(decisions.Supersession(expired: [], not_begun: [], unreadable: []))
+    == Ok(
+      decisions.Supersession(
+        expired: [],
+        not_begun: [],
+        unreadable: [],
+        corrupt: [],
+      ),
+    )
   assert calls(db) == []
 }
 

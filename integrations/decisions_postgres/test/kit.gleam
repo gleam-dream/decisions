@@ -884,24 +884,19 @@ fn recommend_under(
   key: decisions.Key,
   proposed: Proposed(o),
 ) -> Result(occurrence.Occurrence(o), decisions.Refusal) {
-  case
-    decisions.recommend_once(
-      desk,
-      tx,
-      key:,
-      expectation: decisions.expectation(
-        trigger: proposed.trigger,
-        about: proposed.about,
-        recommend_by: decisions.Within(duration.hours(24)),
-        tries: tries(20),
-      ),
-      proposal: proposed.proposal,
-    )
-  {
-    Ok(decisions.OnceRecommended(found)) -> Ok(found)
-    Ok(decisions.OnceEnded(cause)) -> Error(decisions.EndedBefore(cause))
-    Error(refusal) -> Error(refusal)
-  }
+  decisions.recommend_once(
+    desk,
+    tx,
+    key:,
+    expectation: decisions.expectation(
+      trigger: proposed.trigger,
+      about: proposed.about,
+      recommend_by: decisions.Within(duration.hours(24)),
+      tries: tries(20),
+    ),
+    proposal: proposed.proposal,
+  )
+  |> result.try(decisions.once_occurrence)
 }
 
 /// A key a test names. Crashes on text that is not one: it is set-up.

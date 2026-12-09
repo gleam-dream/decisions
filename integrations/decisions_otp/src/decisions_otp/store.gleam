@@ -90,7 +90,7 @@
 
 import decisions/entry
 import decisions/key as keys
-import decisions/model.{type Cause, type Evidence, Evidence}
+import decisions/model.{type Evidence, Evidence}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Notice, type Port,
   type StoreError, type Stored, type Wake, Conflict, Contended, Inspection,
@@ -1325,9 +1325,9 @@ pub type Expectation {
     trigger: Option(Trigger),
     /// When it lapses.
     recommend_by: Timestamp,
-    /// Its failed attempts, and the last one's cause.
-    attempts: Int,
-    last_failure: Option(Cause),
+    /// Its failed attempts, and the last one's cause; `None` when no
+    /// attempt failed.
+    failures: Option(port_types.Failures),
   )
 }
 
@@ -1393,8 +1393,7 @@ fn expectation_in(
         subject: head.subject,
         trigger:,
         recommend_by: due,
-        attempts: head.attempts,
-        last_failure: head.last_failure,
+        failures: head.failures,
       ))
     }
     _ -> Error(Nil)

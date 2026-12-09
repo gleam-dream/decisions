@@ -11,7 +11,7 @@ import decisions/model
 import decisions/store
 import decisions/vocabulary
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/time/duration
 import gleam/time/timestamp
 import support/proposing
@@ -133,8 +133,11 @@ pub fn every_ending_is_on_the_head_test() {
     == Some(BeforeRecommendation(Abandoned("no longer needed")))
   assert ended(memory, "gave-up")
     == Some(BeforeRecommendation(GaveUp(model.failure(model.Declined("no")))))
-  assert head(memory, "gave-up").attempts == 1
-  assert head(memory, "gave-up").last_failure == Some(model.Declined("no"))
+  // The failed attempts and the last one's cause are one value, so a
+  // head cannot hold a count without a cause or a cause without a count.
+  assert head(memory, "gave-up").failures
+    == Some(store.Failures(count: 1, last: model.Declined("no")))
+  assert head(memory, "lapsed").failures == None
   assert ended(memory, "lapsed") == Some(BeforeRecommendation(DeadlinePassed))
   let assert Some(BeforeRecommendation(Superseded(_))) =
     ended(memory, "superseded")

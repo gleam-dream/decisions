@@ -181,7 +181,12 @@ pub fn defect_4_one_unreadable_occurrence_does_not_stop_superseding_test() {
     reply.draft(w, "m3", "run-3", Manifest(refs: [], renderer: "reply-1"))
   memory.tamper(w.db, second.id, 1, "{\"not\":\"an entry\"}")
 
-  let assert Ok(decisions.Supersession(expired:, not_begun: [], unreadable:)) =
+  let assert Ok(decisions.Supersession(
+    expired:,
+    not_begun: [],
+    unreadable:,
+    corrupt: [],
+  )) =
     world.in_tx(w, decisions.happened(
       reply.desk(),
       _,

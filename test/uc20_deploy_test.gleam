@@ -172,6 +172,7 @@ pub fn a_newer_build_supersedes_a_promotion_that_still_waits_test() {
     expired: [superseded],
     not_begun: [],
     unreadable: [],
+    corrupt: [],
   )) =
     world.in_tx(w, decisions.happened(
       desk(),

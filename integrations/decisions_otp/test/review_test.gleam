@@ -38,8 +38,7 @@ fn head(
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    attempts: 0,
-    last_failure: None,
+    failures: None,
   )
 }
 
@@ -485,8 +484,10 @@ pub fn an_expectation_is_listed_with_its_head_failures_test() {
         lab.key_of("pending-x"),
         port_types.Head(
           ..head("listed", port_types.Pending, [], Some(1000)),
-          attempts: 2,
-          last_failure: Some(model.Raised("down")),
+          failures: Some(port_types.Failures(
+            count: 2,
+            last: model.Raised("down"),
+          )),
         ),
         [
           port_types.Stored(
@@ -500,6 +501,6 @@ pub fn an_expectation_is_listed_with_its_head_failures_test() {
     })
   let assert [listed] =
     store.expectations(s, point: "listed", limit: 5, after: None)
-  assert listed.attempts == 2
-  assert listed.last_failure == Some(model.Raised("down"))
+  assert listed.failures
+    == Some(port_types.Failures(count: 2, last: model.Raised("down")))
 }

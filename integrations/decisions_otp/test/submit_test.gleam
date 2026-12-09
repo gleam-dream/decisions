@@ -7,6 +7,7 @@ import decisions
 import decisions/ending
 import decisions/model
 import decisions/occurrence
+import decisions/store as port_types
 import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules, Trigger}
 import decisions_otp/backlog
 import decisions_otp/runtime
@@ -350,9 +351,9 @@ pub fn expectations_lists_the_keys_still_expected_test() {
   let assert [soon, middle] = first
   assert soon.trigger == Some(Trigger("lab", "soon"))
   assert soon.subject == lab.ana
-  assert soon.attempts == 0
-  assert middle.attempts == 1
-  assert middle.last_failure == Some(model.Raised("down"))
+  assert soon.failures == None
+  assert middle.failures
+    == Some(port_types.Failures(count: 1, last: model.Raised("down")))
   let next = store.expectations(s, point: name, limit: 2, after: Some(middle))
   assert list.map(next, fn(listed) { decisions.key_to_string(listed.key) })
     == ["late"]

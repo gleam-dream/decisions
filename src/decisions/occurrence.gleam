@@ -349,8 +349,8 @@ fn pending(
   }
 }
 
-/// The record's own deadline: the earliest `recommend_by` its expectations
-/// carry, the first one's `first` among them.
+/// The record's own deadline: the earliest `recommend_by` among the
+/// record's expectations. `first` is the first expectation's.
 fn prefix_recommend_by(first: Timestamp, prefix: List(Entry(o))) -> Timestamp {
   list.fold(prefix, first, fn(earliest, entry) {
     case entry.event {
@@ -425,15 +425,16 @@ pub fn pending_head(pending: Pending) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    attempts: list.length(pending.attempts),
-    last_failure: last_failure(pending.attempts),
+    failures: failures(pending.attempts),
   )
 }
 
 /// The cause of the last failed attempt.
-fn last_failure(attempts: List(FailedAttempt)) -> Option(model.Cause) {
+fn failures(attempts: List(FailedAttempt)) -> Option(store.Failures) {
   list.last(attempts)
-  |> result.map(fn(attempt) { attempt.failure.cause })
+  |> result.map(fn(last) {
+    store.Failures(count: list.length(attempts), last: last.failure.cause)
+  })
   |> option.from_result
 }
 
@@ -614,19 +615,10 @@ pub fn as_of(
   |> fold(occurrence.id, _)
 }
 
-/// The stable name of a status, as a head keeps it.
+/// The stable name of a status, as a head keeps it (`store.status_name`).
 pub fn status_name(status: Status(o)) -> String {
-  case status {
-    Recommended(_) | WaitingForReturns -> "recommended"
-    Awaiting(_) -> "awaiting"
-    Accepted(..) -> "accepted"
-    Held(..) -> "held"
-    Released(..) -> "released"
-    Rejected(..) -> "rejected"
-    Expired(_) -> "expired"
-    Withdrawn(_) -> "withdrawn"
-    Refused(_) -> "refused"
-  }
+  // The name does not depend on how an expired one ended.
+  store.status_name(stored_status(status, ending.AfterRecommendation))
 }
 
 /// The head a store keeps beside this occurrence: what the desk writes
@@ -653,8 +645,7 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
       True, Released(..) -> reviews(occurrence) == []
       _, _ -> False
     },
-    attempts: list.length(occurrence.attempts),
-    last_failure: last_failure(occurrence.attempts),
+    failures: failures(occurrence.attempts),
   )
 }
 
@@ -776,7 +767,21 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
 /// The status as a head keeps it, an expired one with how it ended:
 /// before its recommendation when the record's expectation ended first.
 fn head_status(occurrence: Occurrence(o)) -> store.Status {
-  case occurrence.status {
+  stored_status(occurrence.status, fn(cause) {
+    case ended_before(occurrence) {
+      Some(_) -> ending.BeforeRecommendation(cause:)
+      None -> ending.AfterRecommendation(cause:)
+    }
+  })
+}
+
+/// The status a store keeps for this one, an expired one with the ending
+/// `ended` gives its cause.
+fn stored_status(
+  status: Status(o),
+  ended: fn(ending.ExpiryCause) -> ending.Ending,
+) -> store.Status {
+  case status {
     Recommended(_) -> store.Recommended
     // A head keeps no status of its own for it: like a recommended
     // occurrence it is undecided and nobody is asked, so every queue and
@@ -787,11 +792,7 @@ fn head_status(occurrence: Occurrence(o)) -> store.Status {
     Held(..) -> store.Held
     Released(..) -> store.Released
     Rejected(..) -> store.Rejected
-    Expired(cause:) ->
-      case ended_before(occurrence) {
-        Some(_) -> store.Expired(ending.BeforeRecommendation(cause:))
-        None -> store.Expired(ending.AfterRecommendation(cause:))
-      }
+    Expired(cause:) -> store.Expired(ended(cause))
     Withdrawn(_) -> store.Withdrawn
     Refused(_) -> store.Refused
   }

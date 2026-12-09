@@ -9,6 +9,7 @@ import decisions/memory
 import decisions/occurrence
 import decisions/store
 import decisions/testing
+import decisions/vocabulary
 import gleam/list
 import gleam/option.{None}
 import gleam/string
@@ -135,9 +136,9 @@ pub fn new_key_takes_a_fresh_key_test() {
   assert one != two
 }
 
-/// An id a store hands back that is not a key is a corrupt record: a
-/// verb that reads its ids from the store refuses it as unreadable
-/// instead of acting on it, and the invariant check reports it.
+/// An id a store hands back that is not a key is a corrupt record:
+/// `new_key` refuses it as unreadable instead of acting on it, and the
+/// invariant check reports it.
 pub fn a_stored_id_that_is_not_a_key_is_a_corrupt_record_test() {
   let memory = fresh()
   let corrupt =
@@ -160,13 +161,6 @@ pub fn a_stored_id_that_is_not_a_key_is_a_corrupt_record_test() {
       over: corrupt,
     )
   let assert Error(decisions.Unreadable(_)) =
-    memory.transaction(memory, decisions.happened(
-      desk,
-      _,
-      "superseded",
-      about: { replies.proposal("any") }.about,
-    ))
-  let assert Error(decisions.Unreadable(_)) =
     memory.transaction(memory, decisions.new_key(desk, _))
   let inspection =
     store.Inspection(..memory.inspection(), occurrences: fn(_, _) { Ok([""]) })
@@ -176,4 +170,67 @@ pub fn a_stored_id_that_is_not_a_key_is_a_corrupt_record_test() {
     memory.transaction(memory, fn(tx) {
       Ok(testing.check(tx, inspection, [testing.audit_record(replies.desk())]))
     })
+}
+
+/// `happened` reads the ids `waiting` returns one record at a time: one
+/// that is not a key is reported as corrupt, as the store holds it, and the
+/// other records are still superseded.
+pub fn happened_reports_a_corrupt_id_and_supersedes_the_others_test() {
+  let memory = fresh()
+  let key = proposing.key_of("waits")
+  let by = decisions.Within(duration.hours(1))
+  let assert Ok(decisions.Open(_)) =
+    memory.transaction(memory, decisions.expect(
+      replies.desk(),
+      _,
+      key:,
+      expectation: replies.expectation("waits", by),
+    ))
+  let port = memory.port()
+  let corrupt =
+    store.Port(..port, waiting: fn(tx, point, subject) {
+      case port.waiting(tx, point, subject) {
+        Ok(ids) -> Ok(["", ..ids])
+        Error(error) -> Error(error)
+      }
+    })
+  let desk =
+    decisions.desk(
+      decisions.point_of(replies.desk()),
+      drives: fn(_) {
+        decisions.Gated(
+          name: "send",
+          guard: fn(_, _) { Ok([]) },
+          execute: fn(_, _) { Ok(Nil) },
+        )
+      },
+      under: fn(_) { Error("unused") },
+      over: corrupt,
+    )
+  let assert Ok(decisions.Supersession(
+    expired: [],
+    not_begun: [superseded],
+    unreadable: [],
+    corrupt: [""],
+  )) =
+    memory.transaction(memory, decisions.happened(
+      desk,
+      _,
+      "superseded",
+      about: vocabulary.Subject("person", "waits"),
+    ))
+  assert superseded == key
+}
+
+/// `once_occurrence` gives the occurrence `recommend_once` answered, or
+/// refuses a key whose expectation ended with `EndedBefore`, the refusal
+/// `read` gives such a key.
+pub fn once_occurrence_is_the_occurrence_or_how_the_key_ended_test() {
+  let memory = fresh()
+  let by = decisions.Within(duration.hours(1))
+  let assert Ok(once) = once(memory, "found", by)
+  let assert Ok(found) = decisions.once_occurrence(once)
+  assert found.id == proposing.key_of("found")
+  assert decisions.once_occurrence(decisions.OnceEnded(ending.DeadlinePassed))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
 }

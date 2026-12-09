@@ -76,7 +76,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
     )
       |> decisions.asked_by("felipe"),
   ))
-  |> result.try(clinic.recommended)
+  |> result.try(decisions.once_occurrence)
 }
 
 pub fn approve(
