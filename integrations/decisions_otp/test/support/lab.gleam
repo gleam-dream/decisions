@@ -344,23 +344,48 @@ pub fn legacy_failed(
   key: String,
   about: vocabulary.Subject,
 ) -> Nil {
+  legacy(s, desk, key, fn(point) {
+    entry.AttemptFailed(
+      point:,
+      trigger: Trigger("lab", key),
+      subject: about,
+      failure: model.failure(model.Raised("down in 0.5")),
+    )
+  })
+}
+
+/// An expectation as decisions 0.5 wrote it with `expect` and no
+/// deadline: the record is expected and undated.
+pub fn legacy_expected(
+  s: Store,
+  desk: Desk(o, k, Tx),
+  key: String,
+  about: vocabulary.Subject,
+) -> Nil {
+  legacy(s, desk, key, fn(point) {
+    entry.Expected(
+      point:,
+      trigger: Trigger("lab", key),
+      subject: about,
+      recommend_by: None,
+      decide_by: None,
+    )
+  })
+}
+
+/// Write `event` as the first entry of `key`, with the head 0.5 wrote.
+fn legacy(
+  s: Store,
+  desk: Desk(o, k, Tx),
+  key: String,
+  event: fn(String) -> entry.Event(String),
+) -> Nil {
   let port = store.port()
   let name = decisions.name(decisions.point_of(desk))
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
       let assert Ok(now) = port.now(tx)
-      let added = [
-        entry.Entry(
-          seq: 1,
-          at: now,
-          event: entry.AttemptFailed(
-            point: name,
-            trigger: Trigger("lab", key),
-            subject: about,
-            failure: model.failure(model.Raised("down in 0.5")),
-          ),
-        ),
-      ]
+      let added = [entry.Entry(seq: 1, at: now, event: event(name))]
       let assert Error(occurrence.NotYet(pending)) = occurrence.fold(key, added)
       let assert Ok(stored) =
         list.try_map(added, entry.to_stored(_, wire.text()))
