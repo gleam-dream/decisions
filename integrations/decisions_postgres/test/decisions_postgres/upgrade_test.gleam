@@ -163,6 +163,38 @@ pub fn backfill_fills_a_head_whose_output_is_an_exact_number_test() {
   assert triggers(env, [key]) == written
 }
 
+/// The trigger a head keeps is its record's first entry's: an expectation
+/// with one trigger, then a recommendation of the same subject with
+/// another, backfills the expectation's, as the append wrote it.
+pub fn backfill_keeps_the_first_entry_trigger_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let spec = kit.spec("backfill_first")
+  let desk = kit.desk(env.store, spec)
+  let key = kit.tag("first")
+  let expected = Trigger("test", kit.tag("expected"))
+  let recommended = Trigger("test", kit.tag("recommended"))
+  let assert Ok(Nil) =
+    kit.tx(env, kit.expect(desk, _, key:, trigger: expected, about: kit.ana))
+  let assert Ok(_) =
+    kit.tx(env, kit.recommend_expected(
+      desk,
+      _,
+      key:,
+      proposal: kit.proposal_of(
+        spec.name <> "@out",
+        trigger: recommended,
+        about: kit.ana,
+      ),
+    ))
+  let written = json.to_string(wire.trigger(expected))
+  assert triggers(env, [key]) == [written]
+  forget_the_new_columns(env)
+  assert decisions_postgres.backfill_heads(env.store, env.pool, batch: 10)
+    == Ok(1)
+  assert triggers(env, [key]) == [written]
+}
+
 fn record(
   env: kit.Env,
   desk: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),

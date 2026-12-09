@@ -943,14 +943,19 @@ fn backfill_one(
     list.try_map(stored, entry.from_stored(_, any))
     |> result.map_error(unreadable),
   )
-  use #(head, trigger) <- result.try(case occurrence.fold(id, entries) {
-    Ok(found) -> Ok(#(occurrence.head(found), found.trigger))
-    Error(occurrence.NotYet(pending)) ->
-      Ok(#(occurrence.pending_head(pending), pending.trigger))
+  use head <- result.try(case occurrence.fold(id, entries) {
+    Ok(found) -> Ok(occurrence.head(found))
+    Error(occurrence.NotYet(pending)) -> Ok(occurrence.pending_head(pending))
     Error(occurrence.NoEntries) -> Error(unreadable("it holds no entries"))
     Error(occurrence.NoRecommendation) ->
       Error(unreadable("its entries are not a record"))
   })
+  // The first entry's trigger, read as the append reads it: a
+  // recommendation that follows an expectation may carry another.
+  use trigger <- result.try(
+    first_trigger(stored)
+    |> option.to_result(unreadable("its first entry holds no trigger")),
+  )
   pog.query(
     "UPDATE decisions_occurrences
         SET ended = CASE WHEN attempts IS NULL THEN $2 ELSE ended END,
@@ -970,7 +975,7 @@ fn backfill_one(
     fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
     head.last_failure,
   ))
-  |> pog.parameter(pog.text(json.to_string(wire.trigger(trigger))))
+  |> pog.parameter(pog.text(trigger))
   |> pog.execute(tx)
   |> result.map(fn(returned) { returned.count })
   |> result.map_error(fn(error) {
