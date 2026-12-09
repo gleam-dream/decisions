@@ -12,10 +12,12 @@ import decisions/vocabulary.{Trigger}
 import decisions/wire
 import decisions_postgres
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/order
+import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
 import kit
@@ -295,9 +297,10 @@ pub fn bound_legacy_gives_every_undated_record_the_deadline_test() {
 }
 
 /// A record dated between the bound's selection and its lock is left as
-/// it is: here its head reads undated, as the selection saw it, while the
-/// record it locks has a deadline. A deadline already past does not end
-/// it.
+/// it is. Another transaction holds the record's lock while it dates it;
+/// the bound selects the record, still undated as committed, and waits
+/// for that lock; the dating commits, and under the lock the bound finds
+/// the deadline. A deadline already past does not end it.
 pub fn bound_legacy_leaves_a_record_dated_since_its_selection_test() {
   let #(name, store) = kit.store()
   use env <- kit.run_in_own_schema(name, store)
@@ -317,21 +320,65 @@ pub fn bound_legacy_leaves_a_record_dated_since_its_selection_test() {
     ),
     at,
   )
-  let assert Ok(Nil) =
-    kit.tx(env, kit.expect(desk, _, key:, trigger:, about: kit.ana))
-  let dated = record(env, desk, key)
+  // The dating transaction: it locks and dates the record, then waits.
+  let dating = process.new_subject()
+  process.spawn_unlinked(fn() {
+    let _ =
+      kit.tx(env, fn(tx) {
+        use Nil <- result.try(kit.expect(
+          desk,
+          tx,
+          key:,
+          trigger:,
+          about: kit.ana,
+        ))
+        use dated <- result.try(decisions.read_record(desk, tx, key:))
+        let pid =
+          kit.scalar(
+            decisions_postgres.connection(tx),
+            "SELECT pg_backend_pid()",
+            [],
+            decode.int,
+          )
+        let commit = process.new_subject()
+        process.send(dating, #(pid, dated, commit))
+        let _ = process.receive(commit, 10_000)
+        Ok(Nil)
+      })
+    Nil
+  })
+  let assert Ok(#(holder, decisions.NotBegun(dated), commit)) =
+    process.receive(dating, 5000)
   assert dated.recommend_by != None
-  let assert Ok(_) =
-    pog.query("UPDATE decisions_occurrences SET due = NULL WHERE id = $1")
-    |> pog.parameter(pog.text(key))
-    |> pog.execute(env.db)
-  assert decisions_postgres.bound_legacy(
-      env.pool,
-      desk,
-      recommend_by: decisions.At(timestamp.add(at, duration.minutes(-1))),
-      batch: 10,
+  // The bound, in a process of its own: it selects the record and then
+  // waits for the dating transaction's lock.
+  let bounded = process.new_subject()
+  process.spawn_unlinked(fn() {
+    process.send(
+      bounded,
+      decisions_postgres.bound_legacy(
+        env.pool,
+        desk,
+        recommend_by: decisions.At(timestamp.add(at, duration.minutes(-1))),
+        batch: 10,
+      ),
     )
-    == Ok(0)
+  })
+  let assert True =
+    kit.eventually(5000, fn() {
+      kit.scalar(
+        env.db,
+        "SELECT count(*) FROM pg_stat_activity
+          WHERE $1 = ANY(pg_blocking_pids(pid))",
+        [pog.int(holder)],
+        decode.int,
+      )
+      == 1
+    })
+  // The bound selected the record before the dating committed.
+  process.send(commit, Nil)
+  let assert Ok(answer) = process.receive(bounded, 10_000)
+  assert answer == Ok(0)
   assert record(env, desk, key) == dated
 }
 
