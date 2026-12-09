@@ -117,7 +117,7 @@ fn settle(
 }
 
 fn abandon(w: World, reason: String) {
-  world.in_tx(w, proposing.abandon(
+  world.in_tx(w, decisions.abandon(
     desk(),
     _,
     key: proposing.key_of(key),
@@ -949,7 +949,7 @@ pub fn s14_withdraw_in_a_transaction_that_rolls_back_leaves_it_open_test() {
   let assert Error(Nil) =
     world.in_tx(w, fn(tx) {
       let assert Ok(Ended(_)) =
-        proposing.abandon(
+        decisions.abandon(
           desk(),
           tx,
           key: proposing.key_of(key),
@@ -1069,7 +1069,7 @@ pub fn s17_another_points_desk_cannot_touch_the_key_test() {
       key: proposing.key_of(key),
     ))
     == taken
-  assert world.in_tx(w, proposing.abandon(
+  assert world.in_tx(w, decisions.abandon(
       other_desk(),
       _,
       key: proposing.key_of(key),

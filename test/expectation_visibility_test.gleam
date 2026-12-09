@@ -69,7 +69,7 @@ pub fn every_ending_is_on_the_head_test() {
     expect(memory, _, hour),
   )
   let _ =
-    run(memory, proposing.abandon(
+    run(memory, decisions.abandon(
       desk,
       _,
       key: proposing.key_of("withdrawn"),
@@ -79,7 +79,7 @@ pub fn every_ending_is_on_the_head_test() {
   let assert decisions.Open(late_try) =
     run(memory, decisions.attempt(desk, _, key: proposing.key_of("late")))
   let _ =
-    run(memory, proposing.abandon(
+    run(memory, decisions.abandon(
       desk,
       _,
       key: proposing.key_of("late"),

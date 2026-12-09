@@ -175,7 +175,7 @@ pub fn settle(
 }
 
 pub fn abandon(w: World, reason: String) {
-  world.in_tx(w, proposing.abandon(
+  world.in_tx(w, decisions.abandon(
     desk(),
     _,
     key: proposing.key_of(key),

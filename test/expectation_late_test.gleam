@@ -233,7 +233,7 @@ pub fn late_with_a_future_deadline_gets_no_wake_up_test() {
       expectation: e,
     ))
   let assert Ok(Ended(_)) =
-    world.in_tx(w, proposing.abandon(
+    world.in_tx(w, decisions.abandon(
       d,
       _,
       key: proposing.key_of(key),

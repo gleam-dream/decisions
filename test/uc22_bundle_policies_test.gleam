@@ -4060,7 +4060,7 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
       key: proposing.key_of(key),
     ))
     == reserved
-  assert world.in_tx(w, proposing.abandon(
+  assert world.in_tx(w, decisions.abandon(
       finance,
       _,
       key: proposing.key_of(key),
