@@ -83,7 +83,7 @@ fn late_is_inert(ending: Ending) {
   assert notices(w) == 1
   // No wake-up, no due time, an expired head, in no queue.
   assert wake_times(w) == []
-  assert head(w).status == store.Expired
+  assert store.status_name(head(w).status) == "expired"
   assert head(w).due == None
   assert memory.queue(w.db, "support") == []
   assert memory.queue_for(w.db, world.caio_in_support) == []
@@ -484,7 +484,7 @@ pub fn a_newer_try_gives_up_with_its_failure_on_the_ending_test() {
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.attempts == []
   assert pending.ended == Some(ending.GaveUp(expecting.gave_up_failure()))
-  assert head(w).ended
+  assert store.ending_of(head(w).status)
     == Some(
       ending.BeforeRecommendation(ending.GaveUp(expecting.gave_up_failure())),
     )

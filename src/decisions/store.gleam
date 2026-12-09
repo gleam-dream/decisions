@@ -34,7 +34,7 @@
 import decisions/ending.{type Ending}
 import decisions/model.{type Cause}
 import decisions/vocabulary.{type Ref, type Stop, type Subject}
-import gleam/option.{type Option}
+import gleam/option.{type Option, None, Some}
 import gleam/time/timestamp.{type Timestamp}
 
 /// An entry as the store keeps it. `kind` is the entry's kind (see
@@ -82,11 +82,6 @@ pub type Head {
     may_not_decide: List(String),
     /// Sampled, released, and not yet reviewed.
     review_pending: Bool,
-    /// How the record ended by expiry: `Some` exactly when the status is
-    /// `Expired`, so a store's reads tell a lapse, a withdrawal, a give-up,
-    /// a supersession and an occurrence's own expiry apart without
-    /// decoding an entry (ADR 0092).
-    ended: Option(Ending),
     /// The failed attempts on the record. They all come before the
     /// recommendation, so the count stops growing once it exists.
     attempts: Int,
@@ -108,26 +103,30 @@ pub type Status {
   Held
   Released
   Rejected
-  Expired
+  /// Ended by expiry, and how: a lapse, an abandon, a give-up, a
+  /// supersession or an occurrence's own expiry, told apart without
+  /// decoding an entry (ADR 0092). Only an expired head has an ending.
+  Expired(ending: Ending)
   Withdrawn
   Refused
 }
 
-/// Every status, in the order of `Status`.
-pub const statuses = [
-  Pending,
-  Recommended,
-  Awaiting,
-  Accepted,
-  Held,
-  Released,
-  Rejected,
-  Expired,
-  Withdrawn,
-  Refused,
+/// The name a store keeps for every status, in the order of `Status`.
+pub const status_names = [
+  "pending",
+  "recommended",
+  "awaiting",
+  "accepted",
+  "held",
+  "released",
+  "rejected",
+  "expired",
+  "withdrawn",
+  "refused",
 ]
 
-/// The stable name a store keeps for a status, such as `"awaiting"`.
+/// The stable name a store keeps for a status, such as `"awaiting"`. An
+/// expired status keeps its ending beside the name (`ending_of`).
 pub fn status_name(status: Status) -> String {
   case status {
     Pending -> "pending"
@@ -137,26 +136,50 @@ pub fn status_name(status: Status) -> String {
     Held -> "held"
     Released -> "released"
     Rejected -> "rejected"
-    Expired -> "expired"
+    Expired(_) -> "expired"
     Withdrawn -> "withdrawn"
     Refused -> "refused"
   }
 }
 
-/// The status a stored name stands for.
-pub fn parse_status(name: String) -> Result(Status, Nil) {
-  case name {
-    "pending" -> Ok(Pending)
-    "recommended" -> Ok(Recommended)
-    "awaiting" -> Ok(Awaiting)
-    "accepted" -> Ok(Accepted)
-    "held" -> Ok(Held)
-    "released" -> Ok(Released)
-    "rejected" -> Ok(Rejected)
-    "expired" -> Ok(Expired)
-    "withdrawn" -> Ok(Withdrawn)
-    "refused" -> Ok(Refused)
-    _ -> Error(Nil)
+/// The ending a store keeps beside a status's name: `Some` exactly for an
+/// expired one.
+pub fn ending_of(status: Status) -> Option(Ending) {
+  case status {
+    Expired(ending) -> Some(ending)
+    Pending
+    | Recommended
+    | Awaiting
+    | Accepted
+    | Held
+    | Released
+    | Rejected
+    | Withdrawn
+    | Refused -> None
+  }
+}
+
+/// The status a stored name and ending stand for: an `"expired"` name
+/// with its ending, any other name without one. `Error(Nil)` for a name
+/// no status has, an expired name with no ending, or an ending beside
+/// another name.
+pub fn status_of(
+  name: String,
+  ended ended: Option(Ending),
+) -> Result(Status, Nil) {
+  case name, ended {
+    "expired", Some(ending) -> Ok(Expired(ending))
+    _, Some(_) -> Error(Nil)
+    "pending", None -> Ok(Pending)
+    "recommended", None -> Ok(Recommended)
+    "awaiting", None -> Ok(Awaiting)
+    "accepted", None -> Ok(Accepted)
+    "held", None -> Ok(Held)
+    "released", None -> Ok(Released)
+    "rejected", None -> Ok(Rejected)
+    "withdrawn", None -> Ok(Withdrawn)
+    "refused", None -> Ok(Refused)
+    _, None -> Error(Nil)
   }
 }
 
@@ -166,7 +189,7 @@ pub fn parse_status(name: String) -> Result(Status, Nil) {
 pub fn is_waiting(status: Status) -> Bool {
   case status {
     Pending | Recommended | Awaiting | Held -> True
-    Accepted | Released | Rejected | Expired | Withdrawn | Refused -> False
+    Accepted | Released | Rejected | Expired(_) | Withdrawn | Refused -> False
   }
 }
 
@@ -175,7 +198,7 @@ pub fn is_waiting(status: Status) -> Bool {
 /// settled; one superseded or lapsed before it began is `Expired`.
 pub fn is_settled(status: Status) -> Bool {
   case status {
-    Released | Rejected | Expired | Withdrawn | Refused -> True
+    Released | Rejected | Expired(_) | Withdrawn | Refused -> True
     Pending | Recommended | Awaiting | Accepted | Held -> False
   }
 }

@@ -363,7 +363,6 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
             approved: [],
             may_not_decide: [],
             review_pending: False,
-            ended: None,
             attempts: 0,
             last_failure: None,
           ),

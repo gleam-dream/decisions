@@ -1609,7 +1609,6 @@ fn head(target: Target(tx), name: String, status: store.Status) -> store.Head {
     approved: [],
     may_not_decide: [],
     review_pending: False,
-    ended: None,
     attempts: 0,
     last_failure: None,
   )
@@ -2624,13 +2623,15 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     transaction(again, fn(tx) {
       again.adapter.inspect.head(tx, id) |> store_text
     })
-    |> result.map(option.map(_, fn(head: store.Head) { head.status }))
+    |> result.map(
+      option.map(_, fn(head: store.Head) { store.status_name(head.status) }),
+    )
   }
   let expired =
     wait_until(
       fn() {
         list.all([failing, waiting, late, late_first], fn(id) {
-          status(id) == Ok(Some(store.Expired))
+          status(id) == Ok(Some("expired"))
         })
       },
       within: 20_000,
@@ -2855,8 +2856,12 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
           transaction(target, fn(tx) {
             target.adapter.inspect.head(tx, lapsed) |> store_text
           })
-          |> result.map(option.map(_, fn(head: store.Head) { head.status }))
-          == Ok(Some(store.Expired))
+          |> result.map(
+            option.map(_, fn(head: store.Head) {
+              store.status_name(head.status)
+            }),
+          )
+          == Ok(Some("expired"))
           && target.backlog.undelivered(100) == Ok([])
         }
       },

@@ -64,7 +64,7 @@ pub fn the_schema_accepts_exactly_the_core_entry_kinds_test() {
 }
 
 pub fn the_schema_accepts_exactly_the_core_statuses_test() {
-  assert migrations.statuses == list.map(store.statuses, store.status_name)
+  assert migrations.statuses == store.status_names
   let assert [baseline] = migrations.all()
   let quoted =
     list.map(migrations.statuses, fn(status) { "'" <> status <> "'" })
@@ -78,9 +78,13 @@ pub fn the_schema_accepts_exactly_the_core_statuses_test() {
 /// `waiting` and its index name the statuses `store.is_waiting` accepts.
 pub fn waiting_reads_the_statuses_the_core_calls_waiting_test() {
   let waiting =
-    list.filter(store.statuses, store.is_waiting)
+    list.filter_map(store.status_names, store.status_of(_, ended: None))
+    |> list.filter(store.is_waiting)
     |> list.map(store.status_name)
   assert waiting == ["pending", "recommended", "awaiting", "held"]
+  assert !store.is_waiting(
+    store.Expired(ending.BeforeRecommendation(ending.DeadlinePassed)),
+  )
 }
 
 pub fn migrate_again_and_at_once_applies_each_step_once_test() {
@@ -154,7 +158,6 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: None,
       attempts: 1,
       last_failure: Some(failure.cause),
     )
@@ -176,9 +179,8 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
   let gave_up =
     Head(
       ..failed,
-      status: store.Expired,
+      status: store.Expired(ending.BeforeRecommendation(ending.GaveUp(failure))),
       due: None,
-      ended: Some(ending.BeforeRecommendation(ending.GaveUp(failure))),
     )
   let assert Ok(Nil) =
     kit.within(

@@ -753,10 +753,10 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
     None -> rows.put(open.buffer, PointKey(new.point, #(-1, id)), IndexRow)
   }
   let was_settled = case old {
-    Some(old) -> is_settled(old.status)
+    Some(old) -> port_types.is_settled(old.status)
     None -> False
   }
-  case is_settled(new.status), was_settled {
+  case port_types.is_settled(new.status), was_settled {
     True, False ->
       rows.put(open.buffer, SettledKey(new.point, #(-1, -1, id)), IndexRow)
     _, _ -> Nil
@@ -772,21 +772,6 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
     True ->
       rows.put(open.buffer, WaitingKey(#(new.point, new.subject), id), IndexRow)
     False -> Nil
-  }
-}
-
-fn is_settled(status: port_types.Status) -> Bool {
-  case status {
-    port_types.Released
-    | port_types.Rejected
-    | port_types.Expired
-    | port_types.Withdrawn
-    | port_types.Refused -> True
-    port_types.Pending
-    | port_types.Recommended
-    | port_types.Awaiting
-    | port_types.Accepted
-    | port_types.Held -> False
   }
 }
 

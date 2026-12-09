@@ -6,7 +6,6 @@
 //// none on one that is), or a last failure without failed attempts (or
 //// failed attempts without one).
 
-import decisions/ending
 import decisions/model
 import decisions/store.{Head, Stored}
 import decisions/wire
@@ -29,7 +28,6 @@ fn first(env: kit.Env) -> String {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: None,
       attempts: 0,
       last_failure: None,
     )
@@ -137,7 +135,6 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: None,
       attempts: 0,
       last_failure: None,
     )
@@ -149,22 +146,23 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
   assert append_head(env, negative, Head(..pending, attempts: -1))
     == "decisions_occurrences_attempts_check"
   assert decisions_postgres.head(env.pool, negative) == Ok(None)
-  let unended = kit.tag("unended")
-  assert append_head(
+  // The port cannot write an ending apart from an expired status, so the
+  // database's own check is reached by SQL.
+  let ended = kit.tag("ended")
+  assert append_head(env, ended, pending) == "accepted"
+  assert statement(
       env,
-      unended,
-      Head(..pending, status: store.Expired, due: None),
+      "UPDATE decisions_occurrences SET status = 'expired', due = NULL
+       WHERE id = $1",
+      ended,
     )
     == "decisions_occurrences_ended"
-  assert decisions_postgres.head(env.pool, unended) == Ok(None)
-  let stray = kit.tag("stray")
-  assert append_head(
+  assert statement(
       env,
-      stray,
-      Head(
-        ..pending,
-        ended: Some(ending.BeforeRecommendation(ending.DeadlinePassed)),
-      ),
+      "UPDATE decisions_occurrences
+       SET ended = '{\"stage\":\"expectation\"}'
+       WHERE id = $1",
+      ended,
     )
     == "decisions_occurrences_ended"
   let uncaused = kit.tag("uncaused")
