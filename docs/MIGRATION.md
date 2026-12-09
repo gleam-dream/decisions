@@ -237,15 +237,21 @@ within it.
 
 ### A key is a `decisions.Key`
 
-Every verb that names a record by its key takes a `decisions.Key`:
-`recommend_once`, `expect`, `attempt`, `withdraw_expectation` and
-`read_record`. `decisions.key(text)` makes one, and refuses the empty
+A record's key is its id, and every verb that names a record takes a
+`decisions.Key`: `recommend_once`, `expect`, `attempt`,
+`withdraw_expectation`, `read_record`, `read`, `open`, `decide`, `report`,
+`assess` and the rest. `decisions.key(text)` makes one, and refuses the empty
 text (`EmptyKey`), text over 255 bytes (`KeyTooLong(bytes:)`) and text
 that holds U+0000 (`KeyHoldsNul`): no store keeps such a key.
 `decisions.new_key(desk, tx)` takes a fresh one from the store, and
-`decisions.key_to_string` gives the text back. The verbs that name an
-occurrence by its id (`read`, `open`, `report`, ...) still take the id as
-text.
+`decisions.key_to_string` gives the text back. What gives a record's id
+gives a `Key` too: `Occurrence.id`, `occurrence_of(released)`, a
+hand-over's and a return's keys, a PostgreSQL follower's id, the in-memory
+and OTP stores' reads (`entries`, `head`, `heads`, the queues, the review
+queues, the pages of `occurrences_of` and `settled_since`, `tamper`),
+PostgreSQL's `head`, `set_aside` and `decisions_postgres/queue` rows, and
+both runtimes' live hints and topics. `decisions_postgres.max_name_bytes`
+is `decisions/key.max_bytes`. A store's port keeps the id as text.
 
 ```gleam
 // Before
@@ -267,9 +273,9 @@ case decisions.key(message.id) {
 beside the proposal. On a key that holds nothing it writes the expectation
 and the recommendation in one append; on a key already expected it is that
 expectation's redelivery and settles the key's open try. It answers where
-the key stands (`Standing`) instead of the occurrence: `Recommended(first)`
-on a recommended key, whatever the proposal, `Ended(cause)` on a key that
-ended before anything was recommended, and `ExpectedOtherwise` for an
+the key stands (`Once`) instead of the occurrence: `OnceRecommended(first)`
+on a recommended key, whatever the proposal, `OnceEnded(cause)` on a key
+that ended before anything was recommended, and `ExpectedOtherwise` for an
 expectation about another subject, or, while the key is open, for another
 trigger. `KeyExpected` is removed.
 
