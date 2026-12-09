@@ -326,7 +326,9 @@ try:)` is one delivery of an expected key, taking its try, running the
   `decisions_postgres`'s worker test) withdraws the key's open expectation
   before every discard: a `SetAside` or `Drop` refusal, the snooze limit, a
   `Backoff` on the last attempt. A worker that mapped `SetAside` straight to
-  `worker.Discarded` withdraws first, as the recipe does.
+  `worker.Discarded` withdraws first, as the recipe does. A withdrawal that
+  fails snoozes the job, so give `with_max_snoozes` room past your own
+  snooze limit: Grind ends a job snoozed past it without asking.
 - A trigger set aside withdraws its key's open expectation in the same
   transaction, with the reason `"set aside: "` and the job's reason: the
   record ends now, `Withdrawn`, with its notice, where it used to lapse at

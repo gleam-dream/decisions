@@ -24,6 +24,7 @@ import grind
 import grind/job
 import grind/worker
 import kit
+import pog
 import sinal
 
 fn about(key: String) -> vocabulary.Subject {
@@ -167,6 +168,13 @@ const attempts = 3
 /// discarded.
 const snooze_limit = 2
 
+/// How many times more a job may be snoozed because the withdrawal before
+/// its discard did not commit. Grind ends a job snoozed past its
+/// `max_snoozes` without asking the handler, so these are kept apart from
+/// `snooze_limit`; if every one fails, the expectation lapses at its
+/// deadline.
+const withdrawal_snoozes = 20
+
 fn text() -> worker.Codec(String) {
   worker.codec(worker.infallible(json.string), decode.string)
 }
@@ -208,9 +216,9 @@ fn trigger_worker(
   |> worker.with_error_codec(text())
   |> worker.with_queue(decisions_postgres.default_queue)
   |> worker.with_max_attempts(attempts)
-  // One snooze more than the limit, so the handler discards before Grind
-  // would end the job.
-  |> worker.with_max_snoozes(snooze_limit + 1)
+  // Room past the limit for withdrawals that do not commit, so the handler
+  // discards before Grind would end the job.
+  |> worker.with_max_snoozes(snooze_limit + withdrawal_snoozes)
   |> worker.with_retry_policy(fn(_, _) {
     worker.RetryAfter(duration.milliseconds(10))
   })
@@ -387,4 +395,106 @@ pub fn a_discarded_grind_job_withdraws_its_expectation_test() {
     assert string.starts_with(reason, "set aside: ")
   })
   kit.check(env, [desk])
+}
+
+/// Hold `key`'s row lock until `release` is called, so every withdrawal
+/// waits out the store's lock timeout and fails `Contended`.
+fn hold(env: kit.Env, key: String) -> fn() -> Nil {
+  let tag = kit.tag("hold")
+  process.spawn_unlinked(fn() {
+    let _ =
+      pog.query("SELECT pg_sleep(30)::text /* " <> tag <> " */ FROM (
+           SELECT 1 FROM decisions_occurrences WHERE id = $1 FOR UPDATE) AS l")
+      |> pog.parameter(pog.text(key))
+      |> pog.timeout(35_000)
+      |> pog.execute(env.db)
+    Nil
+  })
+  let holding = fn(event) {
+    kit.scalar(
+      env.db,
+      "SELECT count(*) FROM pg_stat_activity
+       WHERE wait_event = $2 AND query LIKE $1",
+      [pog.text("%" <> tag <> "%"), pog.text(event)],
+      decode.int,
+    )
+  }
+  let assert True = kit.eventually(5000, fn() { holding("PgSleep") == 1 })
+  fn() {
+    let _ =
+      kit.scalar(
+        env.db,
+        "SELECT count(pg_cancel_backend(pid)) FROM pg_stat_activity
+         WHERE query LIKE $1 AND pid <> pg_backend_pid()",
+        [pog.text("%" <> tag <> "%")],
+        decode.int,
+      )
+    Nil
+  }
+}
+
+fn snoozes(env: kit.Env, worker_id: String) -> Int {
+  kit.scalar(
+    env.db,
+    "SELECT coalesce(max(snooze_count), 0) FROM \""
+      <> env.schema
+      <> "\".grind_jobs WHERE worker_id = $1",
+    [pog.text(worker_id)],
+    decode.int,
+  )
+}
+
+/// A withdrawal that keeps failing is retried past the snooze limit: the
+/// job is not ended by Grind's own limit while the expectation is open,
+/// and it is discarded once the withdrawal commits.
+pub fn a_failed_withdrawal_is_retried_past_the_snooze_limit_test() {
+  let #(name, store) = kit.store()
+  let store =
+    decisions_postgres.with_lock_timeout(store, Some(kit.lock_timeout(50)))
+  let spec = kit.Spec(..kit.spec("grind_withdraw"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let config = kit.pool_config(20)
+  let pool = decisions_postgres.pool(config.pool_name)
+  let busy =
+    trigger_worker("test.withdraw_retried", pool, desk, fn(_) {
+      Error(
+        decisions.DeskRefused(
+          decisions.StoreFailed(decisions_store.Contended("busy")),
+        ),
+      )
+    })
+  use env <- kit.run_configured_on(
+    name,
+    store,
+    config,
+    kit.delivering(),
+    grind.with_worker(_, busy),
+  )
+  let key = kit.tag("withdraw_retried")
+  let assert Ok(decisions.Open(_)) =
+    kit.tx(env, decisions.expect(desk, _, key:, expectation: expectation(key)))
+  let release = hold(env, key)
+  let assert Ok(_) =
+    kit.own(env, fn(tx) {
+      grind.submit_in(
+        env.jobs,
+        decisions_postgres.connection(tx),
+        job.new(busy, key) |> job.with_id(worker.id(busy) <> ":" <> key),
+      )
+    })
+  // Past the limit, and past one withdrawal snooze more than the limit.
+  let assert True =
+    kit.eventually(10_000, fn() {
+      snoozes(env, worker.id(busy)) >= snooze_limit + 2
+      || kit.jobs(env, worker.id(busy))
+      |> list.any(fn(job) {
+        !list.contains(["queued", "scheduled", "retryable", "executing"], job.0)
+      })
+    })
+  release()
+  let assert [#("discarded", _)] = kit.finished_jobs(env, worker.id(busy))
+  let assert Ok(decisions.NotBegun(pending)) =
+    kit.tx(env, decisions.read_record(desk, _, key:))
+  let assert Some(ending.Withdrawn(reason)) = pending.ended
+  assert string.starts_with(reason, "set aside: ")
 }
