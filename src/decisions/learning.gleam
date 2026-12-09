@@ -1461,7 +1461,7 @@ pub fn candidate_under(
 /// application withdrew it or gave up; and how many are still expected
 /// with nothing recommended (work in flight, or a worker that died for
 /// good). A record counts by the ending before its recommendation also
-/// when a late recommendation came after it, so a withdrawal or a give-up
+/// when a late recommendation came after it, so an abandon or a give-up
 /// is never hidden by a model that answered too late. The columns other
 /// than `expected` partition it: each record counts in exactly one.
 pub type Coverage {
@@ -1471,7 +1471,7 @@ pub type Coverage {
     superseded_before: Int,
     lapsed_before: Int,
     still_expected: Int,
-    withdrawn_before: Int,
+    abandoned_before: Int,
     gave_up_before: Int,
   )
 }
@@ -1488,8 +1488,8 @@ pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
         Coverage(..sum, superseded_before: sum.superseded_before + 1)
       Some(ending.DeadlinePassed) | Some(ending.Recalled) ->
         Coverage(..sum, lapsed_before: sum.lapsed_before + 1)
-      Some(ending.Withdrawn(_)) ->
-        Coverage(..sum, withdrawn_before: sum.withdrawn_before + 1)
+      Some(ending.Abandoned(_)) ->
+        Coverage(..sum, abandoned_before: sum.abandoned_before + 1)
       Some(ending.GaveUp(_)) ->
         Coverage(..sum, gave_up_before: sum.gave_up_before + 1)
       None -> sum

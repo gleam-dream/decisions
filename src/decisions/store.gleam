@@ -83,7 +83,7 @@ pub type Head {
     /// Sampled, released, and not yet reviewed.
     review_pending: Bool,
     /// How the record ended by expiry: `Some` exactly when the status is
-    /// `Expired`, so a store's reads tell a lapse, a withdrawal, a give-up,
+    /// `Expired`, so a store's reads tell a lapse, an abandon, a give-up,
     /// a supersession and an occurrence's own expiry apart without
     /// decoding an entry (ADR 0092).
     ended: Option(Ending),

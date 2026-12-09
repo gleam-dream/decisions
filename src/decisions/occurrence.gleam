@@ -287,7 +287,7 @@ fn late_start(prefix: List(Entry(o))) -> Result(Option(ExpiryCause), Nil) {
       case cause, prefix_recommend_by(prefix) {
         ending.DeadlinePassed, Some(_) -> Ok(Some(cause))
         ending.DeadlinePassed, None -> Error(Nil)
-        ending.Withdrawn(_), _ | ending.GaveUp(_), _ -> Ok(Some(cause))
+        ending.Abandoned(_), _ | ending.GaveUp(_), _ -> Ok(Some(cause))
         ending.Superseded(_), _ | ending.Recalled, _ -> Error(Nil)
       }
     [_, _, ..] -> Error(Nil)

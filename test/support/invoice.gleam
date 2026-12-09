@@ -8,7 +8,7 @@ import decisions/occurrence.{type Occurrence}
 import decisions/policy.{AnyoneHolding, Never, OwnAct, Proceed, When}
 import decisions/vocabulary.{
   type Explanation, type Manifest, Agent, ApproveRejectOrCorrect, FromRun,
-  ParentRun, Recommendation, Trigger,
+  Recommendation, Trigger,
 }
 import decisions/wire.{type Codec}
 import gleam/int

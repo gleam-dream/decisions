@@ -6,8 +6,8 @@ import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{AnyoneHolding, Never, OwnAct, Proceed, When}
 import decisions/vocabulary.{
-  type Manifest, Agent, ApproveRejectOrCorrect, FromRun, ParentRun,
-  Recommendation, RunAnswer, Trigger,
+  type Manifest, Agent, ApproveRejectOrCorrect, FromRun, Recommendation,
+  RunAnswer, Trigger,
 }
 import decisions/wire
 import gleam/int

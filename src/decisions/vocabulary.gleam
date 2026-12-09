@@ -55,9 +55,16 @@ pub type Parent {
   /// The bundle occurrence that handed one of its items to this delegate
   /// occurrence (ADR 0078). Only `decisions.take` records it: it is what
   /// makes an occurrence a delegate, whose release runs no tool and returns
-  /// to the bundle. `decisions.recommend` and `recommend_once` refuse a
-  /// proposal that hangs from one.
+  /// to the bundle. No proposal can hang from one (`HangsFrom`).
   ParentBundle(id: String)
+}
+
+/// What an application's proposal may hang from (`decisions.hanging_from`):
+/// the run to follow on, or the occurrence that consulted this one. It is
+/// `Parent` without the bundle, which only a hand-over records.
+pub type HangsFrom {
+  FromRun(run: String)
+  FromOccurrence(id: String)
 }
 
 /// The name of one command in a bundle (`decisions/bundle`), such as

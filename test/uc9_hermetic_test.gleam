@@ -7,8 +7,8 @@ import decisions/memory
 import decisions/model.{type Model, type Sources}
 import decisions/occurrence
 import decisions/vocabulary.{
-  type Manifest, type Ref, Agent, Assessment, Correct, FromRun, Manifest,
-  ParentRun, Reason, Recommendation, Ref, RunAction, Trigger, Wrong,
+  type Manifest, type Ref, Agent, Assessment, Correct, FromRun, Manifest, Reason,
+  Recommendation, Ref, RunAction, Trigger, Wrong,
 }
 import gleam/list
 import gleam/option.{None, Some}
