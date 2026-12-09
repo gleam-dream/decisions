@@ -2,7 +2,7 @@
 ////
 //// An application whose recommender is a Fabric agent derives the reads of
 //// its recommendation from the finished run's record, keeps their content
-//// as evidence in the same step that builds the recommendation, and names
+//// as evidence in the same step that builds the try's outcome, and names
 //// the run in the explanation:
 ////
 //// ```gleam
@@ -11,16 +11,15 @@
 //// let reads = [decisions_fabric.read(order_definition())]
 //// // Refused while the run may still read.
 //// use received <- result.try(decisions_fabric.received(snapshot, reads:))
-//// // In the transaction that admits the run, which keeps the evidence:
-//// case decisions_fabric.recommendation(received, output:, by:, signals:,
-////   keeping: evidence, in: tx) {
-////   Ok(Recommend(recommendation)) ->
-////     decisions.settle(desk, tx, attempt:, with: decisions.Recommend(..))
-////   Ok(RecordFailure(failure)) ->
-////     decisions.settle(desk, tx, attempt:, with: decisions.Failed(failure))
-////   Error(store) -> Error(store)
-//// }
+//// // As the key's try (`decisions.work`), in a transaction that keeps the
+//// // evidence:
+//// use outcome <- result.try(decisions_fabric.outcome(received, output:, by:,
+////   signals:, proposing: decisions.proposal(context:, recommending: _),
+////   keeping: evidence, in: tx))
 //// ```
+////
+//// The outcome is `Recommend`, or `Failed` with the run's failure; the
+//// expectation's tries say whether another run may follow.
 ////
 //// `output` decodes the point's output from how the run ended (its answer
 //// or its handed-over call), or gives the cause the application chose for
@@ -52,6 +51,7 @@
 //// record still holds two contents for one read, the run's failure is
 //// `decisions/model.Contradicted`, and nothing is dropped or renamed.
 
+import decisions
 import decisions/model.{
   type Cause, type Evidence, type Failure, type Sources, Failure,
 }
@@ -339,67 +339,66 @@ pub type EvidenceFailed {
   EvidenceFailed(read: Ref, reason: String)
 }
 
-/// What the application records for a finished run.
-pub type Admission(output) {
-  /// Recommend it: settle the key's try with `decisions.Recommend`.
-  Recommend(Recommendation(output))
-  /// The run failed: settle the key's try with `decisions.Failed`. The
-  /// expectation's tries say whether another run may follow: one that
-  /// allows a single try, since a run that ended is not run again, ends
-  /// at this failure.
-  RecordFailure(Failure)
-}
-
-/// What the application records for the run, with every read's content
-/// kept as evidence first, under the reference the record names it by
-/// (`decisions/model.capture`), in `tx`, so a card and the export resolve
-/// the record after Fabric no longer retains the run. Call it in the
-/// transaction that recommends or records the failure. An `Error` is
+/// What to settle the key's try with for the run (`decisions.Outcome`),
+/// with every read's content kept as evidence first, under the reference
+/// the record names it by (`decisions/model.capture`), in `tx`, so a card
+/// and the export resolve the record after Fabric no longer retains the
+/// run. Call it in the transaction that keeps the evidence, then settle
+/// the try with what it answers. An `Error` is
 /// `EvidenceFailed`: the read the evidence store failed to keep, and the
 /// reason its `put` gave. What was kept before it stays kept unless the caller
 /// rolls its transaction back, which is the caller's to do. Evidence left
 /// behind is harmless: it never changes and is named by its digest.
 ///
-/// `output` decodes the point's output from how the run ended (its answer,
-/// or its handed-over call): the recommendation has it, the reads its model
-/// received and the run as its explanation. `signals` computes the facts
+/// A run that answered is `decisions.Recommend` of the proposal
+/// `proposing` builds around the recommendation: `output` decodes the
+/// point's output from how the run ended (its answer, or its handed-over
+/// call), and the recommendation has it, the reads its model received and
+/// the run as its explanation. `signals` computes the facts
 /// the recommendation reports from the same reads, each with the content
 /// its model received, once, in the order first received: the pairs
 /// `learning.reads` gives an export. A read is named by its tool
 /// (`Ref.kind`) and its argument (`Ref.id`, built by `argument`), and its
-/// content is the tool's output as its output codec encodes it. A failure
-/// records no signals. When `output` gives the cause
-/// the application chose instead, because the run did not answer or its
-/// answer does not decode, the failure to record has that cause and the
-/// reads received before it. A run whose record gives one read two
-/// contents is that `Contradicted` failure, with no reads to keep.
+/// content is the tool's output as its output codec encodes it.
+///
+/// A run that did not answer is `decisions.Failed`: when `output` gives
+/// the cause the application chose, because the run did not answer or its
+/// answer does not decode, the failure has that cause and the reads
+/// received before it; a run whose record gives one read two contents is
+/// that `Contradicted` failure, with no reads to keep. A failure records
+/// no signals. The expectation's tries say whether the key stays open for
+/// another run: one that allows a single try, since a run that ended is
+/// not run again, ends at this failure.
 ///
 /// Safe to deliver again: a read whose evidence is already kept is not
 /// written again. Two deliveries at once may both write one reference,
 /// with one content, so the evidence store's `put` must accept a reference
 /// it already holds.
-pub fn recommendation(
+pub fn outcome(
   received: Received(answer),
   output output: fn(run.Outcome(answer)) -> Result(output, Cause),
   by by: Recommender,
   signals signals: fn(List(#(Ref, String))) -> Facts,
+  proposing proposing: fn(Recommendation(output)) -> decisions.Proposal(output),
   keeping evidence: Evidence(tx),
   in tx: tx,
-) -> Result(Admission(output), EvidenceFailed) {
+) -> Result(decisions.Outcome(output), EvidenceFailed) {
   case received.reads {
-    Error(contradicted) -> Ok(RecordFailure(contradicted))
+    Error(contradicted) -> Ok(decisions.Failed(contradicted))
     Ok(#(reads, contents)) -> {
       use Nil <- result.map(list.try_each(contents, keep(evidence, tx, _)))
       case output(received.ended) {
         Ok(output) ->
-          Recommend(Recommendation(
-            output:,
-            by:,
-            explanation: received.explanation,
-            signals: signals(contents),
-            reads:,
-          ))
-        Error(cause) -> RecordFailure(Failure(cause:, evidence: [], reads:))
+          decisions.Recommend(
+            proposing(Recommendation(
+              output:,
+              by:,
+              explanation: received.explanation,
+              signals: signals(contents),
+              reads:,
+            )),
+          )
+        Error(cause) -> decisions.Failed(Failure(cause:, evidence: [], reads:))
       }
     }
   }
