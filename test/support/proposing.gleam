@@ -98,19 +98,14 @@ fn once(
   key: Key,
   proposed: Proposed(o),
 ) -> Result(Occurrence(o), Refusal) {
-  case
-    decisions.recommend_once(
-      desk,
-      tx,
-      key:,
-      expectation: expectation(proposed),
-      proposal: proposed.proposal,
-    )
-  {
-    Ok(decisions.OnceRecommended(found)) -> Ok(found)
-    Ok(decisions.OnceEnded(cause)) -> Error(decisions.EndedBefore(cause))
-    Error(refusal) -> Error(refusal)
-  }
+  decisions.recommend_once(
+    desk,
+    tx,
+    key:,
+    expectation: expectation(proposed),
+    proposal: proposed.proposal,
+  )
+  |> result.try(decisions.once_occurrence)
 }
 
 /// A key a test names. Crashes on text that is not one: it is set-up.

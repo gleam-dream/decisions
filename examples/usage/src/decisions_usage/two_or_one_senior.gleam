@@ -80,7 +80,7 @@ pub fn ask(store: Memory, fee: String) -> decisions.Key {
           ),
         ),
       )
-      |> result.try(clinic.recommended)
+      |> result.try(decisions.once_occurrence)
     })
   waiting.id
 }

@@ -142,7 +142,7 @@ fn recommend(
       ),
     ),
   )
-  |> result.try(recommended)
+  |> result.try(decisions.once_occurrence)
 }
 
 fn keys(prefix: String, count: Int) -> List(String) {
@@ -695,14 +695,4 @@ fn well_formed(
 fn to_key(text: String) -> decisions.Key {
   let assert Ok(key) = decisions.key(text) as "a scenario's key is a key"
   key
-}
-
-/// The occurrence a standing holds, or the ending that refuses it.
-fn recommended(
-  once: decisions.Once(String),
-) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
-  case once {
-    decisions.OnceRecommended(known) -> Ok(known)
-    decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
-  }
 }

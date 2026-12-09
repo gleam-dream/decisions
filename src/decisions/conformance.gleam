@@ -1239,11 +1239,8 @@ fn recommended_once(
       about: Subject("company", "clinica-x"),
       recommend_by: decisions.Within(duration.hours(24)),
     )
-  case decisions.recommend_once(desk, tx, key:, expectation:, proposal:) {
-    Ok(decisions.OnceRecommended(found)) -> Ok(found)
-    Ok(decisions.OnceEnded(cause)) -> Error(decisions.EndedBefore(cause))
-    Error(refusal) -> Error(refusal)
-  }
+  decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+  |> result.try(decisions.once_occurrence)
 }
 
 /// A fresh key: a fresh id, never empty, short and without U+0000.

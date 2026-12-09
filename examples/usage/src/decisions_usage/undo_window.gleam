@@ -81,7 +81,7 @@ pub fn run() -> List(String) {
           ),
         ),
       )
-      |> result.try(clinic.recommended)
+      |> result.try(decisions.once_occurrence)
     })
   let assert Ok(back) = take_back(store, held.id)
   [occurrence.status_name(held.status), occurrence.status_name(back.status)]

@@ -1787,6 +1787,16 @@ pub type Once(output) {
   OnceEnded(ending.ExpiryCause)
 }
 
+/// The occurrence `recommend_once` answered, or `EndedBefore(cause)` for a
+/// key whose expectation ended before anything was recommended: the
+/// refusal `read` gives such a key.
+pub fn once_occurrence(once: Once(o)) -> Result(Occurrence(o), Refusal) {
+  case once {
+    OnceRecommended(found) -> Ok(found)
+    OnceEnded(cause) -> Error(EndedBefore(cause))
+  }
+}
+
 /// A proposal an application recommends hangs from no bundle, and its
 /// reads give each read one content. The library's own proposals (`take`,
 /// which hands a delegate the bundle's stored recommendation) are not

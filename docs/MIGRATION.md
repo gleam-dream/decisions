@@ -300,7 +300,9 @@ the key stands (`Once`) instead of the occurrence: `OnceRecommended(first)`
 on a recommended key, whatever the proposal, `OnceEnded(cause)` on a key
 that ended before anything was recommended, and `ExpectedOtherwise` for an
 expectation about another subject, or, while the key is open, for another
-trigger. `KeyExpected` is removed.
+trigger. `decisions.once_occurrence` turns a `Once` into the occurrence or
+`EndedBefore(cause)`, the refusal `read` gives an ended key. `KeyExpected`
+is removed.
 
 A recommendation written in the same append as its expectation is never
 late: `recommend_once` on a new key records the occurrence even when the

@@ -6,7 +6,7 @@
 import decisions.{type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
-import decisions/occurrence.{type Occurrence}
+
 import decisions/policy.{type Policy}
 import decisions/vocabulary.{ApproveRejectOrCorrect, Subject, Validator}
 import decisions/wire
@@ -91,14 +91,4 @@ pub fn well_formed(made: Result(Policy, List(policy.Malformed))) -> Policy {
 pub fn key(text: String) -> decisions.Key {
   let assert Ok(key) = decisions.key(text) as "the example's key is a key"
   key
-}
-
-/// The occurrence `recommend_once` recommended, or why there is none.
-pub fn recommended(
-  once: decisions.Once(o),
-) -> Result(Occurrence(o), decisions.Refusal) {
-  case once {
-    decisions.OnceRecommended(known) -> Ok(known)
-    decisions.OnceEnded(cause) -> Error(decisions.EndedBefore(cause))
-  }
 }
