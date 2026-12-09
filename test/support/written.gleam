@@ -64,6 +64,18 @@ pub fn expected(key: String, by: Timestamp) -> Event(String) {
   )
 }
 
+/// An expectation for `key` whose two deadlines coincide, with `tries`.
+pub fn expected_with(key: String, by: Timestamp, tries: Int) -> Event(String) {
+  entry.Expected(
+    point:,
+    trigger: Trigger("replies", key),
+    subject: Subject("person", key),
+    recommend_by: by,
+    decide_by: Some(by),
+    tries: proposing.tries(tries),
+  )
+}
+
 /// A failed attempt for `key`.
 pub fn failed(key: String, failure: model.Failure) -> Event(String) {
   entry.AttemptFailed(
