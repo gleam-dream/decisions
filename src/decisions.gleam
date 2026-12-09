@@ -4152,7 +4152,11 @@ pub const subject_lock_prefix = "decisions.subject-lock:"
 /// transactions too. Matching 64 hex digits of a SHA-256 takes a choice,
 /// not an accident; the reserved prefix rules out the choice.
 pub fn subject_lock(point point: String, subject subject: Subject) -> Key {
-  let part = fn(text) { int.to_string(string.byte_size(text)) <> ":" <> text }
+  let part = fn(text) {
+    int.to_string(bit_array.byte_size(bit_array.from_string(text)))
+    <> ":"
+    <> text
+  }
   let body = part(point) <> part(subject.kind) <> part(subject.id)
   // 87 bytes of ASCII: always a key.
   let assert Ok(lock) =

@@ -16,6 +16,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/key.{type Key}
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -114,7 +115,10 @@ pub const max_surface_bytes = 255
 /// limit. It never fails: a surface decides nothing, and a name the
 /// application spelled badly must not cost a person their verdict.
 pub fn surface(name name: String) -> Option(Surface) {
-  case name, string.byte_size(name) <= max_surface_bytes {
+  case
+    name,
+    bit_array.byte_size(bit_array.from_string(name)) <= max_surface_bytes
+  {
     "", _ -> None
     _, True -> Some(Surface(name:))
     _, False ->
@@ -137,9 +141,13 @@ pub fn surface_name(surface: Surface) -> String {
 fn first_bytes(graphemes: List(String), budget: Int, kept: String) -> String {
   case graphemes {
     [first, ..rest] ->
-      case string.byte_size(first) <= budget {
+      case bit_array.byte_size(bit_array.from_string(first)) <= budget {
         True ->
-          first_bytes(rest, budget - string.byte_size(first), kept <> first)
+          first_bytes(
+            rest,
+            budget - bit_array.byte_size(bit_array.from_string(first)),
+            kept <> first,
+          )
         False -> kept
       }
     [] -> kept

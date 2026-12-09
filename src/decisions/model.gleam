@@ -615,7 +615,7 @@ pub const max_reason_bytes = 1024
 /// `reason` cut to at most `max_reason_bytes`, on a character boundary,
 /// with an ellipsis when it was cut.
 fn bounded(reason: String) -> String {
-  case string.byte_size(reason) <= max_reason_bytes {
+  case bit_array.byte_size(bit_array.from_string(reason)) <= max_reason_bytes {
     True -> reason
     False -> take(string.to_graphemes(reason), max_reason_bytes - 3, "") <> "…"
   }
@@ -624,8 +624,13 @@ fn bounded(reason: String) -> String {
 fn take(graphemes: List(String), budget: Int, kept: String) -> String {
   case graphemes {
     [first, ..rest] ->
-      case string.byte_size(first) <= budget {
-        True -> take(rest, budget - string.byte_size(first), kept <> first)
+      case bit_array.byte_size(bit_array.from_string(first)) <= budget {
+        True ->
+          take(
+            rest,
+            budget - bit_array.byte_size(bit_array.from_string(first)),
+            kept <> first,
+          )
         False -> kept
       }
     [] -> kept
