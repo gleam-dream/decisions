@@ -65,7 +65,7 @@ pub fn attempt(
     memory.transaction(store, decisions.expect(
       first_point.desk(),
       _,
-      key: fee,
+      key: clinic.key(fee),
       expectation: decisions.expectation(
         trigger:,
         about: clinic.clinica_x,
@@ -82,8 +82,6 @@ pub fn attempt(
         Error(failure) -> decisions.Failed(failure)
         Ok(recommendation) ->
           decisions.Recommend(decisions.proposal(
-            trigger:,
-            about: clinic.clinica_x,
             context:,
             recommending: recommendation,
           ))

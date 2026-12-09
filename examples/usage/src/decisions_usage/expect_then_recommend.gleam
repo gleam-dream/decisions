@@ -34,7 +34,7 @@ pub fn receive(store: Memory, fee: String) -> Result(Nil, decisions.Refusal) {
   memory.transaction(store, decisions.expect(
     desk(),
     _,
-    key: "refund:" <> fee,
+    key: clinic.key("refund:" <> fee),
     expectation: decisions.expectation(
       trigger: Trigger(kind: "statement_line", id: fee),
       about: clinic.clinica_x,
@@ -64,7 +64,7 @@ pub fn recommend(
 ) -> Result(decisions.Standing(Refund), decisions.Refusal) {
   let key = "refund:" <> fee
   use standing <- result.try(
-    memory.transaction(store, decisions.attempt(desk(), _, key:)),
+    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
   )
   case standing {
     decisions.Open(try) ->
@@ -73,8 +73,6 @@ pub fn recommend(
         _,
         attempt: try,
         with: decisions.Recommend(decisions.proposal(
-          trigger: Trigger(kind: "statement_line", id: fee),
-          about: clinic.clinica_x,
           context: Manifest(refs: [], renderer: "refund-1"),
           recommending: Recommendation(
             output: Refund(fee:, cents: 4000),

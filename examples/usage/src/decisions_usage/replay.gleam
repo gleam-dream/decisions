@@ -19,6 +19,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{None}
 import gleam/result
+import gleam/time/duration
 import gleam/time/timestamp
 
 /// A rule that refunds the whole fee whose statement line it reads.
@@ -95,16 +96,20 @@ pub fn run() -> #(Replay, Replay) {
     let assert Ok(recommendation) = model.run(whole_fee("1"), context, sources)
     let assert Ok(decided) =
       memory.transaction(store, fn(tx: Tx) {
-        use waiting <- result.try(decisions.recommend(
-          first_point.desk(),
-          tx,
-          decisions.proposal(
-            trigger: Trigger("line", fee),
-            about: clinic.clinica_x,
-            context:,
-            recommending: recommendation,
-          ),
-        ))
+        use waiting <- result.try(
+          decisions.recommend_once(
+            first_point.desk(),
+            tx,
+            key: decisions.new_key(first_point.desk(), tx),
+            expectation: decisions.expectation(
+              trigger: Trigger("line", fee),
+              about: clinic.clinica_x,
+              recommend_by: decisions.Within(duration.hours(24)),
+            ),
+            proposal: decisions.proposal(context:, recommending: recommendation),
+          )
+          |> result.try(clinic.recommended),
+        )
         use card <- result.try(
           decisions.open(
             first_point.desk(),

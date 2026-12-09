@@ -13,6 +13,7 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
+import gleam/time/duration
 
 pub const head_of_finance = Validator(subject: "lia", holds: ["head_of_finance"])
 
@@ -53,22 +54,29 @@ pub fn approve(store: Memory, id: String, by validator: Validator) -> String {
 
 pub fn ask(store: Memory, fee: String) -> String {
   let assert Ok(waiting) =
-    memory.transaction(store, decisions.recommend(
-      desk(),
-      _,
-      decisions.proposal(
-        trigger: Trigger(kind: "request", id: fee),
-        about: clinic.clinica_x,
-        context: Manifest(refs: [], renderer: "refund-1"),
-        recommending: Recommendation(
-          output: Refund(fee:, cents: 1_200_000),
-          by: Agent(kind: "billing", version: "3"),
-          explanation: RunAnswer(run: "run-90"),
-          signals: [],
-          reads: vocabulary.no_reads,
+    memory.transaction(store, fn(tx) {
+      decisions.recommend_once(
+        desk(),
+        tx,
+        key: decisions.new_key(desk(), tx),
+        expectation: decisions.expectation(
+          trigger: Trigger(kind: "request", id: fee),
+          about: clinic.clinica_x,
+          recommend_by: decisions.Within(duration.hours(24)),
         ),
-      ),
-    ))
+        proposal: decisions.proposal(
+          context: Manifest(refs: [], renderer: "refund-1"),
+          recommending: Recommendation(
+            output: Refund(fee:, cents: 1_200_000),
+            by: Agent(kind: "billing", version: "3"),
+            explanation: RunAnswer(run: "run-90"),
+            signals: [],
+            reads: vocabulary.no_reads,
+          ),
+        ),
+      )
+      |> result.try(clinic.recommended)
+    })
   waiting.id
 }
 

@@ -14,6 +14,7 @@ import decisions/vocabulary.{
 import decisions_usage/autonomy_ladder
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/option.{Some}
+import gleam/result
 import gleam/time/duration
 
 pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
@@ -58,22 +59,29 @@ pub fn take_back(
 pub fn run() -> List(String) {
   let store = memory.new()
   let assert Ok(held) =
-    memory.transaction(store, decisions.recommend(
-      desk(),
-      _,
-      decisions.proposal(
-        trigger: Trigger(kind: "statement_line", id: "fee-9"),
-        about: clinic.clinica_x,
-        context: Manifest(refs: [], renderer: "refund-1"),
-        recommending: Recommendation(
-          output: Refund(fee: "fee-9", cents: 4000),
-          by: Classifier(name: "refund-classifier", version: "v5"),
-          explanation: Receipt(Ref("classifier", "fee-9", "1")),
-          signals: [decisions_fact()],
-          reads: vocabulary.no_reads,
+    memory.transaction(store, fn(tx) {
+      decisions.recommend_once(
+        desk(),
+        tx,
+        key: decisions.new_key(desk(), tx),
+        expectation: decisions.expectation(
+          trigger: Trigger(kind: "statement_line", id: "fee-9"),
+          about: clinic.clinica_x,
+          recommend_by: decisions.Within(duration.hours(24)),
         ),
-      ),
-    ))
+        proposal: decisions.proposal(
+          context: Manifest(refs: [], renderer: "refund-1"),
+          recommending: Recommendation(
+            output: Refund(fee: "fee-9", cents: 4000),
+            by: Classifier(name: "refund-classifier", version: "v5"),
+            explanation: Receipt(Ref("classifier", "fee-9", "1")),
+            signals: [decisions_fact()],
+            reads: vocabulary.no_reads,
+          ),
+        ),
+      )
+      |> result.try(clinic.recommended)
+    })
   let assert Ok(back) = take_back(store, held.id)
   [occurrence.status_name(held.status), occurrence.status_name(back.status)]
 }

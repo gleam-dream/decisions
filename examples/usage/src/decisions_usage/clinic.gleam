@@ -6,6 +6,7 @@
 import decisions.{type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
+import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Policy}
 import decisions/vocabulary.{ApproveRejectOrCorrect, Subject, Validator}
 import decisions/wire
@@ -82,4 +83,23 @@ pub fn refunded(store: Memory, fee: String) -> Result(Int, Nil) {
 pub fn well_formed(made: Result(Policy, List(policy.Malformed))) -> Policy {
   let assert Ok(policy) = made
   policy
+}
+
+/// A record's key from text the example knows is one: never empty, short,
+/// and without U+0000. Text from outside goes through `decisions.key`,
+/// which says why it is not one.
+pub fn key(text: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(text) as "the example's key is a key"
+  key
+}
+
+/// The occurrence `recommend_once` recommended, or why there is none.
+pub fn recommended(
+  standing: decisions.Standing(o),
+) -> Result(Occurrence(o), decisions.Refusal) {
+  case standing {
+    decisions.Recommended(known) -> Ok(known)
+    decisions.Ended(cause) -> Error(decisions.EndedBefore(cause))
+    decisions.Open(_) -> Error(decisions.NotExpected)
+  }
 }

@@ -16,6 +16,7 @@ import decisions_usage/first_point
 import gleam/int
 import gleam/option
 import gleam/result
+import gleam/time/duration
 
 /// The tool writes the instruction; the release's key is the idempotency
 /// key the provider will be sent.
@@ -27,7 +28,7 @@ pub fn instruct() -> Gated(Refund, Tx) {
       let refund: Refund = decisions.output(released)
       memory.put(
         tx,
-        "instruction:" <> decisions.key(released),
+        "instruction:" <> decisions.release_key(released),
         decisions.occurrence_of(released) <> "|" <> int.to_string(refund.cents),
       )
       Ok(Nil)
@@ -75,8 +76,20 @@ pub fn record(
 /// The whole topic: released, then uncertain, then settled by a lookup.
 pub fn run() -> List(String) {
   let store = memory.new()
-  let assert Ok(waiting) =
-    memory.transaction(store, decisions.recommend(desk(), _, proposal()))
+  let assert Ok(decisions.Recommended(waiting)) =
+    memory.transaction(store, fn(tx) {
+      decisions.recommend_once(
+        desk(),
+        tx,
+        key: decisions.new_key(desk(), tx),
+        expectation: decisions.expectation(
+          trigger: Trigger(kind: "message", id: "m-ana-2"),
+          about: clinic.ana,
+          recommend_by: decisions.Within(duration.hours(1)),
+        ),
+        proposal: proposal(),
+      )
+    })
   let assert Ok(released) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(
@@ -106,8 +119,6 @@ pub fn run() -> List(String) {
 
 fn proposal() {
   decisions.proposal(
-    trigger: Trigger(kind: "message", id: "m-ana-2"),
-    about: clinic.ana,
     context: Manifest(refs: [], renderer: "refund-1"),
     recommending: Recommendation(
       output: clinic.Refund(fee: "late-fee-2026-11", cents: 5000),

@@ -57,10 +57,13 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, decisions.recommend_once(
     desk(),
     _,
-    key: "refund-cx-1",
-    proposal: decisions.proposal(
+    key: clinic.key("refund-cx-1"),
+    expectation: decisions.expectation(
       trigger: Trigger(kind: "request", id: "refund-cx-1"),
       about: clinic.clinica_x,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+    proposal: decisions.proposal(
       context: Manifest(refs: [], renderer: "refund-1"),
       recommending: Recommendation(
         output: Refund(fee: "annual-fee-2026", cents: 1_200_000),
@@ -72,6 +75,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
     )
       |> decisions.asked_by("felipe"),
   ))
+  |> result.try(clinic.recommended)
 }
 
 pub fn approve(
