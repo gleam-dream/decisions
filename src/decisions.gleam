@@ -1976,6 +1976,16 @@ pub fn attempt_number(attempt: Attempt) -> Int {
   attempt.number
 }
 
+/// The key the try is a try of.
+pub fn attempt_key(attempt: Attempt) -> Key {
+  attempt.key
+}
+
+/// The name of the point whose key the try is a try of.
+pub fn attempt_point(attempt: Attempt) -> String {
+  attempt.point
+}
+
 /// When the try's expectation lapses: its `recommend_by` as the store
 /// resolved it.
 pub fn attempt_due(attempt: Attempt) -> Timestamp {
