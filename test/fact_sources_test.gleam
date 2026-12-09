@@ -11,9 +11,10 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import gleam/option.{None, Some}
+import support/proposing
 
-fn proposal(signals: vocabulary.Facts) -> decisions.Proposal(String) {
-  decisions.proposal(
+fn proposal(signals: vocabulary.Facts) -> proposing.Proposed(String) {
+  proposing.proposal(
     trigger: Trigger("payment", "1"),
     about: Subject("person", "ana"),
     context: Manifest(refs: [], renderer: "r"),
@@ -69,7 +70,7 @@ fn compliance_desk() -> decisions.Desk(String, decisions.Ordinary, memory.Tx) {
 
 pub fn a_signal_cannot_answer_for_a_consulted_point_test() {
   let db = memory.new()
-  assert memory.transaction(db, decisions.recommend(
+  assert memory.transaction(db, proposing.recommend(
       compliance_desk(),
       _,
       proposal([fact.set(cleared(), True)]),
@@ -79,7 +80,7 @@ pub fn a_signal_cannot_answer_for_a_consulted_point_test() {
 
 pub fn a_signal_cannot_stand_for_an_output_fact_test() {
   let db = memory.new()
-  assert memory.transaction(db, decisions.recommend(
+  assert memory.transaction(db, proposing.recommend(
       compliance_desk(),
       _,
       proposal([fact.set(amount(), 1.0), #("score", vocabulary.Text("high"))]),
@@ -100,7 +101,7 @@ pub fn only_the_named_point_answers_test() {
   let db = memory.new()
   let desk = compliance_desk()
   let assert Ok(made) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
       proposal([fact.set(score(), 0.9)]),
@@ -120,7 +121,7 @@ pub fn a_consulted_point_gives_only_its_declared_answer_test() {
   let db = memory.new()
   let desk = compliance_desk()
   let assert Ok(made) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal([])))
+    memory.transaction(db, proposing.recommend(desk, _, proposal([])))
   assert memory.transaction(
       db,
       decisions.inform(desk, _, occurrence: made.id, from: "compliance", facts: [

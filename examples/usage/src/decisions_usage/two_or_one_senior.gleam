@@ -13,6 +13,7 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
+import gleam/time/duration
 
 pub const head_of_finance = Validator(subject: "lia", holds: ["head_of_finance"])
 
@@ -36,7 +37,11 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   )
 }
 
-pub fn approve(store: Memory, id: String, by validator: Validator) -> String {
+pub fn approve(
+  store: Memory,
+  id: decisions.Key,
+  by validator: Validator,
+) -> String {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
       decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
@@ -51,24 +56,32 @@ pub fn approve(store: Memory, id: String, by validator: Validator) -> String {
 
 // snips-end: either-several
 
-pub fn ask(store: Memory, fee: String) -> String {
+pub fn ask(store: Memory, fee: String) -> decisions.Key {
   let assert Ok(waiting) =
-    memory.transaction(store, decisions.recommend(
-      desk(),
-      _,
-      decisions.proposal(
-        trigger: Trigger(kind: "request", id: fee),
-        about: clinic.clinica_x,
-        context: Manifest(refs: [], renderer: "refund-1"),
-        recommending: Recommendation(
-          output: Refund(fee:, cents: 1_200_000),
-          by: Agent(kind: "billing", version: "3"),
-          explanation: RunAnswer(run: "run-90"),
-          signals: [],
-          reads: vocabulary.no_reads,
+    memory.transaction(store, fn(tx) {
+      use key <- result.try(decisions.new_key(desk(), tx))
+      decisions.recommend_once(
+        desk(),
+        tx,
+        key:,
+        expectation: decisions.expectation(
+          trigger: Trigger(kind: "request", id: fee),
+          about: clinic.clinica_x,
+          recommend_by: decisions.Within(duration.hours(24)),
         ),
-      ),
-    ))
+        proposal: decisions.proposal(
+          context: Manifest(refs: [], renderer: "refund-1"),
+          recommending: Recommendation(
+            output: Refund(fee:, cents: 1_200_000),
+            by: Agent(kind: "billing", version: "3"),
+            explanation: RunAnswer(run: "run-90"),
+            signals: [],
+            reads: vocabulary.no_reads,
+          ),
+        ),
+      )
+      |> result.try(decisions.once_occurrence)
+    })
   waiting.id
 }
 

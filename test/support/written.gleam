@@ -14,6 +14,7 @@ import decisions/wire
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/time/timestamp.{type Timestamp}
+import support/proposing
 
 /// The point `support/replies.desk` declares.
 pub const point = "replies"
@@ -24,7 +25,7 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
   let assert Ok(Nil) =
     memory.transaction(memory, fn(tx) {
       let port = memory.port()
-      let assert Ok(existing) = port.load(tx, key)
+      let assert Ok(existing) = port.load(tx, proposing.key_of(key))
       let assert Ok(now) = port.now(tx)
       let assert Ok(prior) =
         list.try_map(existing, entry.from_stored(_, wire.text()))
@@ -36,7 +37,7 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
       let assert Ok(stored) =
         list.try_map(added, entry.to_stored(_, wire.text()))
       let #(head, wakes) = case
-        occurrence.fold(key, list.append(prior, added))
+        occurrence.fold(proposing.key_of(key), list.append(prior, added))
       {
         Ok(known) -> #(occurrence.head(known), occurrence.wake_times(known))
         Error(occurrence.NotYet(pending)) -> #(
@@ -45,8 +46,8 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
         )
         Error(_) -> panic as "the events do not fold"
       }
-      let assert Ok(Nil) = port.append(tx, key, head, stored)
-      port.schedule(tx, point, key, wakes)
+      let assert Ok(Nil) = port.append(tx, proposing.key_of(key), head, stored)
+      port.schedule(tx, point, proposing.key_of(key), wakes)
     })
   Nil
 }
@@ -77,9 +78,7 @@ pub fn failed(key: String, failure: model.Failure) -> Event(String) {
 pub fn recommended(key: String, deadline: Option(Timestamp)) -> Event(String) {
   entry.Recommended(
     point:,
-    trigger: Trigger("replies", key),
     parent: None,
-    subject: Subject("person", key),
     requester: None,
     context: Manifest(refs: [], renderer: "replies-1"),
     recommendation: Recommendation(

@@ -1,6 +1,5 @@
 //// The README's wiring example starts, migrates and serves a verb.
 
-import decisions
 import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules, Trigger}
 import decisions_postgres
 import gleam/option.{None}
@@ -12,7 +11,7 @@ pub fn the_readme_wiring_starts_and_serves_test() {
   let assert Ok(wired) = postgres_wiring.start(kit.pool_config(4))
   assert decisions_postgres.name(wired.store) == "billing"
   let proposal =
-    decisions.proposal(
+    kit.propose(
       trigger: Trigger("test", kit.tag("t")),
       about: kit.ana,
       context: Manifest(refs: [], renderer: "test-1"),
@@ -25,7 +24,7 @@ pub fn the_readme_wiring_starts_and_serves_test() {
       ),
     )
   let assert Ok(waiting) =
-    decisions_postgres.transaction(wired.db, decisions.recommend(
+    decisions_postgres.transaction(wired.db, kit.recommend(
       wired.refunds,
       _,
       proposal,

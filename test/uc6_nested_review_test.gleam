@@ -15,6 +15,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import support/policies
+import support/proposing
 import support/refund.{type Refund, Refund}
 import support/world.{type World}
 
@@ -48,7 +49,11 @@ fn outer() -> Desk(Refund, Ordinary, Tx) {
     policy(),
   )
   |> decisions.consulting(with: fn(tx, consultation) {
-    Ok(world.push(tx, "reviews_to_run", consultation.occurrence))
+    Ok(world.push(
+      tx,
+      "reviews_to_run",
+      decisions.key_to_string(consultation.occurrence),
+    ))
   })
 }
 
@@ -97,10 +102,10 @@ fn run_reviews(w: World, verdict: String) -> List(String) {
       let queued = world.list_in(tx, "reviews_to_run")
       memory.put(tx, "reviews_to_run", "[]")
       list.try_map(queued, fn(consulted_by) {
-        decisions.recommend(
+        proposing.recommend(
           review(),
           tx,
-          decisions.proposal(
+          proposing.proposal(
             trigger: Trigger(kind: "occurrence", id: consulted_by),
             about: world.clinica,
             context: Manifest(
@@ -119,12 +124,14 @@ fn run_reviews(w: World, verdict: String) -> List(String) {
               signals: [],
             ),
           )
-            |> decisions.hanging_from(ParentOccurrence(consulted_by)),
+            |> proposing.hanging_from(
+              ParentOccurrence(proposing.key_of(consulted_by)),
+            ),
         )
         |> result.map(fn(reviewed) { reviewed.id })
       })
     })
-  reviews
+  list.map(reviews, decisions.key_to_string)
 }
 
 fn agent_recommends(w: World) {
@@ -154,7 +161,7 @@ pub fn an_approving_review_lets_the_policy_proceed_test() {
   assert refund.refunds(w) == ["fee-300:30000"]
 
   // The review is its own occurrence, hanging from the outer one.
-  let reviewed = world.read(w, review(), review_id)
+  let reviewed = world.read(w, review(), proposing.key_of(review_id))
   assert reviewed.parent == Some(ParentOccurrence(recommended.id))
   let assert occurrence.Released(final: "approve", ..) = reviewed.status
 

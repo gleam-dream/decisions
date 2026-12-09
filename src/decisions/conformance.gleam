@@ -57,6 +57,7 @@
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/ending
 import decisions/internal/rescue
+import decisions/key.{type Key}
 import decisions/model
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding, Ask, Never, Proceed}
@@ -215,7 +216,9 @@ fn first_entry_once(adapter: Adapter(tx)) -> Result(Nil, String) {
   let written = head(adapter, "p")
   refused(
     adapter,
-    fn(tx) { adapter.port.append(tx, id, written, [stored(1, "recommended")]) },
+    fn(tx) {
+      adapter.port.append(tx, key_of(id), written, [stored(1, "recommended")])
+    },
     "a second first entry",
   )
 }
@@ -250,7 +253,9 @@ fn repeated_sequence(adapter: Adapter(tx)) -> Result(Nil, String) {
   )
   use Nil <- result.try(refused(
     adapter,
-    fn(tx) { adapter.port.append(tx, id, written, [stored(2, "opened")]) },
+    fn(tx) {
+      adapter.port.append(tx, key_of(id), written, [stored(2, "opened")])
+    },
     "a repeated sequence number",
   ))
   use found <- reading(adapter, id)
@@ -265,7 +270,9 @@ fn gap_refused(adapter: Adapter(tx)) -> Result(Nil, String) {
   )
   refused(
     adapter,
-    fn(tx) { adapter.port.append(tx, id, written, [stored(3, "opened")]) },
+    fn(tx) {
+      adapter.port.append(tx, key_of(id), written, [stored(3, "opened")])
+    },
     "a gap",
   )
 }
@@ -281,14 +288,16 @@ fn second_release(adapter: Adapter(tx)) -> Result(Nil, String) {
   )
   use Nil <- result.try(refused(
     adapter,
-    fn(tx) { adapter.port.append(tx, id, written, [stored(3, "released")]) },
+    fn(tx) {
+      adapter.port.append(tx, key_of(id), written, [stored(3, "released")])
+    },
     "a second release",
   ))
   let other = fresh_id(adapter, "release")
   refused(
     adapter,
     fn(tx) {
-      adapter.port.append(tx, other, written, [
+      adapter.port.append(tx, key_of(other), written, [
         stored(1, "recommended"),
         stored(2, "released"),
         stored(3, "released"),
@@ -308,11 +317,12 @@ fn rollback_leaves_nothing(adapter: Adapter(tx)) -> Result(Nil, String) {
         append(adapter, tx, id, written, [stored(1, "recommended")]),
       )
       use Nil <- result.try(
-        adapter.port.schedule(tx, "p", id, [later])
+        adapter.port.schedule(tx, "p", key_of(id), [later])
         |> result.map_error(store.describe),
       )
       use Nil <- result.try(
-        adapter.port.settled(tx, "p", id) |> result.map_error(store.describe),
+        adapter.port.settled(tx, "p", key_of(id))
+        |> result.map_error(store.describe),
       )
       Error("roll back")
     })
@@ -323,7 +333,7 @@ fn rollback_leaves_nothing(adapter: Adapter(tx)) -> Result(Nil, String) {
   use tx <- within(adapter)
   use found <- result.try(load(adapter, tx, id))
   use head <- result.try(
-    adapter.inspect.head(tx, id) |> result.map_error(store.describe),
+    adapter.inspect.head(tx, key_of(id)) |> result.map_error(store.describe),
   )
   use wakes <- result.try(
     adapter.inspect.wakes(tx) |> result.map_error(store.describe),
@@ -353,7 +363,7 @@ fn savepoint_rolls_back(adapter: Adapter(tx)) -> Result(Nil, String) {
       use ran <- result.try(
         adapter.port.atomically(tx, fn(tx) {
           case
-            adapter.port.append(tx, inner, head(adapter, "p"), [
+            adapter.port.append(tx, key_of(inner), head(adapter, "p"), [
               stored(1, "recommended"),
             ])
           {
@@ -426,7 +436,7 @@ fn savepoint_raises(adapter: Adapter(tx)) -> Result(Nil, String) {
         rescue.rescue(fn() {
           adapter.port.atomically(tx, fn(tx) {
             let _ =
-              adapter.port.append(tx, inner, head(adapter, "p"), [
+              adapter.port.append(tx, key_of(inner), head(adapter, "p"), [
                 stored(1, "recommended"),
               ])
             panic as "the tool raised after writing"
@@ -493,7 +503,7 @@ fn head_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: ["bia"],
       may_not_decide: ["felipe", "bia"],
       review_pending: False,
-      failures: Some(store.Failures(
+      failures: option.from_result(store.failures(
         count: 2,
         last: model.ProviderFailed("llm", "timed out"),
       )),
@@ -589,20 +599,23 @@ fn pending_due(adapter: Adapter(tx)) -> Result(Nil, String) {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      failures: Some(store.Failures(count: 1, last: model.Raised("down"))),
+      failures: option.from_result(store.failures(
+        count: 1,
+        last: model.Raised("down"),
+      )),
     )
   use Nil <- result.try(
     within(adapter, fn(tx) {
       use Nil <- result.try(
         append(adapter, tx, id, written, [stored(1, "expected")]),
       )
-      adapter.port.schedule(tx, point, id, [deadline])
+      adapter.port.schedule(tx, point, key_of(id), [deadline])
       |> result.map_error(store.describe)
     }),
   )
   use tx <- within(adapter)
   use read <- result.try(
-    adapter.inspect.head(tx, id) |> result.map_error(store.describe),
+    adapter.inspect.head(tx, key_of(id)) |> result.map_error(store.describe),
   )
   use Nil <- result.try(expect(
     read == Some(written),
@@ -699,7 +712,7 @@ fn wakes_replaced(adapter: Adapter(tx)) -> Result(Nil, String) {
   }
   let schedule = fn(id, times) {
     use tx <- within(adapter)
-    adapter.port.schedule(tx, "p", id, times)
+    adapter.port.schedule(tx, "p", key_of(id), times)
     |> result.map_error(store.describe)
   }
   // The wake-ups of `id`, read in a transaction of their own.
@@ -739,12 +752,14 @@ fn notices(adapter: Adapter(tx)) -> Result(Nil, String) {
   let second = fresh_id(adapter, "settled")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      adapter.port.settled(tx, "p", first) |> result.map_error(store.describe)
+      adapter.port.settled(tx, "p", key_of(first))
+      |> result.map_error(store.describe)
     }),
   )
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      adapter.port.settled(tx, "q", second) |> result.map_error(store.describe)
+      adapter.port.settled(tx, "q", key_of(second))
+      |> result.map_error(store.describe)
     }),
   )
   use tx <- within(adapter)
@@ -774,10 +789,10 @@ fn unique_ids(adapter: Adapter(tx)) -> Result(Nil, String) {
 fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
   let #(desk, name) = conformance_desk(adapter, ask(), None, None)
   let bia = Validator("bia", ["finance"])
-  let key = fresh_id(adapter, "key")
+  let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -785,7 +800,7 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
   // The same key again finds what the first admission made.
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -816,7 +831,7 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
 
 fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
   let #(desk, name) = conformance_desk(adapter, ask(), None, None)
-  let key = fresh_id(adapter, "reads")
+  let key = fresh_key(adapter, "reads")
   let read = fn(name, argument, content) {
     model.reference(name:, argument:, content:)
   }
@@ -841,11 +856,12 @@ fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
   // What `recommend_once` returned, as text: a transaction passes out text.
   use returned <- result.try(
     adapter.transaction(fn(tx) {
-      decisions.recommend_once(
+      recommended_once(
         desk,
         tx,
-        key:,
-        proposal: proposal_reading(name, reads, explanation),
+        key,
+        name,
+        proposal_reading(reads, explanation),
       )
       |> result.map(fn(returned) { string.inspect(returned.recommendation) })
       |> result.map_error(decisions.describe)
@@ -883,10 +899,10 @@ fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
     Error(vocabulary.Refuse("the registry refuses"))
   }
   let #(desk, name) = conformance_desk(adapter, proceed(), None, Some(tool))
-  let key = fresh_id(adapter, "key")
+  let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -915,10 +931,10 @@ fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
 fn early_wake(adapter: Adapter(tx)) -> Result(Nil, String) {
   let #(desk, name) =
     conformance_desk(adapter, proceed(), Some(duration.hours(1)), None)
-  let key = fresh_id(adapter, "key")
+  let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -945,7 +961,9 @@ fn early_wake(adapter: Adapter(tx)) -> Result(Nil, String) {
       adapter.inspect.wakes(tx) |> result.map_error(store.describe),
     )
     expect(
-      list.any(pending, fn(wake) { wake.occurrence == key && wake.at == until }),
+      list.any(pending, fn(wake) {
+        wake.occurrence == decisions.key_to_string(key) && wake.at == until
+      }),
       "the hold's end was not scheduled",
     )
   })
@@ -988,10 +1006,10 @@ fn desk_wakes(adapter: Adapter(tx)) -> Result(Nil, String) {
       under: fn(_) { Ok(escalating) },
       over: adapter.port,
     )
-  let key = fresh_id(adapter, "key")
+  let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -1001,7 +1019,9 @@ fn desk_wakes(adapter: Adapter(tx)) -> Result(Nil, String) {
     |> result.map_error(store.describe)
     |> result.map(fn(wakes) {
       list.filter_map(wakes, fn(wake) {
-        case wake.occurrence == key && wake.point == name {
+        case
+          wake.occurrence == decisions.key_to_string(key) && wake.point == name
+        {
           True -> Ok(wake.at)
           False -> Error(Nil)
         }
@@ -1082,7 +1102,7 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
           tx,
           key:,
           expectation: decisions.expectation(
-            trigger: Trigger("message", key),
+            trigger: Trigger("message", decisions.key_to_string(key)),
             about: ana,
             recommend_by: decisions.Within(duration.hours(24)),
           ),
@@ -1102,13 +1122,13 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
     adapter.port.waiting(tx, name, ana)
     |> result.map_error(store.describe)
   }
-  let first = fresh_id(adapter, "first")
+  let first = fresh_key(adapter, "first")
   use Nil <- result.try(admit(first, []))
   use Nil <- result.try({
     use tx <- within(adapter)
     use before <- result.try(waiting(tx))
     expect(
-      before == [first],
+      before == [decisions.key_to_string(first)],
       "waiting returned "
         <> string.inspect(before)
         <> " before loading the subject lock",
@@ -1117,26 +1137,26 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
   // Loading the lock id, alone in a transaction that commits.
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      use found <- result.try(load(adapter, tx, lock))
+      use found <- result.try(load(adapter, tx, key.to_string(lock)))
       expect(found == [], "the subject lock loaded entries")
     }),
   )
   use Nil <- result.try({
     use tx <- within(adapter)
-    use found <- result.try(load(adapter, tx, lock))
+    use found <- result.try(load(adapter, tx, key.to_string(lock)))
     use Nil <- result.try(expect(found == [], "the subject lock holds entries"))
     use after <- result.try(waiting(tx))
     expect(
-      after == [first],
+      after == [decisions.key_to_string(first)],
       "waiting returned "
         <> string.inspect(after)
         <> " after loading the subject lock",
     )
   })
   // A second admission, after the first committed, supersedes it.
-  use Nil <- result.try(admit(fresh_id(adapter, "second"), [first]))
+  use Nil <- result.try(admit(fresh_key(adapter, "second"), [first]))
   use Nil <- result.try({
-    use found <- reading(adapter, lock)
+    use found <- reading(adapter, key.to_string(lock))
     expect(found == [], "the subject lock holds entries")
   })
   invariants(adapter, desk)
@@ -1207,18 +1227,41 @@ fn well_formed(
   made
 }
 
-fn proposal(name: String) -> decisions.Proposal(String) {
-  proposal_reading(name, vocabulary.no_reads, OwnAct)
+/// `recommend_once` under `key`, expected as `proposal` would be, with the
+/// occurrence it made or found.
+fn recommended_once(
+  desk: decisions.Desk(String, k, tx),
+  tx: tx,
+  key: decisions.Key,
+  name: String,
+  proposal: decisions.Proposal(String),
+) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
+  let expectation =
+    decisions.expectation(
+      trigger: Trigger("conformance", name),
+      about: Subject("company", "clinica-x"),
+      recommend_by: decisions.Within(duration.hours(24)),
+    )
+  decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+  |> result.try(decisions.once_occurrence)
+}
+
+/// A fresh key: a fresh id, never empty, short and without U+0000.
+fn fresh_key(adapter: Adapter(tx), prefix: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(fresh_id(adapter, prefix))
+    as "a check's key is a key"
+  key
+}
+
+fn proposal() -> decisions.Proposal(String) {
+  proposal_reading(vocabulary.no_reads, OwnAct)
 }
 
 fn proposal_reading(
-  name: String,
   reads: vocabulary.Reads,
   explanation: vocabulary.Explanation,
 ) -> decisions.Proposal(String) {
   decisions.proposal(
-    trigger: Trigger("conformance", name),
-    about: Subject("company", "clinica-x"),
     context: Manifest(refs: [Ref("message", "m1", "1")], renderer: "test-1"),
     recommending: Recommendation(
       output: "approve the refund",
@@ -1231,6 +1274,20 @@ fn proposal_reading(
 }
 
 // -- Helpers ---------------------------------------------------------------------------
+
+/// An id the checks made, as the key the port takes.
+fn key_of(id: String) -> Key {
+  case key.new(id) {
+    Ok(found) -> found
+    Error(error) ->
+      panic as {
+        "decisions/conformance: "
+        <> id
+        <> " is not a key: "
+        <> key.describe(error)
+      }
+  }
+}
 
 fn fresh_id(adapter: Adapter(tx), prefix: String) -> String {
   prefix
@@ -1285,7 +1342,11 @@ fn stored(seq: Int, kind: String) -> Stored {
     seq:,
     at: wire.from_milliseconds(1_800_000_000_000 + seq * 1000),
     kind:,
-    event: "{\"seq\":" <> int.to_string(seq) <> "}",
+    // Every record begins with its expectation, so its first entry holds a
+    // trigger; a store may refuse one that does not.
+    event: "{\"seq\":"
+      <> int.to_string(seq)
+      <> ",\"trigger\":{\"kind\":\"conformance\",\"id\":\"t\"}}",
   )
 }
 
@@ -1294,7 +1355,7 @@ fn load(
   tx: tx,
   id: String,
 ) -> Result(List(Stored), String) {
-  adapter.port.load(tx, id) |> result.map_error(store.describe)
+  adapter.port.load(tx, key_of(id)) |> result.map_error(store.describe)
 }
 
 fn append(
@@ -1304,7 +1365,8 @@ fn append(
   head: Head,
   entries: List(Stored),
 ) -> Result(Nil, String) {
-  adapter.port.append(tx, id, head, entries) |> result.map_error(store.describe)
+  adapter.port.append(tx, key_of(id), head, entries)
+  |> result.map_error(store.describe)
 }
 
 /// Whether `write`, in a transaction of its own that then rolls back, is
@@ -1382,7 +1444,7 @@ fn head_of(
 ) -> Result(Nil, String) {
   use tx <- within(adapter)
   use read <- result.try(
-    adapter.inspect.head(tx, id) |> result.map_error(store.describe),
+    adapter.inspect.head(tx, key_of(id)) |> result.map_error(store.describe),
   )
   check(read)
 }
@@ -1391,7 +1453,7 @@ fn head_of(
 fn read_occurrence(
   adapter: Adapter(tx),
   desk: Desk(String, Ordinary, tx),
-  key: String,
+  key: decisions.Key,
   check: fn(occurrence.Occurrence(String)) -> Result(Nil, String),
 ) -> Result(Nil, String) {
   use tx <- within(adapter)

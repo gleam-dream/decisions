@@ -15,6 +15,7 @@ import gleam/json
 import gleam/option.{None, Some}
 import gleam/result
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 /// The desk reads its policy from the database in the caller's
@@ -57,10 +58,10 @@ fn override(
   representation: String,
 ) -> Result(Occurrence(String), decisions.Refusal) {
   world.in_tx(w, fn(tx) {
-    decisions.recommend(
+    proposing.recommend(
       desk(),
       tx,
-      decisions.proposal(
+      proposing.proposal(
         trigger: Trigger(kind: "operator", id: "bia"),
         about: world.clinica,
         context: Manifest(refs: [], renderer: "override-1"),

@@ -58,7 +58,9 @@ fn desk(env: kit.Env, name: String) -> Desk(Bundle(String), Bundled, Tx) {
           pog.query(
             "INSERT INTO test_effects (occurrence, key, point) VALUES ($1, $2, $3)",
           )
-          |> pog.parameter(pog.text(decisions.occurrence_of(released)))
+          |> pog.parameter(
+            pog.text(decisions.key_to_string(decisions.occurrence_of(released))),
+          )
           |> pog.parameter(pog.text(listed))
           |> pog.parameter(pog.text(name))
           |> pog.execute(decisions_postgres.connection(tx))
@@ -74,8 +76,8 @@ fn desk(env: kit.Env, name: String) -> Desk(Bundle(String), Bundled, Tx) {
   )
 }
 
-fn proposal(output: Bundle(String)) -> decisions.Proposal(Bundle(String)) {
-  decisions.proposal(
+fn proposal(output: Bundle(String)) -> kit.Proposed(Bundle(String)) {
+  kit.propose(
     trigger: Trigger("build", kit.tag("build")),
     about: kit.ana,
     context: Manifest(refs: [], renderer: "deploy-1"),
@@ -101,7 +103,7 @@ fn judge(
       decisions.open(
         desk,
         tx,
-        occurrence: id,
+        occurrence: kit.key_of(id),
         by: kit.finance("bia"),
         latest: fn(ref) { ref.revision },
       ),
@@ -150,7 +152,7 @@ pub fn a_bundle_round_trips_through_the_store_test() {
       #("smoke", "smoke"),
     ])
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,
@@ -163,7 +165,7 @@ pub fn a_bundle_round_trips_through_the_store_test() {
       #("smoke", "missed the smoke test"),
     ])
   // Read back from the database in a transaction of its own.
-  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, id))
+  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
   let assert occurrence.Released(final: released, ..) = known.status
   assert released == final
   assert known.recommendation.output == recommended
@@ -302,7 +304,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
   let desk = orders(env, point, review_point)
   let id = kit.tag("order")
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,
@@ -317,7 +319,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
         decisions.open(
           desk,
           tx,
-          occurrence: id,
+          occurrence: kit.key_of(id),
           by: vocabulary.Validator("oscar", ["ops"]),
           latest: fn(ref) { ref.revision },
         ),
@@ -330,7 +332,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
           |> bundle.hand_over(named("invoice"), to: review_point),
       )
     })
-  let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, id))
+  let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
   assert waiting.status == occurrence.WaitingForReturns
   // Finance corrects the invoice; the bundle's next wake-up releases it.
   let assert Ok(_) =
@@ -339,7 +341,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
         decisions.open(
           review(env, review_point, point),
           tx,
-          occurrence: id <> "/invoice/1",
+          occurrence: kit.key_of(id <> "/invoice/1"),
           by: kit.finance("bia"),
           latest: fn(ref) { ref.revision },
         ),
@@ -352,16 +354,17 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
       )
     })
   // The return only recorded; the bundle's next wake-up asks and releases.
-  let assert Ok(_) = kit.tx(env, decisions.wake(desk, _, occurrence: id))
+  let assert Ok(_) =
+    kit.tx(env, decisions.wake(desk, _, occurrence: kit.key_of(id)))
   // Read back from the database in a transaction of its own.
-  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, id))
+  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
   let assert occurrence.Released(final:, ..) = known.status
   assert final
     == plan([#("reply", "reply thanks"), #("invoice", "invoice 1150")])
   assert list.map(known.entries, fn(e) { entry.kind(e.event) })
     == [
-      "recommended", "policy_applied", "opened", "handed_over", "returned",
-      "policy_applied", "released",
+      "expected", "recommended", "policy_applied", "opened", "handed_over",
+      "returned", "policy_applied", "released",
     ]
   assert occurrence.item_states(known)
     == [
@@ -384,7 +387,7 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
   // The refund goes to its delegate point at admission; the invoice needs
   // the operators.
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,
@@ -392,7 +395,7 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
         plan([#("refund", "refund 80"), #("invoice", "invoice 1200")]),
       ),
     ))
-  let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, id))
+  let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
   assert occurrence.outstanding(waiting) == [#("refund", review_point)]
   let assert Ok(_) =
     kit.tx(env, fn(tx) {
@@ -400,7 +403,7 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
         decisions.open(
           desk,
           tx,
-          occurrence: id,
+          occurrence: kit.key_of(id),
           by: vocabulary.Validator("oscar", ["ops"]),
           latest: fn(ref) { ref.revision },
         ),
@@ -417,7 +420,7 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
     kit.tx(env, decisions.read(
       review(env, review_point, point),
       _,
-      id <> "/refund/1",
+      kit.key_of(id <> "/refund/1"),
     ))
   assert recalled.status == occurrence.Expired(ending.Recalled)
   assert decisions.return_of(recalled) == None
@@ -451,7 +454,7 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
   let id = kit.tag("order")
   // The refund is handed over at admission; the invoice needs the operators.
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,
@@ -481,7 +484,7 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
           decisions.open(
             finance,
             tx,
-            occurrence: refund,
+            occurrence: kit.key_of(refund),
             by: vocabulary.Validator("bia", ["finance"]),
             latest: fn(ref) { ref.revision },
           ),
@@ -499,7 +502,7 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
           decisions.open(
             desk,
             tx,
-            occurrence: id,
+            occurrence: kit.key_of(id),
             by: vocabulary.Validator("oscar", ["ops"]),
             latest: fn(ref) { ref.revision },
           ),
@@ -525,8 +528,9 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
   // Neither hung: one committed, and the other ended as contention.
   assert list.sort([one, other], string.compare) == ["committed", "contended"]
   // Whichever committed, the two records agree.
-  let assert Ok(order) = kit.tx(env, decisions.read(desk, _, id))
-  let assert Ok(judged) = kit.tx(env, decisions.read(finance, _, refund))
+  let assert Ok(order) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
+  let assert Ok(judged) =
+    kit.tx(env, decisions.read(finance, _, kit.key_of(refund)))
   case order.status {
     // The recall won: the delegate was expired with the bundle.
     occurrence.Rejected(..) -> {
@@ -547,7 +551,7 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
           decisions.open(
             finance,
             tx,
-            occurrence: refund,
+            occurrence: kit.key_of(refund),
             by: vocabulary.Validator("bia", ["finance"]),
             latest: fn(ref) { ref.revision },
           ),
@@ -561,7 +565,7 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
           decisions.open(
             desk,
             tx,
-            occurrence: id,
+            occurrence: kit.key_of(id),
             by: vocabulary.Validator("oscar", ["ops"]),
             latest: fn(ref) { ref.revision },
           ),
@@ -594,7 +598,7 @@ pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
   assert string.byte_size(id) == 255
   // The refund is handed over at admission.
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,
@@ -617,15 +621,16 @@ pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
         decisions.open(
           finance,
           tx,
-          occurrence: refund,
+          occurrence: kit.key_of(refund),
           by: vocabulary.Validator("bia", ["finance"]),
           latest: fn(ref) { ref.revision },
         ),
       )
       decisions.decide(finance, tx, card, vocabulary.Approve)
     })
-  let assert Ok(_) = kit.tx(env, decisions.wake(desk, _, occurrence: id))
-  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, id))
+  let assert Ok(_) =
+    kit.tx(env, decisions.wake(desk, _, occurrence: kit.key_of(id)))
+  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
   let assert occurrence.Released(final:, ..) = known.status
   assert final == plan([#("reply", "reply thanks"), #("refund", "refund 80")])
   invariants(env, desk)

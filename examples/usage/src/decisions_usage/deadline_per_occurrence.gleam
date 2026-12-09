@@ -51,7 +51,7 @@ pub fn receive(
   memory.transaction(store, decisions.expect(
     desk(),
     _,
-    key: "reply:" <> message,
+    key: clinic.key("reply:" <> message),
     expectation: decisions.expectation(
       trigger: Trigger(kind: "message", id: message),
       about: Subject("party", "ana"),
@@ -72,7 +72,7 @@ pub fn draft(
 ) -> Result(decisions.Standing(String), decisions.Refusal) {
   let key = "reply:" <> message
   use standing <- result.try(
-    memory.transaction(store, decisions.attempt(desk(), _, key:)),
+    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
   )
   case standing {
     decisions.Open(try) ->
@@ -81,8 +81,6 @@ pub fn draft(
         _,
         attempt: try,
         with: decisions.Recommend(decisions.proposal(
-          trigger: Trigger(kind: "message", id: message),
-          about: Subject("party", "ana"),
           context: Manifest(refs: [], renderer: "reply-1"),
           recommending: Recommendation(
             output: text,
@@ -113,7 +111,11 @@ pub fn run() -> #(Bool, String) {
     draft(store, "m-1", "Olá Ana, segue o boleto.")
   memory.set_clock(store, timestamp.add(monday, duration.hours(24)))
   let woken =
-    memory.transaction(store, decisions.wake(desk(), _, occurrence: "reply:m-1"))
+    memory.transaction(store, decisions.wake(
+      desk(),
+      _,
+      occurrence: clinic.key("reply:m-1"),
+    ))
     |> result.map(fn(woken) {
       case woken {
         decisions.Woken(known) -> occurrence.status_name(known.status)

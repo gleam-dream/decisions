@@ -14,6 +14,7 @@ import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
 import support/expecting
+import support/proposing
 import support/replies
 
 const point = "replies"
@@ -120,18 +121,22 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
         )
       let entries = [entry.Entry(seq: 1, at: replies.t0(), event:)]
       let assert Error(occurrence.NotYet(pending)) =
-        occurrence.fold("split", entries)
+        occurrence.fold(proposing.key_of("split"), entries)
       let assert Ok(stored) =
         list.try_map(entries, entry.to_stored(_, wire.text()))
       memory.port().append(
         tx,
-        "split",
+        proposing.key_of("split"),
         occurrence.pending_head(pending),
         stored,
       )
     })
   let assert Ok(decisions.NotBegun(pending)) =
-    memory.transaction(memory, decisions.read_record(desk, _, key: "split"))
+    memory.transaction(memory, decisions.read_record(
+      desk,
+      _,
+      key: proposing.key_of("split"),
+    ))
   assert pending.recommend_by == recommend_by
   assert pending.decide_by == Some(decide_by)
   assert occurrence.pending_head(pending).due == Some(recommend_by)

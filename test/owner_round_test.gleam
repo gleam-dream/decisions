@@ -23,6 +23,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/expecting
 import support/policies
+import support/proposing
 import support/world
 
 const ana = Validator("ana", ["finance"])
@@ -51,7 +52,7 @@ fn desk(point, p) -> Desk(String, Ordinary, Tx) {
 }
 
 fn proposal(output: String) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("request", output),
     about: subject,
     context: Manifest([], "r"),
@@ -133,12 +134,12 @@ pub fn a_policy_hold_holds_only_what_the_policy_lets_proceed_test() {
       ),
     )
   let assert Ok(by_policy) =
-    memory.transaction(db, decisions.recommend(d, _, proposal("80")))
+    memory.transaction(db, proposing.recommend(d, _, proposal("80")))
   let assert occurrence.Held(until:, ..) = by_policy.status
   assert until == timestamp.add(world.t0(), duration.minutes(30))
   // A person's own act asks finance; finance's approval is released at once.
   let own =
-    decisions.proposal(
+    proposing.proposal(
       trigger: Trigger("request", "own"),
       about: subject,
       context: Manifest([], "r"),
@@ -150,7 +151,7 @@ pub fn a_policy_hold_holds_only_what_the_policy_lets_proceed_test() {
         vocabulary.no_reads,
       ),
     )
-  let assert Ok(asked) = memory.transaction(db, decisions.recommend(d, _, own))
+  let assert Ok(asked) = memory.transaction(db, proposing.recommend(d, _, own))
   let assert Ok(released) =
     memory.transaction(db, world.open_and_decide(d, _, asked.id, ana, Approve))
   let assert occurrence.Released(..) = released.status
@@ -162,7 +163,7 @@ pub fn a_held_policy_proceed_is_superseded_and_releases_nothing_test() {
   let db = world.new().db
   let d = desk(point() |> decisions.withdrawn_by("finance"), undo_window())
   let assert Ok(held) =
-    memory.transaction(db, decisions.recommend(d, _, proposal("80")))
+    memory.transaction(db, proposing.recommend(d, _, proposal("80")))
   let assert occurrence.Held(..) = held.status
   let assert Ok(decisions.Supersession(expired: [superseded], ..)) =
     supersede(db, d)
@@ -194,7 +195,7 @@ pub fn a_held_human_approval_is_superseded_and_released_never_test() {
       policies.checked(1, [], AnyoneHolding("finance")),
     )
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(d, _, proposal("80")))
+    memory.transaction(db, proposing.recommend(d, _, proposal("80")))
   let assert Ok(held) =
     memory.transaction(db, world.open_and_decide(d, _, w.id, ana, Approve))
   let assert occurrence.Held(..) = held.status
@@ -225,10 +226,17 @@ pub fn a_released_occurrence_is_not_superseded_test() {
       ),
     )
   let assert Ok(released) =
-    memory.transaction(db, decisions.recommend(d, _, proposal("80")))
+    memory.transaction(db, proposing.recommend(d, _, proposal("80")))
   let assert occurrence.Released(..) = released.status
   assert supersede(db, d)
-    == Ok(decisions.Supersession(expired: [], not_begun: [], unreadable: []))
+    == Ok(
+      decisions.Supersession(
+        expired: [],
+        not_begun: [],
+        unreadable: [],
+        corrupt: [],
+      ),
+    )
   audit(db, d)
 }
 
@@ -269,18 +277,21 @@ pub fn an_expected_key_superseded_while_the_model_runs_is_refused_test() {
   // While the model runs for req-1, req-2 arrives.
   let assert Ok(decisions.Supersession(
     expired: [],
-    not_begun: ["owner:req-1"],
+    not_begun: [not_begun],
     unreadable: [],
+    corrupt: [],
   )) = supersede(db, d)
+  assert not_begun == proposing.key_of("owner:req-1")
   // The model for req-1 finishes: refused, nothing written or released.
-  let before = memory.entries(db, "owner:req-1")
+  let before = memory.entries(db, proposing.key_of("owner:req-1"))
   assert commit(db, d, "owner:req-1") |> result.replace(Nil)
     == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
-  assert memory.entries(db, "owner:req-1") == before
+  assert memory.entries(db, proposing.key_of("owner:req-1")) == before
   assert world.all(db, "paid") == []
   assert decisions.disposition(decisions.EndedBefore(ending.Superseded("x")))
     == decisions.Final
-  let assert Ok(head) = list.key_find(memory.heads(db), "owner:req-1")
+  let assert Ok(head) =
+    list.key_find(memory.heads(db), proposing.key_of("owner:req-1"))
   assert store.status_name(head.status) == "expired"
   audit(db, d)
 }
@@ -304,8 +315,9 @@ pub fn a_failed_attempt_in_between_changes_nothing_test() {
       key: "owner:req-3",
       failure: model.failure(model.Raised("crash")),
     ))
-  let assert Ok(decisions.Supersession(not_begun: ["owner:req-3"], ..)) =
+  let assert Ok(decisions.Supersession(not_begun: [not_begun], ..)) =
     supersede(db, d)
+  assert not_begun == proposing.key_of("owner:req-3")
   assert memory.transaction(db, expecting.fail(
       d,
       _,
@@ -323,26 +335,30 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
   let d = desk(point(), policies.checked(1, [], AnyoneHolding("finance")))
   let assert Ok(Nil) = admit(db, d, "owner:req-4")
   let assert Ok(Nil) = admit(db, d, "owner:req-4")
-  assert list.length(memory.entries(db, "owner:req-4")) == 1
-  let assert Ok(head) = list.key_find(memory.heads(db), "owner:req-4")
+  assert list.length(memory.entries(db, proposing.key_of("owner:req-4"))) == 1
+  let assert Ok(head) =
+    list.key_find(memory.heads(db), proposing.key_of("owner:req-4"))
   assert head.status == store.Pending
   audit(db, d)
   let assert Ok(w) = commit(db, d, "owner:req-4")
-  assert occurrence.was_expected(w)
   assert list.map(w.entries, fn(e) { e.seq }) == [1, 2, 3]
   // On a recommended key it does nothing.
   let assert Ok(Nil) = admit(db, d, "owner:req-4")
-  assert list.length(memory.entries(db, "owner:req-4")) == 3
+  assert list.length(memory.entries(db, proposing.key_of("owner:req-4"))) == 3
   // Coverage over the records.
   let assert Ok(Nil) = admit(db, d, "owner:req-5")
   let read = fn(key) {
     let assert Ok(record) =
-      memory.transaction(db, decisions.read_record(d, _, key:))
+      memory.transaction(db, decisions.read_record(
+        d,
+        _,
+        key: proposing.key_of(key),
+      ))
     record
   }
   assert learning.coverage([read("owner:req-4"), read("owner:req-5")])
     == learning.Coverage(
-      expected: 2,
+      records: 2,
       recommended_in_time: 1,
       superseded_before: 0,
       lapsed_before: 0,
@@ -367,11 +383,11 @@ pub fn the_account_of_a_release_carries_its_key_test() {
       ),
     )
   let assert Ok(released) =
-    memory.transaction(db, decisions.recommend(d, _, proposal("80")))
+    memory.transaction(db, proposing.recommend(d, _, proposal("80")))
   assert occurrence.account(released)
     == occurrence.Done(
       final: "80",
-      key: "release:" <> released.id,
+      key: "release:" <> decisions.key_to_string(released.id),
       effect: None,
     )
 }
@@ -380,7 +396,7 @@ pub fn a_candidate_is_judged_under_a_candidate_policy_test() {
   let db = world.new().db
   let d = desk(point(), policies.checked(1, [], AnyoneHolding("finance")))
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(d, _, proposal("80")))
+    memory.transaction(db, proposing.recommend(d, _, proposal("80")))
   let assert Ok(done) =
     memory.transaction(db, world.open_and_decide(d, _, w.id, ana, Approve))
   let assert Ok(example) =
@@ -432,7 +448,11 @@ pub fn a_model_failure_carries_its_evidence_onto_the_attempt_test() {
   let assert Ok(decisions.Open(_)) =
     memory.transaction(db, expecting.fail(d, _, key: "owner:req-9", failure:))
   let assert Ok(decisions.NotBegun(pending)) =
-    memory.transaction(db, decisions.read_record(d, _, key: "owner:req-9"))
+    memory.transaction(db, decisions.read_record(
+      d,
+      _,
+      key: proposing.key_of("owner:req-9"),
+    ))
   let assert [attempt] = pending.attempts
   assert attempt.failure == failure
 }

@@ -84,7 +84,7 @@ fn h1(
     let #(wall, latencies) =
       spread(10_000, processes, fn(_) {
         let assert Ok(_) =
-          kit.tx(env, decisions.recommend(desk, _, kit.proposal(point, kit.ana)))
+          kit.tx(env, kit.recommend(desk, _, kit.proposal(point, kit.ana)))
         Nil
       })
     report(
@@ -99,11 +99,7 @@ fn h1(
   let #(wall, latencies) =
     spread(10_000, 16, fn(_) {
       let assert Ok(_) =
-        kit.tx(env, decisions.recommend(
-          no_savepoint,
-          _,
-          kit.proposal(point, kit.ana),
-        ))
+        kit.tx(env, kit.recommend(no_savepoint, _, kit.proposal(point, kit.ana)))
       Nil
     })
   report(
@@ -135,11 +131,7 @@ fn h1_decomposed(point: String) -> Nil {
     let #(wall, latencies) =
       spread(3000, 1, fn(_) {
         let assert Ok(_) =
-          kit.tx(env, decisions.recommend(
-            desk,
-            _,
-            kit.proposal(spec.name, kit.ana),
-          ))
+          kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
         Nil
       })
     report("H1 parts, 1 process, " <> what, wall, 3000, latencies)
@@ -183,7 +175,7 @@ fn h2(
   let made =
     collect(10_000, 16, fn(_) {
       let assert Ok(made) =
-        kit.tx(env, decisions.recommend(desk, _, kit.proposal(point, kit.ana)))
+        kit.tx(env, kit.recommend(desk, _, kit.proposal(point, kit.ana)))
       made.id
     })
   report("H2 make 10 000 waiting, 16 processes", made.0, 10_000, made.1)
@@ -209,7 +201,13 @@ fn h2(
       list.map(share, fn(id) {
         let begun = kit.monotonic_us()
         let assert Ok(_) =
-          kit.tx(env, kit.open_and_decide(desk, _, id, validator, Approve))
+          kit.tx(env, kit.open_and_decide(
+            desk,
+            _,
+            decisions.key_to_string(id),
+            validator,
+            Approve,
+          ))
         kit.monotonic_us() - begun
       })
     })
@@ -232,7 +230,7 @@ fn h3(
   let port = decisions_postgres.port(env.store)
   list.each([10, 100, 1000], fn(size) {
     let assert Ok(made) =
-      kit.tx(env, decisions.recommend(desk, _, kit.proposal(point, kit.ana)))
+      kit.tx(env, kit.recommend(desk, _, kit.proposal(point, kit.ana)))
     // Assessments make up the entries the recommendation did not make.
     list.each(kit.int_range(size - list.length(made.entries)), fn(_) {
       let assert Ok(_) =
@@ -306,11 +304,7 @@ fn h4(env: kit.Env) -> Nil {
   let _ =
     collect(1000, 16, fn(_) {
       let assert Ok(_) =
-        kit.tx(env, decisions.recommend(
-          desk,
-          _,
-          kit.proposal(spec.name, subject),
-        ))
+        kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, subject)))
       Nil
     })
   let started = kit.monotonic_us()
@@ -339,11 +333,7 @@ fn h5(env: kit.Env, store: decisions_postgres.Store, held: kit.Spec) -> Nil {
   let made =
     collect(5000, 16, fn(_) {
       let assert Ok(_) =
-        kit.tx(env, decisions.recommend(
-          creating,
-          _,
-          kit.proposal(held.name, kit.ana),
-        ))
+        kit.tx(env, kit.recommend(creating, _, kit.proposal(held.name, kit.ana)))
       Nil
     })
   let ends = timestamp.add(start, duration.seconds(12))
@@ -395,7 +385,7 @@ fn h6(
         let assert Ok(share) = list.drop(shares, n) |> list.first
         list.each(share, fn(id) {
           let assert Ok(_) =
-            kit.tx(env, decisions.read(desk, _, occurrence: id))
+            kit.tx(env, decisions.read(desk, _, occurrence: kit.key_of(id)))
         })
       })
     let wall = kit.monotonic_us() - started
@@ -428,7 +418,7 @@ fn notify_latency(
     list.map(kit.int_range(300), fn(_) {
       let begun = kit.monotonic_us()
       let assert Ok(made) =
-        kit.tx(env, decisions.recommend(desk, _, kit.proposal(point, kit.ana)))
+        kit.tx(env, kit.recommend(desk, _, kit.proposal(point, kit.ana)))
       let returned = kit.monotonic_us()
       let assert Ok(change) = process.receive(changes, 5000)
       let assert True = change.occurrence == made.id

@@ -11,6 +11,7 @@ import decisions/vocabulary.{
 import decisions/wire
 import gleam/option.{None}
 import support/policies
+import support/proposing
 import support/world
 
 /// A point that proceeds on its own and releases to a tool that records
@@ -38,7 +39,7 @@ fn desk() -> Desk(String, Ordinary, Tx) {
 }
 
 fn proposal() {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("t", "1"),
     about: Subject("company", "x"),
     context: Manifest(refs: [Ref("m", "1", "1")], renderer: "r"),
@@ -61,7 +62,7 @@ fn proposal() {
 pub fn a_verb_that_fails_writes_nothing_test() {
   let db = world.new().db
   let assert Error(decisions.StoreFailed(_)) =
-    memory.transaction(db, decisions.recommend(desk(), _, proposal()))
+    memory.transaction(db, proposing.recommend(desk(), _, proposal()))
   assert memory.heads(db) == []
   assert world.all(db, "effects") == []
 }

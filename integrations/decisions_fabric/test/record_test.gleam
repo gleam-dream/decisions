@@ -217,7 +217,7 @@ pub fn a_contradicted_run_is_a_failed_attempt_without_reads_test() {
     memory.transaction(store, decisions.read_record(
       desk(),
       _,
-      key: admit_example.key(snapshot),
+      key: run_key(snapshot),
     ))
 }
 
@@ -247,7 +247,7 @@ pub fn a_failed_evidence_write_records_nothing_test() {
     memory.transaction(store, decisions.read_record(
       desk(),
       _,
-      key: admit_example.key(snapshot),
+      key: run_key(snapshot),
     ))
   assert writes(store) == 0
   // The same run admitted in another store names its two reads. Neither
@@ -378,4 +378,11 @@ pub fn a_failed_evidence_write_names_the_read_it_failed_on_test() {
   // The second read is the one whose write failed.
   assert read.kind == "balance" && read.id == beta
   assert reason == "the evidence store is full"
+}
+
+/// The run's key, as `admit_example.admit` keys its record.
+fn run_key(snapshot: run.Snapshot(answer)) -> decisions.Key {
+  let assert Ok(key) = decisions.key(admit_example.key(snapshot))
+    as "a run's key is a key"
+  key
 }

@@ -37,8 +37,8 @@ fn expectation(key: String, by: decisions.Deadline) -> decisions.Expectation {
   )
 }
 
-fn proposal(point: String, key: String, n: Int) -> decisions.Proposal(String) {
-  decisions.proposal(
+fn proposal(point: String, key: String, n: Int) -> kit.Proposed(String) {
+  kit.propose(
     trigger: Trigger("s22", key),
     about: Subject("person", key),
     context: Manifest(refs: [], renderer: "s22-1"),
@@ -109,13 +109,13 @@ fn audit(
 ) -> Result(#(Came, Int), String) {
   let port = decisions_postgres.port(env.store)
   let inspection = decisions_postgres.inspection()
-  let assert Ok(stored) = kit.within(env, port.load(_, key))
+  let assert Ok(stored) = kit.within(env, port.load(_, kit.key_of(key)))
   use entries <- result.try(
     list.try_map(stored, entry.from_stored(_, wire.text()))
     |> result.map_error(fn(e) { key <> " does not decode: " <> e }),
   )
   use record <- result.try(
-    kit.tx(env, decisions.read_record(desk, _, key:))
+    kit.tx(env, decisions.read_record(desk, _, key: kit.key_of(key)))
     |> result.map_error(fn(e) { key <> " does not fold: " <> string.inspect(e) }),
   )
   let kinds = list.map(entries, fn(e) { entry.kind(e.event) })
@@ -219,7 +219,7 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
         kit.tx(env, decisions.expect(
           desk,
           _,
-          key:,
+          key: kit.key_of(key),
           expectation: expectation(key, decisions.At(at)),
         ))
       #(key, at, attempt)
@@ -247,11 +247,12 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
               desk,
               _,
               attempt:,
-              with: decisions.Recommend(proposal(spec.name, key, r)),
+              with: decisions.Recommend(kit.bare(proposal(spec.name, key, r))),
             ))
             |> result.map(fn(standing) {
               case standing {
-                decisions.Recommended(known) -> "recommended:" <> known.id
+                decisions.Recommended(known) ->
+                  "recommended:" <> decisions.key_to_string(known.id)
                 other -> string.inspect(other)
               }
             })
@@ -283,13 +284,13 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
             kit.tx(env, decisions.withdraw_expectation(
               desk,
               _,
-              key:,
+              key: kit.key_of(key),
               reason: "withdrawn in the race",
             ))
             |> result.map(string.inspect)
             |> result.map_error(string.inspect)
           6 ->
-            kit.tx(env, decisions.attempt(desk, _, key:))
+            kit.tx(env, decisions.attempt(desk, _, key: kit.key_of(key)))
             |> result.map(string.inspect)
             |> result.map_error(string.inspect)
           _ ->
@@ -329,8 +330,13 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
   // give-up that left the key open. both 0.
   let ids =
     list.map(opened, fn(item) {
-      case kit.tx(env, decisions.read_record(desk, _, key: item.0)) {
-        Ok(decisions.Begun(known)) -> #(item.0, "recommended:" <> known.id)
+      case
+        kit.tx(env, decisions.read_record(desk, _, key: kit.key_of(item.0)))
+      {
+        Ok(decisions.Begun(known)) -> #(
+          item.0,
+          "recommended:" <> decisions.key_to_string(known.id),
+        )
         _ -> #(item.0, "none")
       }
     })
@@ -426,7 +432,7 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
     kit.tx(env, decisions.expect(
       desk,
       _,
-      key: a,
+      key: kit.key_of(a),
       expectation: expectation(a, decisions.Within(duration.hours(1))),
     ))
   let assert [Some(job)] = job_of(env, a)
@@ -451,7 +457,7 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
     kit.tx(env, decisions.expect(
       desk,
       _,
-      key: a,
+      key: kit.key_of(a),
       expectation: expectation(a, decisions.Within(duration.minutes(30))),
     ))
   let assert [Some(moved)] = job_of(env, a)
@@ -459,7 +465,12 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
   assert swept(env) == 0
   // A withdrawal removes it.
   let assert Ok(decisions.Ended(ending.Withdrawn("done"))) =
-    kit.tx(env, decisions.withdraw_expectation(desk, _, key: a, reason: "done"))
+    kit.tx(env, decisions.withdraw_expectation(
+      desk,
+      _,
+      key: kit.key_of(a),
+      reason: "done",
+    ))
   assert job_of(env, a) == []
   assert swept(env) == 0
   let assert Ok(#(Ended(ending.Withdrawn("done")), 1)) = audit(env, desk, a)
@@ -473,20 +484,20 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
     kit.tx(env, decisions.expect(
       desk,
       _,
-      key: b,
+      key: kit.key_of(b),
       expectation: expectation(b, decisions.At(deadline)),
     ))
   lose_job(env, b)
   kit.wait_for_store_clock(env, deadline)
   assert swept(env) == 1
   let assert Ok(decisions.Ended(ending.DeadlinePassed)) =
-    kit.tx(env, decisions.attempt(desk, _, key: b))
+    kit.tx(env, decisions.attempt(desk, _, key: kit.key_of(b)))
   assert job_of(env, b) == []
   let assert Ok(0) =
     decisions_postgres.deliver_due(pg, env.pool, wakers, limit: 10)
   let assert Ok(#(Ended(ending.DeadlinePassed), 0)) = audit(env, desk, b)
   let assert Ok(decisions.NothingDue) =
-    kit.tx(env, decisions.wake(desk, _, occurrence: b))
+    kit.tx(env, decisions.wake(desk, _, occurrence: kit.key_of(b)))
   // ADR 0045 over the whole schema: no pending row without a job.
   assert kit.scalar(
       env.db,

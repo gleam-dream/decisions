@@ -32,6 +32,7 @@ import decisions/ending
 import decisions/entry
 import decisions/internal/exact
 import decisions/item_policy
+import decisions/key.{type Key}
 import decisions/model.{type Failure, type Model, type Resolver}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{type Outcome, type Policy}
@@ -717,14 +718,21 @@ pub type ExportError {
   RenderFailed(reason: String)
   /// The archive cannot resolve a reference the record names.
   MissingContent(ref: Ref, failure: Failure)
-  /// The record, or the archive's reads, hold one read, by name and
-  /// argument, under two references that do not resolve to one content
-  /// (two contents, or one the archive cannot resolve): `first` and then
-  /// `second`, in the export's order. Two references that resolve to one
-  /// content are one read. References are compared before any read is
-  /// resolved, so this comes before `MissingContent`. A replay could not give
-  /// each of its readers what it received.
-  TwoContents(name: String, argument: String, first: Ref, second: Ref)
+  /// The record holds one read, by name and argument, under two references
+  /// that do not resolve to one content (two contents, or one the archive
+  /// cannot resolve): `first` and then `second`, in the export's order. The
+  /// store refuses to write such reads, so the record was not written by
+  /// the library, and no replay could give each of its readers what it
+  /// received. References are compared before any read is resolved, so
+  /// this comes before `MissingContent`.
+  CorruptRecord(name: String, argument: String, first: Ref, second: Ref)
+  /// The archive's reads name a read, by name and argument, that the
+  /// export already holds under `kept` (the record's reference, or one the
+  /// archive gave earlier), as `archive`, and the two do not resolve to one
+  /// content: they give two contents, or one of them does not resolve. Two
+  /// references that resolve to one content are one read. Checked after
+  /// the record's own reads, and before `MissingContent`.
+  ArchiveDisagrees(name: String, argument: String, kept: Ref, archive: Ref)
 }
 
 /// One training example: an occurrence as it was known at a stated time,
@@ -777,9 +785,10 @@ pub fn expansions(example: Example(o)) -> List(#(String, String)) {
 }
 
 /// Export an occurrence as it was known at `as_of`, resolving every input
-/// once. Every example replays exactly: an occurrence whose reads, with
-/// those the archive returns, hold one read with two contents is refused
-/// with `TwoContents`. Each read is in the example once, in the order
+/// once. Every example replays exactly: an occurrence whose own reads hold
+/// one read with two contents is refused with `CorruptRecord`, and an
+/// archive whose reads give a read the export holds another content, or
+/// none, with `ArchiveDisagrees`. Each read is in the example once, in the order
 /// first read: the abstaining stages', the recommendation's, then the
 /// archive's.
 pub fn example(
@@ -809,13 +818,23 @@ pub fn example(
   // content (a run reads a snapshot), and the archive naming a read the
   // record holds names it again, perhaps by the reference the library
   // gives it where the source gave its own.
-  use reads <- result.try(
+  use recorded <- result.try(
     vocabulary.abstained(explanation)
     |> list.flat_map(fn(stage) { vocabulary.received(stage.reads) })
     |> list.append(vocabulary.received(known.recommendation.reads))
-    |> list.append(archive.reads(vocabulary.answering(explanation)))
     |> list.unique
-    |> one_content_each(resolve),
+    |> one_content_each([], resolve, CorruptRecord),
+  )
+  use reads <- result.try(
+    archive.reads(vocabulary.answering(explanation))
+    |> list.unique
+    |> one_content_each(
+      list.reverse(recorded),
+      resolve,
+      fn(name, argument, kept, archive) {
+        ArchiveDisagrees(name:, argument:, kept:, archive:)
+      },
+    ),
   )
   use reads <- result.try(
     list.try_map(reads, fn(read) {
@@ -831,16 +850,19 @@ pub fn example(
   Ok(Example(as_of:, known:, prompt:, context:, reads:, expansions:))
 }
 
-/// Each read once, under the first reference that names it. References
-/// are compared first, and only two references to one name and argument
-/// are resolved: they are one read when both resolve to one content, and
-/// otherwise the first two that disagree are refused, also when one of
-/// them does not resolve, which says more than the missing content.
+/// Each read once, after those already `kept` (newest first), under the
+/// first reference that names it. References are compared first, and only
+/// two references to one name and argument are resolved: they are one read
+/// when both resolve to one content, and otherwise the first two that
+/// disagree are refused with `disagree`, also when one of them does not
+/// resolve, which says more than the missing content.
 fn one_content_each(
   reads: List(Ref),
+  kept: List(Ref),
   resolve: fn(Ref) -> Result(String, ExportError),
+  disagree: fn(String, String, Ref, Ref) -> ExportError,
 ) -> Result(List(Ref), ExportError) {
-  list.try_fold(reads, [], fn(kept, read) {
+  list.try_fold(reads, kept, fn(kept, read) {
     case
       list.find(kept, fn(one: Ref) {
         one.kind == read.kind && one.id == read.id
@@ -850,13 +872,7 @@ fn one_content_each(
       Ok(first) ->
         case resolve(first), resolve(read) {
           Ok(same), Ok(content) if same == content -> Ok(kept)
-          _, _ ->
-            Error(TwoContents(
-              name: read.kind,
-              argument: read.id,
-              first:,
-              second: read,
-            ))
+          _, _ -> Error(disagree(read.kind, read.id, first, read))
         }
     }
   })
@@ -1067,7 +1083,7 @@ pub fn example_to_json(
   let plain = fn(name: String, item: Json) { #(name, exact.from_json(item)) }
   value.Object([
     plain("format", json.string("decision-example.v2")),
-    plain("occurrence", json.string(known.id)),
+    plain("occurrence", json.string(key.to_string(known.id))),
     plain("point", json.string(known.point)),
     plain("as_of", wire.time(example.as_of)),
     plain("renderer", json.string(known.context.renderer)),
@@ -1291,7 +1307,7 @@ pub type Replay {
     tally: Tally,
     /// Occurrences the candidate could not answer, as
     /// `#(occurrence, failure)`: a read the record does not hold, for one.
-    unanswered: List(#(String, Failure)),
+    unanswered: List(#(Key, Failure)),
   )
 }
 
@@ -1353,7 +1369,7 @@ pub type BundleReplay {
     tally: BundleTally,
     /// Occurrences the candidate could not answer, as in `Replay`. They
     /// count nowhere in `tally`, not even in `proposed`.
-    unanswered: List(#(String, Failure)),
+    unanswered: List(#(Key, Failure)),
   )
 }
 
@@ -1437,10 +1453,11 @@ pub fn candidate_under(
   )
 }
 
-/// How triggers fared before a recommendation, for coverage: of the
-/// records read, how many began with an expectation (`decisions.expect`);
-/// how many of those were recommended before their expectation ended; how
-/// many ended before anything was recommended, by how they ended: a newer event superseded it, it lapsed
+/// How triggers fared before a recommendation, for coverage: how many
+/// records were read (`records`), every one of which began with an
+/// expectation; how many were recommended before their expectation ended;
+/// how many ended before anything was recommended, by how they ended: a
+/// newer event superseded it, it lapsed
 /// at its own deadline (the expiry written: a record lapsed by the clock
 /// whose wake-up has not run yet still counts as expected), the
 /// application withdrew it or gave up; and how many are still expected
@@ -1448,11 +1465,10 @@ pub fn candidate_under(
 /// good). A record counts by the ending before its recommendation also
 /// when a late recommendation came after it, so a withdrawal or a give-up
 /// is never hidden by a model that answered too late. The columns other
-/// than `expected` partition it: each expected record counts in exactly
-/// one.
+/// than `records` partition it: each record counts in exactly one.
 pub type Coverage {
   Coverage(
-    expected: Int,
+    records: Int,
     recommended_in_time: Int,
     superseded_before: Int,
     lapsed_before: Int,
@@ -1464,50 +1480,37 @@ pub type Coverage {
 
 /// Count `Coverage` over records read with `decisions.read_record`.
 pub fn coverage(records: List(decisions.Record(o))) -> Coverage {
-  let expected = fn(sum: Coverage, was: Bool) {
-    case was {
-      True -> Coverage(..sum, expected: sum.expected + 1)
-      False -> sum
-    }
-  }
   // A record counts by how its expectation ended before anything was
-  // recommended, whether or not a late recommendation came after.
-  // Only an expected record counts by its ending, and one recommended
-  // before any ending counts as recommended in time, so the columns
-  // partition `expected`.
-  let ended = fn(sum: Coverage, was: Bool, cause: Option(ending.ExpiryCause)) {
-    case was, cause {
-      False, _ -> sum
-      True, Some(ending.Superseded(_)) ->
+  // recommended, whether or not a late recommendation came after, and one
+  // recommended before any ending counts as recommended in time, so the
+  // columns partition `records`.
+  let ended = fn(sum: Coverage, cause: Option(ending.ExpiryCause)) {
+    case cause {
+      Some(ending.Superseded(_)) ->
         Coverage(..sum, superseded_before: sum.superseded_before + 1)
-      True, Some(ending.DeadlinePassed) | True, Some(ending.Recalled) ->
+      Some(ending.DeadlinePassed) | Some(ending.Recalled) ->
         Coverage(..sum, lapsed_before: sum.lapsed_before + 1)
-      True, Some(ending.Withdrawn(_)) ->
+      Some(ending.Withdrawn(_)) ->
         Coverage(..sum, withdrawn_before: sum.withdrawn_before + 1)
-      True, Some(ending.GaveUp(_)) ->
+      Some(ending.GaveUp(_)) ->
         Coverage(..sum, gave_up_before: sum.gave_up_before + 1)
-      True, None -> sum
+      None -> sum
     }
   }
   list.fold(records, Coverage(0, 0, 0, 0, 0, 0, 0), fn(sum, record) {
+    let sum = Coverage(..sum, records: sum.records + 1)
     case record {
-      decisions.Begun(known) -> {
-        let was = occurrence.was_expected(known)
-        let before = occurrence.ended_before(known)
-        let sum = expected(sum, was) |> ended(was, before)
-        case was, before {
-          True, None ->
+      decisions.Begun(known) ->
+        case occurrence.ended_before(known) {
+          None ->
             Coverage(..sum, recommended_in_time: sum.recommended_in_time + 1)
-          _, _ -> sum
+          before -> ended(sum, before)
         }
-      }
-      decisions.NotBegun(pending) -> {
-        let sum = expected(sum, True) |> ended(True, pending.ended)
+      decisions.NotBegun(pending) ->
         case pending.ended {
           None -> Coverage(..sum, still_expected: sum.still_expected + 1)
-          Some(_) -> sum
+          before -> ended(sum, before)
         }
-      }
     }
   })
 }

@@ -22,6 +22,7 @@ import gleam/time/timestamp
 import support/expecting
 import support/held
 import support/policies
+import support/proposing
 import support/refund.{Refund}
 import support/reply
 import support/world
@@ -128,7 +129,7 @@ pub fn defect_2_entries_are_stored_in_time_order_test() {
     })
   let times =
     list.map(memory.entries(w.db, waiting.id), fn(stored) { stored.at })
-  assert list.length(times) == 4
+  assert list.length(times) == 5
   assert list.sort(times, timestamp.compare) == times
 }
 
@@ -180,7 +181,12 @@ pub fn defect_4_one_unreadable_occurrence_does_not_stop_superseding_test() {
     reply.draft(w, "m3", "run-3", Manifest(refs: [], renderer: "reply-1"))
   memory.tamper(w.db, second.id, 1, "{\"not\":\"an entry\"}")
 
-  let assert Ok(decisions.Supersession(expired:, not_begun: [], unreadable:)) =
+  let assert Ok(decisions.Supersession(
+    expired:,
+    not_begun: [],
+    unreadable:,
+    corrupt: [],
+  )) =
     world.in_tx(w, decisions.happened(
       reply.desk(),
       _,
@@ -205,11 +211,11 @@ pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
     store.Port(
       ..base,
       load: fn(tx: Tx, id) {
-        world.push(tx, "calls", "load " <> id)
+        world.push(tx, "calls", "load " <> decisions.key_to_string(id))
         base.load(tx, id)
       },
       append: fn(tx: Tx, id, head, entries) {
-        world.push(tx, "calls", "append " <> id)
+        world.push(tx, "calls", "append " <> decisions.key_to_string(id))
         base.append(tx, id, head, entries)
       },
     )
@@ -221,7 +227,7 @@ pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
       over: logged,
     )
   let proposal =
-    decisions.proposal(
+    proposing.proposal(
       trigger: Trigger("ticket", "t5"),
       about: world.clinica,
       context: Manifest(refs: [], renderer: "refund-1"),
@@ -234,7 +240,7 @@ pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
       ),
     )
   let assert Ok(_) =
-    world.in_tx(w, decisions.recommend_once(desk, _, key: "refund-5", proposal:))
+    world.in_tx(w, proposing.recommend_once(desk, _, key: "refund-5", proposal:))
   assert world.all(w.db, "calls") == ["load refund-5", "append refund-5"]
 }
 
@@ -351,10 +357,10 @@ pub fn defect_9_a_changed_read_is_flagged_test() {
   let desk = refund.desk(ask())
   let read = Ref("balance", "clinica-x", "r1")
   let assert Ok(waiting) =
-    world.in_tx(w, decisions.recommend(
+    world.in_tx(w, proposing.recommend(
       desk,
       _,
-      decisions.proposal(
+      proposing.proposal(
         trigger: Trigger("ticket", "t9"),
         about: world.clinica,
         context: Manifest(
@@ -480,9 +486,14 @@ pub fn a_failed_attempt_is_on_the_record_test() {
   let assert Ok(after_two) = attempt(model.Raised("crashed"))
   assert expecting.next(after_two) == 3
   let assert Error(decisions.NotRecommended([_, second])) =
-    world.in_tx(w, decisions.read(desk, _, occurrence: "refund-11"))
+    world.in_tx(w, decisions.read(
+      desk,
+      _,
+      occurrence: proposing.key_of("refund-11"),
+    ))
   assert second.failure == model.failure(model.Raised("crashed"))
-  let assert Ok(head) = list.key_find(memory.heads(w.db), "refund-11")
+  let assert Ok(head) =
+    list.key_find(memory.heads(w.db), proposing.key_of("refund-11"))
   assert head.status == store.Pending
 
   let assert Ok(recommended) =
@@ -490,7 +501,7 @@ pub fn a_failed_attempt_is_on_the_record_test() {
       desk,
       _,
       key: "refund-11",
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger("ticket", "t11"),
         about: world.clinica,
         context: Manifest(refs: [], renderer: "refund-1"),
@@ -510,5 +521,5 @@ pub fn a_failed_attempt_is_on_the_record_test() {
 
   // Once something is recommended, a late failure is not recorded.
   let assert Ok(decisions.Recommended(_)) = attempt(model.Raised("late"))
-  assert list.length(memory.entries(w.db, "refund-11")) == 5
+  assert list.length(memory.entries(w.db, proposing.key_of("refund-11"))) == 5
 }

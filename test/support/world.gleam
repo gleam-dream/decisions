@@ -6,6 +6,7 @@
 
 import decisions.{type Card, type Desk, type Ordinary, type Refusal}
 import decisions/conformance
+import decisions/key.{type Key}
 import decisions/memory.{type Memory, type Tx}
 import decisions/model.{type Sources, Sources}
 import decisions/occurrence.{type Occurrence}
@@ -110,13 +111,14 @@ pub fn invariants_hold(world: World, audits: List(testing.Audit(Tx))) -> Nil {
 pub fn deliver_due(
   world: World,
   wakers: List(
-    #(String, fn(Tx, String) -> Result(option.Option(Timestamp), Refusal)),
+    #(String, fn(Tx, Key) -> Result(option.Option(Timestamp), Refusal)),
   ),
 ) -> Int {
   let due = memory.take_due(world.db)
   list.each(due, fn(wake) {
     let assert Ok(waker) = list.key_find(wakers, wake.point)
-    case in_tx(world, waker(_, wake.occurrence)) {
+    let assert Ok(id) = key.new(wake.occurrence) as "a wake-up's id is a key"
+    case in_tx(world, waker(_, id)) {
       Ok(None) -> Nil
       Ok(Some(until)) -> memory.snooze(world.db, wake, until)
       Error(refusal) ->
@@ -235,7 +237,7 @@ pub fn unchanged(ref: Ref) -> String {
 pub fn open(
   desk: Desk(o, k, Tx),
   tx: Tx,
-  id: String,
+  id: Key,
   validator: Validator,
 ) -> Result(Card(o), Refusal) {
   decisions.open(desk, tx, occurrence: id, by: validator, latest: unchanged)
@@ -245,7 +247,7 @@ pub fn open(
 pub fn open_and_decide(
   desk: Desk(o, Ordinary, Tx),
   tx: Tx,
-  id: String,
+  id: Key,
   validator: Validator,
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
@@ -253,7 +255,7 @@ pub fn open_and_decide(
   decisions.decide(desk, tx, card, verdict)
 }
 
-pub fn read(world: World, desk: Desk(o, k, Tx), id: String) -> Occurrence(o) {
+pub fn read(world: World, desk: Desk(o, k, Tx), id: Key) -> Occurrence(o) {
   let assert Ok(known) = in_tx(world, decisions.read(desk, _, occurrence: id))
   known
 }

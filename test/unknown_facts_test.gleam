@@ -11,9 +11,10 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import gleam/option.{None}
+import support/proposing
 
-fn proposal(signals: vocabulary.Facts) -> decisions.Proposal(String) {
-  decisions.proposal(
+fn proposal(signals: vocabulary.Facts) -> proposing.Proposed(String) {
+  proposing.proposal(
     trigger: Trigger("message", "1"),
     about: Subject("person", "ana"),
     context: Manifest(refs: [], renderer: "r"),
@@ -61,7 +62,7 @@ fn risky_desk() -> decisions.Desk(String, decisions.Ordinary, memory.Tx) {
 pub fn a_missing_signal_asks_a_person_test() {
   let db = memory.new()
   let assert Ok(made) =
-    memory.transaction(db, decisions.recommend(risky_desk(), _, proposal([])))
+    memory.transaction(db, proposing.recommend(risky_desk(), _, proposal([])))
   assert made.status == occurrence.Awaiting(eligible: AnyoneHolding("risk"))
 }
 
@@ -69,7 +70,7 @@ pub fn a_missing_signal_asks_a_person_test() {
 /// policy: the recommendation is refused.
 pub fn a_mistyped_signal_is_refused_test() {
   let db = memory.new()
-  assert memory.transaction(db, decisions.recommend(
+  assert memory.transaction(db, proposing.recommend(
       risky_desk(),
       _,
       proposal([#("risk", Text("0.9"))]),
@@ -88,7 +89,7 @@ pub fn a_mistyped_signal_is_refused_test() {
 pub fn a_known_low_risk_proceeds_test() {
   let db = memory.new()
   let assert Ok(made) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       risky_desk(),
       _,
       proposal([fact.set(risk(), 0.1)]),

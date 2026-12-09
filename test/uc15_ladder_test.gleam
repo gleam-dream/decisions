@@ -21,6 +21,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/classify
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 /// What a careful person writes. The cascade differs from it exactly when
@@ -67,11 +68,11 @@ fn key(n: Int) -> String {
 /// Stage 1 only: Caio classifies by hand.
 fn by_hand(w: World, n: Int) -> Occurrence(String) {
   let assert Ok(done) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       classify.desk(version(1)),
       _,
       key: key(n),
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger(kind: "transaction", id: int.to_string(n)),
         about: world.clinica,
         context: classify.context(n),
@@ -93,11 +94,11 @@ fn arrive(w: World, policy: Policy, n: Int) -> Occurrence(String) {
   let assert Ok(recommendation) =
     model.run(classify.cascade(), classify.context(n), classify.sources())
   let assert Ok(arrived) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       classify.desk(policy),
       _,
       key: key(n),
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger(kind: "transaction", id: int.to_string(n)),
         about: world.clinica,
         context: classify.context(n),
@@ -112,7 +113,8 @@ fn caio(w: World, policy: Policy, id: String, n: Int) -> Occurrence(String) {
   let assert Ok(decided) =
     world.in_tx(w, fn(tx) {
       let desk = classify.desk(policy)
-      let assert Ok(card) = world.open(desk, tx, id, world.caio)
+      let assert Ok(card) =
+        world.open(desk, tx, proposing.key_of(id), world.caio)
       decisions.decide(
         desk,
         tx,
@@ -153,7 +155,7 @@ pub fn one_point_climbs_from_no_model_to_sampled_and_back_test() {
   let assisted =
     list.map(world.numbers(41, 59), fn(n) {
       let arrived = arrive(w, version(2), n)
-      caio(w, version(2), arrived.id, n)
+      caio(w, version(2), decisions.key_to_string(arrived.id), n)
     })
   let tally = learning.total(learning.tally(assisted))
   assert #(tally.agreed, tally.judged) == #(16, 19)
@@ -174,14 +176,14 @@ pub fn one_point_climbs_from_no_model_to_sampled_and_back_test() {
 
   // The occurrence that waited under version 2 is decided as version 2
   // left it, though version 3 is now published.
-  let late = caio(w, version(3), left_waiting.id, 60)
+  let late = caio(w, version(3), decisions.key_to_string(left_waiting.id), 60)
   assert late.policy_version == Some(2)
   let assert occurrence.Released(..) = late.status
 
   // 4. Demotion. What proved true arrives for everything that proceeded.
   let assessed =
     list.map(proceeded, fn(o) {
-      let assert Ok(n) = int.parse(string_after(o.id))
+      let assert Ok(n) = int.parse(string_after(decisions.key_to_string(o.id)))
       let assert occurrence.Released(final:, ..) = o.status
       let assert Ok(known) =
         world.in_tx(w, decisions.assess(
@@ -193,7 +195,7 @@ pub fn one_point_climbs_from_no_model_to_sampled_and_back_test() {
               True -> Right
               False -> Wrong(truth: Some(truth(n)))
             },
-            evidence: Ref("audit", o.id, "1"),
+            evidence: Ref("audit", decisions.key_to_string(o.id), "1"),
             source: "audit",
             known_at: far,
           ),

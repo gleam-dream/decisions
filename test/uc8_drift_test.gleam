@@ -75,7 +75,8 @@ pub fn a_stale_draft_is_refused_and_the_follow_on_reads_the_current_world_test()
 
   // Settling admitted one notice. The run that follows builds its context
   // from the current world, never from the waiting run's view.
-  assert memory.notices(w.db) == [Notice("reply.draft", drafted.id)]
+  assert memory.notices(w.db)
+    == [Notice("reply.draft", decisions.key_to_string(drafted.id))]
   let follow_on = build_context(w.db, "m1")
   assert follow_on.refs
     == [Ref("profile", "ana", "2"), Ref("message", "m1", "1")]

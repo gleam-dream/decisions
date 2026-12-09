@@ -16,6 +16,7 @@ import decisions/vocabulary.{
 import decisions_usage/clinic.{type Refund, Refund}
 import decisions_usage/first_point
 import gleam/result
+import gleam/time/duration
 
 /// What the billing model needs to decide a refund.
 pub type Dossier {
@@ -92,7 +93,7 @@ pub fn recorded(tx: Tx) -> fn(Ref) -> Result(String, model.Failure) {
 /// page renders, with each input as read and what changed since.
 pub fn card(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   latest: fn(Ref) -> String,
 ) -> Result(#(Dossier, View(Refund)), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
@@ -140,16 +141,21 @@ pub fn run() -> #(Dossier, List(view.Item)) {
       live(store, fn() { Ok("overdue 80.00") }),
     )
   let assert Ok(waiting) =
-    memory.transaction(store, decisions.recommend(
-      first_point.desk(),
-      _,
-      decisions.proposal(
-        trigger: Trigger(kind: "message", id: "m-ana-3"),
-        about: clinic.ana,
-        context:,
-        recommending: recommendation,
-      ),
-    ))
+    memory.transaction(store, fn(tx) {
+      use key <- result.try(decisions.new_key(first_point.desk(), tx))
+      decisions.recommend_once(
+        first_point.desk(),
+        tx,
+        key:,
+        expectation: decisions.expectation(
+          trigger: Trigger(kind: "message", id: "m-ana-3"),
+          about: clinic.ana,
+          recommend_by: decisions.Within(duration.hours(24)),
+        ),
+        proposal: decisions.proposal(context:, recommending: recommendation),
+      )
+      |> result.try(decisions.once_occurrence)
+    })
   let assert occurrence.Awaiting(_) = waiting.status
   // The balance is paid after the model read it.
   let latest = fn(ref: Ref) {

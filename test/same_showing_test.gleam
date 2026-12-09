@@ -2,6 +2,7 @@
 //// return their latest showing again, or record a new one.
 
 import decisions
+import decisions/key.{type Key}
 import decisions/memory.{type Tx}
 import decisions/vocabulary.{type Manifest, type Ref, Approve, Manifest, Ref}
 import gleam/option.{None, Some}
@@ -20,7 +21,7 @@ fn latest(tx: Tx) -> fn(Ref) -> String {
   }
 }
 
-fn open(w: world.World, id: String, validator) {
+fn open(w: world.World, id: Key, validator) {
   world.in_tx(w, fn(tx) {
     decisions.open(
       reply.desk(),
@@ -32,7 +33,7 @@ fn open(w: world.World, id: String, validator) {
   })
 }
 
-fn showing(w: world.World, id: String, validator) {
+fn showing(w: world.World, id: Key, validator) {
   let current = world.read(w, reply.desk(), id)
   let assert Ok(answer) =
     world.in_tx(w, fn(tx) {

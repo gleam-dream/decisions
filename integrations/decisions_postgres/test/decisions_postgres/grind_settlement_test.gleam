@@ -90,7 +90,7 @@ pub fn a_settlement_reports_in_grinds_transaction_test() {
           decisions.report(
             desk,
             tx,
-            occurrence: abandoned.input(job),
+            occurrence: kit.key_of(abandoned.input(job)),
             effect: Uncertain(reason),
           )
           |> result.map_error(decisions.describe),
@@ -104,11 +104,14 @@ pub fn a_settlement_reports_in_grinds_transaction_test() {
   }
   use env <- kit.run_configured(name, store, kit.options(), configure)
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(grind.Inserted(handle)) =
     grind.submit(
       env.jobs,
-      job.new(pay_worker(fn(_, _) { Error("unused") }), released.id),
+      job.new(
+        pay_worker(fn(_, _) { Error("unused") }),
+        decisions.key_to_string(released.id),
+      ),
     )
   let job = job.id(handle)
   // One replay, then the next abandonment holds the job uncertain.

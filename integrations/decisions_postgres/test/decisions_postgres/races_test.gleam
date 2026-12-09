@@ -28,7 +28,7 @@ pub fn forty_verdicts_eight_wakes_and_a_supersession_test() {
   list.each(kit.int_range(5), fn(_) {
     let subject = vocabulary.Subject("person", kit.tag("ana"))
     let assert Ok(waiting) =
-      kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, subject)))
+      kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, subject)))
     let id = waiting.id
     let results =
       kit.race(49, 30_000, fn(n) {
@@ -41,7 +41,13 @@ pub fn forty_verdicts_eight_wakes_and_a_supersession_test() {
             }
             #(
               "verdict",
-              kit.tx(env, kit.open_and_decide(desk, _, id, validator, verdict))
+              kit.tx(env, kit.open_and_decide(
+                desk,
+                _,
+                decisions.key_to_string(id),
+                validator,
+                verdict,
+              ))
                 |> result_kind,
             )
           }
@@ -65,7 +71,7 @@ pub fn forty_verdicts_eight_wakes_and_a_supersession_test() {
     })
     assert list.all(results, fn(r) { r.1 != "store" })
     let assert Ok(known) = kit.tx(env, decisions.read(desk, _, occurrence: id))
-    let effects = kit.effects_of(env.db, id)
+    let effects = kit.effects_of(env.db, decisions.key_to_string(id))
     case known.status {
       occurrence.Released(..) -> {
         assert won == 1
@@ -112,12 +118,12 @@ pub fn concurrent_recommend_once_makes_one_occurrence_test() {
     let proposal = kit.proposal(spec.name, kit.ana)
     let results =
       kit.race(8, 30_000, fn(_) {
-        kit.tx(env, decisions.recommend_once(desk, _, key:, proposal:))
+        kit.tx(env, kit.recommend_once(desk, _, key:, proposal:))
       })
     assert list.all(results, fn(result) {
       case result {
         Ok(found) ->
-          found.id == key
+          found.id == kit.key_of(key)
           && case found.status {
             occurrence.Released(..) -> True
             _ -> False
@@ -152,7 +158,7 @@ pub fn withdraw_races_the_wake_up_test() {
   let endings =
     list.map(kit.int_range(100), fn(_) {
       let assert Ok(held) =
-        kit.tx(env, decisions.recommend(
+        kit.tx(env, kit.recommend(
           desk,
           _,
           kit.own_act(spec.name, by: "caio", about: kit.ana),
@@ -186,7 +192,7 @@ pub fn withdraw_races_the_wake_up_test() {
         })
       let assert Ok(known) =
         kit.tx(env, decisions.read(desk, _, occurrence: held.id))
-      let effects = kit.effects_of(env.db, held.id)
+      let effects = kit.effects_of(env.db, decisions.key_to_string(held.id))
       case known.status {
         occurrence.Withdrawn(_) -> {
           assert effects == 0
@@ -217,11 +223,7 @@ pub fn supersede_against_decide_never_deadlocks_test() {
     let ids =
       list.map(kit.int_range(10), fn(_) {
         let assert Ok(waiting) =
-          kit.tx(env, decisions.recommend(
-            desk,
-            _,
-            kit.proposal(spec.name, subject),
-          ))
+          kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, subject)))
         waiting.id
       })
     let results =
@@ -231,7 +233,7 @@ pub fn supersede_against_decide_never_deadlocks_test() {
             kit.tx(env, kit.open_and_decide(
               desk,
               _,
-              id,
+              decisions.key_to_string(id),
               kit.finance("v" <> int.to_string(n)),
               Approve,
             ))

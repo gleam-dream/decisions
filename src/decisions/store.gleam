@@ -32,6 +32,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/ending.{type Ending}
+import decisions/key.{type Key}
 import decisions/model.{type Cause}
 import decisions/vocabulary.{type Ref, type Stop, type Subject}
 import gleam/option.{type Option, None, Some}
@@ -91,9 +92,29 @@ pub type Head {
 
 /// The failed attempts on a record that has any: how many, at least one,
 /// and the cause of the last. One value, so a head cannot hold a count
-/// without a cause or a cause without a count.
-pub type Failures {
+/// without a cause or a cause without a count, and opaque, so it cannot
+/// count none: every store keeps the same heads.
+pub opaque type Failures {
   Failures(count: Int, last: Cause)
+}
+
+/// Failed attempts: `count` of them, the last failed with `last`. Refused
+/// for a count below one: a record with no failed attempt has none.
+pub fn failures(count count: Int, last last: Cause) -> Result(Failures, Nil) {
+  case count >= 1 {
+    True -> Ok(Failures(count:, last:))
+    False -> Error(Nil)
+  }
+}
+
+/// How many attempts failed: at least one.
+pub fn failure_count(failures: Failures) -> Int {
+  failures.count
+}
+
+/// The cause of the last failed attempt.
+pub fn last_failure(failures: Failures) -> Cause {
+  failures.last
 }
 
 /// How many attempts failed: 0 when none did.
@@ -293,13 +314,13 @@ pub type Port(tx) {
     /// must not create a row, head or anything else `waiting` or an
     /// inspection could see; the lock alone must last until the
     /// transaction ends.
-    load: fn(tx, String) -> Result(List(Stored), StoreError),
+    load: fn(tx, Key) -> Result(List(Stored), StoreError),
     /// Append entries after the last one and replace the head. The first
     /// entry has `seq` 1 and each next one the next number. The store
     /// refuses with `Conflict` a sequence number it already holds, a gap,
     /// and a second `released` entry for one occurrence. Entries are never
     /// changed or removed.
-    append: fn(tx, String, Head, List(Stored)) -> Result(Nil, StoreError),
+    append: fn(tx, Key, Head, List(Stored)) -> Result(Nil, StoreError),
     /// The ids of a point's occurrences about a subject whose head status
     /// is `Pending`, `Recommended`, `Awaiting` or `Held` (`is_waiting`):
     /// records that have not begun, and occurrences nothing of which has
@@ -312,10 +333,10 @@ pub type Port(tx) {
     /// Replace every pending wake-up of a point's occurrence with one at
     /// each of these times. An empty list cancels them all. A wake-up the
     /// store already delivered is not affected.
-    schedule: fn(tx, String, String, List(Timestamp)) -> Result(Nil, StoreError),
+    schedule: fn(tx, String, Key, List(Timestamp)) -> Result(Nil, StoreError),
     /// Admit a durable notice that a point's occurrence settled. The desk
     /// calls it once per occurrence.
-    settled: fn(tx, String, String) -> Result(Nil, StoreError),
+    settled: fn(tx, String, Key) -> Result(Nil, StoreError),
     /// Run `body` inside a savepoint. When it returns `Error`, everything
     /// it wrote is undone and the transaction stays usable; when it
     /// returns `Ok`, its writes stay. The outer `Result` is the savepoint's
@@ -348,7 +369,7 @@ pub type Inspection(tx) {
     /// The ids of every record of a point, in any order.
     occurrences: fn(tx, String) -> Result(List(String), StoreError),
     /// The head of a record, `None` when there is none.
-    head: fn(tx, String) -> Result(Option(Head), StoreError),
+    head: fn(tx, Key) -> Result(Option(Head), StoreError),
     /// Every pending wake-up.
     wakes: fn(tx) -> Result(List(Wake), StoreError),
     /// Every settlement notice admitted, in the order admitted.

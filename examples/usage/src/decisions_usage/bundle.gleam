@@ -25,6 +25,7 @@ import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import json/blueprint/codec
 
 /// What the deployer can be told to do. A command is data: nothing runs
@@ -151,10 +152,13 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
     memory.transaction(store, decisions.recommend_once(
       plans(),
       _,
-      key: "deploy-9",
-      proposal: decisions.proposal(
+      key: clinic.key("deploy-9"),
+      expectation: decisions.expectation(
         trigger: Trigger(kind: "build", id: "9"),
         about: Subject(kind: "service", id: "api"),
+        recommend_by: decisions.Within(duration.hours(24)),
+      ),
+      proposal: decisions.proposal(
         context: Manifest(refs: [], renderer: "deploy-1"),
         recommending: Recommendation(
           output: proposed,
@@ -171,7 +175,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
         decisions.open(
           plans(),
           tx,
-          occurrence: "deploy-9",
+          occurrence: clinic.key("deploy-9"),
           by: rita,
           latest: fn(ref) { ref.revision },
         ),

@@ -6,6 +6,7 @@
 //// of a real deadlock and a real serialization failure.
 
 import decisions
+import decisions/key
 import decisions/occurrence
 import decisions/store.{Head, Stored}
 import decisions/vocabulary.{Approve}
@@ -64,10 +65,10 @@ pub fn a_follower_that_raises_is_counted_and_set_aside_test() {
   let #(aside, watch) = watch_aside(spec.name)
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(record) = process.receive(aside, 15_000)
   let _ = sinal.detach(watch)
-  assert record.occurrence == released.id
+  assert record.occurrence == decisions.key_to_string(released.id)
   assert string.contains(record.reason, "the follower broke")
   let assert True =
     kit.eventually(5000, fn() {
@@ -97,10 +98,10 @@ pub fn a_notice_snoozed_to_its_limit_is_set_aside_test() {
   let #(aside, watch) = watch_aside(spec.name)
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(record) = process.receive(aside, 20_000)
   let _ = sinal.detach(watch)
-  assert record.occurrence == released.id
+  assert record.occurrence == decisions.key_to_string(released.id)
   assert string.contains(record.reason, "delivered again 2 times")
   assert attempts_of(env, "decisions.settlement") <= 1
 }
@@ -121,7 +122,7 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
   let #(other_name, other_store) = kit.store()
   let other = kit.start(other_name, other_store, kit.options(), [], [], None)
   let assert Ok(waiting) =
-    kit.tx(other, decisions.recommend(
+    kit.tx(other, kit.recommend(
       kit.desk(other_store, held),
       _,
       kit.proposal(held.name, kit.ana),
@@ -137,7 +138,7 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
       "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'swept')",
     )
     |> pog.parameter(pog.text("follow:" <> spec.name))
-    |> pog.parameter(pog.text(id))
+    |> pog.parameter(pog.text(decisions.key_to_string(id)))
     |> pog.execute(decisions_postgres.connection(tx))
     |> result.replace(Nil)
     |> result.map_error(fn(_) { decisions.ApplicationFailed("insert failed") })
@@ -152,7 +153,7 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
   let settled =
     list.map(kit.int_range(3), fn(_) {
       let assert Ok(made) =
-        kit.tx(env, decisions.recommend(
+        kit.tx(env, kit.recommend(
           unfollowed_desk,
           _,
           kit.proposal(spec.name, kit.ana),
@@ -164,13 +165,13 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
     pog.query(
       "UPDATE decisions_wakes SET job_id = NULL WHERE occurrence_id = $1",
     )
-    |> pog.parameter(pog.text(waiting.id))
+    |> pog.parameter(pog.text(decisions.key_to_string(waiting.id)))
     |> pog.execute(env.db)
   // No job exists in this runtime for either, so nothing can deliver them.
   assert kit.jobs(env, "decisions.settlement") == []
   assert kit.jobs(env, "decisions.wake") == []
   assert kit.effects(env.db, "follow:" <> spec.name) == 0
-  assert kit.effects_of(env.db, waiting.id) == 0
+  assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 0
   let assert Ok(swept) = decisions_postgres.sweep(followed, env.pool)
   assert swept.notices == 3
   // The tables are shared by every test in this database, each with its
@@ -184,13 +185,15 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
     kit.scalar(
       env.db,
       "SELECT count(*) FROM test_effects WHERE occurrence = $1 AND key = 'swept'",
-      [pog.text(id)],
+      [pog.text(decisions.key_to_string(id))],
       decode.int,
     )
     == 1
   })
   let assert True =
-    kit.eventually(10_000, fn() { kit.effects_of(env.db, waiting.id) == 1 })
+    kit.eventually(10_000, fn() {
+      kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 1
+    })
   // No notice is left without a job.
   let assert Ok(again) = decisions_postgres.sweep(followed, env.pool)
   assert again.notices == 0
@@ -212,7 +215,7 @@ pub fn settled_since_never_skips_a_late_commit_test() {
     let _ =
       decisions_postgres.transaction(env.pool, fn(tx) {
         let assert Ok(early) =
-          decisions.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
+          kit.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
         let release = process.new_subject()
         process.send(holding, #(early.id, release))
         let _ = process.receive(release, 10_000)
@@ -224,7 +227,7 @@ pub fn settled_since_never_skips_a_late_commit_test() {
   let assert Ok(#(early, release)) = process.receive(holding, 5000)
   // A later transaction settles B and commits first.
   let assert Ok(late) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let read = fn(after) {
     let assert Ok(page) =
       queue.settled_since(env.pool, point: spec.name, since:, limit: 10, after:)
@@ -257,17 +260,11 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
   let desk = kit.desk(store, spec)
   let long_desk = kit.desk(store, long_point)
   use env <- kit.run(name, store, kit.options(), [], [])
-  let key = string.repeat("k", decisions_postgres.max_name_bytes + 1)
+  let long = string.repeat("k", key.max_bytes + 1)
+  // A key longer than the store keeps is no key: it never reaches it.
+  assert decisions.key(long) == Error(key.KeyTooLong(bytes: key.max_bytes + 1))
   let assert Error(decisions_postgres.Conflict(detail)) =
-    kit.tx(env, decisions.recommend_once(
-      desk,
-      _,
-      key:,
-      proposal: kit.proposal(spec.name, kit.ana),
-    ))
-  assert string.contains(detail, "at most 255")
-  let assert Error(decisions_postgres.Conflict(detail)) =
-    kit.tx(env, decisions.recommend(
+    kit.tx(env, kit.recommend(
       long_desk,
       _,
       kit.proposal(long_point.name, kit.ana),
@@ -275,10 +272,10 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
   assert string.contains(detail, "the point name")
   // At the limit it is kept.
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
-      key: string.repeat("k", decisions_postgres.max_name_bytes),
+      key: string.repeat("k", key.max_bytes),
       proposal: kit.proposal(spec.name, kit.ana),
     ))
   // The database refuses it too, whoever writes.
@@ -286,11 +283,12 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
     pog.query(
       "INSERT INTO decisions_occurrences
          (id, point, subject_kind, subject_id, status, awaiting, approved,
-          may_not_decide, arrived, review_pending, last_seq, attempts)
+          may_not_decide, arrived, review_pending, last_seq, attempts,
+          first_trigger)
        VALUES ($1, 'p', 'person', 'ana', 'recommended', '{}', '{}', '{}',
-               clock_timestamp(), false, 1, 0)",
+               clock_timestamp(), false, 1, 0, '{}')",
     )
-    |> pog.parameter(pog.text(key))
+    |> pog.parameter(pog.text(long))
     |> pog.execute(env.db)
   assert constraint == "decisions_occurrences_id_length"
 }
@@ -318,19 +316,28 @@ pub fn an_append_with_no_entries_replaces_the_head_test() {
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, first, [Stored(1, at, "recommended", "{}")]),
+      port.append(_, kit.key_of(id), first, [
+        Stored(
+          1,
+          at,
+          "recommended",
+          "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}",
+        ),
+      ]),
     )
   let second = Head(..first, status: store.Awaiting, awaiting: ["finance"])
-  let assert Ok(Nil) = kit.within(env, port.append(_, id, second, []))
+  let assert Ok(Nil) =
+    kit.within(env, port.append(_, kit.key_of(id), second, []))
   let assert Ok(Some(head)) =
-    kit.within(env, decisions_postgres.inspection().head(_, id))
+    kit.within(env, decisions_postgres.inspection().head(_, kit.key_of(id)))
   assert head == second
-  let assert Ok([_]) = kit.within(env, port.load(_, id))
+  let assert Ok([_]) = kit.within(env, port.load(_, kit.key_of(id)))
   // No record and no entries: nothing to replace, nothing written.
   let absent = kit.tag("absent")
-  let assert Ok(Nil) = kit.within(env, port.append(_, absent, first, []))
+  let assert Ok(Nil) =
+    kit.within(env, port.append(_, kit.key_of(absent), first, []))
   let assert Ok(None) =
-    kit.within(env, decisions_postgres.inspection().head(_, absent))
+    kit.within(env, decisions_postgres.inspection().head(_, kit.key_of(absent)))
 }
 
 /// G7: an application role that does not own the tables, with the grants
@@ -358,7 +365,7 @@ pub fn an_application_role_cannot_rewrite_the_record_test() {
   let spec = kit.Spec(..kit.spec("app_role"), execute: fn(_, _) { Ok(Nil) })
   let desk = kit.desk(store, spec)
   let assert Ok(waiting) =
-    decisions_postgres.transaction(app, decisions.recommend(
+    decisions_postgres.transaction(app, kit.recommend(
       desk,
       _,
       kit.proposal(spec.name, kit.ana),
@@ -367,7 +374,7 @@ pub fn an_application_role_cannot_rewrite_the_record_test() {
     decisions_postgres.transaction(app, kit.open_and_decide(
       desk,
       _,
-      waiting.id,
+      decisions.key_to_string(waiting.id),
       kit.finance("bia"),
       Approve,
     ))
@@ -397,7 +404,7 @@ pub fn a_deadlock_and_a_serialization_failure_are_contention_test() {
   let port = decisions_postgres.port(store)
   let make = fn() {
     let assert Ok(made) =
-      kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+      kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
     made.id
   }
   let x = make()

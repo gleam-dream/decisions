@@ -81,9 +81,11 @@ this order:
 (region `postgres-wiring`), and `wiring_test` runs it.
 
 The tables are named without a schema and resolved through the connection's
-`search_path`. An occurrence id (a `recommend_once` key) and a point name are
-at most 255 bytes (`max_name_bytes`); a longer one is refused with
-`Conflict`.
+`search_path`. An occurrence id and a point name are at most 255 bytes
+(`decisions/key.max_bytes`); a longer point name is refused with `Conflict`.
+A record's key is a `decisions.Key`, which already holds no more than that
+and no NUL, and every row of `decisions_postgres/queue` and every live change
+names its record by one.
 
 ### Lock waits and pog's 5-second checkout
 

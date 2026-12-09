@@ -87,7 +87,10 @@ pub fn admit(
     decisions_fabric.received(snapshot, reads:)
     |> result.replace_error("the run has not finished"),
   )
-  let key = key(snapshot)
+  use key <- result.try(
+    decisions.key(key(snapshot))
+    |> result.replace_error("the run's key is no key"),
+  )
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
   memory.transaction(store, fn(tx) {
@@ -119,8 +122,6 @@ pub fn admit(
         let outcome = case admission {
           decisions_fabric.Recommend(recommendation) ->
             decisions.Recommend(decisions.proposal(
-              trigger:,
-              about:,
               context:,
               recommending: recommendation,
             ))

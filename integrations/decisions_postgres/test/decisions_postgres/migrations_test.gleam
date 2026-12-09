@@ -3,7 +3,6 @@
 //// statements, and the constraints name exactly the core's entry kinds and
 //// head statuses.
 
-import decisions
 import decisions/ending
 import decisions/entry
 import decisions/model
@@ -158,13 +157,13 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      failures: Some(store.Failures(count: 1, last: failure.cause)),
+      failures: option.from_result(store.failures(count: 1, last: failure.cause)),
     )
   let port = decisions_postgres.port(env.store)
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, failed, [
+      port.append(_, kit.key_of(id), failed, [
         Stored(
           1,
           at,
@@ -174,7 +173,7 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
         Stored(2, at, "attempt_failed", "{}"),
       ]),
     )
-  assert decisions_postgres.head(env.pool, id) == Ok(Some(failed))
+  assert decisions_postgres.head(env.pool, kit.key_of(id)) == Ok(Some(failed))
   let gave_up =
     Head(
       ..failed,
@@ -184,9 +183,9 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, gave_up, [Stored(3, at, "expired", "{}")]),
+      port.append(_, kit.key_of(id), gave_up, [Stored(3, at, "expired", "{}")]),
     )
-  assert decisions_postgres.head(env.pool, id) == Ok(Some(gave_up))
+  assert decisions_postgres.head(env.pool, kit.key_of(id)) == Ok(Some(gave_up))
 }
 
 /// Whatever an entry can store, the append takes as a record's first
@@ -198,7 +197,7 @@ pub fn a_first_entry_holding_a_nul_is_appended_test() {
   let spec = kit.spec("nul_first")
   let desk = kit.desk(env.store, spec)
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: kit.tag("nul_output"),
@@ -210,8 +209,8 @@ pub fn a_first_entry_holding_a_nul_is_appended_test() {
     kit.tx(env, kit.expect(desk, _, key:, trigger:, about: kit.ana))
   let assert Ok([listed]) =
     queue.expectations(env.pool, point: spec.name, limit: 10, after: None)
-  assert listed.key == key
-  assert listed.trigger == Some(trigger)
+  assert listed.key == kit.key_of(key)
+  assert listed.trigger == trigger
 }
 
 /// A first recommendation whose output is an exact number past a float's
@@ -225,7 +224,7 @@ pub fn a_first_recommendation_of_an_exact_number_keeps_its_trigger_test() {
   let trigger = vocabulary.Trigger("test", kit.tag("huge"))
   let key = kit.tag("huge")
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key:,

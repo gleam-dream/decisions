@@ -14,6 +14,7 @@ import gleam/result
 import gleam/string
 import support/expecting
 import support/policies
+import support/proposing
 import support/world
 
 const subject = Subject("contact", "c-1")
@@ -36,7 +37,7 @@ fn watched() -> store.Port(Tx) {
   store.Port(
     ..p,
     load: fn(tx, id) {
-      log(tx, "load " <> id)
+      log(tx, "load " <> decisions.key_to_string(id))
       p.load(tx, id)
     },
     waiting: fn(tx, point, about) {
@@ -61,7 +62,7 @@ fn desk() {
 }
 
 fn proposal(text: String) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("message", text),
     about: subject,
     context: Manifest([], "r"),
@@ -79,7 +80,7 @@ fn seeded() -> Memory {
   let db = world.new().db
   let d = desk()
   let assert Ok(_) =
-    memory.transaction(db, decisions.recommend_once(
+    memory.transaction(db, proposing.recommend_once(
       d,
       _,
       key: "reply:m1",
@@ -102,8 +103,9 @@ pub fn the_subject_lock_comes_before_waiting_and_every_record_test() {
   let lock = decisions.subject_lock(point: "lock.reply", subject:)
   let assert Ok(decisions.Supersession(
     expired: [_],
-    not_begun: ["reply:m2"],
+    not_begun: [not_begun],
     unreadable: [],
+    corrupt: [],
   )) =
     memory.transaction(db, decisions.happened(
       desk(),
@@ -111,8 +113,9 @@ pub fn the_subject_lock_comes_before_waiting_and_every_record_test() {
       "newer_message",
       about: subject,
     ))
+  assert not_begun == proposing.key_of("reply:m2")
   let assert ["load " <> first, "waiting", ..records] = calls(db)
-  assert first == lock
+  assert first == decisions.key_to_string(lock)
   // Every record is locked after the subject, in `waiting`'s order (a
   // record may be read again once it is locked).
   assert list.unique(records) == ["load reply:m1", "load reply:m2"]
@@ -129,7 +132,14 @@ pub fn an_undeclared_event_loads_nothing_test() {
       "something_else",
       about: subject,
     ))
-    == Ok(decisions.Supersession(expired: [], not_begun: [], unreadable: []))
+    == Ok(
+      decisions.Supersession(
+        expired: [],
+        not_begun: [],
+        unreadable: [],
+        corrupt: [],
+      ),
+    )
   assert calls(db) == []
 }
 
@@ -137,12 +147,13 @@ pub fn the_lock_id_is_bounded_test() {
   let long = string.repeat("ponto-ção.", 5000)
   let id =
     decisions.subject_lock(point: long, subject: Subject(long, long <> "x"))
+    |> decisions.key_to_string
   assert string.byte_size(id) <= 255
   assert string.starts_with(id, decisions.subject_lock_prefix)
-  assert string.byte_size(decisions.subject_lock(
-      point: "",
-      subject: Subject("", ""),
-    ))
+  assert string.byte_size(
+      decisions.subject_lock(point: "", subject: Subject("", ""))
+      |> decisions.key_to_string,
+    )
     == string.byte_size(id)
 }
 
@@ -176,7 +187,7 @@ pub fn happened_loads_each_record_once_test() {
   let keys = ["reply:a", "reply:b", "reply:c", "reply:d"]
   list.each(keys, fn(key) {
     let assert Ok(_) =
-      memory.transaction(db, decisions.recommend_once(
+      memory.transaction(db, proposing.recommend_once(
         d,
         _,
         key:,
@@ -192,18 +203,19 @@ pub fn happened_loads_each_record_once_test() {
       about: subject,
     ))
   world.commit(db, memory.put(_, "calls", ""))
-  let assert Ok(decisions.Supersession(expired:, not_begun: ["reply:e"], ..)) =
+  let assert Ok(decisions.Supersession(expired:, not_begun: [not_begun], ..)) =
     memory.transaction(db, decisions.happened(
       d,
       _,
       "newer_message",
       about: subject,
     ))
+  assert not_begun == proposing.key_of("reply:e")
   assert list.length(expired) == 4
   let lock = decisions.subject_lock(point: "lock.reply", subject:)
   assert calls(db)
     == [
-      "load " <> lock,
+      "load " <> decisions.key_to_string(lock),
       "waiting",
       ..list.map(list.append(keys, ["reply:e"]), fn(key) { "load " <> key })
     ]

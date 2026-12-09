@@ -20,6 +20,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import support/lab
 
 fn named(name: String) -> vocabulary.Item {
@@ -110,7 +111,8 @@ fn read(
   desk: Desk(o, k, Tx),
   id: String,
 ) -> occurrence.Occurrence(o) {
-  let assert Ok(known) = store.transaction(s, decisions.read(desk, _, id))
+  let assert Ok(known) =
+    store.transaction(s, decisions.read(desk, _, lab.key_of(id)))
   known
 }
 
@@ -120,10 +122,13 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
     store.transaction(s, decisions.recommend_once(
       orders(),
       _,
-      key: "order-1",
-      proposal: decisions.proposal(
+      key: lab.key_of("order-1"),
+      expectation: decisions.expectation(
         trigger: Trigger("message", "m1"),
         about: Subject("person", "ana"),
+        recommend_by: decisions.Within(duration.hours(24)),
+      ),
+      proposal: decisions.proposal(
         context: Manifest(refs: [], renderer: "order-1"),
         recommending: Recommendation(
           output: order([
@@ -148,7 +153,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
         decisions.open(
           review(),
           tx,
-          occurrence: "order-1/invoice/1",
+          occurrence: lab.key_of("order-1/invoice/1"),
           by: Validator("bia", ["finance"]),
           latest: fn(ref) { ref.revision },
         ),
@@ -162,12 +167,17 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
     })
   // The return only recorded; the bundle's next wake-up asks and releases.
   let assert Ok(_) =
-    store.transaction(s, decisions.wake(orders(), _, occurrence: "order-1"))
+    store.transaction(s, decisions.wake(
+      orders(),
+      _,
+      occurrence: lab.key_of("order-1"),
+    ))
   let known = read(s, orders(), "order-1")
   let assert occurrence.Released(final:, ..) = known.status
   assert final == order([#("reply", "reply thanks")])
   assert list.map(known.entries, fn(e) { entry.kind(e.event) })
     == [
+      "expected",
       "recommended",
       "policy_applied",
       "returned",

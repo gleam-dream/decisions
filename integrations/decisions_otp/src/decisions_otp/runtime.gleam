@@ -52,7 +52,7 @@
 //// | --- | --- | --- |
 //// | `Redeliver` | `DeskRefused(StoreFailed(Contended(..)))` or `StoreFailed(Unavailable(..))`; a failed backlog call or commit, or a commit whose outcome is unknown | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0 |
 //// | `Backoff` | `ApplicationFailed(reason)` or a handler that raises; `DeskRefused` of `StoreFailed(Conflict(..))`, `NoPolicy`, `ConsultFailed` (such as a policy step that consults a point the desk has no handler for), `ToolUnsure` or `NotExpected` (a try before its expectation committed) | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
-//// | `SetAside` | `DeskRefused` of `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` or `KeyExpected` | sets the job aside at once |
+//// | `SetAside` | `DeskRefused` of `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable` or `KeyTaken` | sets the job aside at once |
 //// | `Drop` | `DeskRefused(UnknownOccurrence)`, `NotAwaiting` and every other refusal | removes the job as done; reported by `[decisions, job, dropped]` |
 ////
 //// A job set aside leaves its queue and stays readable
@@ -83,7 +83,10 @@
 //// |> static_supervisor.add(runtime.supervised(config))
 //// ```
 
-import decisions.{type Desk, type HandlerFailure, type Record, type Refusal}
+import decisions.{
+  type Desk, type HandlerFailure, type Key, type Record, type Refusal,
+}
+import decisions/key
 import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
@@ -110,8 +113,8 @@ import sinal
 pub opaque type Wired(tx) {
   Wired(
     name: String,
-    wake: fn(tx, String) -> Result(Option(Timestamp), Refusal),
-    settled: fn(tx, String) -> Result(Nil, Fault),
+    wake: fn(tx, Key) -> Result(Option(Timestamp), Refusal),
+    settled: fn(tx, Key) -> Result(Nil, Fault),
   )
 }
 
@@ -140,11 +143,13 @@ pub opaque type Wired(tx) {
 /// matter. `work` takes the key's try with `decisions.attempt` and records
 /// the output with `decisions.settle` (or calls `isolated.recommend`, which
 /// does both); when either answers `Ended(cause)`, the trigger is done:
-/// return `Ok(Nil)`. `decisions.recommend_once` is for a key nothing
-/// expects; on an expected key it is refused `KeyExpected` and the trigger
-/// is set aside. A verb that meets `EndedBefore`, such as `recommend_once`
-/// on a superseded key nobody expected, returns `DeskRefused(refusal)` from
-/// `work`, and the trigger is dropped with the refusal as its reason.
+/// return `Ok(Nil)`. `decisions.recommend_once` writes a key's
+/// expectation and recommendation together, or settles the try of a key
+/// already expected; on a key whose expectation ended, such as a
+/// superseded one, it answers `OnceEnded(cause)`, and `work` returns
+/// `Ok(Nil)`. A verb that meets `EndedBefore` returns
+/// `DeskRefused(refusal)` from `work`, and the trigger is dropped with the
+/// refusal as its reason.
 pub fn point(
   desk: Desk(o, k, tx),
   settled settled: fn(tx, Record(o)) -> Result(Nil, HandlerFailure),
@@ -152,7 +157,8 @@ pub fn point(
   let #(name, wake) = decisions.waker(desk)
   Wired(name:, wake:, settled: fn(tx, id) {
     use record <- result.try(
-      decisions.read_record(desk, tx, key: id) |> result.map_error(refused),
+      decisions.read_record(desk, tx, key: id)
+      |> result.map_error(refused),
     )
     settled(tx, record) |> result.map_error(from_handler)
   })
@@ -597,14 +603,16 @@ fn sweep(config: Config(tx), skips: Skips) -> #(Bool, Skips) {
 fn deliver_wake(config: Config(tx), wake: Wake) -> Bool {
   let backlog = config.backlog
   let started = monotonic_us()
-  case find(config, wake.point) {
-    Error(Nil) ->
+  case find(config, wake.point), key.from_store(wake.occurrence) {
+    Error(Nil), _ ->
       set_aside_now(
         config,
         WakeJob(wake),
         "no point named " <> wake.point <> " is wired",
       )
-    Ok(wired) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> set_aside_now(config, WakeJob(wake), reason)
+    Ok(wired), Ok(id) -> {
       let delivered =
         run(config, fn(tx) {
           use taken <- result.try(
@@ -613,7 +621,7 @@ fn deliver_wake(config: Config(tx), wake: Wake) -> Bool {
           case taken {
             False -> Ok(Gone)
             True ->
-              case wired.wake(tx, wake.occurrence) {
+              case wired.wake(tx, id) {
                 Ok(None) -> Ok(Acted(None))
                 Ok(Some(until)) ->
                   backlog.add_wake(tx, Wake(..wake, at: until))
@@ -669,14 +677,16 @@ fn deliver_notice(config: Config(tx), pending: Pending) -> Bool {
   let backlog = config.backlog
   let notice = pending.notice
   let started = monotonic_us()
-  case find(config, notice.point) {
-    Error(Nil) ->
+  case find(config, notice.point), key.from_store(notice.occurrence) {
+    Error(Nil), _ ->
       set_aside_now(
         config,
         NoticeJob(pending),
         "no point named " <> notice.point <> " is wired",
       )
-    Ok(wired) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> set_aside_now(config, NoticeJob(pending), reason)
+    Ok(wired), Ok(id) -> {
       let delivered =
         run(config, fn(tx) {
           use taken <- result.try(
@@ -685,7 +695,7 @@ fn deliver_notice(config: Config(tx), pending: Pending) -> Bool {
           case taken {
             False -> Ok(Gone)
             True ->
-              wired.settled(tx, notice.occurrence)
+              wired.settled(tx, id)
               |> result.replace(Acted(None))
           }
         })

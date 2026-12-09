@@ -37,6 +37,7 @@
 import decisions/ending.{type ExpiryCause}
 import decisions/entry.{type Entry, type Event}
 import decisions/item_policy
+import decisions/key.{type Key}
 import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
@@ -107,7 +108,8 @@ pub type FailedAttempt {
 /// An occurrence: the record and everything folded from it.
 pub type Occurrence(output) {
   Occurrence(
-    id: String,
+    /// The key of its record.
+    id: Key,
     /// The decision point it is an occurrence of.
     point: String,
     /// Every entry, failed attempts included, in sequence order.
@@ -142,7 +144,8 @@ pub type Occurrence(output) {
 /// starts expired.
 pub type Pending {
   Pending(
-    id: String,
+    /// The key of its record.
+    id: Key,
     point: String,
     subject: Subject,
     /// The trigger of the record's first entry.
@@ -181,7 +184,7 @@ pub type NotBegun {
 /// Fold a record. An expectation, failed attempts and a supersession may
 /// come first; the recommendation, when there is one, follows them.
 pub fn fold(
-  id: String,
+  id: Key,
   entries: List(Entry(o)),
 ) -> Result(Occurrence(o), NotBegun) {
   let #(prefix, rest) =
@@ -199,17 +202,13 @@ pub fn fold(
         Ok(found) -> Error(NotYet(found))
         Error(Nil) -> Error(NoRecommendation)
       }
-    // What comes before a recommendation begins with its expectation.
-    [_, ..], [entry.Entry(event: entry.AttemptFailed(..), ..), ..]
-    | [_, ..], [entry.Entry(event: entry.Expired(..), ..), ..]
-    -> Error(NoRecommendation)
+    // A recommendation follows its expectation, the record's first entry,
+    // which names the trigger and the subject.
     [
       entry.Entry(
         event: entry.Recommended(
           point:,
-          trigger:,
           parent:,
-          subject:,
           requester:,
           context:,
           recommendation:,
@@ -219,7 +218,7 @@ pub fn fold(
       ) as first,
       ..later
     ],
-      _
+      [entry.Entry(event: entry.Expected(trigger:, subject:, ..), ..), ..]
     ->
       case late_start(prefix) {
         // A recommendation after the expectation lapsed, was withdrawn or
@@ -316,7 +315,7 @@ fn expiry(entry: Entry(o)) -> Result(ExpiryCause, Nil) {
 }
 
 fn pending(
-  id: String,
+  id: Key,
   first: Entry(o),
   prefix: List(Entry(o)),
   attempts: List(FailedAttempt),
@@ -428,20 +427,10 @@ pub fn pending_head(pending: Pending) -> store.Head {
 /// The cause of the last failed attempt.
 fn failures(attempts: List(FailedAttempt)) -> Option(store.Failures) {
   list.last(attempts)
-  |> result.map(fn(last) {
-    store.Failures(count: list.length(attempts), last: last.failure.cause)
+  |> result.try(fn(last) {
+    store.failures(count: list.length(attempts), last: last.failure.cause)
   })
   |> option.from_result
-}
-
-/// Whether the recommendation was expected first (`decisions.expect`).
-pub fn was_expected(occurrence: Occurrence(o)) -> Bool {
-  list.any(occurrence.entries, fn(entry) {
-    case entry.event {
-      entry.Expected(..) -> True
-      _ -> False
-    }
-  })
 }
 
 fn attempt(entry: Entry(o)) -> Result(FailedAttempt, Nil) {

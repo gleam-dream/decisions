@@ -34,12 +34,12 @@ fn first(env: kit.Env) -> String {
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, head, [
+      port.append(_, kit.key_of(id), head, [
         Stored(
           1,
           wire.from_milliseconds(1_800_000_000_000),
           "recommended",
-          "{}",
+          "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}",
         ),
         Stored(2, wire.from_milliseconds(1_800_000_000_001), "released", "{}"),
       ]),
@@ -104,7 +104,7 @@ fn append_head(env: kit.Env, id: String, head: store.Head) -> String {
   case
     kit.own(
       env,
-      port.append(_, id, head, [
+      port.append(_, kit.key_of(id), head, [
         Stored(1, at, "expected", "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}"),
       ]),
     )
@@ -139,16 +139,19 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
   let undue = kit.tag("undue")
   assert append_head(env, undue, Head(..pending, due: None))
     == "decisions_occurrences_pending_due"
-  assert decisions_postgres.head(env.pool, undue) == Ok(None)
+  assert decisions_postgres.head(env.pool, kit.key_of(undue)) == Ok(None)
+  // The port cannot write a count below one (`store.failures` refuses
+  // it), so the database's own checks on the count are reached by SQL.
   let negative = kit.tag("negative")
-  let down = model.Raised("down")
-  assert append_head(
+  let assert Ok(failed) = store.failures(count: 1, last: model.Raised("down"))
+  assert append_head(env, negative, Head(..pending, failures: Some(failed)))
+    == "accepted"
+  assert statement(
       env,
+      "UPDATE decisions_occurrences SET attempts = -1 WHERE id = $1",
       negative,
-      Head(..pending, failures: Some(store.Failures(count: -1, last: down))),
     )
     == "decisions_occurrences_attempts_check"
-  assert decisions_postgres.head(env.pool, negative) == Ok(None)
   // The port cannot write an ending apart from an expired status, so the
   // database's own check is reached by SQL.
   let ended = kit.tag("ended")
@@ -177,14 +180,29 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
       uncaused,
     )
     == "decisions_occurrences_last_failure"
-  let unattempted = kit.tag("unattempted")
-  assert append_head(
+  // Nor a cause without a count.
+  assert statement(
       env,
-      unattempted,
-      Head(..pending, failures: Some(store.Failures(count: 0, last: down))),
+      "UPDATE decisions_occurrences SET attempts = 0 WHERE id = $1",
+      negative,
     )
     == "decisions_occurrences_last_failure"
+  let untriggered = kit.tag("untriggered")
+  let port = decisions_postgres.port(env.store)
+  assert kit.own(
+      env,
+      port.append(_, kit.key_of(untriggered), pending, [
+        Stored(1, at, "expected", "{}"),
+      ]),
+    )
+    == Error(
+      decisions_postgres.OwnFailed(store.Conflict(
+        "the record's first entry holds no trigger",
+      )),
+    )
+  assert decisions_postgres.head(env.pool, kit.key_of(untriggered)) == Ok(None)
   let valid = kit.tag("valid")
   assert append_head(env, valid, pending) == "accepted"
-  assert decisions_postgres.head(env.pool, valid) == Ok(Some(pending))
+  assert decisions_postgres.head(env.pool, kit.key_of(valid))
+    == Ok(Some(pending))
 }

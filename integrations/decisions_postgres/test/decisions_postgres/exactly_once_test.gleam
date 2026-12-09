@@ -2,7 +2,6 @@
 //// `recommend_once` on one key, through the one shape a verb can take,
 //// and the gated tool runs once per key.
 
-import decisions
 import decisions/vocabulary
 
 import gleam/int
@@ -27,7 +26,7 @@ pub fn racing_processes_release_each_key_once_test() {
   let _ =
     kit.race(20 * 8, 30_000, fn(n) {
       let assert Ok(key) = list.drop(keys, n / 8) |> list.first
-      kit.tx(env, decisions.recommend_once(
+      kit.tx(env, kit.recommend_once(
         desk,
         _,
         key:,

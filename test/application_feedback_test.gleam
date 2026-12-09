@@ -4,6 +4,7 @@
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/ending
 import decisions/fact
+import decisions/key.{type Key}
 import decisions/learning
 import decisions/memory.{type Memory, type Tx}
 import decisions/model
@@ -27,6 +28,7 @@ import gleam/time/timestamp
 import json/blueprint/codec as blueprint
 import support/expecting
 import support/policies
+import support/proposing
 import support/world
 
 const felipe = Validator("felipe", ["finance"])
@@ -57,7 +59,7 @@ fn base_point() {
 }
 
 fn proposal(output: String, by) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("t", output),
     about: Subject("company", "clinica-x"),
     context: Manifest([Ref("request", output, "1")], "r"),
@@ -73,7 +75,7 @@ fn proposal(output: String, by) {
 
 fn recommend(db: Memory, desk, output: String) {
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
       proposal(output, Agent("treasury", "2")),
@@ -81,7 +83,7 @@ fn recommend(db: Memory, desk, output: String) {
   w
 }
 
-fn decide(db: Memory, desk, id: String, who, verdict) {
+fn decide(db: Memory, desk, id: Key, who, verdict) {
   memory.transaction(db, world.open_and_decide(desk, _, id, who, verdict))
 }
 
@@ -166,7 +168,7 @@ pub fn b_finance_may_withdraw_what_the_policy_let_proceed_test() {
       ),
     )
   let assert Ok(held) =
-    memory.transaction(db, decisions.recommend(d, _, small("80")))
+    memory.transaction(db, proposing.recommend(d, _, small("80")))
   let assert occurrence.Held(by: occurrence.ByPolicy(1), ..) = held.status
   // Nobody decided it, so `withdraw` by name finds no decider.
   assert memory.transaction(db, decisions.withdraw(
@@ -244,7 +246,7 @@ pub fn c_a_proceed_hold_takes_the_place_of_the_points_hold_test() {
     )
   // The policy's own hold wins for what it lets proceed ...
   let assert Ok(by_policy) =
-    memory.transaction(db, decisions.recommend(d, _, small("80")))
+    memory.transaction(db, proposing.recommend(d, _, small("80")))
   let assert occurrence.Held(until:, ..) = by_policy.status
   assert until == timestamp.add(world.t0(), duration.minutes(30))
   // ... and the point's hold applies to what a person accepted.
@@ -259,7 +261,7 @@ fn fact_small() {
 }
 
 fn small(output: String) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("t", output),
     about: Subject("company", "clinica-x"),
     context: Manifest([], "r"),
@@ -374,7 +376,11 @@ pub fn e_a_provider_failure_is_recorded_with_its_evidence_test() {
     })
   // Read back from the store, the evidence is still there.
   let assert Error(decisions.NotRecommended([read_back])) =
-    memory.transaction(db, decisions.read(d, _, occurrence: "app.payout:req-9"))
+    memory.transaction(db, decisions.read(
+      d,
+      _,
+      occurrence: proposing.key_of("app.payout:req-9"),
+    ))
   assert read_back.failure.evidence == [exchange]
 }
 
@@ -475,7 +481,7 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   assert occurrence.decided_by(withdrawn) == Some(occurrence.APerson("felipe"))
   // Refused by the tool, after the policy let it proceed.
   let assert Ok(refused) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       refusing,
       _,
       proposal("e", Agent("treasury", "2")),
@@ -488,7 +494,11 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   let assert Ok(decisions.Woken(released)) =
     memory.transaction(db, decisions.wake(d, _, occurrence: held.id))
   assert occurrence.account(released)
-    == occurrence.Done(final: "b", key: "release:" <> held.id, effect: None)
+    == occurrence.Done(
+      final: "b",
+      key: "release:" <> decisions.key_to_string(held.id),
+      effect: None,
+    )
   let assert Ok(uncertain) =
     memory.transaction(db, decisions.report(
       d,
@@ -497,7 +507,11 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
       effect: vocabulary.Uncertain("timeout"),
     ))
   assert occurrence.account(uncertain)
-    == occurrence.Done(final: "b", key: "release:" <> held.id, effect: None)
+    == occurrence.Done(
+      final: "b",
+      key: "release:" <> decisions.key_to_string(held.id),
+      effect: None,
+    )
   let receipt = vocabulary.Performed(Ref("bank", "tx-1", "1"))
   let assert Ok(known) =
     memory.transaction(db, decisions.report(
@@ -509,7 +523,7 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   assert occurrence.account(known)
     == occurrence.Done(
       final: "b",
-      key: "release:" <> held.id,
+      key: "release:" <> decisions.key_to_string(held.id),
       effect: Some(receipt),
     )
   // Expired.
@@ -541,14 +555,14 @@ pub fn i_a_release_check_records_its_evidence_test() {
       }
     })
   let assert Ok(paid) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       d,
       _,
       proposal("80", Agent("treasury", "2")),
     ))
   assert occurrence.relied(paid) == [balance]
   let assert Ok(refused) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       d,
       _,
       proposal("too much", Agent("treasury", "2")),
@@ -607,7 +621,7 @@ pub fn k_sampling_is_uniform_over_sequential_and_random_keys_test() {
     )
   list.each(list.take(sequential, 40), fn(id) {
     let assert Ok(made) =
-      memory.transaction(db, decisions.recommend_once(
+      memory.transaction(db, proposing.recommend_once(
         d,
         _,
         key: id,
@@ -811,7 +825,7 @@ pub fn o_a_release_check_reads_the_context_test() {
       }
     })
   let assert Ok(paid) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       d,
       _,
       proposal("80", Agent("treasury", "2")),

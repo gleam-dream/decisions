@@ -23,6 +23,7 @@ import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 import support/expecting
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 const ana = Subject("party", "ana")
@@ -54,7 +55,7 @@ fn desk() {
 }
 
 fn proposal() {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("message", "m1"),
     about: ana,
     context: Manifest([], "r"),
@@ -93,7 +94,7 @@ fn expect_by(w: World, until: Timestamp) {
   world.in_tx(w, decisions.expect(
     desk(),
     _,
-    key:,
+    key: proposing.key_of(key),
     expectation: expectation(until),
   ))
 }
@@ -105,13 +106,13 @@ fn recommend(w: World, p) {
 
 /// `recommend_once` on a key nothing expects.
 fn recommend_plain(w: World, p) {
-  world.in_tx(w, decisions.recommend_once(desk(), _, key:, proposal: p))
+  world.in_tx(w, proposing.recommend_once(desk(), _, key:, proposal: p))
 }
 
 /// The key's next try, taken now and settled later.
 fn held(w: World) -> decisions.Attempt {
   let assert Ok(decisions.Open(try)) =
-    world.in_tx(w, decisions.attempt(desk(), _, key:))
+    world.in_tx(w, decisions.attempt(desk(), _, key: proposing.key_of(key)))
   try
 }
 
@@ -130,7 +131,7 @@ fn settle_recommend(w: World, try: decisions.Attempt, p) {
 /// The next try, failed: `attempt`, then `settle` with the failure.
 fn fail_next(w: World) {
   world.in_tx(w, fn(tx) {
-    case decisions.attempt(desk(), tx, key:) {
+    case decisions.attempt(desk(), tx, key: proposing.key_of(key)) {
       Ok(decisions.Open(try)) ->
         decisions.settle(
           desk(),
@@ -155,7 +156,7 @@ fn wakers() {
 }
 
 fn head(w: World) -> store.Head {
-  let assert Ok(head) = list.key_find(memory.heads(w.db), key)
+  let assert Ok(head) = list.key_find(memory.heads(w.db), proposing.key_of(key))
   head
 }
 
@@ -174,7 +175,7 @@ fn invariants(w: World) -> Nil {
 }
 
 fn read(w: World) {
-  world.in_tx(w, decisions.read_record(desk(), _, key:))
+  world.in_tx(w, decisions.read_record(desk(), _, key: proposing.key_of(key)))
 }
 
 // -- The worked case ----------------------------------------------------------
@@ -197,9 +198,13 @@ pub fn an_expected_occurrence_expires_at_its_own_deadline_test() {
   at_seconds(w, day)
   assert world.in_tx(
       w,
-      decisions.open(desk(), _, occurrence: key, by: agent, latest: fn(ref) {
-        ref.revision
-      }),
+      decisions.open(
+        desk(),
+        _,
+        occurrence: proposing.key_of(key),
+        by: agent,
+        latest: fn(ref) { ref.revision },
+      ),
     )
     == Error(decisions.NotAwaiting)
   // The wake-up expires it as deadline passed.
@@ -219,9 +224,13 @@ pub fn a_verdict_one_second_after_the_deadline_is_refused_test() {
   let assert Ok(card) =
     world.in_tx(
       w,
-      decisions.open(desk(), _, occurrence: key, by: agent, latest: fn(ref) {
-        ref.revision
-      }),
+      decisions.open(
+        desk(),
+        _,
+        occurrence: proposing.key_of(key),
+        by: agent,
+        latest: fn(ref) { ref.revision },
+      ),
     )
   at_seconds(w, day + 1)
   assert world.in_tx(w, decisions.decide(desk(), _, card, Approve))
@@ -241,7 +250,11 @@ pub fn an_expected_record_whose_model_keeps_failing_expires_test() {
   assert open_number(after_two) == 3
   assert head(w).due == Some(closes())
   // Early: the wake-up names the deadline.
-  assert world.in_tx(w, decisions.wake(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.wake(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Ok(decisions.NotDue(closes()))
   at_seconds(w, day)
   assert world.deliver_due(w, wakers()) == 1
@@ -253,12 +266,16 @@ pub fn an_expected_record_whose_model_keeps_failing_expires_test() {
   assert notices(w) == 1
   invariants(w)
   // Nothing more is recorded under the key: it answers how it ended.
-  let before = memory.entries(w.db, key)
+  let before = memory.entries(w.db, proposing.key_of(key))
   assert fail_next(w) == Ok(decisions.Ended(DeadlinePassed))
   assert expect_by(w, closes()) == Ok(decisions.Ended(DeadlinePassed))
-  assert memory.entries(w.db, key) == before
+  assert memory.entries(w.db, proposing.key_of(key)) == before
   // A wake-up delivered again does nothing.
-  assert world.in_tx(w, decisions.wake(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.wake(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Ok(decisions.NothingDue)
 }
 
@@ -275,7 +292,9 @@ pub fn the_clock_decides_without_the_wake_up_test() {
 }
 
 fn kinds_of(w: World) -> List(String) {
-  list.map(memory.entries(w.db, key), fn(stored) { stored.kind })
+  list.map(memory.entries(w.db, proposing.key_of(key)), fn(stored) {
+    stored.kind
+  })
 }
 
 // -- A late recommendation ----------------------------------------------------------
@@ -288,7 +307,7 @@ pub fn a_recommendation_after_the_expiry_is_recorded_expired_test() {
   at_seconds(w, day)
   assert world.deliver_due(w, wakers()) == 1
   at_seconds(w, day + 5)
-  let late = settle_recommend(w, try, proposal())
+  let late = settle_recommend(w, try, proposing.bare(proposal()))
   assert late.status == occurrence.Expired(DeadlinePassed)
   assert kinds(late) == ["expected", "expired", "recommended"]
   assert late.policy_version == None
@@ -305,7 +324,7 @@ pub fn a_recommendation_after_the_deadline_before_the_wake_up_is_the_same_test()
   let assert Ok(_) = expect_by(w, closes())
   let try = held(w)
   at_seconds(w, day + 5)
-  let late = settle_recommend(w, try, proposal())
+  let late = settle_recommend(w, try, proposing.bare(proposal()))
   assert late.status == occurrence.Expired(DeadlinePassed)
   assert kinds(late) == ["expected", "expired", "recommended"]
   assert late.policy_version == None
@@ -313,7 +332,11 @@ pub fn a_recommendation_after_the_deadline_before_the_wake_up_is_the_same_test()
   assert wake_times(w) == []
   invariants(w)
   // The wake-up the queue still delivers finds nothing due.
-  assert world.in_tx(w, decisions.wake(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.wake(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Ok(decisions.NothingDue)
 }
 
@@ -321,7 +344,7 @@ pub fn a_proposal_whose_deadline_has_passed_is_recorded_expired_test() {
   let w = world.new()
   at_seconds(w, 10)
   let assert Ok(late) =
-    recommend_plain(w, decisions.valid_until(proposal(), at: world.t0()))
+    recommend_plain(w, proposing.valid_until(proposal(), at: world.t0()))
   assert late.valid_until == Some(world.t0())
   assert late.status == occurrence.Expired(DeadlinePassed)
   assert notices(w) == 1
@@ -337,7 +360,7 @@ pub fn the_point_validity_bounds_the_deadline_test() {
     world.in_tx(w, decisions.expect(
       short,
       _,
-      key:,
+      key: proposing.key_of(key),
       expectation: expectation(closes()),
     ))
   at_seconds(w, 90)
@@ -354,7 +377,7 @@ pub fn a_proposal_never_moves_the_deadline_later_test() {
   let assert Ok(_) = expect_by(w, closes())
   let later = timestamp.add(closes(), duration.hours(1))
   let assert Ok(known) =
-    recommend(w, decisions.valid_until(proposal(), at: later))
+    recommend(w, proposing.valid_until(proposal(), at: later))
   assert known.valid_until == Some(closes())
 }
 
@@ -363,7 +386,7 @@ pub fn a_proposal_may_set_an_earlier_deadline_test() {
   let assert Ok(_) = expect_by(w, closes())
   let earlier = timestamp.add(world.t0(), duration.hours(2))
   let assert Ok(known) =
-    recommend(w, decisions.valid_until(proposal(), at: earlier))
+    recommend(w, proposing.valid_until(proposal(), at: earlier))
   assert known.valid_until == Some(earlier)
   assert wake_times(w) == [earlier]
 }
@@ -373,7 +396,7 @@ pub fn repeating_the_expectation_keeps_the_first_deadline_test() {
   let assert Ok(_) = expect_by(w, closes())
   let later = timestamp.add(closes(), duration.hours(1))
   let assert Ok(_) = expect_by(w, later)
-  assert list.length(memory.entries(w.db, key)) == 1
+  assert list.length(memory.entries(w.db, proposing.key_of(key))) == 1
   assert head(w).due == Some(closes())
 }
 
@@ -424,7 +447,11 @@ pub fn a_lapsed_record_refuses_reads_and_expect_writes_its_expiry_test() {
   let w = world.new()
   let assert Ok(_) = expect_by(w, closes())
   at_seconds(w, day)
-  assert world.in_tx(w, decisions.read(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.read(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Error(decisions.EndedBefore(ending.DeadlinePassed))
   // The record itself is still readable as not begun.
   let assert Ok(decisions.NotBegun(pending)) = read(w)
@@ -482,7 +509,7 @@ pub fn the_lapsed_record_is_counted_in_coverage_test() {
   let assert Ok(record) = read(w)
   assert learning.coverage([record])
     == learning.Coverage(
-      expected: 1,
+      records: 1,
       recommended_in_time: 0,
       superseded_before: 0,
       lapsed_before: 1,
@@ -541,7 +568,7 @@ pub fn a_point_validity_of_zero_still_runs_the_policy_as_before_test() {
       over: memory.port(),
     )
   let assert Ok(known) =
-    world.in_tx(w, decisions.recommend_once(zero, _, key:, proposal: proposal()))
+    world.in_tx(w, proposing.recommend_once(zero, _, key:, proposal: proposal()))
   let assert occurrence.Released(..) = known.status
 }
 
@@ -553,35 +580,35 @@ pub fn an_equal_or_later_deadline_writes_nothing_test() {
     world.in_tx(w, decisions.expect(
       desk(),
       _,
-      key:,
+      key: proposing.key_of(key),
       expectation: decisions.expectation(
         trigger: Trigger("message", "m1"),
         about: ana,
         recommend_by: decisions.Within(duration.hours(48)),
       ),
     ))
-  assert list.length(memory.entries(w.db, key)) == 1
+  assert list.length(memory.entries(w.db, proposing.key_of(key))) == 1
 }
 
 pub fn recommend_with_a_passed_proposal_deadline_is_expired_test() {
   let w = world.new()
   at_seconds(w, 10)
   let assert Ok(late) =
-    world.in_tx(w, decisions.recommend(
+    world.in_tx(w, proposing.recommend(
       desk(),
       _,
-      decisions.valid_until(proposal(), at: world.t0()),
+      proposing.valid_until(proposal(), at: world.t0()),
     ))
   assert late.status == occurrence.Expired(DeadlinePassed)
   assert occurrence.account(late) == occurrence.Lapsed(DeadlinePassed)
-  assert kinds(late) == ["recommended", "expired"]
+  assert kinds(late) == ["expected", "recommended", "expired"]
 }
 
 pub fn a_proposal_deadline_is_kept_in_whole_milliseconds_test() {
   let w = world.new()
   let precise = timestamp.add(closes(), duration.nanoseconds(999_999))
   let assert Ok(known) =
-    recommend_plain(w, decisions.valid_until(proposal(), at: precise))
+    recommend_plain(w, proposing.valid_until(proposal(), at: precise))
   assert known.valid_until == Some(closes())
 }
 
@@ -589,9 +616,9 @@ pub fn an_expectation_already_past_answers_its_redelivery_test() {
   let w = world.new()
   at_seconds(w, day + 10)
   let assert Ok(_) = expect_by(w, closes())
-  let before = memory.entries(w.db, key)
+  let before = memory.entries(w.db, proposing.key_of(key))
   assert expect_by(w, closes()) == Ok(decisions.Ended(DeadlinePassed))
-  assert memory.entries(w.db, key) == before
+  assert memory.entries(w.db, proposing.key_of(key)) == before
 }
 
 pub fn a_card_cannot_open_on_a_record_lapsed_before_it_began_test() {
@@ -600,9 +627,13 @@ pub fn a_card_cannot_open_on_a_record_lapsed_before_it_began_test() {
   at_seconds(w, day)
   assert world.in_tx(
       w,
-      decisions.open(desk(), _, occurrence: key, by: agent, latest: fn(ref) {
-        ref.revision
-      }),
+      decisions.open(
+        desk(),
+        _,
+        occurrence: proposing.key_of(key),
+        by: agent,
+        latest: fn(ref) { ref.revision },
+      ),
     )
     == Error(decisions.EndedBefore(ending.DeadlinePassed))
 }
@@ -614,7 +645,7 @@ pub fn a_hold_accepted_before_the_deadline_is_released_after_it_test() {
     world.in_tx(w, decisions.expect(
       held,
       _,
-      key:,
+      key: proposing.key_of(key),
       expectation: expectation(closes()),
     ))
   at_seconds(w, day - 600)
@@ -626,7 +657,7 @@ pub fn a_hold_accepted_before_the_deadline_is_released_after_it_test() {
   at_seconds(w, day + 3000)
   assert world.deliver_due(w, [decisions.waker(held)]) == 1
   let assert Ok(released) =
-    world.in_tx(w, decisions.read(held, _, occurrence: key))
+    world.in_tx(w, decisions.read(held, _, occurrence: proposing.key_of(key)))
   let assert occurrence.Released(..) = released.status
   assert world.count(w.db, "sent") == 1
 }
@@ -645,15 +676,15 @@ pub fn a_late_verb_on_a_lapsed_key_writes_nothing_test() {
   let assert Ok(decisions.Open(try)) = expect_by(w, closes())
   at_seconds(w, day)
   assert world.deliver_due(w, wakers()) == 1
-  let before = memory.entries(w.db, key)
+  let before = memory.entries(w.db, proposing.key_of(key))
   assert committed(w, decisions.expect(
       desk(),
       _,
-      key:,
+      key: proposing.key_of(key),
       expectation: expectation(closes()),
     ))
     == Ok(decisions.Ended(DeadlinePassed))
-  assert committed(w, decisions.attempt(desk(), _, key:))
+  assert committed(w, decisions.attempt(desk(), _, key: proposing.key_of(key)))
     == Ok(decisions.Ended(DeadlinePassed))
   assert committed(w, decisions.settle(
       desk(),
@@ -662,7 +693,7 @@ pub fn a_late_verb_on_a_lapsed_key_writes_nothing_test() {
       with: decisions.Failed(model.failure(model.Raised("down"))),
     ))
     == Ok(decisions.Ended(DeadlinePassed))
-  assert memory.entries(w.db, key) == before
+  assert memory.entries(w.db, proposing.key_of(key)) == before
   assert wake_times(w) == []
   assert notices(w) == 1
 }
@@ -672,12 +703,12 @@ pub fn a_key_superseded_before_its_deadline_stays_refused_after_it_test() {
   let assert Ok(_) = expect_by(w, closes())
   let assert Ok(_) = newer_message(w)
   at_seconds(w, day + 5)
-  let before = memory.entries(w.db, key)
+  let before = memory.entries(w.db, proposing.key_of(key))
   assert committed(w, expecting.recommend(desk(), _, key:, proposal: proposal()))
     |> fn(answer) {
       answer == Error(decisions.EndedBefore(ending.Superseded("newer_message")))
     }
-  assert memory.entries(w.db, key) == before
+  assert memory.entries(w.db, proposing.key_of(key)) == before
 }
 
 pub fn a_late_recommendation_after_the_expiry_is_lapsed_test() {
@@ -685,6 +716,6 @@ pub fn a_late_recommendation_after_the_expiry_is_lapsed_test() {
   let assert Ok(_) = expect_by(w, closes())
   let try = held(w)
   at_seconds(w, day + 5)
-  let late = settle_recommend(w, try, proposal())
+  let late = settle_recommend(w, try, proposing.bare(proposal()))
   assert occurrence.account(late) == occurrence.Lapsed(DeadlinePassed)
 }

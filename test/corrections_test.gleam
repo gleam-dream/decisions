@@ -32,6 +32,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/held
 import support/policies
+import support/proposing
 import support/world
 
 const ana = Validator("ana", ["finance"])
@@ -70,7 +71,7 @@ fn base_point() {
 }
 
 fn proposal(output: String) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("t", output),
     about: Subject("company", "x"),
     context: Manifest(refs: [Ref("m", "1", "1")], renderer: "r"),
@@ -120,7 +121,7 @@ pub fn c1_a_stale_card_cannot_approve_a_correction_test() {
   let db = fresh()
   let desk = four_eyes()
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(ana_card) = open(db, desk, w.id, ana)
   let ticket = decisions.ticket(ana_card)
   let assert Ok(bia_card) = open(db, desk, w.id, bia)
@@ -174,7 +175,7 @@ pub fn c2_a_consulting_step_asks_and_wake_never_loops_test() {
     )
   let desk = desk_with(base_point(), p) |> decisions.consulting(asked)
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   at(db, 31)
   let assert Ok(decisions.Woken(c)) =
     memory.transaction(db, decisions.wake(desk, _, w.id))
@@ -201,7 +202,7 @@ pub fn c3_withdraw_after_the_hold_ended_is_refused_test() {
       policies.checked(1, [], AnyoneHolding("finance")),
     )
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(card) = open(db, desk, w.id, ana)
   let assert Ok(_) = decide(db, desk, card, Approve)
   at(db, 60)
@@ -223,7 +224,7 @@ pub fn c4_nothing_is_shown_or_written_after_the_deadline_test() {
       policies.checked(1, [], AnyoneHolding("finance")),
     )
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(card) = open(db, desk, w.id, ana)
   let ticket = decisions.ticket(card)
   let before = memory.entries(db, w.id)
@@ -265,7 +266,7 @@ pub fn c5_a_refusal_is_recorded_only_from_its_token_test() {
       over: memory.port(),
     )
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(refusing, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(refusing, _, proposal("100")))
   let assert Ok(card) = open(db, refusing, w.id, ana)
   let assert Error(decisions.ToolRefused(
     reason: "the ledger is closed",
@@ -316,7 +317,7 @@ pub fn c6_only_a_recorded_showing_decides_and_only_the_consulted_point_answers_t
     desk_with(base_point() |> decisions.answer(risk, from: "risk"), p)
     |> decisions.consulting(fn(_, _) { Ok(Nil) })
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   // A card cannot even be opened while it waits for the consulted point.
   assert open(db, desk, w.id, ana) |> result.replace(Nil)
     == Error(decisions.NotAwaiting)
@@ -361,7 +362,7 @@ pub fn c7_four_eyes_cannot_be_bypassed_with_asked_by_test() {
       policies.checked(1, [], SomeoneElseHolding("finance")),
     )
   let own =
-    decisions.proposal(
+    proposing.proposal(
       trigger: Trigger("t", "own"),
       about: Subject("company", "x"),
       context: Manifest([], "r"),
@@ -373,8 +374,8 @@ pub fn c7_four_eyes_cannot_be_bypassed_with_asked_by_test() {
         vocabulary.no_reads,
       ),
     )
-    |> decisions.asked_by("bia")
-  let assert Ok(w) = memory.transaction(db, decisions.recommend(desk, _, own))
+    |> proposing.asked_by("bia")
+  let assert Ok(w) = memory.transaction(db, proposing.recommend(desk, _, own))
   // `open` applies the rule `decide` applies, so neither gets a card.
   assert open(db, desk, w.id, caio) |> result.replace(Nil)
     == Error(decisions.NotEligible)
@@ -409,7 +410,7 @@ pub fn c8_the_clock_is_read_after_the_lock_test() {
       over: logged,
     )
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend_once(
+    memory.transaction(db, proposing.recommend_once(
       desk,
       _,
       key: "probe-1",
@@ -447,7 +448,7 @@ pub fn c10_the_checker_sees_missing_wake_ups_and_a_wrong_head_test() {
     )
   let desk = desk_with(base_point(), p)
   let assert Ok(_) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(_) =
     memory.transaction(
       db,
@@ -475,7 +476,7 @@ pub fn c10_the_checker_sees_missing_wake_ups_and_a_wrong_head_test() {
       over: wrong,
     )
   let assert Ok(_) =
-    memory.transaction(db, decisions.recommend(skewed, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(skewed, _, proposal("100")))
   let assert Error([testing.Violation(invariant: "I8", ..)]) =
     memory.transaction(
       db,
@@ -490,14 +491,14 @@ pub fn c11_each_occurrence_is_judged_once_test() {
   let db = fresh()
   let desk = four_eyes()
   let assert Ok(a) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(c1) = open(db, desk, a.id, ana)
   let assert Ok(_) =
     decide(db, desk, c1, Correct("999", Reason("amount", None)))
   let assert Ok(c2) = open(db, desk, a.id, bia)
   let assert Ok(corrected) = decide(db, desk, c2, Approve)
   let assert Ok(b) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("200")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("200")))
   let assert Ok(c3) = open(db, desk, b.id, ana)
   let assert Ok(_) = decide(db, desk, c3, Approve)
   let assert Ok(c4) = open(db, desk, b.id, bia)
@@ -521,10 +522,10 @@ pub fn c12_reviews_have_an_eligibility_test() {
       ),
     )
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
-      proposal("100") |> decisions.asked_by("bia"),
+      proposal("100") |> proposing.asked_by("bia"),
     ))
   let assert True = w.sampled
   let auditor = Validator("rui", ["audit"])
@@ -571,7 +572,7 @@ pub fn c13_inform_applies_and_records_the_current_version_test() {
     desk_with(point, version(1)) |> decisions.consulting(fn(_, _) { Ok(Nil) })
   let second = desk_with(point, version(2))
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(first, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(first, _, proposal("100")))
   let assert Ok(asked) =
     memory.transaction(
       db,
@@ -603,7 +604,7 @@ pub fn c14_interface_corrections_test() {
       ),
     )
     |> decisions.consulting(fn(_, _) { Error("the queue is down") })
-  assert memory.transaction(db, decisions.recommend(failing, _, proposal("1")))
+  assert memory.transaction(db, proposing.recommend(failing, _, proposal("1")))
     |> result.replace(Nil)
     == Error(decisions.ConsultFailed(point: "risk", reason: "the queue is down"))
 
@@ -615,13 +616,13 @@ pub fn c14_interface_corrections_test() {
       policies.checked(1, [], AnyoneHolding("finance")),
     )
   let assert Ok(_) =
-    memory.transaction(db, decisions.recommend_once(
+    memory.transaction(db, proposing.recommend_once(
       a,
       _,
       key: "k",
       proposal: proposal("1"),
     ))
-  assert memory.transaction(db, decisions.recommend_once(
+  assert memory.transaction(db, proposing.recommend_once(
       b,
       _,
       key: "k",
@@ -629,7 +630,11 @@ pub fn c14_interface_corrections_test() {
     ))
     |> result.replace(Nil)
     == Error(decisions.KeyTaken("probe.point"))
-  assert memory.transaction(db, decisions.read(b, _, occurrence: "k"))
+  assert memory.transaction(db, decisions.read(
+      b,
+      _,
+      occurrence: proposing.key_of("k"),
+    ))
     |> result.replace(Nil)
     == Error(decisions.UnknownOccurrence)
 
@@ -643,7 +648,7 @@ pub fn c14_interface_corrections_test() {
       ),
     )
   let assert Ok(done) =
-    memory.transaction(db, decisions.recommend(released, _, proposal("1")))
+    memory.transaction(db, proposing.recommend(released, _, proposal("1")))
   let assert Ok(last) = list.last(done.entries)
   let assert entry.Released(tool: "probe_tool", ..) = last.event
 
@@ -700,7 +705,7 @@ pub fn c14_interface_corrections_test() {
   // output.
   let desk = four_eyes()
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(card) = open(db, desk, w.id, ana)
   let assert Ok(_) = decide(db, desk, card, Approve)
   assert decide(db, desk, card, Reject(Reason("x", None)))
@@ -741,7 +746,7 @@ pub fn c15_documented_behaviour_holds_test() {
     |> decisions.superseded_by("new")
   let desk = desk_with(point, policies.checked(1, [], AnyoneHolding("finance")))
   let assert Ok(_) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   at(db, 600)
   let assert Ok(decisions.Supersession(expired: [e], ..)) =
     memory.transaction(db, decisions.happened(
@@ -765,13 +770,14 @@ pub fn c15_documented_behaviour_holds_test() {
       ),
     )
   let assert Ok(held) =
-    memory.transaction(db, decisions.recommend(holding, _, proposal("100")))
+    memory.transaction(db, proposing.recommend(holding, _, proposal("100")))
   let assert occurrence.Held(..) = held.status
   // A held occurrence has released nothing, so a newer event supersedes it.
   let assert Ok(decisions.Supersession(
     expired: [superseded],
     not_begun: [],
     unreadable: [],
+    corrupt: [],
   )) =
     memory.transaction(db, decisions.happened(
       holding,

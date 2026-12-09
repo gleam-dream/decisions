@@ -15,6 +15,7 @@ import gleam/result
 import gleam/string
 import json/blueprint/codec
 import json/blueprint/number.{type Number}
+import support/proposing
 import support/world
 
 const exact = "12345678901234567.89"
@@ -76,7 +77,7 @@ pub fn an_exact_correction_reaches_the_tool_unchanged_test() {
       over: memory.port(),
     )
   let proposal =
-    decisions.proposal(
+    proposing.proposal(
       trigger: Trigger("invoice", "1"),
       about: Subject("person", "ana"),
       context: Manifest(refs: [], renderer: "r"),
@@ -89,7 +90,7 @@ pub fn an_exact_correction_reaches_the_tool_unchanged_test() {
       ),
     )
   let assert Ok(made) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal))
+    memory.transaction(db, proposing.recommend(desk, _, proposal))
   let assert Ok(verdict) =
     view.verdict(
       "{\"t\":\"correct\",\"output\":"
@@ -143,7 +144,7 @@ fn stored_exactly(exact: String) -> Nil {
       over: memory.port(),
     )
   let proposal =
-    decisions.proposal(
+    proposing.proposal(
       trigger: Trigger("invoice", "2"),
       about: Subject("person", "ana"),
       context: Manifest(refs: [], renderer: "r"),
@@ -156,7 +157,7 @@ fn stored_exactly(exact: String) -> Nil {
       ),
     )
   let assert Ok(made) =
-    memory.transaction(db, decisions.recommend(desk, _, proposal))
+    memory.transaction(db, proposing.recommend(desk, _, proposal))
   let assert Ok(back) =
     memory.transaction(db, decisions.read(desk, _, occurrence: made.id))
   assert number.compare(back.recommendation.output, amount(exact)) == order.Eq

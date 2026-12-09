@@ -3,6 +3,7 @@
 //// classifies a refusal.
 
 import decisions.{Gated}
+import decisions/key.{type Key}
 import decisions/memory.{type Memory, type Tx}
 import decisions/policy.{
   AnyoneHolding, Either, Never, Proceed, Several, SomeoneElseHolding,
@@ -20,6 +21,7 @@ import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
 import support/policies
+import support/proposing
 import support/world
 
 fn tool() {
@@ -37,7 +39,7 @@ fn desk_over(port, p) -> decisions.Desk(String, decisions.Ordinary, Tx) {
 }
 
 fn proposal(by) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("t", "1"),
     about: Subject("company", "x"),
     context: Manifest([Ref("m", "1", "1")], "r"),
@@ -51,7 +53,7 @@ fn proposal(by) {
   )
 }
 
-fn head_of(db: Memory, id: String) -> store.Head {
+fn head_of(db: Memory, id: Key) -> store.Head {
   let assert Ok(head) = list.key_find(memory.heads(db), id)
   head
 }
@@ -65,10 +67,10 @@ pub fn the_head_says_who_may_not_decide_test() {
     let db = world.new().db
     let desk = desk_over(memory.port(), policies.checked(1, [], eligible))
     let assert Ok(w) =
-      memory.transaction(db, decisions.recommend(
+      memory.transaction(db, proposing.recommend(
         desk,
         _,
-        proposal(Person("caio")) |> decisions.asked_by("felipe"),
+        proposal(Person("caio")) |> proposing.asked_by("felipe"),
       ))
     #(db, desk, w)
   }
@@ -129,7 +131,7 @@ pub fn a_finer_clock_is_kept_in_whole_milliseconds_test() {
     )
   let desk = desk_over(fine, policies.checked(1, [], AnyoneHolding("finance")))
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
       proposal(Rules("r", "1")),
@@ -156,7 +158,7 @@ pub fn a_clock_that_fails_is_the_store_failing_test() {
   let desk =
     desk_over(failing, policies.checked(1, [], AnyoneHolding("finance")))
   let assert Error(refusal) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
       proposal(Rules("r", "1")),
@@ -194,7 +196,7 @@ pub fn contention_is_its_own_store_error_test() {
       ),
     )
   let assert Error(refusal) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
       proposal(Rules("r", "1")),
@@ -218,7 +220,7 @@ pub fn every_refusal_is_classified_test() {
       over: memory.port(),
     )
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       refusing,
       _,
       proposal(Rules("r", "1")),

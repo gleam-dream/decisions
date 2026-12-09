@@ -10,6 +10,7 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import gleam/time/timestamp.{type Timestamp}
+import support/proposing
 
 /// When the tests' records are first written.
 pub fn t0() -> Timestamp {
@@ -42,8 +43,8 @@ pub fn desk() -> Desk(String, Ordinary, Tx) {
 }
 
 /// A proposal for `key`.
-pub fn proposal(key: String) -> decisions.Proposal(String) {
-  decisions.proposal(
+pub fn proposal(key: String) -> proposing.Proposed(String) {
+  proposing.proposal(
     trigger: Trigger("replies", key),
     about: Subject("person", key),
     context: Manifest(refs: [], renderer: "replies-1"),

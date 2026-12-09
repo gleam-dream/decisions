@@ -64,9 +64,9 @@ pub fn all() -> List(Migration) {
     // The version table's name is one no earlier release used, so a
     // schema an earlier release made fails the baseline on its tables
     // instead of passing for this one (ADR 0097).
-    // A record not begun always has its deadline (`due`). `first_trigger`
-    // is NULL only when the record's first entry holds no trigger, which
-    // the desk never writes but the port allows.
+    // A record not begun always has its deadline (`due`), and every
+    // record its first trigger: it begins with its expectation, and the
+    // port refuses a first entry that holds none.
     Migration(
       version: 1,
       file: "20261209000000-decisions_postgres_v1.sql",
@@ -76,7 +76,7 @@ pub fn all() -> List(Migration) {
         "CREATE TABLE decisions_postgres_migrations (version integer PRIMARY KEY, installed_at timestamptz NOT NULL DEFAULT clock_timestamp())",
         "CREATE FUNCTION decisions_at(ms bigint) RETURNS timestamptz LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE RETURN 'epoch'::timestamptz + ms * interval '1 millisecond'",
         "CREATE FUNCTION decisions_ms(at timestamptz) RETURNS bigint LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE RETURN floor(extract(epoch FROM at) * 1000)::bigint",
-        "CREATE TABLE decisions_occurrences (id text COLLATE \"C\" PRIMARY KEY, point text NOT NULL, subject_kind text NOT NULL, subject_id text NOT NULL, status text NOT NULL, awaiting text[] NOT NULL, approved text[] NOT NULL, may_not_decide text[] NOT NULL, due timestamptz, arrived timestamptz NOT NULL, review_pending boolean NOT NULL, last_seq integer NOT NULL CHECK (last_seq >= 1), updated_at timestamptz NOT NULL DEFAULT clock_timestamp(), set_aside_at timestamptz, set_aside_reason text, ended text, attempts integer NOT NULL CHECK (attempts >= 0), last_failure text, first_trigger text, CONSTRAINT decisions_occurrences_id_length CHECK (octet_length(id) <= 255), CONSTRAINT decisions_occurrences_point_length CHECK (octet_length(point) <= 255), CONSTRAINT decisions_occurrences_status CHECK (status IN ('pending', 'recommended', 'awaiting', 'accepted', 'held', 'released', 'rejected', 'expired', 'withdrawn', 'refused')), CONSTRAINT decisions_occurrences_set_aside CHECK ((set_aside_at IS NULL) = (set_aside_reason IS NULL)), CONSTRAINT decisions_occurrences_pending_due CHECK (status <> 'pending' OR due IS NOT NULL), CONSTRAINT decisions_occurrences_ended CHECK ((status = 'expired') = (ended IS NOT NULL)), CONSTRAINT decisions_occurrences_last_failure CHECK ((attempts = 0) = (last_failure IS NULL)))",
+        "CREATE TABLE decisions_occurrences (id text COLLATE \"C\" PRIMARY KEY, point text NOT NULL, subject_kind text NOT NULL, subject_id text NOT NULL, status text NOT NULL, awaiting text[] NOT NULL, approved text[] NOT NULL, may_not_decide text[] NOT NULL, due timestamptz, arrived timestamptz NOT NULL, review_pending boolean NOT NULL, last_seq integer NOT NULL CHECK (last_seq >= 1), updated_at timestamptz NOT NULL DEFAULT clock_timestamp(), set_aside_at timestamptz, set_aside_reason text, ended text, attempts integer NOT NULL CHECK (attempts >= 0), last_failure text, first_trigger text NOT NULL, CONSTRAINT decisions_occurrences_id_length CHECK (octet_length(id) <= 255), CONSTRAINT decisions_occurrences_point_length CHECK (octet_length(point) <= 255), CONSTRAINT decisions_occurrences_status CHECK (status IN ('pending', 'recommended', 'awaiting', 'accepted', 'held', 'released', 'rejected', 'expired', 'withdrawn', 'refused')), CONSTRAINT decisions_occurrences_set_aside CHECK ((set_aside_at IS NULL) = (set_aside_reason IS NULL)), CONSTRAINT decisions_occurrences_pending_due CHECK (status <> 'pending' OR due IS NOT NULL), CONSTRAINT decisions_occurrences_ended CHECK ((status = 'expired') = (ended IS NOT NULL)), CONSTRAINT decisions_occurrences_last_failure CHECK ((attempts = 0) = (last_failure IS NULL)))",
         "CREATE INDEX decisions_occurrences_waiting ON decisions_occurrences (point, subject_kind, subject_id, id) WHERE status IN ('pending', 'recommended', 'awaiting', 'held')",
         "CREATE INDEX decisions_occurrences_subject ON decisions_occurrences (subject_kind, subject_id, arrived DESC, id DESC)",
         "CREATE INDEX decisions_occurrences_status ON decisions_occurrences (point, status)",

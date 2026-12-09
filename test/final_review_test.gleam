@@ -23,6 +23,7 @@ import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
 import support/policies
+import support/proposing
 import support/world
 
 const ana = Validator("ana", ["finance"])
@@ -51,7 +52,7 @@ fn base_point() {
 }
 
 fn proposal(output: String) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("t", output),
     about: Subject("company", "x"),
     context: Manifest(refs: [Ref("m", "1", "1")], renderer: "r"),
@@ -78,7 +79,7 @@ fn at(db: Memory, minutes: Int) -> Nil {
 }
 
 fn recommend(db: Memory, desk, output: String) {
-  memory.transaction(db, decisions.recommend(desk, _, proposal(output)))
+  memory.transaction(db, proposing.recommend(desk, _, proposal(output)))
 }
 
 fn approve(db: Memory, desk, id, v) {
@@ -150,7 +151,7 @@ pub fn r3_the_check_sees_what_is_about_to_be_released_test() {
       ),
     )
     |> decisions.checking(with: fn(tx, release: decisions.ToRelease(String)) {
-      world.push(tx, "checked", release.output <> "@" <> release.key)
+      world.push(tx, "checked", release.output <> "@" <> release.release_key)
       Error(vocabulary.Refuse("balance does not cover"))
     })
   let assert Ok(w) = recommend(db, desk, "500")
@@ -213,10 +214,10 @@ pub fn r5_open_refuses_whom_decide_would_refuse_test() {
     )
   let desk = desk_on(base_point(), p)
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
-      proposal("100") |> decisions.asked_by("ana"),
+      proposal("100") |> proposing.asked_by("ana"),
     ))
   assert memory.transaction(db, decisions.open(
       desk,
@@ -227,7 +228,7 @@ pub fn r5_open_refuses_whom_decide_would_refuse_test() {
     ))
     |> result.replace(Nil)
     == Error(decisions.NotEligible)
-  assert list.length(memory.entries(db, w.id)) == 2
+  assert list.length(memory.entries(db, w.id)) == 3
 }
 
 /// R6. A step that asks for what the standing approvals already meet
@@ -411,10 +412,10 @@ pub fn r12_the_requester_is_credited_only_where_admitted_test() {
   let desk = desk_on(base_point(), p)
   let db = fresh()
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
-      proposal("1") |> decisions.asked_by("req"),
+      proposal("1") |> proposing.asked_by("req"),
     ))
   let assert Ok(_) = approve(db, desk, w.id, Validator("req", ["f", "h"]))
   let assert Ok(after) = approve(db, desk, w.id, Validator("o", ["f"]))

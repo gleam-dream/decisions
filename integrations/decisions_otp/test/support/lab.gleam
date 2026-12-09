@@ -106,7 +106,7 @@ pub fn desk_with(
         store.add(
           tx,
           table,
-          decisions.key(released) <> "=" <> decisions.output(released),
+          decisions.release_key(released) <> "=" <> decisions.output(released),
         )
         Ok(Nil)
       })
@@ -145,8 +145,6 @@ pub fn recommend(
 ) -> Result(Occurrence(String), decisions.Refusal) {
   let proposal =
     decisions.proposal(
-      trigger: Trigger(kind: "lab", id: key),
-      about:,
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "lab-1"),
       recommending: Recommendation(
         output:,
@@ -157,8 +155,8 @@ pub fn recommend(
       ),
     )
   // An expected key is recommended by settling its try; any other key
-  // with `recommend_once`.
-  let standing = case decisions.attempt(desk, tx, key:) {
+  // with `recommend_once`, which expects it too.
+  let standing = case decisions.attempt(desk, tx, key: key_of(key)) {
     Ok(decisions.Open(try)) ->
       decisions.settle(
         desk,
@@ -170,7 +168,18 @@ pub fn recommend(
   }
   case standing {
     Error(decisions.NotExpected) ->
-      decisions.recommend_once(desk, tx, key:, proposal:)
+      decisions.recommend_once(
+        desk,
+        tx,
+        key: key_of(key),
+        expectation: decisions.expectation(
+          trigger: Trigger(kind: "lab", id: key),
+          about:,
+          recommend_by: decisions.Within(duration.hours(24)),
+        ),
+        proposal:,
+      )
+      |> result.try(decisions.once_occurrence)
     Ok(decisions.Recommended(known)) -> Ok(known)
     Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
     Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
@@ -181,7 +190,7 @@ pub fn recommend(
 pub fn open_and_decide(
   desk: Desk(String, Ordinary, Tx),
   tx: Tx,
-  id: String,
+  id: decisions.Key,
   validator: vocabulary.Validator,
   verdict: vocabulary.Verdict(String),
 ) -> Result(Occurrence(String), decisions.Refusal) {
@@ -268,7 +277,7 @@ pub fn expect(
   decisions.expect(
     desk,
     tx,
-    key:,
+    key: key_of(key),
     expectation: decisions.expectation(
       trigger:,
       about: subject,
@@ -291,7 +300,7 @@ pub fn expect_by(
   decisions.expect(
     desk,
     tx,
-    key:,
+    key: key_of(key),
     expectation: decisions.expectation(
       trigger:,
       about: subject,
@@ -300,4 +309,10 @@ pub fn expect_by(
       |> decisions.decided_by(at: deadline),
   )
   |> result.replace(Nil)
+}
+
+/// A key the lab made: never empty, short and without U+0000.
+pub fn key_of(text: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(text) as "a lab key is a key"
+  key
 }

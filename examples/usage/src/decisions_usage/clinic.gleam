@@ -83,3 +83,11 @@ pub fn well_formed(made: Result(Policy, List(policy.Malformed))) -> Policy {
   let assert Ok(policy) = made
   policy
 }
+
+/// A record's key from text the example knows is one: never empty, short,
+/// and without U+0000. Text from outside goes through `decisions.key`,
+/// which says why it is not one.
+pub fn key(text: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(text) as "the example's key is a key"
+  key
+}

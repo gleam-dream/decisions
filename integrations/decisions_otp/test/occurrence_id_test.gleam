@@ -8,7 +8,9 @@ import gleam/erlang/process
 import gleam/option.{None}
 import gleam/order
 import gleam/otp/static_supervisor as supervisor
+import gleam/result
 import gleam/string
+import gleam/time/duration
 import support/lab
 
 pub fn ids_are_not_reused_after_a_supervised_restart_test() {
@@ -41,17 +43,26 @@ pub fn ids_are_not_reused_after_a_supervised_restart_test() {
   let assert Ok(after) = store.transaction(again, recommend(desk, _))
   assert before.id != after.id
   // A UUID version 7: ids made later sort later.
-  assert string.compare(before.id, after.id) == order.Lt
+  assert string.compare(
+      decisions.key_to_string(before.id),
+      decisions.key_to_string(after.id),
+    )
+    == order.Lt
   lab.stop_runtime(tree)
 }
 
 fn recommend(desk, tx) {
-  decisions.recommend(
+  let assert Ok(key) = decisions.new_key(desk, tx)
+  decisions.recommend_once(
     desk,
     tx,
-    decisions.proposal(
+    key:,
+    expectation: decisions.expectation(
       trigger: vocabulary.Trigger("lab", "ids"),
       about: lab.ana,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+    proposal: decisions.proposal(
       context: vocabulary.Manifest(refs: [], renderer: "lab-1"),
       recommending: vocabulary.Recommendation(
         output: "pay",
@@ -62,4 +73,5 @@ fn recommend(desk, tx) {
       ),
     ),
   )
+  |> result.try(decisions.once_occurrence)
 }

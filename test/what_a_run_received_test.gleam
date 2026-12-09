@@ -28,6 +28,7 @@ import json/blueprint/codec as blueprint
 import support/expecting
 import support/held
 import support/policies
+import support/proposing
 import support/world
 
 fn sources() -> model.Sources {
@@ -87,7 +88,7 @@ fn recommend_expected(
       desk(),
       _,
       key:,
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger("probe", key),
         about: world.clinica,
         context: context(),
@@ -103,11 +104,11 @@ fn recommend(
   recommendation: Recommendation(String),
 ) -> occurrence.Occurrence(String) {
   let assert Ok(recommended) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key:,
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger("probe", key),
         about: world.clinica,
         context: context(),
@@ -154,7 +155,7 @@ pub fn a_failed_run_keeps_the_reads_it_received_test() {
   let exchange = Ref("exchange", "x1", "1")
   fail(w, "k1", model.Failure(..failure, evidence: [exchange]))
   let assert Error(decisions.NotRecommended([attempt])) =
-    world.in_tx(w, decisions.read(desk(), _, occurrence: "k1"))
+    world.in_tx(w, decisions.read(desk(), _, occurrence: proposing.key_of("k1")))
   assert attempt.failure
     == model.Failure(
       cause: model.Undecodable("not json"),
@@ -341,14 +342,15 @@ pub fn each_read_is_kept_once_in_the_order_first_received_test() {
         read("balance", "a"),
       ]),
     )
-  assert world.read(w, desk(), "k2").recommendation.reads == recommended.reads
+  assert world.read(w, desk(), proposing.key_of("k2")).recommendation.reads
+    == recommended.reads
   let assert Ok(card) =
     world.in_tx(
       w,
       decisions.open(
         desk(),
         _,
-        occurrence: "k2",
+        occurrence: proposing.key_of("k2"),
         by: world.felipe,
         latest: fn(ref) {
           case ref.kind {
@@ -754,10 +756,16 @@ pub fn the_export_holds_what_abstaining_stages_read_test() {
   let assert Ok(recommended) = model.run(cascade(), context(), sources())
   let _ = recommend(w, "k4", recommended)
   let assert Ok(_) =
-    world.in_tx(w, world.open_and_decide(desk(), _, "k4", world.felipe, Approve))
+    world.in_tx(w, world.open_and_decide(
+      desk(),
+      _,
+      proposing.key_of("k4"),
+      world.felipe,
+      Approve,
+    ))
   let assert Ok(example) =
     learning.example(
-      world.read(w, desk(), "k4"),
+      world.read(w, desk(), proposing.key_of("k4")),
       as_of: memory.now(w.db),
       from: archive(),
     )
@@ -793,7 +801,7 @@ pub fn an_archive_read_is_kept_once_test() {
   let _ = recommend(w, "k6", answer("x", [balance]))
   let assert Ok(example) =
     learning.example(
-      world.read(w, desk(), "k6"),
+      world.read(w, desk(), proposing.key_of("k6")),
       as_of: memory.now(w.db),
       from: Archive(..archive(), reads: fn(_) {
         [on_record, elsewhere, on_record, elsewhere]
@@ -862,7 +870,7 @@ pub fn a_read_two_stages_made_replays_as_both_received_it_test() {
   }
   let assert Ok(example) =
     learning.example(
-      world.read(w, desk(), "k5"),
+      world.read(w, desk(), proposing.key_of("k5")),
       as_of: memory.now(w.db),
       from: Archive(
         render: fn(_) { Ok("prompt") },
@@ -923,13 +931,13 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
         read("balance", "a"),
       ]),
     )
-  decide("o1", Approve)
+  decide(proposing.key_of("o1"), Approve)
   // Corrected.
   let _ = recommend(w, "o2", answer("y", [read("balance", "c")]))
-  decide("o2", Correct("z", Reason("wrong", None)))
+  decide(proposing.key_of("o2"), Correct("z", Reason("wrong", None)))
   // Rejected.
   let _ = recommend(w, "o3", answer("w", [read("ledger", "d")]))
-  decide("o3", Reject(Reason("wrong", None)))
+  decide(proposing.key_of("o3"), Reject(Reason("wrong", None)))
   // Not judged yet.
   let _ = recommend(w, "o4", answer("v", [read("fx", "e")]))
 
@@ -937,7 +945,7 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
     list.map(["o1", "o2", "o3", "o4"], fn(key) {
       let assert Ok(example) =
         learning.example(
-          world.read(w, desk(), key),
+          world.read(w, desk(), proposing.key_of(key)),
           as_of: memory.now(w.db),
           from: archive(),
         )
@@ -1009,7 +1017,7 @@ pub fn a_hand_built_recommendation_is_what_the_store_gives_back_test() {
         ),
       ),
     )
-  let reread = world.read(w, desk(), "k-hand")
+  let reread = world.read(w, desk(), proposing.key_of("k-hand"))
   assert recommended.recommendation == reread.recommendation
   assert reread.recommendation.reads == held.reads([balance])
 }
@@ -1076,7 +1084,7 @@ pub fn two_contents_for_one_read_are_refused_at_write_test() {
     )
   let w = world.new()
   let proposal = fn(recommendation) {
-    decisions.proposal(
+    proposing.proposal(
       trigger: Trigger("probe", "k-two"),
       about: world.clinica,
       context: context(),
@@ -1092,13 +1100,17 @@ pub fn two_contents_for_one_read_are_refused_at_write_test() {
         answer: RuleFired("probe"),
       ),
     )
-  assert world.in_tx(w, decisions.recommend(desk(), _, proposal(across)))
+  assert world.in_tx(w, proposing.recommend(desk(), _, proposal(across)))
     == Error(decisions.ContradictoryReads(
       vocabulary.TwoContents(..conflict, first: one, second: two),
     ))
   // Nothing was written.
   let assert Error(decisions.UnknownOccurrence) =
-    world.in_tx(w, decisions.read(desk(), _, occurrence: "k-two"))
+    world.in_tx(w, decisions.read(
+      desk(),
+      _,
+      occurrence: proposing.key_of("k-two"),
+    ))
 }
 
 pub fn an_archive_read_named_by_the_library_is_one_read_test() {
@@ -1117,7 +1129,7 @@ pub fn an_archive_read_named_by_the_library_is_one_read_test() {
   }
   let assert Ok(example) =
     learning.example(
-      world.read(w, desk(), "k-v7"),
+      world.read(w, desk(), proposing.key_of("k-v7")),
       as_of: memory.now(w.db),
       from: Archive(
         render: fn(_) { Ok("prompt") },
@@ -1126,6 +1138,122 @@ pub fn an_archive_read_named_by_the_library_is_one_read_test() {
       ),
     )
   assert learning.reads(example) == [#(old, "5.1")]
+}
+
+pub fn a_record_whose_own_reads_disagree_is_corrupt_test() {
+  // The store refuses to write one read under two references, so a record
+  // that holds it was not written by the library: its abstaining stage
+  // received the rate at one revision and its answer at another. The
+  // export refuses the record, whatever the archive says.
+  let one = Ref("rate", "brl", "1")
+  let two = Ref("rate", "brl", "2")
+  let w = world.new()
+  let _ = recommend(w, "k-corrupt", answer("x", [two]))
+  let stored = world.read(w, desk(), proposing.key_of("k-corrupt"))
+  let corrupt =
+    occurrence.Occurrence(
+      ..stored,
+      entries: list.map(stored.entries, fn(item) {
+        case item.event {
+          entry.Recommended(
+            point:,
+            parent:,
+            requester:,
+            context:,
+            recommendation:,
+            valid_until:,
+          ) ->
+            entry.Entry(
+              ..item,
+              event: entry.Recommended(
+                point:,
+                parent:,
+                requester:,
+                context:,
+                valid_until:,
+                recommendation: Recommendation(
+                  ..recommendation,
+                  explanation: Cascaded(
+                    first: Abstention(reads: held.reads([one]), reason: "no"),
+                    rest: [],
+                    answer: RuleFired("probe"),
+                  ),
+                ),
+              ),
+            )
+          _ -> item
+        }
+      }),
+    )
+  let content = fn(ref: Ref) { Ok(ref.revision) }
+  assert learning.example(
+      corrupt,
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { [] },
+        content:,
+      ),
+    )
+    == Error(learning.CorruptRecord(
+      name: "rate",
+      argument: "brl",
+      first: one,
+      second: two,
+    ))
+}
+
+pub fn an_archive_that_disagrees_with_the_record_is_refused_test() {
+  // The record holds the rate at revision 1. An archive that names the
+  // read at revision 2 contradicts it, and one that names a reference it
+  // cannot resolve cannot say it agrees: both are the archive's fault, not
+  // the record's.
+  let one = Ref("rate", "brl", "1")
+  let two = Ref("rate", "brl", "2")
+  let lost = Ref("rate", "brl", "lost")
+  let w = world.new()
+  let _ = recommend(w, "k-archive", answer("x", [one]))
+  let content = fn(ref: Ref) {
+    case ref == lost {
+      True -> Error(model.failure(model.NotRecorded(ref.kind, ref.id)))
+      False -> Ok(ref.revision)
+    }
+  }
+  let export = fn(named) {
+    learning.example(
+      world.read(w, desk(), proposing.key_of("k-archive")),
+      as_of: memory.now(w.db),
+      from: Archive(
+        render: fn(_) { Ok("prompt") },
+        reads: fn(_) { named },
+        content:,
+      ),
+    )
+  }
+  assert export([two])
+    == Error(learning.ArchiveDisagrees(
+      name: "rate",
+      argument: "brl",
+      kept: one,
+      archive: two,
+    ))
+  assert export([lost])
+    == Error(learning.ArchiveDisagrees(
+      name: "rate",
+      argument: "brl",
+      kept: one,
+      archive: lost,
+    ))
+  // The archive contradicting itself, on a read the record does not hold,
+  // is the archive's fault too.
+  let ledger = fn(revision) { Ref("ledger", "b", revision) }
+  assert export([ledger("1"), ledger("2")])
+    == Error(learning.ArchiveDisagrees(
+      name: "ledger",
+      argument: "b",
+      kept: ledger("1"),
+      archive: ledger("2"),
+    ))
 }
 
 pub fn a_card_with_one_read_of_two_contents_does_not_decode_test() {
@@ -1154,7 +1282,7 @@ pub fn a_card_with_one_read_of_two_contents_does_not_decode_test() {
       decisions.open(
         desk(),
         _,
-        occurrence: "k-card",
+        occurrence: proposing.key_of("k-card"),
         by: world.felipe,
         latest: fn(ref) { ref.revision },
       ),

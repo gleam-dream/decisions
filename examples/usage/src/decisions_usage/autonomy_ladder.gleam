@@ -126,10 +126,13 @@ pub fn arrive(
   memory.transaction(store, decisions.recommend_once(
     desk(),
     _,
-    key: fee,
-    proposal: decisions.proposal(
+    key: clinic.key(fee),
+    expectation: decisions.expectation(
       trigger: Trigger(kind: "statement_line", id: fee),
       about: clinic.clinica_x,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+    proposal: decisions.proposal(
       context: Manifest(
         refs: [Ref("statement_line", fee, "1")],
         renderer: "refund-1",
@@ -143,6 +146,7 @@ pub fn arrive(
       ),
     ),
   ))
+  |> result.try(decisions.once_occurrence)
 }
 
 // snips-end: autonomy-ladder

@@ -23,8 +23,8 @@
 //// let assert Ok(Nil) = decisions_postgres.migrate(db)
 ////
 //// // A request: the verb runs in a transaction of its own.
-//// case decisions_postgres.transaction(db, decisions.recommend(refunds, _, proposal)) {
-////   Ok(waiting) -> show(waiting)
+//// case decisions_postgres.transaction(db, decisions.recommend_once(refunds, _, key:, expectation:, proposal:)) {
+////   Ok(standing) -> show(standing)
 ////   Error(decisions_postgres.Refused(refusal)) -> explain(refusal)
 ////   Error(decisions_postgres.Conflict(_)) -> retry()
 ////   Error(_) -> try_later()
@@ -109,8 +109,9 @@
 //// `search_path` and are named without a schema, so every connection that
 //// uses the port must resolve them through its `search_path`.
 
-import decisions.{type Card, type Desk, type Ordinary, type Refusal}
+import decisions.{type Card, type Desk, type Key, type Ordinary, type Refusal}
 import decisions/ending
+import decisions/key
 import decisions/model
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{
@@ -328,9 +329,12 @@ fn in_transaction(
 /// - `append` is one statement (`decisions_append`): the head, the entries,
 ///   the queue rows and a `NOTIFY` on channel `decisions_changed`. The
 ///   database refuses a repeated sequence number, a gap and a second
-///   release, which the port reports as `store.Conflict`. An occurrence id
-///   or point name longer than `max_name_bytes` (255) is refused at once
-///   with a `store.Conflict` that says so. With no entries, the head is
+///   release, which the port reports as `store.Conflict`. A point name
+///   longer than `decisions/key.max_bytes` (255), the longest key, is
+///   refused at once with a `store.Conflict` that says so,
+///   so that the `NOTIFY` payload, which PostgreSQL limits to 8 000 bytes,
+///   stays bounded; so is a first entry that holds no trigger, since every
+///   record begins with its expectation. With no entries, the head is
 ///   replaced. It also writes the head's ending, failed attempts and
 ///   last failure.
 /// - `schedule` keeps the pending wake-ups whose time is still wanted,
@@ -343,18 +347,18 @@ fn in_transaction(
 /// - `new_id` is a UUID version 7 made on this node.
 pub fn port(store: Store) -> Port(Tx) {
   Port(
-    load: fn(tx: Tx, id) { load(store, tx.connection, id) },
+    load: fn(tx: Tx, id) { load(store, tx.connection, key.to_string(id)) },
     append: fn(tx: Tx, id, head, entries) {
-      append(tx.connection, id, head, entries)
+      append(tx.connection, key.to_string(id), head, entries)
     },
     waiting: fn(tx: Tx, point, subject) {
       waiting(tx.connection, point, subject)
     },
     schedule: fn(tx: Tx, point, occurrence, times) {
-      schedule(store, tx.connection, point, occurrence, times)
+      schedule(store, tx.connection, point, key.to_string(occurrence), times)
     },
     settled: fn(tx: Tx, point, occurrence) {
-      settled(store, tx.connection, point, occurrence)
+      settled(store, tx.connection, point, key.to_string(occurrence))
     },
     atomically: fn(tx: Tx, body) {
       atomically(tx.connection, fn(connection) { body(Tx(connection)) })
@@ -392,13 +396,6 @@ fn load(
   |> sql.run(tx)
 }
 
-/// The longest occurrence id and point name the store keeps, in bytes.
-/// Checked before every append (and by the constraints
-/// `decisions_occurrences_id_length` and `decisions_occurrences_point_length`)
-/// so that the `NOTIFY` payload, which PostgreSQL limits to 8 000 bytes,
-/// stays bounded.
-pub const max_name_bytes = 255
-
 fn append(
   tx: pog.Connection,
   id: String,
@@ -411,15 +408,17 @@ fn append(
       <> " is "
       <> int.to_string(string.byte_size(value))
       <> " bytes; the store keeps at most "
-      <> int.to_string(max_name_bytes),
+      <> int.to_string(key.max_bytes),
     )
   }
+  // The id is a key, so never longer than a key may be.
   case
-    string.byte_size(id) > max_name_bytes,
-    string.byte_size(head.point) > max_name_bytes
+    string.byte_size(head.point) > key.max_bytes,
+    begins_untriggered(entries)
   {
-    True, _ -> Error(too_long("the occurrence id", id))
-    _, True -> Error(too_long("the point name", head.point))
+    True, _ -> Error(too_long("the point name", head.point))
+    _, True ->
+      Error(store.Conflict("the record's first entry holds no trigger"))
     False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
@@ -447,11 +446,16 @@ fn append(
       |> pog.parameter(pog.int(store.failed_attempts(head.failures)))
       |> pog.parameter(pog.nullable(
         fn(failures: store.Failures) {
-          pog.text(json.to_string(model.cause_to_json(failures.last)))
+          pog.text(
+            json.to_string(model.cause_to_json(store.last_failure(failures))),
+          )
         },
         head.failures,
       ))
-      |> pog.parameter(pog.nullable(pog.text, first_trigger(entries)))
+      |> pog.parameter(pog.nullable(
+        pog.text,
+        first_trigger(entries) |> option.from_result,
+      ))
       |> sql.run(tx)
       |> result.replace(Nil)
   }
@@ -464,9 +468,9 @@ fn append(
 /// JSON text it keeps whatever the trigger holds. The event is parsed as
 /// an exact value and only its `trigger` member is decoded, so an output
 /// `gleam/json` refuses (a number past a float's range, `1e400`) does not
-/// hide it. `None` when the entries do not begin the record, or the first
-/// holds no trigger.
-fn first_trigger(entries: List(Stored)) -> Option(String) {
+/// hide it. `Error(Nil)` when the entries do not begin the record, or the
+/// first holds no trigger.
+fn first_trigger(entries: List(Stored)) -> Result(String, Nil) {
   case entries {
     [Stored(seq: 1, event:, ..), ..] ->
       value.parse(event, value.unlimited())
@@ -482,8 +486,15 @@ fn first_trigger(entries: List(Stored)) -> Option(String) {
         |> result.replace_error(Nil)
       })
       |> result.map(fn(trigger) { json.to_string(wire.trigger(trigger)) })
-      |> option.from_result
-    _ -> None
+    _ -> Error(Nil)
+  }
+}
+
+/// Whether `entries` begin a record with an entry that holds no trigger.
+fn begins_untriggered(entries: List(Stored)) -> Bool {
+  case entries {
+    [Stored(seq: 1, ..), ..] -> first_trigger(entries) == Error(Nil)
+    _ -> False
   }
 }
 
@@ -684,11 +695,8 @@ fn atomically(
 /// occurrence does not delay it, and what it returns may be out of date a
 /// moment later. A verb reads the record again under its lock, and no verb
 /// takes a head, so a decision is never made on what this returned.
-pub fn head(
-  db: Pool,
-  occurrence id: String,
-) -> Result(Option(Head), StoreError) {
-  head_in(sql.pool_connection(db), id)
+pub fn head(db: Pool, occurrence id: Key) -> Result(Option(Head), StoreError) {
+  head_in(sql.pool_connection(db), key.to_string(id))
 }
 
 fn head_in(
@@ -717,7 +725,7 @@ pub fn inspection() -> Inspection(Tx) {
       |> pog.returning(decode.at([0], decode.string))
       |> sql.run(tx.connection)
     },
-    head: fn(tx: Tx, id) { head_in(tx.connection, id) },
+    head: fn(tx: Tx, id) { head_in(tx.connection, key.to_string(id)) },
     wakes: fn(tx: Tx) {
       pog.query(
         "SELECT point, occurrence_id, decisions_ms(at) FROM decisions_wakes
@@ -896,7 +904,7 @@ pub fn describe(failure: Failure) -> String {
 
 /// Run `body` in a transaction of its own on the pool: commit on `Ok`,
 /// roll back on `Error` or a crash. `body` is usually one verb, such as
-/// `decisions.recommend(desk, _, proposal)`, with any writes of the
+/// `decisions.recommend_once(desk, _, key:, expectation:, proposal:)`, with any writes of the
 /// application's own that must commit with it (run them on
 /// `connection(tx)`).
 pub fn transaction(
@@ -939,12 +947,16 @@ pub type BodyFailure(error) {
 ///
 /// ```gleam
 /// decisions_postgres.transaction_with(db, fn(tx) {
-///   use waiting <- result.try(
-///     decisions.recommend(desk, tx, proposal) |> decisions_postgres.desk,
+///   let key = decisions.new_key(desk, tx)
+///   use standing <- result.try(
+///     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+///     |> decisions_postgres.desk,
 ///   )
 ///   let own = decisions_postgres.connection(tx)
-///   use Nil <- result.try(save_request(own, waiting.id) |> result.map_error(Own))
-///   Ok(waiting)
+///   use Nil <- result.try(
+///     save_request(own, decisions.key_to_string(key)) |> result.map_error(Own),
+///   )
+///   Ok(standing)
 /// })
 /// ```
 pub fn desk(result: Result(a, Refusal)) -> Result(a, BodyFailure(error)) {
@@ -1072,10 +1084,10 @@ pub fn decide_with(
 /// by itself.
 pub fn set_aside(
   db: Pool,
-  occurrence id: String,
+  occurrence id: Key,
   because reason: String,
 ) -> Result(Option(String), StoreError) {
-  occurrence_aside(sql.pool_connection(db), id, reason)
+  occurrence_aside(sql.pool_connection(db), key.to_string(id), reason)
 }
 
 fn occurrence_aside(
@@ -1115,7 +1127,7 @@ pub type WakeJob {
 
 /// One point's wake handler, as `decisions.waker(desk)` returns it.
 pub type Waker =
-  #(String, fn(Tx, String) -> Result(Option(Timestamp), Refusal))
+  #(String, fn(Tx, Key) -> Result(Option(Timestamp), Refusal))
 
 /// The Grind worker that delivers wake-ups. Register it with
 /// `grind.with_worker` on every node that should deliver them, with the
@@ -1315,13 +1327,18 @@ fn deliver_one(
   input: WakeJob,
   last_attempt: Bool,
 ) -> WakeResult {
-  case list.key_find(wakers, input.point) {
-    Error(Nil) -> {
+  case list.key_find(wakers, input.point), key.from_store(input.occurrence) {
+    Error(Nil), _ -> {
       let reason = "no desk serves the point " <> input.point
       set_aside_wake(store, db, input, reason)
       WakeAside(reason)
     }
-    Ok(waker) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> {
+      set_aside_wake(store, db, input, reason)
+      WakeAside(reason)
+    }
+    Ok(waker), Ok(occurrence) -> {
       let outcome =
         pog.transaction(db, fn(tx) {
           use pending <- result.try(
@@ -1337,7 +1354,7 @@ fn deliver_one(
           case pending {
             [] -> Ok(NothingPending)
             [at, ..] ->
-              case sql.rescue(fn() { waker(Tx(tx), input.occurrence) }) {
+              case sql.rescue(fn() { waker(Tx(tx), occurrence) }) {
                 Error(raised) -> Error(WakeRaised(raised))
                 Ok(Ok(None)) -> {
                   use _ <- result.try(
@@ -2161,7 +2178,7 @@ pub fn with_settlement(
 /// in `decisions.DeskRefused`, and the application's own failure, such as
 /// a call to another system, in `decisions.ApplicationFailed`.
 pub type Follower =
-  #(String, fn(Tx, String) -> Result(Nil, decisions.HandlerFailure))
+  #(String, fn(Tx, Key) -> Result(Nil, decisions.HandlerFailure))
 
 /// The Grind worker that delivers settlement notices to what follows them.
 /// Register it with the follower of every point named with `following`.
@@ -2311,13 +2328,18 @@ fn notice_one(
   input: NoticeJob,
   last_attempt: Bool,
 ) -> NoticeResult {
-  case list.key_find(followers, input.point) {
-    Error(Nil) -> {
+  case list.key_find(followers, input.point), key.from_store(input.occurrence) {
+    Error(Nil), _ -> {
       let reason = "nothing follows the point " <> input.point
       set_aside_notice(store, db, input, reason)
       NoticeAside(reason)
     }
-    Ok(follow) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> {
+      set_aside_notice(store, db, input, reason)
+      NoticeAside(reason)
+    }
+    Ok(follow), Ok(occurrence) -> {
       let outcome =
         pog.transaction(db, fn(tx) {
           use pending <- result.try(
@@ -2329,7 +2351,7 @@ fn notice_one(
             NoticeLocked -> {
               // A follower that raises is an application failure.
               let followed = case
-                sql.rescue(fn() { follow(Tx(tx), input.occurrence) })
+                sql.rescue(fn() { follow(Tx(tx), occurrence) })
               {
                 Ok(followed) -> followed
                 Error(raised) ->

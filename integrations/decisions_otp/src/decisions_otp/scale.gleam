@@ -73,7 +73,7 @@ fn desk(
         name:,
         guard: fn(_, _) { Ok([]) },
         execute: fn(tx, released) {
-          target.add(tx, name, decisions.key(released))
+          target.add(tx, name, decisions.release_key(released))
           |> result.map_error(vocabulary.Refuse)
         },
       )
@@ -125,10 +125,13 @@ fn recommend(
   decisions.recommend_once(
     desk,
     tx,
-    key:,
-    proposal: decisions.proposal(
+    key: to_key(key),
+    expectation: decisions.expectation(
       trigger: Trigger(kind: "scale", id: key),
       about: ana,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+    proposal: decisions.proposal(
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "scale-1"),
       recommending: Recommendation(
         output: "ok",
@@ -139,6 +142,7 @@ fn recommend(
       ),
     ),
   )
+  |> result.try(decisions.once_occurrence)
 }
 
 fn keys(prefix: String, count: Int) -> List(String) {
@@ -264,7 +268,7 @@ pub fn h2(
                   decisions.open(
                     desk,
                     tx,
-                    occurrence: key,
+                    occurrence: to_key(key),
                     by: validator,
                     latest: fn(ref) { ref.revision },
                   ),
@@ -313,7 +317,7 @@ pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
       within(target, decisions.assess(
         desk,
         _,
-        occurrence: key,
+        occurrence: to_key(key),
         finding: Assessment(
           finding: Right,
           evidence: Ref("audit", int.to_string(n), "1"),
@@ -328,7 +332,7 @@ pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
       list.try_each(numbers(1, 20), fn(_) {
         use known <- result.try(
           stress.transaction(target, fn(tx) {
-            decisions.read(desk, tx, occurrence: key)
+            decisions.read(desk, tx, occurrence: to_key(key))
             |> result.map_error(decisions.describe)
           }),
         )
@@ -388,10 +392,13 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
           decisions.recommend_once(
             desk,
             tx,
-            key: "wt-" <> int.to_string(n),
-            proposal: decisions.proposal(
+            key: to_key("wt-" <> int.to_string(n)),
+            expectation: decisions.expectation(
               trigger: Trigger(kind: "scale", id: int.to_string(n)),
-              about:,
+              about: about,
+              recommend_by: decisions.Within(duration.hours(24)),
+            ),
+            proposal: decisions.proposal(
               context: Manifest(refs: [], renderer: "scale-1"),
               recommending: Recommendation(
                 output: "ok",
@@ -524,7 +531,7 @@ pub fn h6(
     list.try_map(all, fn(key) {
       use known <- result.try(
         stress.transaction(target, fn(tx) {
-          decisions.read(desk, tx, occurrence: key)
+          decisions.read(desk, tx, occurrence: to_key(key))
           |> result.map_error(decisions.describe)
         }),
       )
@@ -632,7 +639,7 @@ pub fn moderation(
       within(target, decisions.assess(
         desk,
         _,
-        occurrence: id,
+        occurrence: to_key(id),
         finding: Assessment(
           finding: case n <= 30 {
             True -> Wrong(None)
@@ -669,7 +676,7 @@ fn read_all(
 ) -> Result(List(occurrence.Occurrence(String)), String) {
   list.try_map(posts, fn(n) {
     use tx <- stress.transaction(target)
-    decisions.read(desk, tx, occurrence: "post-" <> int.to_string(n))
+    decisions.read(desk, tx, occurrence: to_key("post-" <> int.to_string(n)))
     |> result.map_error(decisions.describe)
   })
 }
@@ -682,4 +689,10 @@ fn well_formed(
 ) -> Policy {
   let assert Ok(made) = policy.new(version:, rules:, otherwise:)
   made
+}
+
+/// A key the scenarios made: never empty, short and without U+0000.
+fn to_key(text: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(text) as "a scenario's key is a key"
+  key
 }

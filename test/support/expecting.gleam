@@ -26,6 +26,7 @@ import gleam/list
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 // -- On any desk ---------------------------------------------------------------
@@ -41,7 +42,7 @@ pub fn expect_for_a_day(
   decisions.expect(
     desk,
     tx,
-    key:,
+    key: proposing.key_of(key),
     expectation: decisions.expectation(
       trigger:,
       about: subject,
@@ -58,7 +59,7 @@ pub fn fail(
   key key: String,
   failure failure: model.Failure,
 ) -> Result(Standing(o), Refusal) {
-  case decisions.attempt(desk, tx, key:) {
+  case decisions.attempt(desk, tx, key: proposing.key_of(key)) {
     Ok(decisions.Open(try)) ->
       decisions.settle(desk, tx, attempt: try, with: decisions.Failed(failure))
     other -> other
@@ -107,7 +108,7 @@ pub fn desk() {
 }
 
 pub fn proposal_saying(text: String) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: m1,
     about: ana,
     context: Manifest([], "r"),
@@ -138,11 +139,16 @@ pub fn expectation(by: decisions.Deadline) {
 }
 
 pub fn expect(w: World, e) -> Result(Standing(String), decisions.Refusal) {
-  world.in_tx(w, decisions.expect(desk(), _, key:, expectation: e))
+  world.in_tx(w, decisions.expect(
+    desk(),
+    _,
+    key: proposing.key_of(key),
+    expectation: e,
+  ))
 }
 
 pub fn attempt(w: World) -> Result(Standing(String), decisions.Refusal) {
-  world.in_tx(w, decisions.attempt(desk(), _, key:))
+  world.in_tx(w, decisions.attempt(desk(), _, key: proposing.key_of(key)))
 }
 
 pub fn settle(
@@ -154,7 +160,12 @@ pub fn settle(
 }
 
 pub fn withdraw(w: World, reason: String) {
-  world.in_tx(w, decisions.withdraw_expectation(desk(), _, key:, reason:))
+  world.in_tx(w, decisions.withdraw_expectation(
+    desk(),
+    _,
+    key: proposing.key_of(key),
+    reason:,
+  ))
 }
 
 pub fn failed() {
@@ -186,7 +197,8 @@ pub fn open15(w: World) -> Attempt {
 pub fn newer_attempt(w: World) -> Attempt {
   let assert Error(newer) =
     world.in_tx(w, fn(tx) {
-      let assert Ok(Open(a)) = decisions.attempt(desk(), tx, key:)
+      let assert Ok(Open(a)) =
+        decisions.attempt(desk(), tx, key: proposing.key_of(key))
       let assert Ok(Open(next)) =
         decisions.settle(desk(), tx, attempt: a, with: failed())
       Error(next)
@@ -195,7 +207,8 @@ pub fn newer_attempt(w: World) -> Attempt {
 }
 
 pub fn kinds(w: World) -> List(String) {
-  memory.entries(w.db, key) |> list.map(fn(stored) { stored.kind })
+  memory.entries(w.db, proposing.key_of(key))
+  |> list.map(fn(stored) { stored.kind })
 }
 
 pub fn notices(w: World) -> Int {
@@ -209,7 +222,7 @@ pub fn wake_times(w: World) -> List(Timestamp) {
 }
 
 pub fn head(w: World) -> store.Head {
-  let assert Ok(head) = list.key_find(memory.heads(w.db), key)
+  let assert Ok(head) = list.key_find(memory.heads(w.db), proposing.key_of(key))
   head
 }
 
@@ -222,7 +235,7 @@ pub fn deliver(w: World) -> Int {
 }
 
 pub fn read(w: World) {
-  world.in_tx(w, decisions.read_record(desk(), _, key:))
+  world.in_tx(w, decisions.read_record(desk(), _, key: proposing.key_of(key)))
 }
 
 pub fn sent(w: World) -> List(String) {
@@ -243,16 +256,16 @@ pub fn recommend(
   desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
-  proposal proposal: decisions.Proposal(o),
+  proposal proposal: proposing.Proposed(o),
 ) -> Result(occurrence.Occurrence(o), Refusal) {
-  case decisions.attempt(desk, tx, key:) {
+  case decisions.attempt(desk, tx, key: proposing.key_of(key)) {
     Ok(Open(try)) ->
       case
         decisions.settle(
           desk,
           tx,
           attempt: try,
-          with: decisions.Recommend(proposal),
+          with: decisions.Recommend(proposing.bare(proposal)),
         )
       {
         Ok(decisions.Recommended(known)) -> Ok(known)

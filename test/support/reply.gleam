@@ -17,6 +17,7 @@ import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 pub const draft_text = "O DAS vence dia 20."
@@ -82,10 +83,10 @@ pub fn draft(
         "latest_inbound:ana",
         int.to_string(wire.milliseconds(world.clock(tx))),
       )
-      decisions.recommend(
+      proposing.recommend(
         desk(),
         tx,
-        decisions.proposal(
+        proposing.proposal(
           trigger: Trigger(kind: "message", id: message),
           about: world.ana,
           context:,
@@ -97,7 +98,7 @@ pub fn draft(
             signals: [],
           ),
         )
-          |> decisions.hanging_from(ParentRun(run)),
+          |> proposing.hanging_from(ParentRun(run)),
       )
     })
   drafted

@@ -9,6 +9,7 @@ import decisions/policy.{AnyoneHolding}
 import decisions/vocabulary.{Approve}
 import support/payout.{Payout}
 import support/policies
+import support/proposing
 import support/world
 
 fn policy() {
@@ -30,10 +31,10 @@ pub fn a_trigger_delivered_three_times_is_one_occurrence_test() {
   let assert Ok(first) = deliver()
   let assert Ok(second) = deliver()
   let assert Ok(third) = deliver()
-  assert first.id == "payout-7"
+  assert first.id == proposing.key_of("payout-7")
   assert second.entries == first.entries
   assert third.entries == first.entries
-  assert memory.queue(w.db, "finance") == ["payout-7"]
+  assert memory.queue(w.db, "finance") == [proposing.key_of("payout-7")]
 }
 
 pub fn a_verdict_sent_again_stands_and_another_is_told_who_decided_test() {

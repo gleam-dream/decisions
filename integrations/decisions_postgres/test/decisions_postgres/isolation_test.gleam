@@ -44,7 +44,7 @@ pub fn a_transaction_not_read_committed_is_refused_test() {
     kit.tx(
       env,
       at_level("SERIALIZABLE", fn(tx) {
-        decisions.recommend_once(
+        kit.recommend_once(
           desk,
           tx,
           key: kit.tag("key"),
@@ -79,14 +79,18 @@ pub fn a_subject_lock_stores_nothing_test() {
   let assert Ok([]) =
     kit.within(env, decisions_postgres.port(store).load(_, lock))
   let assert Ok(wakes) = kit.within(env, inspect.wakes)
-  assert !list.any(wakes, fn(w) { w.occurrence == lock })
+  assert !list.any(wakes, fn(w) {
+    w.occurrence == decisions.key_to_string(lock)
+  })
   let assert Ok(notices) = kit.within(env, inspect.notices)
-  assert !list.any(notices, fn(n) { n.occurrence == lock })
+  assert !list.any(notices, fn(n) {
+    n.occurrence == decisions.key_to_string(lock)
+  })
   assert kit.scalar(
       env.db,
       "SELECT (SELECT count(*) FROM decisions_entries WHERE occurrence_id = $1)
             + (SELECT count(*) FROM decisions_awaiting WHERE occurrence_id = $1)",
-      [pog.text(lock)],
+      [pog.text(decisions.key_to_string(lock))],
       decode.int,
     )
     == 0

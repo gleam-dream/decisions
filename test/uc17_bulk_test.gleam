@@ -11,6 +11,7 @@ import gleam/int
 import gleam/list
 import gleam/result
 import support/classify
+import support/proposing
 import support/world.{type World}
 
 /// The same tool with a guard: a company whose books are closed takes no
@@ -39,10 +40,10 @@ fn waiting(w: World) -> List(String) {
   let assert Ok(ids) =
     world.in_tx(w, fn(tx) {
       list.try_map(world.numbers(1, 200), fn(n) {
-        decisions.recommend(
+        proposing.recommend(
           desk(),
           tx,
-          decisions.proposal(
+          proposing.proposal(
             trigger: Trigger(kind: "transaction", id: int.to_string(n)),
             about: case n {
               77 -> world.clinica_y
@@ -61,7 +62,7 @@ fn waiting(w: World) -> List(String) {
         |> result.map(fn(o) { o.id })
       })
     })
-  ids
+  list.map(ids, decisions.key_to_string)
 }
 
 pub fn in_one_transaction_a_bulk_verdict_is_all_or_nothing_test() {
@@ -72,7 +73,13 @@ pub fn in_one_transaction_a_bulk_verdict_is_all_or_nothing_test() {
   let all_at_once =
     world.in_tx(w, fn(tx) {
       list.try_map(ids, fn(id) {
-        world.open_and_decide(desk(), tx, id, world.caio, Approve)
+        world.open_and_decide(
+          desk(),
+          tx,
+          proposing.key_of(id),
+          world.caio,
+          Approve,
+        )
       })
     })
   assert result.map_error(all_at_once, decisions.describe)
@@ -89,7 +96,13 @@ pub fn one_transaction_each_decides_199_and_refuses_one_test() {
 
   let outcomes =
     list.map(ids, fn(id) {
-      world.in_tx(w, world.open_and_decide(desk(), _, id, world.caio, Approve))
+      world.in_tx(w, world.open_and_decide(
+        desk(),
+        _,
+        proposing.key_of(id),
+        world.caio,
+        Approve,
+      ))
     })
   let #(decided, refused) = result.partition(outcomes)
   assert list.length(decided) == 199

@@ -3,7 +3,7 @@
 # build/javascript-check depends on the root by path, imports every public
 # module of decisions, and is built with `--target javascript` and warnings
 # treated as errors. When Node.js is on PATH, it also runs a scenario on the
-# JavaScript target: a json_blueprint codec, recommend, open, decide and
+# JavaScript target: a json_blueprint codec, recommend_once, open, decide and
 # release, the card document with its schema, a model that raises, a read
 # made after the model returned, a cascade whose stages read one snapshot,
 # replay, the invariant checker, the whole
@@ -58,6 +58,7 @@ import gleam/list
 import gleam/option
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import json/blueprint/codec
 
 @external(javascript, "./check_counter.mjs", "next")
@@ -152,12 +153,17 @@ pub fn main() -> Nil {
   let assert Ok(cascaded) = model.run(model.cascade([abstaining, answering]), context, moving)
   let assert "rate 1" = cascaded.output
   let assert [vocabulary.Abstention(reason: "rate 1", ..)] = vocabulary.abstained(cascaded.explanation)
-  let assert Ok(waiting) =
-    memory.transaction(store, decisions.recommend(
-      desk,
-      _,
-      decisions.proposal(trigger: vocabulary.Trigger("message", "m1"), about: vocabulary.Subject("person", "ana"), context:, recommending: recommendation),
-    ))
+  let assert Ok(decisions.OnceRecommended(waiting)) =
+    memory.transaction(store, fn(tx) {
+      use key <- result.try(decisions.new_key(desk, tx))
+      decisions.recommend_once(
+        desk,
+        tx,
+        key:,
+        expectation: decisions.expectation(trigger: vocabulary.Trigger("message", "m1"), about: vocabulary.Subject("person", "ana"), recommend_by: decisions.Within(duration.hours(1))),
+        proposal: decisions.proposal(context:, recommending: recommendation),
+      )
+    })
   let assert Ok(released) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(decisions.open(desk, tx, occurrence: waiting.id, by: vocabulary.Validator("bia", ["ops"]), latest: fn(r) { r.revision }))
@@ -205,12 +211,17 @@ pub fn main() -> Nil {
       },
       over: memory.port(),
     )
-  let assert Ok(planned) =
-    memory.transaction(store, decisions.recommend(
-      plan_desk,
-      _,
-      decisions.proposal(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), context:, recommending: vocabulary.Recommendation(proposed, vocabulary.Rules("planner", "1"), vocabulary.RuleFired("plan"), [], vocabulary.no_reads)),
-    ))
+  let assert Ok(decisions.OnceRecommended(planned)) =
+    memory.transaction(store, fn(tx) {
+      use key <- result.try(decisions.new_key(plan_desk, tx))
+      decisions.recommend_once(
+        plan_desk,
+        tx,
+        key:,
+        expectation: decisions.expectation(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), recommend_by: decisions.Within(duration.hours(1))),
+        proposal: decisions.proposal(context:, recommending: vocabulary.Recommendation(proposed, vocabulary.Rules("planner", "1"), vocabulary.RuleFired("plan"), [], vocabulary.no_reads)),
+      )
+    })
   let assert Ok(deployed) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(decisions.open(plan_desk, tx, occurrence: planned.id, by: vocabulary.Validator("bia", ["ops"]), latest: fn(r) { r.revision }))

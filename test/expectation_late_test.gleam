@@ -21,6 +21,7 @@ import support/expecting.{
   proposal, proposal_saying, read, sent, settle, supersede, t, wake_times,
   withdraw,
 }
+import support/proposing
 import support/world.{type World}
 
 // -- Endings ------------------------------------------------------------------------
@@ -75,7 +76,8 @@ fn late_is_inert(ending: Ending) {
   let w = world.new()
   let a = ended(w, ending)
   let cause = cause_of(ending)
-  let assert Ok(Recommended(late)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(late)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   assert late.status == occurrence.Expired(cause)
   let written = kinds(w)
   assert list.last(written) == Ok("recommended")
@@ -90,20 +92,33 @@ fn late_is_inert(ending: Ending) {
   assert memory.review_queue(w.db) == []
   // No card opens, and no ticket resumes.
   let assert Error(decisions.NotAwaiting) =
-    world.in_tx(w, world.open(desk(), _, key, world.caio_in_support))
+    world.in_tx(w, world.open(
+      desk(),
+      _,
+      proposing.key_of(key),
+      world.caio_in_support,
+    ))
   let assert Error(decisions.NeverShown) =
     world.in_tx(w, decisions.resume(
       desk(),
       _,
-      Ticket(occurrence: key, seen: list.length(written)),
+      Ticket(occurrence: proposing.key_of(key), seen: list.length(written)),
       by: world.caio_in_support,
     ))
   // wake: nothing due, now or a year on; nothing delivered.
-  assert world.in_tx(w, decisions.wake(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.wake(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Ok(decisions.NothingDue)
   world.at(w, duration.hours(24 * 365))
   assert deliver(w) == 0
-  assert world.in_tx(w, decisions.wake(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.wake(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Ok(decisions.NothingDue)
   // happened: not superseded again.
   let assert Ok(supersession) =
@@ -114,15 +129,26 @@ fn late_is_inert(ending: Ending) {
   let assert Error(_) =
     world.in_tx(
       w,
-      decisions.inform(desk(), _, occurrence: key, from: "x", facts: []),
+      decisions.inform(
+        desk(),
+        _,
+        occurrence: proposing.key_of(key),
+        from: "x",
+        facts: [],
+      ),
     )
   let assert Error(decisions.NotHeld) =
-    world.in_tx(w, decisions.withdraw(desk(), _, occurrence: key, by: "caio"))
+    world.in_tx(w, decisions.withdraw(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+      by: "caio",
+    ))
   let assert Error(decisions.NotReleased) =
     world.in_tx(w, decisions.report(
       desk(),
       _,
-      occurrence: key,
+      occurrence: proposing.key_of(key),
       effect: vocabulary.NotPerformed("x"),
     ))
   // Every other verb on the key answers the late occurrence, writing nothing.
@@ -132,10 +158,10 @@ fn late_is_inert(ending: Ending) {
     expect(w, expectation(decisions.Within(minutes(15))))
   let assert Ok(Recommended(_)) = withdraw(w, "again")
   let assert Ok(Recommended(other)) =
-    settle(w, a, Recommend(proposal_saying("other")))
+    settle(w, a, Recommend(proposing.bare(proposal_saying("other"))))
   assert other.recommendation.output == "Olá"
   let assert Ok(once) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key:,
@@ -149,7 +175,7 @@ fn late_is_inert(ending: Ending) {
   assert sent(w) == []
   // read and read_record answer the expired occurrence.
   let assert Ok(known) =
-    world.in_tx(w, decisions.read(desk(), _, occurrence: key))
+    world.in_tx(w, decisions.read(desk(), _, occurrence: proposing.key_of(key)))
   assert known.status == occurrence.Expired(cause)
   let assert Ok(decisions.Begun(begun)) = read(w)
   assert begun.status == occurrence.Expired(cause)
@@ -172,18 +198,18 @@ pub fn late_after_an_unwritten_lapse_is_inert_test() {
   late_is_inert(LapsedUnwritten)
 }
 
-/// `recommend_once` is no door to a key that gave up: it is refused and
-/// writes nothing. A late output comes only from a try held before.
-pub fn recommend_once_after_a_give_up_is_refused_test() {
+/// `recommend_once` on a key that gave up writes nothing and answers how it
+/// ended. A late output comes only from a try held before.
+pub fn recommend_once_after_a_give_up_writes_nothing_test() {
   let w = world.new()
   let _ = ended(w, GaveUpBy)
-  assert world.in_tx(w, decisions.recommend_once(
+  assert world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key:,
       proposal: proposal(),
     ))
-    == Error(decisions.KeyExpected)
+    == Error(decisions.EndedBefore(ending.GaveUp(expecting.gave_up_failure())))
   assert kinds(w) == ["expected", "attempt_failed", "expired"]
   assert notices(w) == 1
   invariants(w)
@@ -201,12 +227,27 @@ pub fn late_with_a_future_deadline_gets_no_wake_up_test() {
     expectation(decisions.Within(minutes(15)))
     |> decisions.decided_by(at: t(duration.hours(4)))
   let assert Ok(Open(a)) =
-    world.in_tx(w, decisions.expect(d, _, key:, expectation: e))
+    world.in_tx(w, decisions.expect(
+      d,
+      _,
+      key: proposing.key_of(key),
+      expectation: e,
+    ))
   let assert Ok(Ended(_)) =
-    world.in_tx(w, decisions.withdraw_expectation(d, _, key:, reason: "moot"))
-  let p = proposal() |> decisions.valid_until(at: t(duration.hours(3)))
+    world.in_tx(w, decisions.withdraw_expectation(
+      d,
+      _,
+      key: proposing.key_of(key),
+      reason: "moot",
+    ))
+  let p = proposal() |> proposing.valid_until(at: t(duration.hours(3)))
   let assert Ok(Recommended(late)) =
-    world.in_tx(w, decisions.settle(d, _, attempt: a, with: Recommend(p)))
+    world.in_tx(w, decisions.settle(
+      d,
+      _,
+      attempt: a,
+      with: Recommend(proposing.bare(p)),
+    ))
   assert late.status == occurrence.Expired(ending.Withdrawn("moot"))
   assert wake_times(w) == []
   assert head(w).due == None
@@ -224,10 +265,10 @@ pub fn a_very_old_try_cannot_replace_a_recommendation_test() {
   let a3 = opened(settle(w, a2, failed()))
   let a4 = opened(settle(w, a3, failed()))
   let assert Ok(Recommended(first)) =
-    settle(w, a4, Recommend(proposal_saying("by 4")))
+    settle(w, a4, Recommend(proposing.bare(proposal_saying("by 4"))))
   let written = kinds(w)
   let assert Ok(Recommended(still)) =
-    settle(w, a1, Recommend(proposal_saying("by 1")))
+    settle(w, a1, Recommend(proposing.bare(proposal_saying("by 1"))))
   assert still.recommendation.output == "by 4"
   assert first.recommendation.output == "by 4"
   assert kinds(w) == written
@@ -243,11 +284,11 @@ pub fn the_first_recommendation_wins_whatever_order_test() {
   let a2 = opened(settle(w, a1, failed()))
   let newer = newer_attempt(w)
   let assert Ok(Recommended(first)) =
-    settle(w, a1, Recommend(proposal_saying("old")))
+    settle(w, a1, Recommend(proposing.bare(proposal_saying("old"))))
   let assert Ok(Recommended(_)) =
-    settle(w, a2, Recommend(proposal_saying("fresh")))
+    settle(w, a2, Recommend(proposing.bare(proposal_saying("fresh"))))
   let assert Ok(Recommended(last)) =
-    settle(w, newer, Recommend(proposal_saying("newer")))
+    settle(w, newer, Recommend(proposing.bare(proposal_saying("newer"))))
   assert first.recommendation.output == "old"
   assert last.recommendation.output == "old"
   assert list.count(kinds(w), fn(k) { k == "recommended" }) == 1
@@ -260,9 +301,9 @@ pub fn a_late_one_cannot_be_followed_by_another_test() {
   let b = opened(attempt(w))
   let assert Ok(Ended(ending.GaveUp(_))) = settle(w, a, gave_up())
   let assert Ok(Recommended(late)) =
-    settle(w, a, Recommend(proposal_saying("first late")))
+    settle(w, a, Recommend(proposing.bare(proposal_saying("first late"))))
   let assert Ok(Recommended(again)) =
-    settle(w, b, Recommend(proposal_saying("second late")))
+    settle(w, b, Recommend(proposing.bare(proposal_saying("second late"))))
   assert again.recommendation.output == "first late"
   assert late.recommendation.output == "first late"
   assert list.count(kinds(w), fn(k) { k == "recommended" }) == 1
@@ -297,14 +338,22 @@ fn follower(ending: Ending, refused: decisions.Refusal) {
   assert notice == store.Notice(point: "exp.reply", occurrence: key)
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.ended == Some(cause)
-  assert world.in_tx(w, decisions.read(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.read(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Error(refused)
-  case settle(w, a, Recommend(proposal())) {
+  case settle(w, a, Recommend(proposing.bare(proposal()))) {
     Ok(Recommended(late)) -> {
       assert late.status == occurrence.Expired(cause)
       let assert Ok(decisions.Begun(_)) = read(w)
       let assert Ok(known) =
-        world.in_tx(w, decisions.read(desk(), _, occurrence: key))
+        world.in_tx(w, decisions.read(
+          desk(),
+          _,
+          occurrence: proposing.key_of(key),
+        ))
       assert known.status == occurrence.Expired(cause)
     }
     Ok(Ended(Superseded(_))) -> Nil
@@ -342,7 +391,11 @@ pub fn follower_of_a_give_up_reads_a_give_up_test() {
   let w = world.new()
   let _ = open15(w)
   let assert Ok(Ended(_)) = withdraw(w, "gave up")
-  assert world.in_tx(w, decisions.read(desk(), _, occurrence: key))
+  assert world.in_tx(w, decisions.read(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+    ))
     == Error(decisions.EndedBefore(ending.Withdrawn("gave up")))
 }
 
@@ -367,8 +420,9 @@ pub fn audit_of_a_good_output_after_a_give_up_test() {
   world.at(w, minutes(3))
   let assert Ok(Ended(ending.GaveUp(_))) = settle(w, a, gave_up())
   world.at(w, minutes(4))
-  let assert Ok(Recommended(late)) = settle(w, b, Recommend(proposal()))
-  let stored = memory.entries(w.db, key)
+  let assert Ok(Recommended(late)) =
+    settle(w, b, Recommend(proposing.bare(proposal())))
+  let stored = memory.entries(w.db, proposing.key_of(key))
   assert list.map(stored, fn(s) { #(s.seq, s.kind) })
     == [
       #(1, "expected"),
@@ -432,7 +486,7 @@ pub fn coverage_counts_the_give_up_whatever_came_after_test() {
   let assert Ok(before) = read(w)
   assert learning.coverage([before])
     == learning.Coverage(
-      expected: 1,
+      records: 1,
       recommended_in_time: 0,
       superseded_before: 0,
       lapsed_before: 0,
@@ -440,7 +494,8 @@ pub fn coverage_counts_the_give_up_whatever_came_after_test() {
       withdrawn_before: 0,
       gave_up_before: 1,
     )
-  let assert Ok(Recommended(_)) = settle(w, b, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, b, Recommend(proposing.bare(proposal())))
   let assert Ok(after) = read(w)
   assert learning.coverage([after]) == learning.coverage([before])
 }
@@ -451,12 +506,13 @@ pub fn coverage_counts_the_give_up_whatever_came_after_test() {
 pub fn an_assessment_of_a_late_output_counts_test() {
   let w = world.new()
   let a = ended(w, GaveUpBy)
-  let assert Ok(Recommended(_)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   let assert Ok(assessed) =
     world.in_tx(w, decisions.assess(
       desk(),
       _,
-      occurrence: key,
+      occurrence: proposing.key_of(key),
       finding: vocabulary.Assessment(
         finding: vocabulary.Right,
         evidence: vocabulary.Ref("audit", "a1", "1"),
@@ -503,7 +559,7 @@ pub fn an_older_try_gives_up_with_its_own_failure_test() {
   let assert [only] = pending.attempts
   assert only.failure == model.failure(model.Raised("provider timed out"))
   assert pending.ended == Some(ending.GaveUp(expecting.gave_up_failure()))
-  assert list.any(memory.entries(w.db, key), fn(s) {
+  assert list.any(memory.entries(w.db, proposing.key_of(key)), fn(s) {
     s.kind == "expired" && string.contains(s.event, "provider gone")
   })
 }
@@ -520,7 +576,8 @@ pub fn give_up_then_happened_test() {
   assert kinds(w) == ["expected", "attempt_failed", "expired"]
   assert notices(w) == 1
   // A late output after the give-up is kept, then a happened leaves it.
-  let assert Ok(Recommended(_)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   let assert Ok(after) =
     world.in_tx(w, decisions.happened(desk(), _, expecting.event, about: ana))
   assert after.expired == []
@@ -566,7 +623,8 @@ pub fn a_stale_give_up_after_a_recommendation_test() {
   let w = world.new()
   let a = open15(w)
   let b = opened(attempt(w))
-  let assert Ok(Recommended(occ)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(occ)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   let written = kinds(w)
   let assert Ok(Recommended(still)) = settle(w, b, gave_up())
   assert still.status == occ.status

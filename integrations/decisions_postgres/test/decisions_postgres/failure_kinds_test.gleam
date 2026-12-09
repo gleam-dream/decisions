@@ -16,8 +16,8 @@ import pog
 
 fn made(env: kit.Env, desk, spec: kit.Spec) -> String {
   let assert Ok(made) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  made.id
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  decisions.key_to_string(made.id)
 }
 
 /// The application's own statement fails and the verb runs after it in
@@ -33,7 +33,7 @@ pub fn a_verb_in_an_aborted_transaction_is_contention_test() {
       let assert Error(_) =
         pog.query("SELECT 1 / 0")
         |> pog.execute(decisions_postgres.connection(tx))
-      decisions.read(desk, tx, occurrence: id)
+      decisions.read(desk, tx, occurrence: kit.key_of(id))
     })
   assert string.contains(detail, "25P02")
 }
@@ -53,7 +53,7 @@ pub fn a_cancelled_statement_is_contention_test() {
       let assert Ok(_) =
         pog.query("SET LOCAL statement_timeout = '100ms'")
         |> pog.execute(decisions_postgres.connection(tx))
-      decisions.read(desk, tx, occurrence: id)
+      decisions.read(desk, tx, occurrence: kit.key_of(id))
     })
   assert string.contains(detail, "57014")
 }

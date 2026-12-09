@@ -2,10 +2,8 @@
 // `decisions.proposal`, so that fields added later break no caller.
 import decisions
 
-pub fn forge(trigger, subject, context, recommendation) {
+pub fn forge(context, recommendation) {
   decisions.Proposal(
-    trigger:,
-    subject:,
     context:,
     recommendation:,
     parent: Error(Nil),

@@ -181,7 +181,7 @@ pub fn each_check_catches_its_broken_adapter_test() {
             && { pair.1 }.subject == subject
             && { pair.1 }.status != store.Released
           })
-          |> list.map(fn(pair) { pair.0 })
+          |> list.map(fn(pair) { decisions.key_to_string(pair.0) })
           |> list.sort(string.compare)
           |> Ok
         })
@@ -258,7 +258,12 @@ pub fn each_check_catches_its_broken_adapter_test() {
         store.Port(..p, load: fn(tx, id) {
           case p.load(tx, id) {
             Ok([]) ->
-              case string.starts_with(id, decisions.subject_lock_prefix) {
+              case
+                string.starts_with(
+                  decisions.key_to_string(id),
+                  decisions.subject_lock_prefix,
+                )
+              {
                 True -> {
                   let assert Ok(Nil) =
                     p.append(
@@ -322,8 +327,12 @@ pub fn an_adapter_that_drops_how_a_record_ended_fails_the_head_check_test() {
     fn(head: store.Head) {
       store.Head(
         ..head,
-        failures: option.map(head.failures, fn(failures) {
-          store.Failures(..failures, count: failures.count + 1)
+        failures: option.then(head.failures, fn(failures) {
+          store.failures(
+            count: store.failure_count(failures) + 1,
+            last: store.last_failure(failures),
+          )
+          |> option.from_result
         }),
       )
     },

@@ -29,10 +29,12 @@
 //// store.unsubscribe(s, subscription)
 //// ```
 
+import decisions/key.{type Key}
+
 /// What a subscriber watches.
 pub type Topic {
   /// One occurrence, by id.
-  ToOccurrence(id: String)
+  ToOccurrence(id: Key)
   /// Every occurrence of a decision point, by the point's name.
   ToPoint(name: String)
   /// The queue of a decision set: an occurrence that enters or leaves the
@@ -47,7 +49,7 @@ pub type Topic {
 pub type Hint {
   /// A committed transaction changed this occurrence. `status` is the
   /// status name of its head after the commit. Read the record for more.
-  Changed(point: String, occurrence: String, status: String)
+  Changed(point: String, occurrence: Key, status: String)
   /// The subscriber was not keeping up and `count` hints were dropped
   /// before this one. Read again everything the subscription watches.
   Missed(count: Int)

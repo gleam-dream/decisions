@@ -120,11 +120,16 @@ the next one; a new integration tag says which core range it takes.
 A **point** is the declaration. A **desk** binds a point to its gated tool, a
 function that reads the current policy, and a storage port; it holds no state
 and its verbs run in your transaction. Each **occurrence** is one
-recommendation about one subject and its record of entries.
+recommendation about one subject and its record of entries, kept under a
+**key**: a `decisions.Key`, made from text with `decisions.key` (never empty,
+at most 255 bytes, no U+0000) or taken fresh with `decisions.new_key`. Every
+record begins with its **expectation**, which names the trigger and the
+subject; `recommend_once` writes it with the recommendation on a key that
+holds nothing.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> recommended: recommend / recommend_once
+  [*] --> recommended: recommend_once, or settle with Recommend
   recommended --> awaiting: policy asks
   recommended --> recommended: policy consults another point
   recommended --> accepted: policy proceeds
@@ -251,6 +256,7 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
+import gleam/time/duration
 
 /// Version 1 of the policy: always ask a holder of `finance`.
 pub fn always_ask() -> policy.Policy {
@@ -273,14 +279,20 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
 }
 
 /// The billing agent recommends refunding Ana's late fee. The trigger's id
-/// is the key, so a message delivered twice is one occurrence.
+/// is the key, so a message delivered twice is one occurrence. The key's
+/// expectation names what the record is about; it is written with the
+/// recommendation.
 pub fn recommend(
   store: Memory,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  let proposal =
-    decisions.proposal(
+  let expectation =
+    decisions.expectation(
       trigger: Trigger(kind: "message", id: "m-ana-1"),
       about: clinic.ana,
+      recommend_by: decisions.Within(duration.hours(1)),
+    )
+  let proposal =
+    decisions.proposal(
       context: Manifest(
         refs: [Ref("message", "m-ana-1", "1")],
         renderer: "refund-1",
@@ -296,16 +308,18 @@ pub fn recommend(
   memory.transaction(store, decisions.recommend_once(
     desk(),
     _,
-    key: "m-ana-1",
+    key: clinic.key("m-ana-1"),
+    expectation:,
     proposal:,
   ))
+  |> result.try(decisions.once_occurrence)
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs
 /// here; if the tool refused, the whole transaction would roll back.
 pub fn approve(
   store: Memory,
-  id: String,
+  id: decisions.Key,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
@@ -470,10 +484,13 @@ pub fn arrive(
   memory.transaction(store, decisions.recommend_once(
     desk(),
     _,
-    key: fee,
-    proposal: decisions.proposal(
+    key: clinic.key(fee),
+    expectation: decisions.expectation(
       trigger: Trigger(kind: "statement_line", id: fee),
       about: clinic.clinica_x,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+    proposal: decisions.proposal(
       context: Manifest(
         refs: [Ref("statement_line", fee, "1")],
         renderer: "refund-1",
@@ -487,6 +504,7 @@ pub fn arrive(
       ),
     ),
   ))
+  |> result.try(decisions.once_occurrence)
 }
 
 ```
@@ -520,7 +538,7 @@ import gleam/result
 /// First request: show the card, and give the page its ticket.
 pub fn show(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   to validator: Validator,
 ) -> Result(Ticket, decisions.Refusal) {
   memory.transaction(store, fn(tx) {
@@ -681,10 +699,13 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, decisions.recommend_once(
     desk(),
     _,
-    key: "refund-cx-1",
-    proposal: decisions.proposal(
+    key: clinic.key("refund-cx-1"),
+    expectation: decisions.expectation(
       trigger: Trigger(kind: "request", id: "refund-cx-1"),
       about: clinic.clinica_x,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+    proposal: decisions.proposal(
       context: Manifest(refs: [], renderer: "refund-1"),
       recommending: Recommendation(
         output: Refund(fee: "annual-fee-2026", cents: 1_200_000),
@@ -696,11 +717,12 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
     )
       |> decisions.asked_by("felipe"),
   ))
+  |> result.try(decisions.once_occurrence)
 }
 
 pub fn approve(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   by validator: Validator,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
@@ -719,7 +741,9 @@ pub fn deliver_due(store: Memory) -> List(Option(Timestamp)) {
   let #(_point, wake) = decisions.waker(desk())
   memory.take_due(store)
   |> list.filter_map(fn(due) {
-    let delivered = memory.transaction(store, wake(_, due.occurrence))
+    // The row holds the id as text, and only a key was scheduled.
+    let assert Ok(id) = decisions.key(due.occurrence)
+    let delivered = memory.transaction(store, wake(_, id))
     case delivered {
       Ok(Some(until)) -> memory.snooze(store, due, until)
       _ -> Nil
@@ -753,6 +777,7 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
+import gleam/time/duration
 
 pub const head_of_finance = Validator(subject: "lia", holds: ["head_of_finance"])
 
@@ -776,7 +801,11 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
   )
 }
 
-pub fn approve(store: Memory, id: String, by validator: Validator) -> String {
+pub fn approve(
+  store: Memory,
+  id: decisions.Key,
+  by validator: Validator,
+) -> String {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
       decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
@@ -817,6 +846,7 @@ import decisions/vocabulary.{
 import decisions_usage/autonomy_ladder
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/option.{Some}
+import gleam/result
 import gleam/time/duration
 
 pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
@@ -845,7 +875,7 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
 /// Bia takes back a refund the policy let proceed, within its window.
 pub fn take_back(
   store: Memory,
-  id: String,
+  id: decisions.Key,
 ) -> Result(occurrence.Occurrence(Refund), decisions.Refusal) {
   memory.transaction(store, decisions.withdraw_as(
     desk(),
@@ -942,6 +972,7 @@ import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import json/blueprint/codec
 
 /// What the deployer can be told to do. A command is data: nothing runs
@@ -1068,10 +1099,13 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
     memory.transaction(store, decisions.recommend_once(
       plans(),
       _,
-      key: "deploy-9",
-      proposal: decisions.proposal(
+      key: clinic.key("deploy-9"),
+      expectation: decisions.expectation(
         trigger: Trigger(kind: "build", id: "9"),
         about: Subject(kind: "service", id: "api"),
+        recommend_by: decisions.Within(duration.hours(24)),
+      ),
+      proposal: decisions.proposal(
         context: Manifest(refs: [], renderer: "deploy-1"),
         recommending: Recommendation(
           output: proposed,
@@ -1088,7 +1122,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
         decisions.open(
           plans(),
           tx,
-          occurrence: "deploy-9",
+          occurrence: clinic.key("deploy-9"),
           by: rita,
           latest: fn(ref) { ref.revision },
         ),
@@ -1221,6 +1255,7 @@ import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import json/blueprint/codec
 
 /// What the order desk can be told to do.
@@ -1334,7 +1369,11 @@ pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
         name: "invoicer",
         guard: fn(_, _) { Ok([]) },
         execute: fn(tx, released) {
-          memory.put(tx, "invoiced", decisions.occurrence_of(released))
+          memory.put(
+            tx,
+            "invoiced",
+            decisions.key_to_string(decisions.occurrence_of(released)),
+          )
           Ok(Nil)
         },
       )
@@ -1372,10 +1411,13 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
     memory.transaction(store, decisions.recommend_once(
       orders(),
       _,
-      key: "order-77",
-      proposal: decisions.proposal(
+      key: clinic.key("order-77"),
+      expectation: decisions.expectation(
         trigger: Trigger("message", "m-77"),
         about: Subject("customer", "c-4411"),
+        recommend_by: decisions.Within(duration.hours(24)),
+      ),
+      proposal: decisions.proposal(
         context: Manifest(
           refs: [vocabulary.Ref("message", "m-77", "1")],
           renderer: "order-1",
@@ -1397,7 +1439,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       use card <- result.try(decisions.open(
         orders(),
         tx,
-        occurrence: "order-77",
+        occurrence: clinic.key("order-77"),
         by: Validator("ana", ["operators"]),
         latest:,
       ))
@@ -1417,7 +1459,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       use card <- result.try(decisions.open(
         invoice_review(),
         tx,
-        occurrence: "order-77/invoice/1",
+        occurrence: clinic.key("order-77/invoice/1"),
         by: Validator("bo", ["finance"]),
         latest:,
       ))
@@ -1435,10 +1477,14 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
     memory.transaction(store, decisions.wake(
       orders(),
       _,
-      occurrence: "order-77",
+      occurrence: clinic.key("order-77"),
     ))
   let assert Ok(order) =
-    memory.transaction(store, decisions.read(orders(), _, "order-77"))
+    memory.transaction(store, decisions.read(
+      orders(),
+      _,
+      clinic.key("order-77"),
+    ))
   let assert Ok(sent) =
     memory.transaction(store, fn(tx) { Ok(memory.get(tx, "sent")) })
   let assert [#(_, tally)] = learning.bundle_tally([order])
@@ -1487,9 +1533,18 @@ exactly one way, and never implicitly:
 | Withdrawn    | `decisions.withdraw_expectation(key:, reason:)`    | `Ended(Withdrawn(reason))`; a recommendation after it is kept, starts expired and runs nothing              |
 | Given up     | `settle` with `GaveUp(failure)`                    | `Ended(GaveUp(failure))`, with the failure; a recommendation after it is kept, starts expired, runs nothing |
 
-An expected key has one door: `recommend_once` on it is refused
-`KeyExpected`, so a proposal about another subject cannot take the key. A
-key nothing expects is still recommended with `recommend_once`.
+A key has one door. `recommend_once` with the key's expectation and a
+proposal writes both in one append on a key that holds nothing, and such a
+recommendation is never late, even when its `recommend_by` has passed. On a
+key already expected, `recommend_once` is the expectation's redelivery: it
+settles the open try with the proposal, answers `OnceRecommended(first)`
+or `OnceEnded(cause)` when the key has settled
+(`decisions.once_occurrence` turns either into the occurrence or
+`EndedBefore(cause)`), and is refused
+`ExpectedOtherwise`
+for another subject, so it cannot take the key from the expectation's own
+redelivery. The proposal names no trigger or subject: the occurrence's are
+its expectation's.
 
 A failed try ends nothing: `Failed` answers `Open` with the next try, and how
 often and when to try again is the delivery layer's choice.
@@ -1533,7 +1588,7 @@ pub fn receive(store: Memory, fee: String) -> Result(Nil, decisions.Refusal) {
   memory.transaction(store, decisions.expect(
     desk(),
     _,
-    key: "refund:" <> fee,
+    key: clinic.key("refund:" <> fee),
     expectation: decisions.expectation(
       trigger: Trigger(kind: "statement_line", id: fee),
       about: clinic.clinica_x,
@@ -1544,7 +1599,9 @@ pub fn receive(store: Memory, fee: String) -> Result(Nil, decisions.Refusal) {
 }
 
 /// The transaction that receives a corrected statement.
-pub fn correct(store: Memory) -> Result(List(String), decisions.Refusal) {
+pub fn correct(
+  store: Memory,
+) -> Result(List(decisions.Key), decisions.Refusal) {
   memory.transaction(store, decisions.happened(
     desk(),
     _,
@@ -1563,7 +1620,7 @@ pub fn recommend(
 ) -> Result(decisions.Standing(Refund), decisions.Refusal) {
   let key = "refund:" <> fee
   use standing <- result.try(
-    memory.transaction(store, decisions.attempt(desk(), _, key:)),
+    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
   )
   case standing {
     decisions.Open(try) ->
@@ -1572,8 +1629,6 @@ pub fn recommend(
         _,
         attempt: try,
         with: decisions.Recommend(decisions.proposal(
-          trigger: Trigger(kind: "statement_line", id: fee),
-          about: clinic.clinica_x,
           context: Manifest(refs: [], renderer: "refund-1"),
           recommending: Recommendation(
             output: Refund(fee:, cents: 4000),
@@ -1680,7 +1735,7 @@ pub fn receive(
   memory.transaction(store, decisions.expect(
     desk(),
     _,
-    key: "reply:" <> message,
+    key: clinic.key("reply:" <> message),
     expectation: decisions.expectation(
       trigger: Trigger(kind: "message", id: message),
       about: Subject("party", "ana"),
@@ -1701,7 +1756,7 @@ pub fn draft(
 ) -> Result(decisions.Standing(String), decisions.Refusal) {
   let key = "reply:" <> message
   use standing <- result.try(
-    memory.transaction(store, decisions.attempt(desk(), _, key:)),
+    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
   )
   case standing {
     decisions.Open(try) ->
@@ -1710,8 +1765,6 @@ pub fn draft(
         _,
         attempt: try,
         with: decisions.Recommend(decisions.proposal(
-          trigger: Trigger(kind: "message", id: message),
-          about: Subject("party", "ana"),
           context: Manifest(refs: [], renderer: "reply-1"),
           recommending: Recommendation(
             output: text,
@@ -1754,6 +1807,7 @@ import decisions_usage/first_point
 import gleam/int
 import gleam/option
 import gleam/result
+import gleam/time/duration
 
 /// The tool writes the instruction; the release's key is the idempotency
 /// key the provider will be sent.
@@ -1765,8 +1819,10 @@ pub fn instruct() -> Gated(Refund, Tx) {
       let refund: Refund = decisions.output(released)
       memory.put(
         tx,
-        "instruction:" <> decisions.key(released),
-        decisions.occurrence_of(released) <> "|" <> int.to_string(refund.cents),
+        "instruction:" <> decisions.release_key(released),
+        decisions.key_to_string(decisions.occurrence_of(released))
+          <> "|"
+          <> int.to_string(refund.cents),
       )
       Ok(Nil)
     },
@@ -1795,7 +1851,7 @@ pub type Answer {
 /// report.
 pub fn record(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   key: String,
   answer: Answer,
 ) -> Result(Effect, decisions.Refusal) {
@@ -1834,6 +1890,7 @@ import decisions/vocabulary.{
 import decisions_usage/clinic.{type Refund, Refund}
 import decisions_usage/first_point
 import gleam/result
+import gleam/time/duration
 
 /// What the billing model needs to decide a refund.
 pub type Dossier {
@@ -1910,7 +1967,7 @@ pub fn recorded(tx: Tx) -> fn(Ref) -> Result(String, model.Failure) {
 /// page renders, with each input as read and what changed since.
 pub fn card(
   store: Memory,
-  id: String,
+  id: decisions.Key,
   latest: fn(Ref) -> String,
 ) -> Result(#(Dossier, View(Refund)), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
@@ -2046,6 +2103,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{None}
 import gleam/result
+import gleam/time/duration
 import gleam/time/timestamp
 
 /// A rule that refunds the whole fee whose statement line it reads.
@@ -2160,7 +2218,11 @@ pub fn tell_the_customer(
 ) -> Result(Nil, decisions.HandlerFailure) {
   case record {
     decisions.Begun(refund) -> {
-      store.add(tx, "outbox", "your refund " <> refund.id <> " is settled")
+      store.add(
+        tx,
+        "outbox",
+        "your refund " <> decisions.key_to_string(refund.id) <> " is settled",
+      )
       Ok(Nil)
     }
     decisions.NotBegun(_) -> Ok(Nil)
@@ -2389,7 +2451,10 @@ pub fn admit(
     decisions_fabric.received(snapshot, reads:)
     |> result.replace_error("the run has not finished"),
   )
-  let key = key(snapshot)
+  use key <- result.try(
+    decisions.key(key(snapshot))
+    |> result.replace_error("the run's key is no key"),
+  )
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
   memory.transaction(store, fn(tx) {
@@ -2421,8 +2486,6 @@ pub fn admit(
         let outcome = case admission {
           decisions_fabric.Recommend(recommendation) ->
             decisions.Recommend(decisions.proposal(
-              trigger:,
-              about:,
               context:,
               recommending: recommendation,
             ))

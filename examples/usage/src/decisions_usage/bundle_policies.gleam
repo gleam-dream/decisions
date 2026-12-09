@@ -25,6 +25,7 @@ import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import json/blueprint/codec
 
 /// What the order desk can be told to do.
@@ -138,7 +139,11 @@ pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
         name: "invoicer",
         guard: fn(_, _) { Ok([]) },
         execute: fn(tx, released) {
-          memory.put(tx, "invoiced", decisions.occurrence_of(released))
+          memory.put(
+            tx,
+            "invoiced",
+            decisions.key_to_string(decisions.occurrence_of(released)),
+          )
           Ok(Nil)
         },
       )
@@ -176,10 +181,13 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
     memory.transaction(store, decisions.recommend_once(
       orders(),
       _,
-      key: "order-77",
-      proposal: decisions.proposal(
+      key: clinic.key("order-77"),
+      expectation: decisions.expectation(
         trigger: Trigger("message", "m-77"),
         about: Subject("customer", "c-4411"),
+        recommend_by: decisions.Within(duration.hours(24)),
+      ),
+      proposal: decisions.proposal(
         context: Manifest(
           refs: [vocabulary.Ref("message", "m-77", "1")],
           renderer: "order-1",
@@ -201,7 +209,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       use card <- result.try(decisions.open(
         orders(),
         tx,
-        occurrence: "order-77",
+        occurrence: clinic.key("order-77"),
         by: Validator("ana", ["operators"]),
         latest:,
       ))
@@ -221,7 +229,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       use card <- result.try(decisions.open(
         invoice_review(),
         tx,
-        occurrence: "order-77/invoice/1",
+        occurrence: clinic.key("order-77/invoice/1"),
         by: Validator("bo", ["finance"]),
         latest:,
       ))
@@ -239,10 +247,14 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
     memory.transaction(store, decisions.wake(
       orders(),
       _,
-      occurrence: "order-77",
+      occurrence: clinic.key("order-77"),
     ))
   let assert Ok(order) =
-    memory.transaction(store, decisions.read(orders(), _, "order-77"))
+    memory.transaction(store, decisions.read(
+      orders(),
+      _,
+      clinic.key("order-77"),
+    ))
   let assert Ok(sent) =
     memory.transaction(store, fn(tx) { Ok(memory.get(tx, "sent")) })
   let assert [#(_, tally)] = learning.bundle_tally([order])
