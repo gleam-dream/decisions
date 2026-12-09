@@ -314,7 +314,7 @@ pub fn recommend(
     expectation:,
     proposal:,
   ))
-  |> result.map(clinic.recommended)
+  |> result.try(clinic.recommended)
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs
@@ -507,7 +507,7 @@ pub fn arrive(
       ),
     ),
   ))
-  |> result.map(clinic.recommended)
+  |> result.try(clinic.recommended)
 }
 
 ```
@@ -721,7 +721,7 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
     )
       |> decisions.asked_by("felipe"),
   ))
-  |> result.map(clinic.recommended)
+  |> result.try(clinic.recommended)
 }
 
 pub fn approve(
@@ -1563,7 +1563,9 @@ answer differently; it says nothing about the expectation.
 
 In the example below a statement line is expected when it arrives, and a
 corrected statement for the same company later supersedes it. A statement line
-is not an event the point declares, so its transaction calls `expect` alone. A record that
+is not an event the point declares, so its transaction calls `expect` alone. The
+classifier's job runs through `work`, and a line with nothing left to refund
+answers `Abandon`, which ends the key and writes no failure. A record that
 has been expected and not yet recommended has the head status `pending`; `decisions_postgres/queue.pending` lists them, oldest first.
 
 <!-- prettier-ignore-start -->
@@ -1623,60 +1625,51 @@ pub fn correct(
   |> result.map(fn(superseded) { superseded.not_begun })
 }
 
-/// The classifier's job: take the key's try, run the classifier outside
-/// any transaction, and settle the try with what it answered. A key whose
-/// expectation ended answers `Ended(cause)`, and the classifier never runs.
-pub fn recommend(
-  store: Memory,
-  fee: String,
-) -> Result(decisions.Standing(Refund), decisions.Refusal) {
-  let key = "refund:" <> fee
-  use standing <- result.try(
-    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
-  )
-  case standing {
-    decisions.Open(try) ->
-      memory.transaction(store, decisions.settle(
-        desk(),
-        _,
-        attempt: try,
-        with: decisions.Recommend(decisions.proposal(
-          context: Manifest(refs: [], renderer: "refund-1"),
-          recommending: Recommendation(
-            output: Refund(fee:, cents: 4000),
-            by: Classifier(name: "refund-classifier", version: "v5"),
-            explanation: Receipt(Ref("classifier", fee, "1")),
-            signals: [],
-            reads: vocabulary.no_reads,
-          ),
-        )),
-      ))
-    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
-  }
+/// What the classifier says about a statement line.
+pub type Classified {
+  /// It recommends refunding this much.
+  Refunds(cents: Int)
+  /// It could not classify the line.
+  Down(model.Failure)
+  /// The fee was paid back another way meanwhile: nothing is owed.
+  AlreadyRefunded
 }
 
-/// The classifier's job when the classifier fails: the try is settled
-/// `Failed`. With tries left the key answers `Open` for the next delivery;
-/// the failure of the last answers `Ended(GaveUp(failure))`.
-pub fn classifier_failed(
+/// The classifier's job: `work` takes the key's try in one transaction,
+/// runs the classifier outside any transaction, and settles the try with
+/// what it answered in another. A key whose expectation ended answers
+/// `Ended(cause)`, and the classifier never runs. A failure with tries
+/// left answers `Open` for the next delivery; the failure of the last
+/// answers `Ended(GaveUp(failure))`. A line with nothing left to refund
+/// is abandoned: the key ends `Abandoned(reason)` and no failure is
+/// written.
+pub fn classify(
   store: Memory,
   fee: String,
-  failure: model.Failure,
+  classifier: fn(String) -> Classified,
 ) -> Result(decisions.Standing(Refund), decisions.Refusal) {
-  let key = "refund:" <> fee
-  use standing <- result.try(
-    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
+  decisions.work(
+    desk(),
+    in: memory.transaction(store, _),
+    key: clinic.key("refund:" <> fee),
+    try: fn(_) {
+      case classifier(fee) {
+        Refunds(cents:) ->
+          decisions.Recommend(decisions.proposal(
+            context: Manifest(refs: [], renderer: "refund-1"),
+            recommending: Recommendation(
+              output: Refund(fee:, cents:),
+              by: Classifier(name: "refund-classifier", version: "v5"),
+              explanation: Receipt(Ref("classifier", fee, "1")),
+              signals: [],
+              reads: vocabulary.no_reads,
+            ),
+          ))
+        Down(failure) -> decisions.Failed(failure)
+        AlreadyRefunded -> decisions.Abandon("the fee was already refunded")
+      }
+    },
   )
-  case standing {
-    decisions.Open(try) ->
-      memory.transaction(store, decisions.settle(
-        desk(),
-        _,
-        attempt: try,
-        with: decisions.Failed(failure),
-      ))
-    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
-  }
 }
 
 ```
@@ -2286,7 +2279,7 @@ pub fn start(
         ..runtime.config(
           store.backlog(s),
           points: [runtime.point(refund_desk(), settled: tell_the_customer)],
-          work: fn(_trigger) { Ok(Nil) },
+          work: fn(_trigger) { Ok(runtime.Done) },
         ),
         name: "refunds",
         control: Some(control),
