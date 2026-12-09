@@ -4,6 +4,8 @@
 
 Its rule is held by a type since [ADR-0090](0090-reads-and-examples-hold-their-invariants-by-type.md#adr-0090): an `Example` is opaque, so only the export builds one.
 
+Its `TwoContents` export error is split by [ADR-0099](0099-an-export-says-whose-read-disagrees.md#adr-0099) into `CorruptRecord`, for the record's own reads, and `ArchiveDisagrees`, for the archive's.
+
 Recorded on 2026-12-03. Builds on [ADR-0082](0082-a-run-reads-a-snapshot.md#adr-0082), which makes every record a 0.5 run writes hold one content per read, and settles how the records written before it are read.
 
 ## Decision

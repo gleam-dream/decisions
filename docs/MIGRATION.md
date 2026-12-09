@@ -329,6 +329,25 @@ try and keeps no failure: after a try that failed, settle it
 `GaveUp(failure)` instead, so the record says why. A
 recommendation that comes after is kept, starts expired and runs nothing.
 
+### `learning.TwoContents` is `CorruptRecord` or `ArchiveDisagrees`
+
+The export names whose read disagrees. `CorruptRecord(name, argument,
+first, second)` is a record whose own reads give one read two contents, a
+record the library would not have written. `ArchiveDisagrees(name,
+argument, kept, archive)` is an archive whose `reads` give a read the
+export holds another content, or one the archive cannot resolve.
+`vocabulary.TwoContents` stays.
+
+```gleam
+// Before
+Error(learning.TwoContents(name:, argument:, first:, second:)) -> skip()
+
+// After
+Error(learning.CorruptRecord(name:, argument:, first:, second:)) -> skip()
+Error(learning.ArchiveDisagrees(name:, argument:, kept:, archive:)) ->
+  fix_the_archive()
+```
+
 ### `model.retryable` is `model.repeat_may_differ`
 
 Same answers, a name that says its scope: whether repeating the same call
