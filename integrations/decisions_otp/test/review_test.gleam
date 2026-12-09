@@ -459,3 +459,35 @@ fn resume(pid: process.Pid) -> Nil {
 
 @external(erlang, "decisions_otp_ffi", "mailbox")
 fn mailbox(pid: process.Pid) -> Int
+
+/// The listing of a key still expected reads its failures from the head
+/// it is listed under, as PostgreSQL reads them from the row, so a commit
+/// between two reads cannot list a count the head does not hold.
+pub fn an_expectation_is_listed_with_its_head_failures_test() {
+  let s = lab.start()
+  let port = store.port()
+  let assert Ok(Nil) =
+    store.transaction(s, fn(tx) {
+      port.append(
+        tx,
+        "pending-x",
+        port_types.Head(
+          ..head("listed", port_types.Pending, [], Some(1000)),
+          attempts: 2,
+          last_failure: Some(model.Raised("down")),
+        ),
+        [
+          port_types.Stored(
+            seq: 1,
+            at: wire.from_milliseconds(1),
+            kind: "expected",
+            event: "{\"trigger\":{\"kind\":\"t\",\"id\":\"x\"}}",
+          ),
+        ],
+      )
+    })
+  let assert [listed] =
+    store.expectations(s, point: "listed", limit: 5, after: None)
+  assert listed.attempts == 2
+  assert listed.last_failure == Some(model.Raised("down"))
+}
