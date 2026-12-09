@@ -178,6 +178,52 @@ pub fn a_failed_try_is_delivered_again_until_the_tries_give_up_test() {
   kit.check(env, [desk])
 }
 
+/// A trigger delivered again without an outcome as many times as its
+/// snooze limit allows has its key abandoned, with the reason, and its job
+/// discarded: Grind never ends the job on its own snooze limit with the
+/// key still open. Here the limit is below the key's tries.
+pub fn a_trigger_at_its_snooze_limit_abandons_its_key_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_snoozes"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers =
+    trigger.new(grind.named(name)) |> trigger.with_snooze_limit(2)
+  let down = model.failure(model.Raised("down"))
+  let configure = fn(config) {
+    grind.with_worker(
+      config,
+      trigger.worker(triggers, desk:, try: fn(_) {
+        fn(_) { decisions.Failed(down) }
+      }),
+    )
+  }
+  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  let assert Ok(decisions.Open(_)) =
+    kit.tx(env, trigger.submit(
+      triggers,
+      _,
+      desk,
+      key: kit.key_of("k-snoozes"),
+      expectation: decisions.expectation(
+        trigger: Trigger("test", "k-snoozes"),
+        about: kit.ana,
+        recommend_by: decisions.Within(duration.hours(1)),
+        tries: kit.tries(5),
+      ),
+      payload: "",
+    ))
+  let assert [#("discarded", _)] =
+    kit.finished_jobs(env, trigger.worker_id(desk))
+  let assert decisions.NotBegun(occurrence.Pending(
+    ended: Some(ending.Abandoned(reason)),
+    attempts:,
+    ..,
+  )) = standing(env, desk, "k-snoozes")
+  assert reason == "set aside: delivered again 2 times without an outcome"
+  assert list.length(attempts) == 3
+  kit.check(env, [desk])
+}
+
 /// A try that raises is a counted attempt: after the job's last one the
 /// key is abandoned, with the raise as the reason, and the job ends
 /// failed. Nothing of the try is on the record.
