@@ -1,11 +1,13 @@
 //// The record's rules are the database's rules: SQL that bypasses the
 //// port cannot repeat a sequence number, leave a gap, release twice, store
-//// an unknown entry kind, or change or remove an entry.
+//// an unknown entry kind, or change or remove an entry, and the port
+//// cannot store a pending head without a due time or a head with fewer
+//// than no failed attempts.
 
 import decisions/store.{Head, Stored}
 import decisions/wire
 import decisions_postgres
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/string
 import kit
 import pog
@@ -91,4 +93,59 @@ pub fn the_database_refuses_what_breaks_the_record_test() {
       id,
     )
     == "23001 decisions_entries is append-only"
+}
+
+/// `head` appended as a record's first entry, as the port appends it: the
+/// constraint that refused it, or "accepted".
+fn append_head(env: kit.Env, id: String, head: store.Head) -> String {
+  let port = decisions_postgres.port(env.store)
+  let at = wire.from_milliseconds(1_800_000_000_000)
+  case
+    kit.own(
+      env,
+      port.append(_, id, head, [
+        Stored(1, at, "expected", "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}"),
+      ]),
+    )
+  {
+    Ok(Nil) -> "accepted"
+    Error(decisions_postgres.OwnFailed(store.Conflict(reason))) ->
+      case string.split(reason, ":") {
+        ["constraint " <> constraint, ..] -> constraint
+        _ -> reason
+      }
+    Error(error) -> string.inspect(error)
+  }
+}
+
+pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let at = wire.from_milliseconds(1_800_000_000_000)
+  let pending =
+    Head(
+      point: kit.tag("head_point"),
+      subject: kit.ana,
+      status: store.Pending,
+      awaiting: [],
+      due: Some(at),
+      arrived: at,
+      approved: [],
+      may_not_decide: [],
+      review_pending: False,
+      ended: None,
+      attempts: 0,
+      last_failure: None,
+    )
+  let undue = kit.tag("undue")
+  assert append_head(env, undue, Head(..pending, due: None))
+    == "decisions_occurrences_pending_due"
+  assert decisions_postgres.head(env.pool, undue) == Ok(None)
+  let negative = kit.tag("negative")
+  assert append_head(env, negative, Head(..pending, attempts: -1))
+    == "decisions_occurrences_attempts_check"
+  assert decisions_postgres.head(env.pool, negative) == Ok(None)
+  let valid = kit.tag("valid")
+  assert append_head(env, valid, pending) == "accepted"
+  assert decisions_postgres.head(env.pool, valid) == Ok(Some(pending))
 }
