@@ -36,6 +36,16 @@ fn work(w: World, counter: Counter, outcome) {
   )
 }
 
+@external(erlang, "decisions_test_ffi", "stash")
+fn stash(value: List(String)) -> Nil
+
+@external(erlang, "decisions_test_ffi", "unstash")
+fn unstash() -> List(String)
+
+fn log(event: String) -> Nil {
+  stash([event, ..unstash()])
+}
+
 fn runs(counter: Counter) -> Int {
   next(counter) - 1
 }
@@ -144,4 +154,29 @@ pub fn the_try_is_handed_its_key_and_point_test() {
         failed()
       },
     )
+}
+
+/// `work` runs the try between its two transactions, never inside one:
+/// the model call holds no lock. Each body of `in` is logged as it begins
+/// and ends, and the try as it runs.
+pub fn the_try_runs_between_two_transactions_test() {
+  let w = world.new()
+  let _ = open(w, 3)
+  stash([])
+  let assert Ok(Recommended(_)) =
+    decisions.work(
+      expecting.desk(),
+      in: fn(body) {
+        log("begin")
+        let answered = world.in_tx(w, body)
+        log("end")
+        answered
+      },
+      key: proposing.key_of(expecting.key),
+      try: fn(_) {
+        log("try")
+        Recommend(proposing.bare(proposal_saying("ok")))
+      },
+    )
+  assert list.reverse(unstash()) == ["begin", "end", "try", "begin", "end"]
 }
