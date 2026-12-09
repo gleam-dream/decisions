@@ -106,16 +106,20 @@ pub fn the_worker_recommends_from_the_try_test() {
   kit.check(env, [desk])
 }
 
-pub fn a_failed_try_is_delivered_again_then_the_key_abandoned_test() {
+/// A failed try is delivered again without counting against the job's
+/// attempts: the expectation's tries end the key, given up with the last
+/// failure, and the job is done. Three tries outlast two attempts.
+pub fn a_failed_try_is_delivered_again_until_the_tries_give_up_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_fails"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
-  let triggers = trigger.new(grind.named(name)) |> trigger.with_attempts(3)
+  let triggers = trigger.new(grind.named(name)) |> trigger.with_attempts(2)
+  let down = model.failure(model.Raised("down"))
   let configure = fn(config) {
     grind.with_worker(
       config,
       trigger.worker(triggers, desk:, try: fn(_) {
-        fn(_) { decisions.Failed(model.failure(model.Raised("down"))) }
+        fn(_) { decisions.Failed(down) }
       })
         |> worker.with_retry_policy(fn(_, _) {
           worker.RetryAfter(duration.milliseconds(50))
@@ -123,16 +127,62 @@ pub fn a_failed_try_is_delivered_again_then_the_key_abandoned_test() {
     )
   }
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
-  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-3")
-  let assert [#("business_failed", 3)] =
+  let assert Ok(decisions.Open(_)) =
+    kit.tx(env, trigger.submit(
+      triggers,
+      _,
+      desk,
+      key: kit.key_of("k-3"),
+      expectation: decisions.expectation(
+        trigger: Trigger("test", "k-3"),
+        about: kit.ana,
+        recommend_by: decisions.Within(duration.hours(1)),
+        tries: kit.tries(3),
+      ),
+      payload: "",
+    ))
+  let assert [#("succeeded", _)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   let assert decisions.NotBegun(occurrence.Pending(
-    ended: Some(ending.Abandoned(reason)),
+    ended: Some(ending.GaveUp(gave_up)),
     attempts:,
     ..,
   )) = standing(env, desk, "k-3")
-  assert string.starts_with(reason, "set aside: ")
+  assert gave_up.cause == down.cause
   assert list.length(attempts) == 3
+  kit.check(env, [desk])
+}
+
+/// A try that raises is a counted attempt: after the job's last one the
+/// key is abandoned, with the raise as the reason, and the job ends
+/// failed. Nothing of the try is on the record.
+pub fn a_try_that_keeps_raising_abandons_the_key_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_raises"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers = trigger.new(grind.named(name)) |> trigger.with_attempts(2)
+  let configure = fn(config) {
+    grind.with_worker(
+      config,
+      trigger.worker(triggers, desk:, try: fn(_) {
+        fn(_) { panic as "the model client crashed" }
+      })
+        |> worker.with_retry_policy(fn(_, _) {
+          worker.RetryAfter(duration.milliseconds(50))
+        }),
+    )
+  }
+  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-6")
+  let assert [#("business_failed", 2)] =
+    kit.finished_jobs(env, trigger.worker_id(desk))
+  let assert decisions.NotBegun(occurrence.Pending(
+    ended: Some(ending.Abandoned(reason)),
+    attempts: [],
+    ..,
+  )) = standing(env, desk, "k-6")
+  assert string.starts_with(reason, "set aside: the try raised: ")
+  assert string.contains(reason, "the model client crashed")
   kit.check(env, [desk])
 }
 

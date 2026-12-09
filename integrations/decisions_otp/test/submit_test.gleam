@@ -11,10 +11,13 @@ import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules, Trigger
 import decisions_otp/backlog
 import decisions_otp/runtime
 import decisions_otp/store
+import decisions_otp/telemetry
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
+import sinal
 import support/lab
 
 fn expectation(key: String) -> decisions.Expectation {
@@ -158,22 +161,69 @@ pub fn handled_says_what_work_answered_test() {
   assert runtime.handled(ended) == Ok(Nil)
 }
 
-/// A trigger whose tries keep failing is set aside after its attempts,
-/// and its key's expectation is abandoned in the same transaction, with
-/// the reason: it ends now, with its notice, instead of lapsing silently.
-pub fn a_trigger_set_aside_abandons_its_key_test() {
+/// A trigger whose tries keep failing is delivered again until the
+/// expectation's tries are spent, whatever the job's attempts: the key
+/// ends given up with the last failure, with one notice, and the job is
+/// done, not set aside. The job's attempts count only what is not a try.
+pub fn a_failed_try_counts_against_the_tries_not_the_attempts_test() {
   let s = lab.start()
-  let desk = lab.desk(lab.point("submit.aside", None), lab.proceeding())
-  let other = lab.desk(lab.point("submit.other", None), lab.proceeding())
-  let assert Ok(decisions.Open(_)) = submit(s, desk, "k-6")
+  let desk = lab.desk(lab.point("submit.tries", None), lab.proceeding())
+  let assert Ok(decisions.Open(_)) = submit(s, desk, "k-7")
+  let down = model.failure(model.Raised("down"))
   let work = fn(submitted: backlog.Submitted) {
     decisions.work(
       desk,
       in: store.transaction(s, _),
       key: submitted.key,
-      try: fn(_) { decisions.Failed(model.failure(model.Raised("down"))) },
+      try: fn(_) { decisions.Failed(down) },
     )
     |> runtime.handled
+  }
+  let worked = process.new_subject()
+  let attachment =
+    sinal.observe(telemetry.trigger_worked(), fn(_, about) {
+      process.send(worked, about.occurrence)
+    })
+  let tree =
+    lab.start_runtime(
+      runtime.Config(
+        ..runtime.config(
+          store.backlog(s),
+          points: [runtime.point(desk, settled: runtime.nothing_follows)],
+          work:,
+        ),
+        poll: duration.milliseconds(5),
+        attempts: 2,
+      ),
+    )
+  // The trigger is finished once the tries gave up.
+  let assert Ok("k-7") = process.receive(worked, 5000)
+  lab.stop_runtime(tree)
+  let _ = sinal.detach(attachment)
+  assert queued(s) == []
+  let assert Ok(decisions.NotBegun(occurrence.Pending(
+    ended: Some(ending.GaveUp(gave_up)),
+    attempts:,
+    ..,
+  ))) =
+    store.transaction(s, decisions.read_record(desk, _, key: lab.key_of("k-7")))
+  assert gave_up.cause == down.cause
+  assert list.length(attempts) == 3
+  assert store.backlog(s).aside() == Ok([])
+  assert list.length(store.notices(s)) == 1
+}
+
+/// A trigger whose work keeps failing outside its try is set aside after
+/// its attempts, and its key's expectation is abandoned in the same
+/// transaction, with the reason: it ends now, with its notice, instead of
+/// lapsing silently.
+pub fn a_trigger_set_aside_abandons_its_key_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("submit.aside", None), lab.proceeding())
+  let other = lab.desk(lab.point("submit.other", None), lab.proceeding())
+  let assert Ok(decisions.Open(_)) = submit(s, desk, "k-6")
+  let work = fn(_: backlog.Submitted) {
+    Error(decisions.ApplicationFailed("the inbox is down"))
   }
   let tree =
     lab.start_runtime(
@@ -206,12 +256,12 @@ pub fn a_trigger_set_aside_abandons_its_key_test() {
     ..,
   ))) =
     store.transaction(s, decisions.read_record(desk, _, key: lab.key_of("k-6")))
-  assert string.starts_with(reason, "set aside: ")
-  assert list.length(attempts) == 2
+  assert reason == "set aside: the inbox is down"
+  assert attempts == []
   assert list.map(store.entries(s, lab.key_of("k-6")), fn(stored) {
       stored.kind
     })
-    == ["expected", "attempt_failed", "attempt_failed", "expired"]
+    == ["expected", "expired"]
   assert list.length(store.notices(s)) == 1
 }
 
