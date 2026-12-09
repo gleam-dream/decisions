@@ -1,6 +1,7 @@
 //// Model calls in processes of their own, and replay over processes.
 
 import decisions
+import decisions/ending
 import decisions/learning.{Archive}
 import decisions/model
 import decisions/vocabulary.{
@@ -689,4 +690,46 @@ pub fn a_job_delivered_again_after_its_failure_records_the_next_attempt_test() {
       stored.kind == "attempt_failed"
     })
     == 2
+}
+
+/// The failure of the key's last try ends it given up, and `recommend`
+/// answers so: `Ended(GaveUp(failure))`, not `Failed`. The record ends with
+/// the failed attempt and the expiry, and one notice is written.
+pub fn the_failure_of_the_last_try_ends_the_key_given_up_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("lab.last", None), lab.proceeding())
+  let key = "m-last"
+  let assert Ok(_) =
+    store.transaction(s, decisions.expect(
+      desk,
+      _,
+      key: lab.key_of(key),
+      expectation: decisions.expectation(
+        trigger: Trigger("lab", key),
+        about: lab.ana,
+        recommend_by: decisions.Within(duration.hours(1)),
+        tries: lab.tries(1),
+      ),
+    ))
+  let failure = model.failure(model.ProviderFailed("llm", "timed out"))
+  let fails = model.new(fn(_, _) { Error(failure) })
+  let request =
+    isolated.Request(
+      source: "isolated_test",
+      key: lab.key_of(key),
+      context: context(),
+      sources: model.recorded(context: [], reads: []),
+    )
+  let assert Ok(isolated.Ended(cause: ending.GaveUp(gave_up))) =
+    isolated.recommend(
+      desk,
+      in: store.transaction(s, _),
+      request:,
+      model: fails,
+    )
+  assert gave_up.cause == failure.cause
+  assert list.map(store.entries(s, lab.key_of(key)), fn(stored) { stored.kind })
+    == ["expected", "attempt_failed", "expired"]
+  assert list.count(store.notices(s), fn(notice) { notice.occurrence == key })
+    == 1
 }
