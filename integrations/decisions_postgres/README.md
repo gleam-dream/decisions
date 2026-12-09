@@ -247,7 +247,9 @@ ends failed, so the
 expectation ends now, with its notice. A refusal is acted on by
 `decisions.handling`, as the other workers do; `SetAside` abandons the key
 too. A job delivered again without an outcome `with_snooze_limit` times
-(1 000 unless set) abandons the key the same way and is discarded, so it
+(1 000 unless set) abandons the key the same way, its reason naming the
+last delivery's own (`"delivered again 1000 times without an outcome; the
+last: " <> reason`), and is discarded, so it
 never ends on Grind's own snooze limit with the key still open; an abandon
 the store refuses there is a counted failure instead, retried until it
 commits or the attempts run out. `submit`

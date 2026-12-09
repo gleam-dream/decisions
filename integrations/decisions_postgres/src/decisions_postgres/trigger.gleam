@@ -170,7 +170,8 @@ pub fn submit(
 ///   the job for 2 seconds without counting; `Backoff` counts; `Drop`
 ///   ends it succeeded; `SetAside` sets it aside at once.
 /// - A job snoozed `with_snooze_limit` times that would be snoozed again
-///   is set aside instead: the key is abandoned, with the reason, and the
+///   is set aside instead: the key is abandoned, with the reason and the
+///   last delivery's own, and the
 ///   job discarded, so it never ends on Grind's own snooze limit with the
 ///   key still open. An abandon the store refuses there is a counted
 ///   failure instead: the job is retried, and each delivery at the limit
@@ -267,10 +268,13 @@ fn deliver(
     case worker.snooze_count(context) >= triggers.snooze_limit {
       False -> worker.Snoozed(after:, reason:)
       True -> {
+        // The last delivery's own reason stays: a store that kept failing
+        // says so.
         let reason =
           "delivered again "
           <> int.to_string(triggers.snooze_limit)
-          <> " times without an outcome"
+          <> " times without an outcome; the last: "
+          <> reason
         case abandon(desk, pool, submitted, reason) {
           Ok(Nil) -> worker.Discarded(reason)
           Error(failed) ->
