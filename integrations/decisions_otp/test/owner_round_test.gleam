@@ -34,8 +34,6 @@ fn request(key: String) -> isolated.Request {
   isolated.Request(
     source: "owner_round",
     key: lab.key_of(key),
-    trigger: Trigger("lab", key),
-    about: Subject("person", key),
     context: Manifest(refs: [], renderer: "lab-1"),
     sources: model.recorded(context: [], reads: []),
   )
@@ -220,7 +218,7 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
-      request: isolated.Request(..request("ex-1"), about:),
+      request: request("ex-1"),
       model: sound(),
     )
   assert store.queue(s, "finance") == []
@@ -252,7 +250,7 @@ pub fn a_key_superseded_while_its_model_runs_records_nothing_test() {
     isolated.recommend(
       desk,
       in: store.transaction(s, _),
-      request: isolated.Request(..request("sw-1"), about:),
+      request: request("sw-1"),
       model: superseding,
     )
   assert list.map(store.entries(s, lab.key_of("sw-1")), fn(stored) {
@@ -431,7 +429,7 @@ pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
       isolated.recommend(
         desk,
         in: store.transaction(s, _),
-        request: isolated.Request(..request(submitted.key), about:),
+        request: request(submitted.key),
         model: sound(),
       )
     process.send(answered, attempted)

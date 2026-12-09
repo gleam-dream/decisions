@@ -2992,8 +2992,6 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
       request: isolated.Request(
         source: "stress",
         key: to_key(submitted.key),
-        trigger: Trigger("stress", submitted.key),
-        about: ana,
         context: Manifest(refs: [], renderer: "stress-1"),
         sources: model.recorded(context: [], reads: []),
       ),
@@ -3373,8 +3371,6 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
     isolated.Request(
       source: "stress",
       key: to_key(key),
-      trigger: Trigger("stress", key),
-      about: ana,
       context: Manifest(refs: [], renderer: "stress-1"),
       sources: model.recorded(context: [], reads: []),
     )
@@ -4572,8 +4568,6 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
                 request: isolated.Request(
                   source: "stress",
                   key: to_key(key),
-                  trigger: Trigger(kind: "stress", id: key),
-                  about: ana,
                   context: Manifest(
                     refs: [Ref("input", key, "1")],
                     renderer: "stress-1",

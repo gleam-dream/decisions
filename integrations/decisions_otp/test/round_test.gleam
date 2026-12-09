@@ -347,8 +347,6 @@ pub fn a_precondition_that_fails_recommends_nothing_test() {
     isolated.Request(
       source: "item8",
       key: lab.key_of(key),
-      trigger: Trigger("lab", key),
-      about: lab.ana,
       context: Manifest(refs: [], renderer: "lab-1"),
       sources: model.recorded(context: [], reads: []),
     )

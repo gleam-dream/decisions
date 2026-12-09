@@ -311,8 +311,6 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
       request: isolated.Request(
         source: "isolated_test",
         key: lab.key_of("m-reads"),
-        trigger: Trigger("lab", "m-reads"),
-        about: lab.ana,
         context: context(),
         sources: model.recorded(context: [], reads: [#(ref, "Ana")]),
       ),
@@ -346,8 +344,6 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
     isolated.Request(
       source: "isolated_test",
       key: lab.key_of("m-1"),
-      trigger: Trigger("lab", "m-1"),
-      about: lab.ana,
       context: context(),
       sources: model.recorded(context: [], reads: []),
     )
@@ -620,8 +616,6 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
     isolated.Request(
       source: "isolated_test",
       key: lab.key_of(key),
-      trigger: Trigger("lab", key),
-      about: lab.ana,
       context: context(),
       sources: model.recorded(context: [], reads: []),
     )
@@ -678,8 +672,6 @@ pub fn a_job_delivered_again_after_its_failure_records_the_next_attempt_test() {
     isolated.Request(
       source: "isolated_test",
       key: lab.key_of(key),
-      trigger: Trigger("lab", key),
-      about: lab.ana,
       context: context(),
       sources: model.recorded(context: [], reads: []),
     )

@@ -29,9 +29,7 @@ import decisions/internal/carried
 import decisions/model.{type Failure, type Model, type Sources}
 import decisions/occurrence.{type FailedAttempt, type Occurrence}
 import decisions/store.{type StoreError}
-import decisions/vocabulary.{
-  type Manifest, type Recommendation, type Subject, type Trigger,
-}
+import decisions/vocabulary.{type Manifest, type Recommendation}
 import decisions_otp/telemetry
 import gleam/erlang/process
 import gleam/int
@@ -244,8 +242,6 @@ pub type Request {
     source: String,
     /// The occurrence's key, at most one occurrence per key.
     key: decisions.Key,
-    trigger: Trigger,
-    about: Subject,
     context: Manifest,
     sources: Sources,
   )

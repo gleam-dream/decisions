@@ -385,7 +385,8 @@ model.repeat_may_differ(failure.cause)
   through `isolated.recommend`. An adapter that runs the suite by index adds
   five.
 
-- `isolated.Request`'s `key` is a `decisions.Key`.
+- `isolated.Request`'s `key` is a `decisions.Key`, and it has no `trigger` or
+  `about`: the key's expectation names them, and nothing read them.
 - `runtime.point` sets a job aside whose occurrence id is not a key.
 
 ```gleam
