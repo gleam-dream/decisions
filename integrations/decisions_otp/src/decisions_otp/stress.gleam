@@ -742,9 +742,16 @@ fn status_of(target: Target(tx), id: String) -> Result(String, String) {
 fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
   let desk =
     desk(target, point(unique(target, "refund"), None), asking("finance"))
-  use endings <- result.try(
-    list.try_map(numbers(1, load.a1_trials), fn(trial) {
+  use Nil <- result.try(
+    list.try_each(numbers(1, load.a1_trials), fn(trial) {
       let key = unique(target, "refund-" <> int.to_string(trial))
+      // The verdict is chosen per trial, before the race: every decider
+      // of a trial gives it, so the race only decides who takes the lock,
+      // and the trials alternate between a release and a rejection.
+      let #(verdict, verdict_ends) = case trial % 2 {
+        0 -> #(Approve, "released")
+        _ -> #(Reject(Reason("not_due", None)), "rejected")
+      }
       use _ <- result.try(
         within(target, recommend(
           desk,
@@ -763,10 +770,6 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
             _ if n <= 40 -> {
               let validator =
                 Validator(subject: "v" <> int.to_string(n), holds: ["finance"])
-              let verdict = case n % 2 {
-                0 -> Approve
-                _ -> Reject(Reason("not_due", None))
-              }
               within(target, open_and_decide(desk, _, key, validator, verdict))
               |> result.replace(Nil)
             }
@@ -808,23 +811,23 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
         stood == list.length(verdicts),
         int.to_string(stood) <> " verdicts returned Ok",
       ))
-      use Nil <- result.try(
-        list.try_each(results, fn(outcome) {
-          case outcome {
-            Ok(Nil) -> Ok(Nil)
-            Error(Refused(decisions.AlreadyDecided(_)))
-            | Error(Refused(decisions.NotAwaiting)) -> Ok(Nil)
-            Error(other) -> Error("a loser was told " <> said(other))
-          }
-        }),
-      )
-      Ok(occurrence.status_name(final.status))
+      use Nil <- result.try(expect(
+        stood == 0 || occurrence.status_name(final.status) == verdict_ends,
+        "a trial whose verdict ends "
+          <> verdict_ends
+          <> " ended "
+          <> occurrence.status_name(final.status),
+      ))
+      list.try_each(results, fn(outcome) {
+        case outcome {
+          Ok(Nil) -> Ok(Nil)
+          Error(Refused(decisions.AlreadyDecided(_)))
+          | Error(Refused(decisions.NotAwaiting)) -> Ok(Nil)
+          Error(other) -> Error("a loser was told " <> said(other))
+        }
+      })
     }),
   )
-  use Nil <- result.try(expect(
-    list.length(list.unique(endings)) >= 2,
-    "every trial ended " <> string.join(list.unique(endings), ", "),
-  ))
   invariants(target, [desk])
 }
 
