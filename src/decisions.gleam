@@ -3886,6 +3886,10 @@ pub type Supersession(output) {
     /// The occurrences about the subject that could not be read, with why.
     /// The others were still superseded.
     unreadable: List(#(Key, Refusal)),
+    /// The ids `waiting` returned that are not keys, as the store holds
+    /// them: corrupt records, which nothing supersedes. The others were
+    /// still superseded.
+    corrupt: List(String),
   )
 }
 
@@ -3938,7 +3942,8 @@ pub fn happened(
   event: String,
   about subject: Subject,
 ) -> Result(Supersession(o), Refusal) {
-  let none = Supersession(expired: [], not_begun: [], unreadable: [])
+  let none =
+    Supersession(expired: [], not_begun: [], unreadable: [], corrupt: [])
   case list.contains(desk.point.superseded_by, event) {
     False -> Ok(none)
     True -> {
@@ -3951,23 +3956,13 @@ pub fn happened(
         desk.port.waiting(tx, desk.point.name, subject)
         |> result.map_error(StoreFailed),
       )
-      use ids <- result.try(list.try_map(ids, stored_key))
       use done <- result.map(
-        list.try_fold(ids, none, fn(done, id) {
-          case supersede(desk, tx, id, event) {
-            Error(StoreFailed(error)) -> Error(StoreFailed(error))
-            Error(refusal) ->
-              Ok(
-                Supersession(..done, unreadable: [
-                  #(id, refusal),
-                  ..done.unreadable
-                ]),
-              )
-            Ok(NothingSuperseded) -> Ok(done)
-            Ok(SupersededOccurrence(expired)) ->
-              Ok(Supersession(..done, expired: [expired, ..done.expired]))
-            Ok(SupersededRecord) ->
-              Ok(Supersession(..done, not_begun: [id, ..done.not_begun]))
+        list.try_fold(ids, none, fn(done, stored) {
+          case keys.from_store(stored) {
+            // A corrupt record: reported, and the others still superseded.
+            Error(_) ->
+              Ok(Supersession(..done, corrupt: [stored, ..done.corrupt]))
+            Ok(id) -> superseded(desk, tx, done, id, event)
           }
         }),
       )
@@ -3975,8 +3970,30 @@ pub fn happened(
         expired: list.reverse(done.expired),
         not_begun: list.reverse(done.not_begun),
         unreadable: list.reverse(done.unreadable),
+        corrupt: list.reverse(done.corrupt),
       )
     }
+  }
+}
+
+/// `done` with the record under `id` superseded by `event`, or reported
+/// unreadable. A store error stops `happened`.
+fn superseded(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  done: Supersession(o),
+  id: Key,
+  event: String,
+) -> Result(Supersession(o), Refusal) {
+  case supersede(desk, tx, id, event) {
+    Error(StoreFailed(error)) -> Error(StoreFailed(error))
+    Error(refusal) ->
+      Ok(Supersession(..done, unreadable: [#(id, refusal), ..done.unreadable]))
+    Ok(NothingSuperseded) -> Ok(done)
+    Ok(SupersededOccurrence(expired)) ->
+      Ok(Supersession(..done, expired: [expired, ..done.expired]))
+    Ok(SupersededRecord) ->
+      Ok(Supersession(..done, not_begun: [id, ..done.not_begun]))
   }
 }
 
