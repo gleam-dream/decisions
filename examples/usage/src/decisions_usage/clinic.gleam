@@ -93,6 +93,14 @@ pub fn key(text: String) -> decisions.Key {
   key
 }
 
+/// Tries the example knows are at least one. A count from configuration
+/// goes through `decisions.tries`, which refuses one below one.
+pub fn tries(count: Int) -> decisions.Tries {
+  let assert Ok(tries) = decisions.tries(count)
+    as "the example's tries are some"
+  tries
+}
+
 /// The occurrence `recommend_once` recommended, or why there is none.
 pub fn recommended(
   standing: decisions.Standing(o),

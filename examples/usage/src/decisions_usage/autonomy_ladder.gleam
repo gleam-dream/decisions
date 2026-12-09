@@ -131,6 +131,7 @@ pub fn arrive(
       trigger: Trigger(kind: "statement_line", id: fee),
       about: clinic.clinica_x,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: clinic.tries(3),
     ),
     proposal: decisions.proposal(
       context: Manifest(

@@ -39,6 +39,7 @@ pub fn receive(store: Memory, fee: String) -> Result(Nil, decisions.Refusal) {
       trigger: Trigger(kind: "statement_line", id: fee),
       about: clinic.clinica_x,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: clinic.tries(3),
     ),
   ))
   |> result.replace(Nil)

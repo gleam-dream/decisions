@@ -150,6 +150,7 @@ pub fn run() -> #(Dossier, List(view.Item)) {
           trigger: Trigger(kind: "message", id: "m-ana-3"),
           about: clinic.ana,
           recommend_by: decisions.Within(duration.hours(24)),
+          tries: clinic.tries(3),
         ),
         proposal: decisions.proposal(context:, recommending: recommendation),
       )

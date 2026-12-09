@@ -157,6 +157,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
         trigger: Trigger(kind: "build", id: "9"),
         about: Subject(kind: "service", id: "api"),
         recommend_by: decisions.Within(duration.hours(24)),
+        tries: clinic.tries(3),
       ),
       proposal: decisions.proposal(
         context: Manifest(refs: [], renderer: "deploy-1"),

@@ -105,6 +105,7 @@ pub fn run() -> #(Replay, Replay) {
               trigger: Trigger("line", fee),
               about: clinic.clinica_x,
               recommend_by: decisions.Within(duration.hours(24)),
+              tries: clinic.tries(3),
             ),
             proposal: decisions.proposal(context:, recommending: recommendation),
           )

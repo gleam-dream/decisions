@@ -70,6 +70,7 @@ pub fn attempt(
         trigger:,
         about: clinic.clinica_x,
         recommend_by: decisions.Within(duration.hours(1)),
+        tries: clinic.tries(3),
       ),
     )),
   )
