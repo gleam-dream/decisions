@@ -264,6 +264,28 @@ before its tries give up. `submit` answers a desk refusal as
 `Refused(refusal)`. A delivery whose lease keeps expiring is replayed 10 times,
 and then Grind's settlement abandons the key in Grind's own transaction.
 
+`submit`'s refusal is its own type, so a transaction that also writes the
+application's rows runs it in `transaction_with`: a desk refusal is the
+library's (`Desk`), the snooze-limit refusal the application's (`Own`), and
+either rolls everything back.
+
+```gleam
+decisions_postgres.transaction_with(pool, fn(tx) {
+  use standing <- result.try(
+    trigger.submit(triggers, tx, desk, key:, expectation:, payload:)
+    |> result.map_error(fn(refusal) {
+      case refusal {
+        trigger.Refused(refusal) -> decisions_postgres.Desk(refusal)
+        trigger.TriesAboveSnoozeLimit(..) -> decisions_postgres.Own(refusal)
+      }
+    }),
+  )
+  // The application's own rows, on decisions_postgres.connection(tx).
+  Ok(standing)
+})
+// Error(OwnFailed(TriesAboveSnoozeLimit(tries:, limit:))): nothing committed.
+```
+
 ## Upgrading to decisions 0.6
 
 0.6 ships one baseline migration and no upgrade path from an earlier
