@@ -10,6 +10,7 @@ import decisions/ending
 import decisions/model
 import decisions/occurrence
 import decisions/store
+import decisions/testing
 import decisions/vocabulary.{Trigger}
 import decisions_postgres
 import decisions_postgres/trigger
@@ -234,7 +235,9 @@ pub fn submit_refuses_tries_above_the_snooze_limit_test() {
       key: kit.key_of("k-over"),
     ))
     == Error(decisions.UnknownOccurrence)
-  kit.check(env, [desk])
+  // Nothing of the point survived the rollback.
+  assert kit.check(env, [desk])
+    == testing.Summary(occurrences: 0, settled: 0, released: 0)
 }
 
 /// One try more than the snooze limit is admitted: the last try's failure
