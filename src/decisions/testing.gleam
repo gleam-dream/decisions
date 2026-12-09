@@ -14,6 +14,7 @@
 //// | I6 | A settled occurrence has exactly one settlement notice, an unsettled one none |
 //// | I7 | Entries are numbered 1, 2, 3 and so on, and their times never decrease, so the record as known earlier is a prefix of the record now |
 //// | I8 | The head equals the head the record implies (`occurrence.head`), field by field |
+//// | I9 | A record not begun holds no more failed attempts than its tries, and one that holds as many has ended given up with the last one's failure (ADR 0100) |
 ////
 //// I4 differs from STRESS.md's "one deciding verdict per validator per
 //// occurrence" on purpose. A correction replaces the output that stands,
@@ -41,10 +42,12 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions.{type Desk}
+import decisions/ending
 import decisions/entry.{type Entry}
 import decisions/key
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{type Head, type Inspection, type Notice, type Wake}
+import decisions/tries as budget
 import decisions/vocabulary.{Correct}
 import gleam/int
 import gleam/list
@@ -266,8 +269,31 @@ fn see_pending(pending: occurrence.Pending) -> Seen {
     released: False,
     head:,
     must_wake: occurrence.pending_wake_times(pending),
-    violations: [],
+    violations: within_tries(pending),
   )
+}
+
+/// I9: the failed attempts of a record not begun against its tries. The
+/// failure of the last try ends the record given up with that failure, in
+/// the same append, so no record holds more, and one that holds as many
+/// has ended so.
+fn within_tries(pending: occurrence.Pending) -> List(Violation) {
+  let tries = budget.count(pending.tries)
+  let failed = list.length(pending.attempts)
+  let violation = fn(detail) {
+    [Violation(invariant: "I9", occurrence: key.to_string(pending.id), detail:)]
+  }
+  let counted =
+    int.to_string(failed) <> " failed attempts on " <> int.to_string(tries)
+  case int.compare(failed, tries), pending.ended, list.last(pending.attempts) {
+    order.Lt, _, _ -> []
+    order.Gt, _, _ -> violation(counted <> " tries")
+    order.Eq, Some(ending.GaveUp(gave_up)), Ok(last)
+      if gave_up == last.failure
+    -> []
+    order.Eq, _, _ ->
+      violation(counted <> " tries, not given up with the last failure")
+  }
 }
 
 /// I1, I2, I3, I4 and I7, from the record alone.

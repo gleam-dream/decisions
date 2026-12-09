@@ -540,7 +540,7 @@ pub fn effects_of(db: pog.Connection, occurrence: String) -> Int {
   count
 }
 
-/// I1 to I8 over these desks, counting each point's effect rows.
+/// I1 to I9 over these desks, counting each point's effect rows.
 pub fn check(
   env: Env,
   desks: List(Desk(String, Ordinary, Tx)),
