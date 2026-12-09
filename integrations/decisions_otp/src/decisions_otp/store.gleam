@@ -88,14 +88,15 @@
 ////   store.transaction(s, decisions.recommend_once(desk, _, key:, proposal:))
 //// ```
 
-import decisions/model.{type Evidence, Evidence}
+import decisions/entry
+import decisions/model.{type Cause, type Evidence, Evidence}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Notice, type Port,
   type StoreError, type Stored, type Wake, Conflict, Contended, Inspection,
   Notice, Port, Stored, Unavailable, Wake,
 } as port_types
 import decisions/vocabulary.{
-  type Ref, type Stop, type Subject as About, type Validator,
+  type Ref, type Stop, type Subject as About, type Trigger, type Validator,
 }
 import decisions/wire
 import decisions_otp/backlog.{
@@ -105,10 +106,10 @@ import decisions_otp/backlog.{
 import decisions_otp/internal/owner.{type Change, type Message, Change}
 import decisions_otp/internal/rows.{
   type Buffer, type Key, type Lock, type Row, AppKey, AppRow, AsideKey, AsideRow,
-  EntryKey, EntryRow, EvidenceKey, EvidenceRow, HeadKey, HeadRow, IndexRow,
-  NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow, PointKey,
-  QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey, WakeAtKey,
-  WakeKey, WakeRow,
+  EntryKey, EntryRow, EvidenceKey, EvidenceRow, ExpectKey, HeadKey, HeadRow,
+  IndexRow, NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow,
+  PointKey, QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey,
+  WakeAtKey, WakeKey, WakeRow,
 }
 import decisions_otp/live.{type Hint, type Topic}
 import gleam/bool
@@ -749,6 +750,7 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
       })
       rows.delete(open.buffer, WaitingKey(#(old.point, old.subject), id))
       rows.delete(open.buffer, ReviewKey(old.point, id))
+      rows.delete(open.buffer, ExpectKey(old.point, expect_order(id, old)))
     }
     None -> rows.put(open.buffer, PointKey(new.point, #(-1, id)), IndexRow)
   }
@@ -768,11 +770,32 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
   list.each(new.awaiting, fn(set) {
     rows.put(open.buffer, QueueKey(set, queue_order(id, new)), IndexRow)
   })
+  case new.status {
+    port_types.Pending ->
+      rows.put(
+        open.buffer,
+        ExpectKey(new.point, expect_order(id, new)),
+        IndexRow,
+      )
+    _ -> Nil
+  }
   case port_types.is_waiting(new.status) {
     True ->
       rows.put(open.buffer, WaitingKey(#(new.point, new.subject), id), IndexRow)
     False -> Nil
   }
+}
+
+/// The soonest `recommend_by` first, then by id. A pending head's due time
+/// is its `recommend_by`.
+fn expect_order(id: String, head: Head) -> #(Int, String) {
+  #(
+    case head.due {
+      Some(due) -> wire.milliseconds(due)
+      None -> no_due
+    },
+    id,
+  )
 }
 
 fn is_settled(status: port_types.Status) -> Bool {
@@ -1271,6 +1294,88 @@ fn paged(
   case list.length(found) > limit, list.last(shown) {
     True, Ok(#(last, _)) -> Page(ids:, next: Some(Cursor(last)))
     _, _ -> Page(ids:, next: None)
+  }
+}
+
+/// A record of a point that has not begun, as its head and entries keep
+/// it: an expectation not yet recommended. The fields of
+/// `decisions_postgres/queue.Expectation`.
+pub type Expectation {
+  Expectation(
+    key: String,
+    subject: About,
+    /// The trigger of the record's first entry: every record the desk
+    /// writes has one; `None` only on a record written through the port
+    /// whose first entry holds none.
+    trigger: Option(Trigger),
+    /// When it lapses.
+    recommend_by: Timestamp,
+    /// Its failed attempts, and the last one's cause.
+    attempts: Int,
+    last_failure: Option(Cause),
+  )
+}
+
+/// A page of the records of `point` that have not begun, at most `limit`
+/// (at least 1): the soonest `recommend_by` first, then by key, as
+/// `decisions_postgres/queue.expectations` lists them. `after` is the last
+/// row of the previous page, or `None` for the first. A record that ended
+/// before it began is not listed, nor one that has begun. Committed rows
+/// only, read from an index kept in this order, so a page costs what it
+/// returns.
+pub fn expectations(
+  store: Store,
+  point point: String,
+  limit limit: Int,
+  after after: Option(Expectation),
+) -> List(Expectation) {
+  let after =
+    option.map(after, fn(last) {
+      ExpectKey(point, #(wire.milliseconds(last.recommend_by), last.key))
+    })
+  range(store, ExpectKey(point, #(-1, "")), after, int.max(1, limit))
+  |> list.filter_map(fn(pair) {
+    case pair.0 {
+      ExpectKey(order: #(_, key), ..) -> expectation_of(store, key)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The listing of `key`, read from its committed head and entries.
+fn expectation_of(store: Store, key: String) -> Result(Expectation, Nil) {
+  case head(store, key) {
+    Some(
+      port_types.Head(status: port_types.Pending, due: Some(due), ..) as head,
+    ) -> {
+      let events =
+        entries(store, key)
+        |> list.filter_map(fn(stored) {
+          entry.from_stored(stored, wire.text())
+          |> result.map(fn(entry) { entry.event })
+          |> result.replace_error(Nil)
+        })
+      let trigger = case events {
+        [entry.Expected(trigger:, ..), ..] -> Some(trigger)
+        _ -> None
+      }
+      let failures =
+        list.filter_map(events, fn(event) {
+          case event {
+            entry.AttemptFailed(failure:, ..) -> Ok(failure.cause)
+            _ -> Error(Nil)
+          }
+        })
+      Ok(Expectation(
+        key:,
+        subject: head.subject,
+        trigger:,
+        recommend_by: due,
+        attempts: list.length(failures),
+        last_failure: option.from_result(list.last(failures)),
+      ))
+    }
+    _ -> Error(Nil)
   }
 }
 

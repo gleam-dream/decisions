@@ -83,7 +83,10 @@
 //// |> static_supervisor.add(runtime.supervised(config))
 //// ```
 
-import decisions.{type Desk, type HandlerFailure, type Record, type Refusal}
+import decisions.{
+  type Desk, type Expectation, type HandlerFailure, type Key, type Record,
+  type Refusal, type Standing,
+}
 import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
@@ -112,6 +115,9 @@ pub opaque type Wired(tx) {
     name: String,
     wake: fn(tx, String) -> Result(Option(Timestamp), Refusal),
     settled: fn(tx, String) -> Result(Nil, Fault),
+    /// Abandon the open expectation under a key, when the key is this
+    /// point's; nothing otherwise.
+    abandon: fn(tx, Key, String) -> Result(Nil, Fault),
   )
 }
 
@@ -136,33 +142,128 @@ pub opaque type Wired(tx) {
 ///   not wait for it; the follower's own work may still fail and is
 ///   handled like any other failure.
 ///
-/// A trigger whose expected key ended, superseded or otherwise, is another
-/// matter. `work` takes the key's try with `decisions.attempt` and records
-/// the output with `decisions.settle` (or calls `isolated.recommend`, which
-/// does both); when either answers `Ended(cause)`, the trigger is done:
-/// return `Ok(Nil)`. `decisions.recommend_once` writes a key's
-/// expectation and recommendation together, or settles the try of a key
-/// already expected. A verb that meets `EndedBefore`, such as
-/// `recommend_once` on a superseded key, returns `DeskRefused(refusal)`
-/// from `work`, and the trigger is dropped with the refusal as its reason.
+/// A trigger is admitted with `submit`, which expects its key, and worked
+/// with `decisions.work`, which takes the key's try, runs it outside any
+/// transaction and settles it (`handled` gives `work`'s answer as the
+/// runtime wants it). A key that ended, superseded or otherwise, or was
+/// recommended, runs nothing: the trigger is done. A failed try that
+/// leaves the next open is counted and delivered again.
+///
+/// A trigger set aside (its attempts used up, or a refusal that sets it
+/// aside at once) has its key's open expectation abandoned by the point
+/// whose key it is, in the transaction that sets it aside, with the
+/// reason `"set aside: "` and the job's reason: the try is taken and
+/// settled `Abandon`, so the expectation ends now, with its notice,
+/// instead of lapsing at its deadline with no trace of why. A key nothing
+/// open expects is set aside as it is.
 pub fn point(
   desk: Desk(o, k, tx),
   settled settled: fn(tx, Record(o)) -> Result(Nil, HandlerFailure),
 ) -> Wired(tx) {
   let #(name, wake) = decisions.waker(desk)
-  Wired(name:, wake:, settled: fn(tx, id) {
-    use key <- result.try(
-      decisions.key(id)
-      |> result.replace_error(Fault(
-        decisions.SetAside,
-        "the store holds an id that is not a key: " <> id,
-      )),
-    )
-    use record <- result.try(
-      decisions.read_record(desk, tx, key:) |> result.map_error(refused),
-    )
-    settled(tx, record) |> result.map_error(from_handler)
+  Wired(
+    name:,
+    wake:,
+    settled: fn(tx, id) {
+      use key <- result.try(
+        decisions.key(id)
+        |> result.replace_error(Fault(
+          decisions.SetAside,
+          "the store holds an id that is not a key: " <> id,
+        )),
+      )
+      use record <- result.try(
+        decisions.read_record(desk, tx, key:) |> result.map_error(refused),
+      )
+      settled(tx, record) |> result.map_error(from_handler)
+    },
+    abandon: fn(tx, key, reason) {
+      case decisions.read_record(desk, tx, key:) {
+        Ok(decisions.NotBegun(pending))
+          if pending.point == name && pending.ended == None
+        ->
+          case decisions.attempt(desk, tx, key:) {
+            Ok(decisions.Open(attempt)) ->
+              decisions.settle(
+                desk,
+                tx,
+                attempt:,
+                with: decisions.Abandon(reason),
+              )
+              |> result.replace(Nil)
+              |> abandoned
+            other -> other |> result.replace(Nil) |> abandoned
+          }
+        Error(decisions.StoreFailed(_) as refusal) -> Error(refused(refusal))
+        // Begun, ended, another point's, unreadable, or no record at all.
+        _ -> Ok(Nil)
+      }
+    },
+  )
+}
+
+/// A store failure rolls the set-aside back; any other refusal leaves the
+/// record as it is, and the job still goes aside.
+fn abandoned(result: Result(Nil, Refusal)) -> Result(Nil, Fault) {
+  case result {
+    Error(decisions.StoreFailed(_) as refusal) -> Error(refused(refusal))
+    _ -> Ok(Nil)
+  }
+}
+
+/// Admit a trigger for `desk`'s point, in the caller's transaction (the
+/// one that learnt of it): expect a recommendation under `key`
+/// (`decisions.expect`), and submit the trigger's job with `payload` when
+/// the key is newly expected, so every trigger the runtime works has an
+/// expectation, and every expectation has its end. Answers where the key
+/// stands.
+///
+/// Safe to repeat: a key already expected, recommended or ended gets no
+/// second job, and `expect` still applies an earlier deadline. A refusal
+/// of `expect` (`ExpectedOtherwise`, `KeyTaken`, ...) submits nothing.
+pub fn submit(
+  backlog: Backlog(tx),
+  tx: tx,
+  desk: Desk(o, k, tx),
+  key key: Key,
+  expectation expectation: Expectation,
+  payload payload: String,
+) -> Result(Standing(o), Refusal) {
+  // `attempt` locks the key, whether it exists or not, and refuses a key
+  // nothing expects without writing.
+  use new <- result.try(case decisions.attempt(desk, tx, key:) {
+    Error(decisions.NotExpected) -> Ok(True)
+    Error(refusal) -> Error(refusal)
+    Ok(_) -> Ok(False)
   })
+  use standing <- result.try(decisions.expect(desk, tx, key:, expectation:))
+  case new, standing {
+    True, decisions.Open(_) ->
+      backlog.submit(tx, key, payload)
+      |> result.map_error(decisions.StoreFailed)
+      |> result.replace(standing)
+    _, _ -> Ok(standing)
+  }
+}
+
+/// What `decisions.work` answered, as `Config.work` returns it: a key
+/// recommended or ended is done (`Ok(Nil)`); a try that failed and left
+/// the next open is `ApplicationFailed`, counted and delivered again, so
+/// the job's attempts bound the tries the runtime makes; a refusal is
+/// `DeskRefused`, handled as `decisions.handling` says.
+pub fn handled(
+  worked: Result(Standing(o), Refusal),
+) -> Result(Nil, HandlerFailure) {
+  case worked {
+    Ok(decisions.Recommended(_)) | Ok(decisions.Ended(_)) -> Ok(Nil)
+    Ok(decisions.Open(next)) ->
+      Error(decisions.ApplicationFailed(
+        "the try failed; try "
+        <> int.to_string(decisions.attempt_number(next))
+        <> " is open",
+      ))
+    Error(refusal) -> Error(decisions.DeskRefused(refusal))
+  }
 }
 
 /// For a point where nothing follows a settlement.
@@ -181,11 +282,11 @@ pub type Config(tx) {
     /// Every point whose wake-ups and settlements the runtime delivers.
     points: List(Wired(tx)),
     /// How a trigger becomes a recommendation. It runs outside any
-    /// transaction, because a model is slow, and ends by settling the
-    /// trigger's expected key (`decisions.attempt` before the model,
-    /// `decisions.settle` after it, or `isolated.recommend`), or by calling
-    /// `decisions.recommend_once` on a key nothing expects, in a
-    /// transaction of its own. It is delivered at least once.
+    /// transaction, because a model is slow: `decisions.work` takes the
+    /// key's try, runs it (such as `isolated.try`) and settles it, each
+    /// write in a short transaction of its own, and `handled` gives its
+    /// answer as this wants it. Admit triggers with `submit`, so each key
+    /// is expected. It is delivered at least once.
     work: fn(Submitted) -> Result(Nil, HandlerFailure),
     /// How many triggers are worked at once.
     workers: Int,
@@ -793,7 +894,11 @@ fn work_one(config: Config(tx), submitted: Submitted) -> Bool {
           sinal.emit(
             telemetry.trigger_worked(),
             telemetry.Took(monotonic_us() - started),
-            telemetry.about(config.name, "", submitted.key),
+            telemetry.about(
+              config.name,
+              "",
+              decisions.key_to_string(submitted.key),
+            ),
           )
           True
         }
@@ -824,8 +929,16 @@ fn fail(config: Config(tx), job: Job, fault: Fault, started: Int) -> Bool {
         WakeJob(wake:) ->
           set_aside_with(config, job, reason, fn(tx) {
             config.backlog.set_aside_occurrence(tx, wake.occurrence, reason)
+            |> result.map_error(store_fault)
           })
-        NoticeJob(_) | TriggerJob(_) -> set_aside_now(config, job, reason)
+        NoticeJob(_) -> set_aside_now(config, job, reason)
+        TriggerJob(_) ->
+          set_aside_with(config, job, reason, abandon_set_aside(
+            config,
+            _,
+            job,
+            reason,
+          ))
       }
     Fault(handling: decisions.Drop, reason:) ->
       drop(config, job, reason, started)
@@ -844,10 +957,13 @@ fn count(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
         backlog.failed(tx, job, reason) |> result.map_error(store_fault),
       )
       case attempts >= config.attempts {
-        True ->
-          backlog.set_aside(tx, job, reason)
-          |> result.map_error(store_fault)
+        True -> {
+          use Nil <- result.try(
+            backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
+          )
+          abandon_set_aside(config, tx, job, reason)
           |> result.replace(Counted(attempts))
+        }
         False -> Ok(Counted(attempts))
       }
     })
@@ -903,7 +1019,7 @@ fn set_aside_with(
   config: Config(tx),
   job: Job,
   reason: String,
-  also: fn(tx) -> Result(Nil, store.StoreError),
+  also: fn(tx) -> Result(Nil, Fault),
 ) -> Bool {
   let backlog = config.backlog
   let started = monotonic_us()
@@ -912,9 +1028,7 @@ fn set_aside_with(
       use Nil <- result.try(
         backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
       )
-      also(tx)
-      |> result.map_error(store_fault)
-      |> result.replace(Counted(0))
+      also(tx) |> result.replace(Counted(0))
     })
   case done {
     Ok(_) -> {
@@ -922,6 +1036,24 @@ fn set_aside_with(
       True
     }
     Error(_) -> False
+  }
+}
+
+/// A trigger set aside ends its key's open expectation: abandoned, in the
+/// transaction that sets it aside, by the point whose key it is, with the
+/// reason `"set aside: "` and the job's reason. Other jobs end nothing.
+fn abandon_set_aside(
+  config: Config(tx),
+  tx: tx,
+  job: Job,
+  reason: String,
+) -> Result(Nil, Fault) {
+  case job {
+    TriggerJob(submitted:) ->
+      list.try_each(config.points, fn(wired) {
+        wired.abandon(tx, submitted.key, "set aside: " <> reason)
+      })
+    WakeJob(_) | NoticeJob(_) -> Ok(Nil)
   }
 }
 

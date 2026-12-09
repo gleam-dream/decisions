@@ -16,6 +16,7 @@
 //// PostgreSQL recovers; the test script owns the cluster and cannot
 //// restart it under a running suite.
 
+import decisions
 import decisions/conformance
 import decisions/store.{type StoreError, type Wake, Notice, Wake}
 import decisions/vocabulary.{Validator}
@@ -279,7 +280,7 @@ fn backlog(
     },
     submit: fn(tx, key, payload) {
       pog.query("INSERT INTO test_triggers (key, payload) VALUES ($1, $2)")
-      |> pog.parameter(pog.text(key))
+      |> pog.parameter(pog.text(decisions.key_to_string(key)))
       |> pog.parameter(pog.text(payload))
       |> rows(decisions_postgres.connection(tx))
       |> result.replace(Nil)
@@ -296,7 +297,7 @@ fn backlog(
       |> pog.parameter(pog.int(wire.milliseconds(now())))
       |> pog.returning({
         use id <- decode.field(0, decode.int)
-        use key <- decode.field(1, decode.string)
+        use key <- decode.field(1, stored_key())
         use payload <- decode.field(2, decode.string)
         decode.success(Submitted(id:, key:, payload:))
       })
@@ -476,7 +477,7 @@ fn aside(db: pog.Connection) -> Result(List(backlog.Aside), StoreError) {
     )
     |> pog.returning({
       use id <- decode.field(0, decode.int)
-      use key <- decode.field(1, decode.string)
+      use key <- decode.field(1, stored_key())
       use payload <- decode.field(2, decode.string)
       use reason <- decode.field(3, decode.string)
       use attempts <- decode.field(4, decode.int)
@@ -586,4 +587,16 @@ fn rows(
   pog.execute(query, connection)
   |> result.map(fn(returned) { returned.rows })
   |> result.map_error(sql.store_error)
+}
+
+/// A trigger's key as the table stores it: the text of a key it was given.
+fn stored_key() -> decode.Decoder(decisions.Key) {
+  use text <- decode.then(decode.string)
+  case decisions.key(text) {
+    Ok(key) -> decode.success(key)
+    Error(_) -> {
+      let assert Ok(zero) = decisions.key("-")
+      decode.failure(zero, "Key")
+    }
+  }
 }

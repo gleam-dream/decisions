@@ -121,7 +121,7 @@ fn recommend(
   key: String,
   by: Recommender,
   value: Float,
-) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
+) -> Result(decisions.Standing(String), decisions.Refusal) {
   decisions.recommend_once(
     desk,
     tx,
@@ -143,7 +143,6 @@ fn recommend(
       ),
     ),
   )
-  |> result.try(recommended)
 }
 
 fn keys(prefix: String, count: Int) -> List(String) {
@@ -697,17 +696,6 @@ fn well_formed(
 fn to_key(text: String) -> decisions.Key {
   let assert Ok(key) = decisions.key(text) as "a scenario's key is a key"
   key
-}
-
-/// The occurrence a standing holds, or the ending that refuses it.
-fn recommended(
-  standing: decisions.Standing(String),
-) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
-  case standing {
-    decisions.Recommended(known) -> Ok(known)
-    decisions.Ended(cause) -> Error(decisions.EndedBefore(cause))
-    decisions.Open(_) -> Error(decisions.NotExpected)
-  }
 }
 
 /// The tries an expectation of this harness allows: more than it fails.

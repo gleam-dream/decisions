@@ -35,10 +35,12 @@
 //// import decisions_otp/store
 ////
 //// let jobs = store.backlog(s)
+//// let assert Ok(key) = decisions.key("message-42")
 //// let assert Ok(Nil) =
-////   store.transaction(s, fn(tx) { jobs.submit(tx, "message-42", "{}") })
+////   store.transaction(s, fn(tx) { jobs.submit(tx, key, "{}") })
 //// ```
 
+import decisions.{type Key}
 import decisions/store.{type Notice, type StoreError, type Wake}
 import gleam/option.{type Option}
 import gleam/time/timestamp.{type Timestamp}
@@ -48,11 +50,11 @@ pub type Pending {
   Pending(id: Int, notice: Notice)
 }
 
-/// A trigger submitted for a worker: `key` becomes the occurrence's id
-/// through `decisions.recommend_once`, and `payload` is the application's
-/// own text.
+/// A trigger submitted for a worker (`runtime.submit`): `key` is the
+/// expected key the worker settles with `decisions.work`, and `payload` is
+/// the application's own text.
 pub type Submitted {
-  Submitted(id: Int, key: String, payload: String)
+  Submitted(id: Int, key: Key, payload: String)
 }
 
 /// One job of the backlog.
@@ -107,7 +109,7 @@ pub type Backlog(tx) {
     /// Mark a notice delivered. `False` when it was already.
     deliver_notice: fn(tx, Pending) -> Result(Bool, StoreError),
     /// Admit a trigger, in the transaction that learnt of it.
-    submit: fn(tx, String, String) -> Result(Nil, StoreError),
+    submit: fn(tx, Key, String) -> Result(Nil, StoreError),
     /// Claim the oldest trigger no live process holds, for the calling
     /// process.
     claim_trigger: fn() -> Result(Option(Submitted), StoreError),
@@ -146,6 +148,6 @@ pub fn about(job: Job) -> #(String, String) {
   case job {
     WakeJob(wake:) -> #(wake.point, wake.occurrence)
     NoticeJob(pending:) -> #(pending.notice.point, pending.notice.occurrence)
-    TriggerJob(submitted:) -> #("", submitted.key)
+    TriggerJob(submitted:) -> #("", decisions.key_to_string(submitted.key))
   }
 }

@@ -2,6 +2,7 @@
 //// that hold them. Every key is a variant with two fields, which the
 //// foreign code relies on to scan by tag or by tag and first field.
 
+import decisions
 import decisions/store.{type Head, type Notice, type Stored}
 import decisions/vocabulary.{type Ref, type Subject}
 import gleam/option.{type Option}
@@ -39,6 +40,10 @@ pub type Key {
   SettledKey(point: String, at: #(Int, Int, String))
   /// Released, sampled and not yet reviewed.
   ReviewKey(point: String, id: String)
+  /// Present while a record of a point has not begun (its head is
+  /// `Pending`), in the order `expectations` lists it:
+  /// `#(recommend_by ms, id)`.
+  ExpectKey(point: String, order: #(Int, String))
 }
 
 /// Where a settlement notice stands.
@@ -52,7 +57,7 @@ pub type NoticeState {
 pub type AsideJob {
   AsideWake(point: String, occurrence: String, at: Int)
   AsideNotice(id: Int, point: String, occurrence: String)
-  AsideTrigger(id: Int, key: String, payload: String)
+  AsideTrigger(id: Int, key: decisions.Key, payload: String)
 }
 
 /// A row.
@@ -64,7 +69,12 @@ pub type Row {
   NoticeRow(notice: Notice, state: NoticeState, attempts: Int, not_before: Int)
   /// `not_before`: milliseconds before which a failed one is not due.
   PendingRow(not_before: Int)
-  TriggerRow(key: String, payload: String, attempts: Int, not_before: Int)
+  TriggerRow(
+    key: decisions.Key,
+    payload: String,
+    attempts: Int,
+    not_before: Int,
+  )
   AsideRow(job: AsideJob, reason: String, attempts: Int, at: Int)
   AppRow(value: String)
   EvidenceRow(body: String)
