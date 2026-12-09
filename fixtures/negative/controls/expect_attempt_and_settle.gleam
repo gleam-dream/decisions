@@ -1,9 +1,7 @@
-// Control for call_expect_until, call_record_failure,
-// call_record_failure_with, an_expectation_without_a_deadline,
-// expect_without_a_deadline, build_an_expectation, build_an_attempt,
-// renumber_an_attempt and call_retryable: an expectation with its
-// deadline, the try it gives, its outcome settled, the three standings
-// matched without a catch-all, and the call-scope helper by its name.
+// Control for call_record_failure_with, an_expectation_without_a_deadline,
+// expect_without_a_deadline, build_an_expectation, build_an_attempt and
+// renumber_an_attempt: an expectation with its deadline, the try it gives,
+// its outcome settled and the three standings matched without a catch-all.
 import decisions
 import decisions/model
 import decisions_usage/first_point
@@ -32,11 +30,6 @@ pub fn fail(tx, trigger, subject, closes, exchange) {
       )
     other -> other
   }
-}
-
-// The library name for the call-scope helper.
-pub fn again(cause: model.Cause) -> Bool {
-  model.repeat_may_differ(cause)
 }
 
 pub fn describe(standing: decisions.Standing(o)) -> String {
