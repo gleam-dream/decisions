@@ -276,8 +276,8 @@ pub fn an_expected_key_superseded_while_the_model_runs_is_refused_test() {
   assert not_begun == proposing.key_of("owner:req-1")
   // The model for req-1 finishes: refused, nothing written or released.
   let before = memory.entries(db, proposing.key_of("owner:req-1"))
-  assert commit(db, d, "owner:req-1") |> result.replace(Nil)
-    == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
+  assert commit(db, d, "owner:req-1")
+    == Ok(decisions.Ended(ending.Superseded("newer_request")))
   assert memory.entries(db, proposing.key_of("owner:req-1")) == before
   assert world.all(db, "paid") == []
   assert decisions.disposition(decisions.EndedBefore(ending.Superseded("x")))
