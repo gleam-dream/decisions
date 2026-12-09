@@ -1764,6 +1764,9 @@ pub fn recommend_once(
                 now,
               )
               |> result.map(OnceRecommended)
+            // Unreachable: `expect_loaded` answered `Open` under this lock,
+            // so the record is still not begun. Named so a broken store
+            // is refused rather than acted on.
             _ -> Error(not_a_record())
           }
         }
