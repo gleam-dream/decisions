@@ -52,6 +52,10 @@ pub fn a_repeated_expectation_keeps_the_first_tries_test() {
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert pending.recommend_by == t(minutes(10))
   assert pending.tries == 3
+  // Every expected entry states the budget in force, not the one asked.
+  assert list.all(world_entries(w), fn(stored) {
+    string.contains(stored.event, "\"tries\":3")
+  })
   // And the one try the second asked for is not the last.
   let assert Ok(Open(next)) = settle(w, opened(attempt(w)), failed())
   assert decisions.attempt_number(next) == 2
