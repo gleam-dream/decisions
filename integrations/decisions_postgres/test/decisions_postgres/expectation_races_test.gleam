@@ -90,7 +90,7 @@ fn ms(at: timestamp.Timestamp) -> Int {
 /// What a key's record came to, after the audit.
 type Came {
   OnTime
-  /// Recommended after the expectation ended (lapsed, withdrawn or
+  /// Recommended after the expectation ended (lapsed, abandoned or
   /// gave up); the occurrence starts `Expired(cause)`.
   Late(ending.ExpiryCause)
   /// Ended with nothing recommended.
@@ -99,7 +99,7 @@ type Came {
 
 /// Every entry decodes, the record folds, the i-th attempt_failed was
 /// written by a holder of Attempt i, at most one ending, the last entry
-/// before the recommendation, and only a lapse, a withdrawal or a give-up
+/// before the recommendation, and only a lapse, an abandon or a give-up
 /// followed by one (late, starting `Expired(cause)`), exactly one
 /// `recommended` when any, at most one notice and exactly one once ended,
 /// and no wake-up row left once ended.
@@ -195,10 +195,10 @@ fn audit(
 /// Twenty-four keys expected with recommend_by a second or two ahead.
 /// Grind's wake worker delivers each wake-up on its own; around each
 /// deadline (from 80 ms before to 80 ms after it) racers settle the key's
-/// first Attempt with a recommendation, a failure or a give-up, withdraw
+/// first Attempt with a recommendation, a failure or a give-up, abandon
 /// it, take an attempt, and run `deliver_due`. Every record ends once and
 /// holds its recommendation: on time, or late after the lapse, the
-/// withdrawal or the give-up, starting expired; never two expiries, a
+/// abandon or the give-up, starting expired; never two expiries, a
 /// failure after the expiry, two notices, or a wake-up row left behind.
 pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
   let #(name, pg) = kit.store()
@@ -285,7 +285,7 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
               desk,
               _,
               key: kit.key_of(key),
-              reason: "withdrawn in the race",
+              reason: "abandoned in the race",
             ))
             |> result.map(string.inspect)
             |> result.map_error(string.inspect)
@@ -415,7 +415,7 @@ fn swept(env: kit.Env) -> Int {
 /// ADR 0045 for expectations: an expectation's wake-up row whose job was
 /// lost gets a job from `sweep`, once; a failed attempt keeps the row and
 /// its job; an earlier deadline replaces the row (one row, with a job);
-/// a withdrawal removes it. A lost wake-up whose deadline passed: the
+/// an abandon removes it. A lost wake-up whose deadline passed: the
 /// sweep re-admits it, `attempt` lapses the record first (one notice, row
 /// gone), and the re-admitted delivery finds nothing.
 pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
@@ -460,14 +460,9 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
   let assert [Some(moved)] = job_of(env, a)
   assert moved != readmitted
   assert swept(env) == 0
-  // A withdrawal removes it.
+  // An abandon removes it.
   let assert Ok(decisions.Ended(ending.Abandoned("done"))) =
-    kit.tx(env, kit.abandon(
-      desk,
-      _,
-      key: kit.key_of(a),
-      reason: "done",
-    ))
+    kit.tx(env, kit.abandon(desk, _, key: kit.key_of(a), reason: "done"))
   assert job_of(env, a) == []
   assert swept(env) == 0
   let assert Ok(#(Ended(ending.Abandoned("done")), 1)) = audit(env, desk, a)
@@ -513,7 +508,7 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
 fn cause_name(cause: ending.ExpiryCause) -> String {
   case cause {
     ending.DeadlinePassed -> "deadline"
-    ending.Abandoned(_) -> "withdrawn"
+    ending.Abandoned(_) -> "abandoned"
     ending.GaveUp(_) -> "gave_up"
     ending.Superseded(_) -> "superseded"
     ending.Recalled -> "recalled"

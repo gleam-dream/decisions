@@ -1,5 +1,5 @@
 //// Evidence for the expectation verbs (`expect`,
-//// `attempt`, `settle`, `withdraw_expectation`), scenarios S01-S18 of
+//// `attempt`, `settle` with every outcome, `Abandon` among them), scenarios S01-S18 of
 //// ADR 0094. Each test name starts with its scenario id. The settle rule
 //// table is checked cell by cell in expectation_rule_table_test, and what
 //// it could break in expectation_late_test.
