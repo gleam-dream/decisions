@@ -65,6 +65,7 @@ import decisions/store.{
   Stored,
 }
 import decisions/testing
+import decisions/tries as budget
 import decisions/vocabulary.{
   Abstention, Approve, Cascaded, Manifest, OwnAct, Person, Recommendation, Ref,
   Subject, Trigger, Validator,
@@ -1087,7 +1088,7 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
             trigger: Trigger("message", decisions.key_to_string(key)),
             about: ana,
             recommend_by: decisions.Within(duration.hours(24)),
-            tries: some_tries(),
+            tries: budget.plenty,
           ),
         ))
         done.not_begun
@@ -1224,7 +1225,7 @@ fn recommended_once(
       trigger: Trigger("conformance", name),
       about: Subject("company", "clinica-x"),
       recommend_by: decisions.Within(duration.hours(24)),
-      tries: some_tries(),
+      tries: budget.plenty,
     )
   case decisions.recommend_once(desk, tx, key:, expectation:, proposal:) {
     Ok(decisions.OnceRecommended(found)) -> Ok(found)
@@ -1448,12 +1449,4 @@ fn expect(holds: Bool, otherwise: String) -> Result(Nil, String) {
 /// Every check's name, for an adapter's report.
 pub fn names() -> List(String) {
   list.map(checks(), fn(check) { check.name })
-}
-
-/// The tries a case's expectation allows: more than any case fails.
-fn some_tries() -> decisions.Tries {
-  case decisions.tries(20) {
-    Ok(tries) -> tries
-    Error(_) -> panic as "twenty is at least one try"
-  }
 }

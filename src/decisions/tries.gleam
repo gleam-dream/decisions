@@ -35,3 +35,9 @@ pub fn count(tries: Tries) -> Int {
 pub fn is_last(tries: Tries, number: Int) -> Bool {
   number >= tries.count
 }
+
+/// More tries than any scenario of the shipped harnesses fails: the
+/// conformance suite and the OTP stress and scale runs. Not part of the
+/// API.
+@internal
+pub const plenty = Tries(1000)

@@ -53,6 +53,7 @@ import decisions/occurrence
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
 import decisions/store.{type Stored}
 import decisions/testing
+import decisions/tries as budget
 import decisions/vocabulary.{
   type Recommender, type Subject, type Trigger, Approve, ApproveRejectOrCorrect,
   Correct, Manifest, Person, Reason, Recommendation, Ref, Reject, Right,
@@ -416,7 +417,7 @@ fn expect_for_a_day(
       trigger:,
       about: subject,
       recommend_by: decisions.Within(duration.hours(24)),
-      tries: tries(),
+      tries: budget.plenty,
     ),
   )
   |> result.replace(Nil)
@@ -439,7 +440,7 @@ fn expect_by(
       trigger: Trigger("stress", key),
       about: subject,
       recommend_by: decisions.At(deadline),
-      tries: tries(),
+      tries: budget.plenty,
     )
       |> decisions.decided_by(at: deadline),
   )
@@ -596,7 +597,7 @@ fn recommend(
           trigger: Trigger(kind: "stress", id: key),
           about:,
           recommend_by: decisions.Within(duration.hours(24)),
-          tries: tries(),
+          tries: budget.plenty,
         ),
         proposal:,
       )
@@ -3488,7 +3489,7 @@ fn ex_expectation(
     trigger: Trigger(kind: "stress", id: key),
     about: ana,
     recommend_by: by,
-    tries: tries(),
+    tries: budget.plenty,
   )
 }
 
@@ -4640,12 +4641,4 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
     }),
   )
   invariants(target, [desk])
-}
-
-/// The tries an expectation of this harness allows: more than it fails.
-fn tries() -> decisions.Tries {
-  case decisions.tries(1000) {
-    Ok(tries) -> tries
-    Error(_) -> panic as "a positive count is at least one try"
-  }
 }
