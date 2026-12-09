@@ -36,9 +36,10 @@ pub type ExpiryCause {
   /// The application ended the expectation before anything was
   /// recommended, with its reason.
   Withdrawn(reason: String)
-  /// The application's try failed and it will not try again. The failure
-  /// is the one it gave up on, kept on the ending whether or not a failed
-  /// attempt was written for it.
+  /// A try failed and no other follows: the last of the expectation's
+  /// tries failed, or the application gave up early. The failure is the
+  /// one it ended on, kept on the ending whether or not a failed attempt
+  /// was written for it.
   GaveUp(failure: Failure)
 }
 

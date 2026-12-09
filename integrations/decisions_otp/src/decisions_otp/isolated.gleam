@@ -257,10 +257,11 @@ pub type Attempted(output) {
   /// attempts are these, the earlier ones included. `failure` is this
   /// call's model's; `attempts` is the record's, which holds it unless
   /// another holder of the same try recorded its own failure first, so the
-  /// entry for this try may be that holder's. The expectation stays
-  /// open: whether and when to try again is the caller's (`attempts` counts
-  /// the tries so far). `decisions/model.repeat_may_differ` says only
-  /// whether the same call could answer differently.
+  /// entry for this try may be that holder's. The expectation stays open,
+  /// with tries left: when to try again is the caller's. The failure of
+  /// its last try is `Ended(GaveUp(failure))` instead, so no caller counts
+  /// the tries. `decisions/model.repeat_may_differ` says only whether the
+  /// same call could answer differently.
   Failed(failure: Failure, attempts: List(FailedAttempt))
   /// `recommend_when`'s precondition said to skip, inside the settling
   /// transaction: nothing was recommended or recorded, and the try was

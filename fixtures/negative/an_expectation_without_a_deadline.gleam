@@ -2,6 +2,6 @@
 // expectation without an end.
 import decisions
 
-pub fn expectation(trigger, subject) {
-  decisions.expectation(trigger:, about: subject)
+pub fn expectation(trigger, subject, tries) {
+  decisions.expectation(trigger:, about: subject, tries:)
 }

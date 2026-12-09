@@ -87,7 +87,12 @@ fn t(offset: Duration) -> Timestamp {
 }
 
 fn expectation(by: decisions.Deadline) {
-  decisions.expectation(trigger: m1, about: ana, recommend_by: by)
+  decisions.expectation(
+    trigger: m1,
+    about: ana,
+    recommend_by: by,
+    tries: proposing.tries(20),
+  )
 }
 
 fn expect(w: World, e) -> Result(Standing(String), decisions.Refusal) {
@@ -494,12 +499,14 @@ pub fn s07_another_trigger_or_subject_on_an_open_key_is_refused_test() {
       trigger: Trigger("message", "m2"),
       about: ana,
       recommend_by: decisions.Within(minutes(15)),
+      tries: proposing.tries(20),
     )
   let other_subject =
     decisions.expectation(
       trigger: m1,
       about: bob,
       recommend_by: decisions.Within(minutes(15)),
+      tries: proposing.tries(20),
     )
   assert expect(w, other_trigger)
     == Error(decisions.ExpectedOtherwise(trigger: m1, subject: ana))
@@ -526,6 +533,7 @@ pub fn s07_on_a_recommended_key_the_subject_decides_test() {
         trigger: Trigger("message", "m9"),
         about: ana,
         recommend_by: decisions.Within(minutes(1)),
+        tries: proposing.tries(20),
       ),
     )
   assert expect(
@@ -534,6 +542,7 @@ pub fn s07_on_a_recommended_key_the_subject_decides_test() {
         trigger: m1,
         about: bob,
         recommend_by: decisions.Within(minutes(15)),
+        tries: proposing.tries(20),
       ),
     )
     == Error(decisions.ExpectedOtherwise(trigger: m1, subject: ana))
@@ -559,12 +568,14 @@ pub fn s07_another_trigger_on_an_ended_key_answers_the_ending_test() {
       trigger: Trigger("message", "m2"),
       about: ana,
       recommend_by: decisions.Within(minutes(1)),
+      tries: proposing.tries(20),
     )
   let other_subject =
     decisions.expectation(
       trigger: m1,
       about: bob,
       recommend_by: decisions.Within(minutes(1)),
+      tries: proposing.tries(20),
     )
   let w = world.new()
   let _ = open15(w)

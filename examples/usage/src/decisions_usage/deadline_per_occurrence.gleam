@@ -56,6 +56,7 @@ pub fn receive(
       trigger: Trigger(kind: "message", id: message),
       about: Subject("party", "ana"),
       recommend_by: decisions.At(closes),
+      tries: clinic.tries(3),
     )
       |> decisions.decided_by(at: closes),
   ))

@@ -46,6 +46,7 @@ pub fn recommend(
       trigger: Trigger(kind: "message", id: "m-ana-1"),
       about: clinic.ana,
       recommend_by: decisions.Within(duration.hours(1)),
+      tries: clinic.tries(3),
     )
   let proposal =
     decisions.proposal(

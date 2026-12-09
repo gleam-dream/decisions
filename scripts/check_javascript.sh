@@ -68,6 +68,11 @@ pub type Reply {
   Reply(text: String, urgent: Bool)
 }
 
+fn three_tries() -> decisions.Tries {
+  let assert Ok(tries) = decisions.tries(3)
+  tries
+}
+
 fn reply_codec() -> wire.Codec(Reply) {
   wire.codec({
     use text <- codec.field("text", codec.string(), get: fn(r: Reply) { r.text })
@@ -160,7 +165,7 @@ pub fn main() -> Nil {
         desk,
         tx,
         key:,
-        expectation: decisions.expectation(trigger: vocabulary.Trigger("message", "m1"), about: vocabulary.Subject("person", "ana"), recommend_by: decisions.Within(duration.hours(1))),
+        expectation: decisions.expectation(trigger: vocabulary.Trigger("message", "m1"), about: vocabulary.Subject("person", "ana"), recommend_by: decisions.Within(duration.hours(1)), tries: three_tries()),
         proposal: decisions.proposal(context:, recommending: recommendation),
       )
     })
@@ -218,7 +223,7 @@ pub fn main() -> Nil {
         plan_desk,
         tx,
         key:,
-        expectation: decisions.expectation(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), recommend_by: decisions.Within(duration.hours(1))),
+        expectation: decisions.expectation(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), recommend_by: decisions.Within(duration.hours(1)), tries: three_tries()),
         proposal: decisions.proposal(context:, recommending: vocabulary.Recommendation(proposed, vocabulary.Rules("planner", "1"), vocabulary.RuleFired("plan"), [], vocabulary.no_reads)),
       )
     })

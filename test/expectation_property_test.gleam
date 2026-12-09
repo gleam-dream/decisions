@@ -7,7 +7,10 @@
 //// superseded / recommended x Recommend / Failed / GaveUp x older / fresh /
 //// newer try. A newer try comes from `CrashedAfterFailure`: a transaction
 //// that wrote a fresh failure, took the next attempt and rolled back. The
-//// coverage test requires every one of the 63 cells to be reached.
+//// coverage test requires every one of the 63 cells to be reached. A key's
+//// first expectation picks its tries, often few, and a fresh failure of the
+//// last try ends the key given up (ADR 0100); the coverage test requires
+//// that row too.
 ////
 //// A seeded generator (a 64-bit LCG, no dependency) makes every run
 //// repeatable: a failure panics with its seed, the op index and the ops so
@@ -137,6 +140,7 @@ type Op {
     trigger: Trigger,
     by: Deadline,
     decided: Option(Int),
+    tries: Int,
   )
   /// An expect in a transaction that rolls back; its attempt is kept.
   ExpectRolledBack(key: String, subject: Subject, trigger: Trigger)
@@ -182,7 +186,14 @@ fn gen_op(rng: Rng, keys: List(String), held: Int) -> #(Op, Rng) {
         0 -> Some(decided_at)
         _ -> None
       }
-      #(Expect(key:, subject:, trigger:, by:, decided:), rng)
+      // The tries come from a draw already made, so the walks take the
+      // same turns they took before keys had tries: one key in four gets
+      // few.
+      let tries = case decided_at % 12 {
+        0 | 1 | 2 -> decided_at % 12 + 1
+        _ -> 1000
+      }
+      #(Expect(key:, subject:, trigger:, by:, decided:, tries:), rng)
     }
     r if r < 18 -> #(ExpectRolledBack(key, subject, own_trigger(key)), rng)
     r if r < 26 -> #(TryNext(key), rng)
@@ -226,7 +237,14 @@ fn gen_op(rng: Rng, keys: List(String), held: Int) -> #(Op, Rng) {
 
 type M {
   Empty
-  MOpen(subject: Subject, trigger: Trigger, due: Timestamp, failures: Int)
+  /// `tries`: the key's budget, its first expectation's.
+  MOpen(
+    subject: Subject,
+    trigger: Trigger,
+    due: Timestamp,
+    failures: Int,
+    tries: Int,
+  )
   /// `late`: the ending the recommendation came after (it starts
   /// `Expired(cause)`), or None when the policy ran on it.
   MRec(
@@ -480,7 +498,7 @@ fn apply(state: State, op: Op) -> State {
   let w = state.w
   let d = desk()
   case op {
-    Expect(key:, subject:, trigger:, by:, decided:) -> {
+    Expect(key:, subject:, trigger:, by:, decided:, tries:) -> {
       let now = now_for(state, key)
       let resolved = case by {
         WithinMinutes(n) -> timestamp.add(now, duration.minutes(n))
@@ -491,10 +509,15 @@ fn apply(state: State, op: Op) -> State {
         None -> resolved
       }
       let e =
-        decisions.expectation(trigger:, about: subject, recommend_by: case by {
-          WithinMinutes(n) -> decisions.Within(duration.minutes(n))
-          AtMinute(n) -> decisions.At(minutes(n))
-        })
+        decisions.expectation(
+          trigger:,
+          about: subject,
+          recommend_by: case by {
+            WithinMinutes(n) -> decisions.Within(duration.minutes(n))
+            AtMinute(n) -> decisions.At(minutes(n))
+          },
+          tries: proposing.tries(tries),
+        )
       let e = case decided {
         Some(at) -> decisions.decided_by(e, at: minutes(at))
         None -> e
@@ -519,7 +542,7 @@ fn apply(state: State, op: Op) -> State {
             )
             False -> #(
               AOpen(key, 1, resolved),
-              MOpen(subject, trigger, resolved, 0),
+              MOpen(subject, trigger, resolved, 0, tries),
             )
           }
         MRec(subject: s, trigger: t, ..) ->
@@ -535,14 +558,14 @@ fn apply(state: State, op: Op) -> State {
             False -> other(t, s)
           }
         // Open: another trigger is refused, unless the key has lapsed.
-        MOpen(subject: s, trigger: t, due:, failures:) ->
+        MOpen(subject: s, trigger: t, due:, failures:, tries: kept) ->
           case s == subject, lapsed(model, now), t == trigger {
             False, _, _ -> other(t, s)
             True, True, _ -> #(AEnded(DeadlinePassed), lapse(model))
             True, False, False -> other(t, s)
             True, False, True -> {
               let due = earliest(due, resolved)
-              let after = MOpen(s, t, due, failures)
+              let after = MOpen(s, t, due, failures, kept)
               case reached(now, due) {
                 True -> #(AEnded(DeadlinePassed), lapse(after))
                 False -> #(AOpen(key, failures + 1, due), after)
@@ -586,6 +609,7 @@ fn apply(state: State, op: Op) -> State {
                 trigger:,
                 about: subject,
                 recommend_by: decisions.Within(duration.minutes(30)),
+                tries: proposing.tries(1000),
               ),
             )
           {
@@ -686,13 +710,18 @@ fn apply(state: State, op: Op) -> State {
         }
         // lapsed / withdrawn / gave up: a failure or give-up writes nothing.
         MEnded(cause:, ..), _ -> #(AEnded(cause), model)
-        MOpen(subject: s, trigger: t, due:, failures:), _ ->
+        MOpen(subject: s, trigger: t, due:, failures:, tries:), _ ->
           case lapsed(model, now), number == failures + 1, kind {
             // recommend_by passed, expiry not written: the expiry only.
             True, _, _ -> #(AEnded(DeadlinePassed), lapse(model))
+            // The last try failed: the key gives up with its failure.
+            False, True, Fail if failures + 1 >= tries -> {
+              let cause = ending.GaveUp(failed_failure())
+              #(AEnded(cause), MEnded(s, t, cause, failures + 1))
+            }
             False, True, Fail -> #(
               AOpen(key, failures + 2, due),
-              MOpen(s, t, due, failures + 1),
+              MOpen(s, t, due, failures + 1, tries),
             )
             False, False, Fail -> #(AOpen(key, failures + 1, due), model)
             False, True, GiveUp -> #(
@@ -722,8 +751,14 @@ fn apply(state: State, op: Op) -> State {
           number != failures + 1 && !lapsed(model, now)
         _, _ -> False
       }
+      let last_try = case model, kind {
+        MOpen(failures:, tries:, ..), Fail ->
+          number == failures + 1 && failures + 1 >= tries && !lapsed(model, now)
+        _, _ -> False
+      }
       note(state, "settle " <> string.inspect(kind), expected)
       |> note_if(stale, "settle stale", expected)
+      |> note_if(last_try, "settle last try", expected)
       |> note(cell(model, now, kind, number), AAny)
       |> set(key, after)
       |> keep(key, result)
@@ -864,7 +899,11 @@ fn apply(state: State, op: Op) -> State {
 }
 
 fn failure() {
-  Failed(model.failure(model.Raised("provider timed out")))
+  Failed(failed_failure())
+}
+
+fn failed_failure() -> model.Failure {
+  model.failure(model.Raised("provider timed out"))
 }
 
 /// Deliver the due wake-ups as a job queue would, and the model with them.
@@ -1190,7 +1229,14 @@ pub fn a_repeated_expect_keeps_each_earlier_deadline_test() {
       seen: dict.new(),
     )
   let expect = fn(by, decided) {
-    Expect(key:, subject: ana, trigger: own_trigger(key), by:, decided:)
+    Expect(
+      key:,
+      subject: ana,
+      trigger: own_trigger(key),
+      by:,
+      decided:,
+      tries: 1000,
+    )
   }
   let state =
     [
@@ -1265,6 +1311,7 @@ pub fn s20_the_walks_reach_every_outcome_test() {
     "settle Fail: refused NotExpected",
     "settle stale: open",
     "settle stale: ended gave up",
+    "settle last try: ended gave up",
     "settle Fail: ended deadline",
     "settle Fail: recommended",
     "settle GiveUp: ended superseded",

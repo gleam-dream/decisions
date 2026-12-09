@@ -60,6 +60,19 @@ pub fn expected(key: String, by: Timestamp) -> Event(String) {
     subject: Subject("person", key),
     recommend_by: by,
     decide_by: Some(by),
+    tries: proposing.tries(20),
+  )
+}
+
+/// An expectation for `key` whose two deadlines coincide, with `tries`.
+pub fn expected_with(key: String, by: Timestamp, tries: Int) -> Event(String) {
+  entry.Expected(
+    point:,
+    trigger: Trigger("replies", key),
+    subject: Subject("person", key),
+    recommend_by: by,
+    decide_by: Some(by),
+    tries: proposing.tries(tries),
   )
 }
 

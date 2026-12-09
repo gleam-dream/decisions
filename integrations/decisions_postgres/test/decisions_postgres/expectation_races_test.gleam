@@ -34,6 +34,7 @@ fn expectation(key: String, by: decisions.Deadline) -> decisions.Expectation {
     trigger: Trigger("s22", key),
     about: Subject("person", key),
     recommend_by: by,
+    tries: kit.tries(20),
   )
 }
 

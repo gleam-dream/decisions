@@ -67,5 +67,6 @@ pub fn expectation(
     trigger: Trigger("replies", key),
     about: Subject("person", key),
     recommend_by: by,
+    tries: proposing.tries(20),
   )
 }

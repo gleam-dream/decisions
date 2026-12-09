@@ -34,6 +34,7 @@ pub fn the_wiring_example_follows_a_refund_test() {
         trigger: Trigger("message", "m-1"),
         about: lab.ana,
         recommend_by: decisions.Within(duration.hours(24)),
+        tries: lab.tries(20),
       ),
       proposal: decisions.proposal(
         context: Manifest(refs: [Ref("message", "m-1", "1")], renderer: "r-1"),

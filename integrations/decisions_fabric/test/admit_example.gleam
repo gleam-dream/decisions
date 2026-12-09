@@ -74,9 +74,9 @@ pub type Admitted {
 /// Admit a run that finished: what its model received, kept as evidence,
 /// and its answer recommended; or, for a run that did not answer, the
 /// failed attempt with the reads it received, kept the same way. The run
-/// is the key's one try, so a failed run gives up: its expectation ends,
-/// and a delivery again finds it ended and writes nothing. Safe to deliver
-/// again.
+/// is the key's one try, so its expectation allows one: a failed run ends
+/// it, and a delivery again finds it ended and writes nothing. Safe to
+/// deliver again.
 pub fn admit(
   store: Memory,
   evidence: Evidence(Tx),
@@ -91,6 +91,9 @@ pub fn admit(
     decisions.key(key(snapshot))
     |> result.replace_error("the run's key is no key"),
   )
+  use one <- result.try(
+    decisions.tries(1) |> result.replace_error("one try is a try"),
+  )
   let trigger = Trigger("run", run.id_to_string(snapshot.run))
   let about = Subject("account", "acme")
   memory.transaction(store, fn(tx) {
@@ -99,6 +102,7 @@ pub fn admit(
         trigger:,
         about:,
         recommend_by: decisions.Within(duration.hours(1)),
+        tries: one,
       )
     use standing <- result.try(
       decisions.expect(desk(), tx, key:, expectation:)
@@ -126,8 +130,8 @@ pub fn admit(
               recommending: recommendation,
             ))
           // The run did not answer, or read one question twice with two
-          // contents.
-          decisions_fabric.RecordFailure(failure) -> decisions.GaveUp(failure)
+          // contents: the one try failed, so the expectation ends.
+          decisions_fabric.RecordFailure(failure) -> decisions.Failed(failure)
         }
         decisions.settle(desk(), tx, attempt:, with: outcome)
         |> result.map_error(decisions.describe)

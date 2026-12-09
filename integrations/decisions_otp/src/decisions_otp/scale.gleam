@@ -22,6 +22,7 @@ import decisions/policy.{
   type Policy, AnyoneHolding, Never, PerCent, Proceed, When,
 }
 import decisions/store
+import decisions/tries as budget
 import decisions/vocabulary.{
   type Manifest, type Recommender, Approve, ApproveRejectOrCorrect, Assessment,
   Classifier, Manifest, Person, Recommendation, Ref, Right, RuleFired, Rules,
@@ -130,6 +131,7 @@ fn recommend(
       trigger: Trigger(kind: "scale", id: key),
       about: ana,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: budget.plenty,
     ),
     proposal: decisions.proposal(
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "scale-1"),
@@ -397,6 +399,7 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
               trigger: Trigger(kind: "scale", id: int.to_string(n)),
               about: about,
               recommend_by: decisions.Within(duration.hours(24)),
+              tries: budget.plenty,
             ),
             proposal: decisions.proposal(
               context: Manifest(refs: [], renderer: "scale-1"),

@@ -61,6 +61,7 @@ fn recommend(desk, tx) {
       trigger: vocabulary.Trigger("lab", "ids"),
       about: lab.ana,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: lab.tries(20),
     ),
     proposal: decisions.proposal(
       context: vocabulary.Manifest(refs: [], renderer: "lab-1"),

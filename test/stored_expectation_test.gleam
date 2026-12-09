@@ -32,6 +32,7 @@ fn expected(
       subject: Subject("person", "k"),
       recommend_by:,
       decide_by:,
+      tries: proposing.tries(20),
     ),
   )
 }
@@ -64,15 +65,15 @@ pub fn the_deadlines_are_stored_in_their_own_members_test() {
       Some(at(1_800_014_400_000)),
     ))
     == head_of_text
-    <> ",\"recommend_by\":1800000900000,\"decide_by\":1800014400000}"
+    <> ",\"recommend_by\":1800000900000,\"decide_by\":1800014400000,\"tries\":20}"
   assert stored_text(expected(
       at(1_800_000_900_000),
       Some(at(1_800_000_900_000)),
     ))
     == head_of_text
-    <> ",\"recommend_by\":1800000900000,\"decide_by\":1800000900000}"
+    <> ",\"recommend_by\":1800000900000,\"decide_by\":1800000900000,\"tries\":20}"
   assert stored_text(expected(at(1_800_000_900_000), None))
-    == head_of_text <> ",\"recommend_by\":1800000900000}"
+    == head_of_text <> ",\"recommend_by\":1800000900000,\"tries\":20}"
 }
 
 /// Each stored shape decodes back to the deadlines it was written from.
@@ -94,7 +95,7 @@ pub fn an_expectation_without_recommend_by_does_not_decode_test() {
     "}",
     ",\"valid_until\":1800000900000}",
     ",\"valid_until\":null}",
-    ",\"decide_by\":1800000900000}",
+    ",\"decide_by\":1800000900000,\"tries\":20}",
   ]
   list.each(refused, fn(tail) {
     assert #(tail, decoded(head_of_text <> tail)) == #(tail, Error(Nil))
@@ -118,6 +119,7 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
           subject: Subject("person", "split"),
           recommend_by:,
           decide_by: Some(decide_by),
+          tries: proposing.tries(20),
         )
       let entries = [entry.Entry(seq: 1, at: replies.t0(), event:)]
       let assert Error(occurrence.NotYet(pending)) =
@@ -175,7 +177,7 @@ pub fn a_deadline_past_the_year_9999_is_not_written_test() {
 /// entries this version writes, and do not decode.
 pub fn the_deadline_members_decode_strictly_test() {
   let refused = [
-    ",\"recommend_by\":1800014400000,\"decide_by\":1800000900000}",
+    ",\"recommend_by\":1800014400000,\"decide_by\":1800000900000,\"tries\":20}",
     ",\"recommend_by\":null}",
     ",\"recommend_by\":1800000900000,\"decide_by\":null}",
     ",\"recommend_by\":253402300800000}",

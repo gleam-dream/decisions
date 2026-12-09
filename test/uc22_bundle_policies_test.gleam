@@ -4073,6 +4073,7 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
       trigger: vocabulary.Trigger("app", key),
       about: world.clinica,
       recommend_by: decisions.Within(duration.hours(1)),
+      tries: proposing.tries(20),
     )
   assert world.in_tx(w, decisions.expect(
       finance,
@@ -4105,6 +4106,7 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
         trigger: vocabulary.Trigger("app", early),
         about: world.clinica,
         recommend_by: decisions.Within(duration.hours(1)),
+        tries: proposing.tries(20),
       ),
     ))
   assert world.in_tx(w, proposing.recommend_once(
@@ -4126,6 +4128,7 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
         trigger: vocabulary.Trigger("app", elsewhere),
         about: world.clinica,
         recommend_by: decisions.Within(duration.hours(1)),
+        tries: proposing.tries(20),
       ),
     ))
   assert world.in_tx(w, proposing.recommend_once(

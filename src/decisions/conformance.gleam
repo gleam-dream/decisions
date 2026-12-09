@@ -66,6 +66,7 @@ import decisions/store.{
   Stored,
 }
 import decisions/testing
+import decisions/tries as budget
 import decisions/vocabulary.{
   Abstention, Approve, Cascaded, Manifest, OwnAct, Person, Recommendation, Ref,
   Subject, Trigger, Validator,
@@ -1105,6 +1106,7 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
             trigger: Trigger("message", decisions.key_to_string(key)),
             about: ana,
             recommend_by: decisions.Within(duration.hours(24)),
+            tries: budget.plenty,
           ),
         ))
         done.not_begun
@@ -1241,6 +1243,7 @@ fn recommended_once(
       trigger: Trigger("conformance", name),
       about: Subject("company", "clinica-x"),
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: budget.plenty,
     )
   decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
   |> result.try(decisions.once_occurrence)

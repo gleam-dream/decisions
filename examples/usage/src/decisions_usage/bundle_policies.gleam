@@ -186,6 +186,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
         trigger: Trigger("message", "m-77"),
         about: Subject("customer", "c-4411"),
         recommend_by: decisions.Within(duration.hours(24)),
+        tries: clinic.tries(3),
       ),
       proposal: decisions.proposal(
         context: Manifest(

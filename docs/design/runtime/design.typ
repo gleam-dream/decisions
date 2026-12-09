@@ -193,7 +193,7 @@
     [S21a], [Holders of one number race their settles: one failed attempt per number, numbered without gap or repeat, and a good output is never lost (#adr(94)).],
     [S21b], [`withdraw_expectation` races `settle` with each outcome: one ending, one notice; a recommendation after it is kept and inert. Trials in a set order make the recommendation, the withdrawal and the give-up each come first.],
     [S21c], [Wake-ups race late settles, attempts and withdrawals at `recommend_by`: one expiry, one notice, a late recommendation inert.],
-    [S21d], [One job delivered to eight workers that each loop attempt and settle: at most one failed attempt per number, one recommendation and a single ending.],
+    [S21d], [One job delivered to eight workers that each loop attempt and settle: at most one failed attempt per number, one recommendation and a single ending. A third of the jobs are expected with as many tries as the workers fail, so the last failure ends the expectation given up, with one notice.],
     [S21e], [One job delivered to eight workers at once through `isolated.recommend`, every model started before any settles: one failed attempt per round, then one recommendation.],
   ))
   #points(

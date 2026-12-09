@@ -91,3 +91,11 @@ pub fn key(text: String) -> decisions.Key {
   let assert Ok(key) = decisions.key(text) as "the example's key is a key"
   key
 }
+
+/// Tries the example knows are at least one. A count from configuration
+/// goes through `decisions.tries`, which refuses one below one.
+pub fn tries(count: Int) -> decisions.Tries {
+  let assert Ok(tries) = decisions.tries(count)
+    as "the example's tries are some"
+  tries
+}

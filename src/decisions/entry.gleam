@@ -26,6 +26,7 @@ import decisions/item_policy.{type Answer}
 import decisions/model.{type Failure, Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store.{type Stored, Stored}
+import decisions/tries.{type Tries} as budget
 import decisions/vocabulary.{
   type Assessment, type Effect, type Facts, type Item, type Manifest,
   type Parent, type Reason, type Recommendation, type Ref, type Subject,
@@ -72,12 +73,16 @@ pub type Event(output) {
   /// `decide_by` bounds the decision of the occurrence that follows, with
   /// the point's validity and the proposal's deadline; `None` when the
   /// expectation does not bound it.
+  ///
+  /// `tries`, at least one, is how many tries may fail before the record
+  /// ends `GaveUp` (ADR 0100). The record keeps its first expectation's.
   Expected(
     point: String,
     trigger: Trigger,
     subject: Subject,
     recommend_by: Timestamp,
     decide_by: Option(Timestamp),
+    tries: Tries,
   )
   /// The recommendation the occurrence began with. Its trigger and subject
   /// are its expectation's, the entry the record begins with.
@@ -487,17 +492,20 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           ]),
         ),
       )
-    Expected(point:, trigger:, subject:, recommend_by:, decide_by:) -> {
+    Expected(point:, trigger:, subject:, recommend_by:, decide_by:, tries:) -> {
       use deadlines <- result.map(expected_deadlines(recommend_by, decide_by))
       Plain(
-        json.object(list.append(
-          [
-            #("point", json.string(point)),
-            #("trigger", wire.trigger(trigger)),
-            #("subject", wire.subject(subject)),
-          ],
-          deadlines,
-        )),
+        json.object(
+          list.flatten([
+            [
+              #("point", json.string(point)),
+              #("trigger", wire.trigger(trigger)),
+              #("subject", wire.subject(subject)),
+            ],
+            deadlines,
+            [#("tries", json.int(budget.count(tries)))],
+          ]),
+        ),
       )
     }
     Recommended(
@@ -746,19 +754,22 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
         None,
         decode.map(deadline_decoder(), Some),
       )
-      let expected =
-        Expected(point:, trigger:, subject:, recommend_by:, decide_by:)
-      case decide_by {
-        Some(decide) ->
+      use count <- decode.field("tries", decode.int)
+      let expected = fn(tries) {
+        Expected(point:, trigger:, subject:, recommend_by:, decide_by:, tries:)
+      }
+      case decide_by, budget.new(count) {
+        _, Error(_) -> decode.failure(expected(budget.one), "at least one try")
+        Some(decide), Ok(tries) ->
           case timestamp.compare(decide, recommend_by) {
             order.Lt ->
               decode.failure(
-                expected,
+                expected(tries),
                 "a decide_by no earlier than recommend_by",
               )
-            _ -> decode.success(expected)
+            _ -> decode.success(expected(tries))
           }
-        None -> decode.success(expected)
+        None, Ok(tries) -> decode.success(expected(tries))
       }
     }
     "informed" -> {

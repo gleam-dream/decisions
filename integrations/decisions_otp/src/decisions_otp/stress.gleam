@@ -6,7 +6,7 @@
 //// A race starts every process at a gate and releases them in shuffled
 //// order (`race`). A crash is `process.kill` at a named point
 //// (`KillPoint`). Every scenario ends with `decisions/testing.check`
-//// (invariants I1 to I8) over the points it used.
+//// (invariants I1 to I9) over the points it used.
 ////
 //// | Scenario | What it shows |
 //// | --- | --- |
@@ -30,7 +30,7 @@
 //// | S21a | holders of one number race their settles: one failed attempt per number, numbered without gap or repeat, a good output never lost |
 //// | S21b | `withdraw_expectation` races `settle` (Recommend, Failed, GaveUp): one ending, one notice; a late output after it is kept and inert; trials in a set order make the recommendation, the withdrawal and the give-up each come first |
 //// | S21c | wake-ups race late settles, attempts and withdrawals at `recommend_by`: one expiry, one notice, a late output after it inert |
-//// | S21d | one job delivered to eight workers looping attempt and settle: at most one failed attempt per number, one recommendation, a single ending |
+//// | S21d | one job delivered to eight workers looping attempt and settle: at most one failed attempt per number, one recommendation, a single ending; with the goal as its tries, the last failure gives up |
 //// | S21e | one job delivered to eight workers at once through `isolated.recommend`, every model started before any settles: one failed attempt per round, then one recommendation |
 ////
 //// A database adapter's test runs them like this:
@@ -53,6 +53,7 @@ import decisions/occurrence
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
 import decisions/store.{type Stored}
 import decisions/testing
+import decisions/tries as budget
 import decisions/vocabulary.{
   type Recommender, type Subject, type Trigger, Approve, ApproveRejectOrCorrect,
   Correct, Manifest, Person, Reason, Recommendation, Ref, Reject, Right,
@@ -416,6 +417,7 @@ fn expect_for_a_day(
       trigger:,
       about: subject,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: budget.plenty,
     ),
   )
   |> result.replace(Nil)
@@ -438,6 +440,7 @@ fn expect_by(
       trigger: Trigger("stress", key),
       about: subject,
       recommend_by: decisions.At(deadline),
+      tries: budget.plenty,
     )
       |> decisions.decided_by(at: deadline),
   )
@@ -594,6 +597,7 @@ fn recommend(
           trigger: Trigger(kind: "stress", id: key),
           about:,
           recommend_by: decisions.Within(duration.hours(24)),
+          tries: budget.plenty,
         ),
         proposal:,
       )
@@ -3501,11 +3505,13 @@ fn stop_text(stop: vocabulary.Stop) -> String {
 fn ex_expectation(
   key: String,
   by: decisions.Deadline,
+  tries: decisions.Tries,
 ) -> decisions.Expectation {
   decisions.expectation(
     trigger: Trigger(kind: "stress", id: key),
     about: ana,
     recommend_by: by,
+    tries:,
   )
 }
 
@@ -3534,11 +3540,22 @@ fn ex_expect(
   key: String,
   by: decisions.Deadline,
 ) -> Result(decisions.Standing(String), String) {
+  ex_expect_within(target, desk, key, by, budget.plenty)
+}
+
+/// `ex_expect` with a budget of tries.
+fn ex_expect_within(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  key: String,
+  by: decisions.Deadline,
+  tries: decisions.Tries,
+) -> Result(decisions.Standing(String), String) {
   within(target, decisions.expect(
     desk,
     _,
     key: to_key(key),
-    expectation: ex_expectation(key, by),
+    expectation: ex_expectation(key, by, tries),
   ))
   |> result.map_error(said)
 }
@@ -4308,8 +4325,8 @@ fn s21_wake_races_late_settle(
 /// One delivery of a job: attempt, run the model, settle, and again while
 /// the answer is Open. A delivery is lost now and then between attempt and
 /// settle, as a worker killed while its model runs. At number `goal` it
-/// recommends (or gives up); below it, it fails. Returns every settle's
-/// answer.
+/// recommends; below it, or always when the expectation's tries give up
+/// (`give_up`), it fails. Returns every settle's answer.
 fn ex_deliver(
   target: Target(tx),
   desk: Desk(String, Ordinary, tx),
@@ -4346,11 +4363,7 @@ fn ex_deliver(
               "recommend",
               decisions.Recommend(ex_proposal(key, "w" <> int.to_string(worker))),
             )
-            True, True -> #(
-              "gave up",
-              decisions.GaveUp(ex_failure(worker, number)),
-            )
-            False, _ -> #(
+            _, True | False, _ -> #(
               "failed",
               decisions.Failed(ex_failure(worker, number)),
             )
@@ -4416,7 +4429,8 @@ fn bool_guard(condition: Bool, otherwise: a, body: fn() -> a) -> a {
 
 /// S21d: the same job delivered to eight workers at once, each looping
 /// attempt -> settle until the key is no longer open. A third of the
-/// trials give up at the goal; a third have a quitter that gives up with
+/// trials are expected with the goal as their tries, and every worker only
+/// fails, so the expectation gives up at its last try; a third have a quitter that gives up with
 /// an Attempt it took early (often stale), racing the others' failures and
 /// recommendation; a third recommend at the goal.
 fn s21_duplicated_deliveries(
@@ -4431,16 +4445,25 @@ fn s21_duplicated_deliveries(
     )
   let workers = 8
   let goal = 6
+  use goal_tries <- result.try(
+    decisions.tries(goal) |> result.replace_error("S21d: the goal is no try"),
+  )
   use tags <- result.try(
     list.try_map(numbers(1, load.a1_trials), fn(trial) {
       let key = unique(target, "job")
       let variant = trial % 3
-      use _ <- result.try(ex_expect(
-        target,
-        desk,
-        key,
-        decisions.Within(duration.minutes(30)),
-      ))
+      use _ <- result.try(
+        ex_expect_within(
+          target,
+          desk,
+          key,
+          decisions.Within(duration.minutes(30)),
+          case variant {
+            0 -> goal_tries
+            _ -> budget.plenty
+          },
+        ),
+      )
       let finished =
         race(numbers(1, workers), fn(worker) {
           case variant, worker {
@@ -4461,7 +4484,7 @@ fn s21_duplicated_deliveries(
               EndedFirst(ending.GaveUp(_)) -> True
               _ -> False
             },
-            key <> " (give up at the goal): " <> string.inspect(audited),
+            key <> " (tries run out at the goal): " <> string.inspect(audited),
           )
         1 ->
           expect(
@@ -4484,7 +4507,7 @@ fn s21_duplicated_deliveries(
         list.flatten([
           [
             case variant {
-              0 -> "give_up_at_goal:"
+              0 -> "tries_run_out:"
               1 -> "quitter:"
               _ -> "recommend_at_goal:"
             }

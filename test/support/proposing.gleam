@@ -69,6 +69,7 @@ pub fn expectation(proposed: Proposed(o)) -> decisions.Expectation {
     trigger: proposed.trigger,
     about: proposed.about,
     recommend_by: decisions.Within(duration.hours(24)),
+    tries: tries(20),
   )
 }
 
@@ -112,4 +113,10 @@ fn once(
 pub fn key_of(text: String) -> Key {
   let assert Ok(key) = decisions.key(text) as "a test's key is a key"
   key
+}
+
+/// `n` tries, which must be at least one.
+pub fn tries(n: Int) -> decisions.Tries {
+  let assert Ok(tries) = decisions.tries(n)
+  tries
 }

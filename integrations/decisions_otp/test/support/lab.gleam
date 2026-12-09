@@ -176,6 +176,7 @@ pub fn recommend(
           trigger: Trigger(kind: "lab", id: key),
           about:,
           recommend_by: decisions.Within(duration.hours(24)),
+          tries: tries(20),
         ),
         proposal:,
       )
@@ -282,6 +283,7 @@ pub fn expect(
       trigger:,
       about: subject,
       recommend_by: decisions.Within(duration.hours(24)),
+      tries: tries(20),
     ),
   )
   |> result.replace(Nil)
@@ -305,6 +307,7 @@ pub fn expect_by(
       trigger:,
       about: subject,
       recommend_by: decisions.At(deadline),
+      tries: tries(20),
     )
       |> decisions.decided_by(at: deadline),
   )
@@ -315,4 +318,10 @@ pub fn expect_by(
 pub fn key_of(text: String) -> decisions.Key {
   let assert Ok(key) = decisions.key(text) as "a lab key is a key"
   key
+}
+
+/// `n` tries, which must be at least one.
+pub fn tries(n: Int) -> decisions.Tries {
+  let assert Ok(tries) = decisions.tries(n)
+  tries
 }

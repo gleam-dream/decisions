@@ -6,7 +6,7 @@ import decisions_usage/first_point
 import gleam/result
 import gleam/time/duration
 
-pub fn admit(tx, trigger, subject, proposal) {
+pub fn admit(tx, trigger, subject, proposal, tries) {
   let desk = first_point.desk()
   use key <- result.try(case decisions.key("fee-1") {
     Ok(key) -> Ok(key)
@@ -20,6 +20,7 @@ pub fn admit(tx, trigger, subject, proposal) {
       trigger:,
       about: subject,
       recommend_by: decisions.Within(duration.hours(1)),
+      tries:,
     ),
     proposal:,
   )

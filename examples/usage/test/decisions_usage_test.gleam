@@ -2,6 +2,7 @@ import decisions
 import decisions/bundle as decisions_bundle
 import decisions/ending
 import decisions/learning.{ReadTally, Replay, Tally}
+import decisions/model
 import decisions/view.{Item}
 import decisions/vocabulary.{Ref}
 import decisions_usage/autonomy_ladder
@@ -101,6 +102,20 @@ pub fn a_late_recommendation_for_a_superseded_line_is_dropped_test() {
       Ok([clinic.key("refund:fee-7")]),
       Ok(decisions.Ended(ending.Superseded("statement_corrected"))),
     )
+}
+
+pub fn a_classifier_down_for_good_gives_the_key_up_test() {
+  let down = model.failure(model.ProviderFailed("classifier", "down"))
+  let assert [
+    Ok(decisions.Open(second)),
+    Ok(decisions.Open(third)),
+    Ok(decisions.Ended(ending.GaveUp(last))),
+    Ok(decisions.Ended(ending.GaveUp(again))),
+  ] = expect_then_recommend.run_down()
+  assert decisions.attempt_number(second) == 2
+  assert decisions.attempt_number(third) == 3
+  assert last == down
+  assert again == down
 }
 
 pub fn a_draft_expires_when_its_own_window_closes_test() {

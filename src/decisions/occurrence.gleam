@@ -41,6 +41,7 @@ import decisions/key.{type Key}
 import decisions/model.{type Failure}
 import decisions/policy.{type Eligible, type Outcome, type Step}
 import decisions/store
+import decisions/tries.{type Tries}
 import decisions/vocabulary.{
   type Assessment, type Effect, type Facts, type Item, type Manifest,
   type Parent, type Reason, type Recommendation, type Ref, type Subject,
@@ -161,6 +162,9 @@ pub type Pending {
     /// follows: the earliest `decide_by` they carry, `None` when none
     /// does.
     decide_by: Option(Timestamp),
+    /// How many tries may fail before the record ends `GaveUp`: its first
+    /// expectation's (ADR 0100).
+    tries: Tries,
     /// How the record ended before it began. A lapse happened at
     /// `recommend_by`; its `expired` entry is stamped when the desk wrote
     /// it, which may be later, when no wake-up came.
@@ -321,7 +325,7 @@ fn pending(
   attempts: List(FailedAttempt),
 ) -> Result(Pending, Nil) {
   case first.event {
-    entry.Expected(point:, subject:, trigger:, recommend_by:, ..) -> {
+    entry.Expected(point:, subject:, trigger:, recommend_by:, tries:, ..) -> {
       let found =
         Pending(
           id:,
@@ -332,6 +336,7 @@ fn pending(
           attempts:,
           recommend_by: prefix_recommend_by(recommend_by, prefix),
           decide_by: prefix_decide_by(prefix),
+          tries:,
           ended: list.find_map(prefix, expiry) |> option.from_result,
         )
       // A record not begun is never recalled: only an occurrence is.
