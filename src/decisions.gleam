@@ -1614,7 +1614,7 @@ pub fn describe(refusal: Refusal) -> String {
     ReturnFailed(reason:) -> "returning to the bundle failed: " <> reason
     RecallFailed(point:, reason:) ->
       "recalling the item at " <> point <> " failed: " <> reason
-    KeyTaken(point:) -> "the key is taken by an occurrence of " <> point
+    KeyTaken(point:) -> "the key is taken by a record of " <> point
     ContradictoryReads(two:) ->
       "the reads give " <> two.name <> "(" <> two.argument <> ") two contents"
     ReservedParent(bundle:) ->
