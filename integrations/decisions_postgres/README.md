@@ -61,8 +61,7 @@ this order:
 7. Run each verb through `transaction`, `transaction_with` (a body that also
    fails with the application's own error), `decide` (or `decide_with`, for
    a bundle's verdict), or `refusing` (the same
-   transaction in the shape of a verb, for
-   `decisions_otp/isolated.recommend_when`'s `in:`). They take the pool and
+   transaction in the shape of a verb, for `decisions.work`'s `in:`). They take the pool and
    hand the body a `Tx`, the only value the port accepts: a verb never runs
    outside a transaction, and no helper can be handed a transaction, so none
    commits one early. A helper called inside another's body with the pool
@@ -218,6 +217,74 @@ An application's own worker settles its abandoned jobs the same way with
 Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
+
+## Triggers
+
+`decisions_postgres/trigger` admits and works triggers on Grind, so every
+trigger worked has an expectation and every expectation has its end:
+
+```gleam
+let triggers = trigger.new(grind.named(name)) // trigger.with_attempts(n)
+
+// Where the trigger arrives, in the transaction that learnt of it: expect
+// the key and admit its job, once.
+trigger.submit(triggers, tx, desk, key:, expectation:, payload:)
+
+// On every node that works the point's triggers, before Grind starts:
+grind.with_worker(config, trigger.worker(triggers, desk:, try: fn(submitted) {
+  fn(attempt) { decisions.Recommend(..) } // or Failed, GaveUp, Abandon
+}))
+```
+
+The worker runs `decisions.work` for each job, with its transactions on
+Grind's pool. A key recommended or ended ends the job succeeded. A try that
+failed is delivered again without counting, one second after the first
+failure and doubled after each, at most 64, until the expectation's tries
+give the key up. A try that raised is a counted attempt, retried with
+Grind's backoff; on the last (`with_attempts`, 20 unless set) the key is
+abandoned with `decisions.abandon` (`"set aside: " <> reason`) and the job
+ends failed, so the
+expectation ends now, with its notice. A refusal is acted on by
+`decisions.handling`, as the other workers do; `SetAside` abandons the key
+too. A job delivered again without an outcome `with_snooze_limit` times
+(1 000 unless set) abandons the key the same way, its reason naming the
+last delivery's own (`"delivered again 1000 times without an outcome; the
+last: " <> reason`), and is discarded, so it
+never ends on Grind's own snooze limit with the key still open; an abandon
+the store refuses there is a counted failure instead, retried until it
+commits or the attempts run out, after which the key lapses at its
+`recommend_by`. `submit`
+refuses an expectation whose tries exceed that limit by more than one (the
+last try's failure ends the key without a snooze),
+`TriesAboveSnoozeLimit(tries:, limit:)`, for a key newly expected (a repeat
+answers where the key stands), and nothing commits once the transaction
+rolls back, so failed tries alone never reach the limit. Redeliveries for
+a contended or unavailable store share it, and can bring a key to it
+before its tries give up. `submit` answers a desk refusal as
+`Refused(refusal)`. A delivery whose lease keeps expiring is replayed 10 times,
+and then Grind's settlement abandons the key in Grind's own transaction.
+
+`submit`'s refusal is its own type, so a transaction that also writes the
+application's rows runs it in `transaction_with`: a desk refusal is the
+library's (`Desk`), the snooze-limit refusal the application's (`Own`), and
+either rolls everything back.
+
+```gleam
+decisions_postgres.transaction_with(pool, fn(tx) {
+  use standing <- result.try(
+    trigger.submit(triggers, tx, desk, key:, expectation:, payload:)
+    |> result.map_error(fn(refusal) {
+      case refusal {
+        trigger.Refused(refusal) -> decisions_postgres.Desk(refusal)
+        trigger.TriesAboveSnoozeLimit(..) -> decisions_postgres.Own(refusal)
+      }
+    }),
+  )
+  // The application's own rows, on decisions_postgres.connection(tx).
+  Ok(standing)
+})
+// Error(OwnFailed(TriesAboveSnoozeLimit(tries:, limit:))): nothing committed.
+```
 
 ## Upgrading to decisions 0.6
 

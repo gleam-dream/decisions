@@ -6,6 +6,7 @@
 //// recommendation is refused: nothing is shown or released. A classifier
 //// that keeps failing spends the expectation's tries, and the failure of
 //// the last ends the key given up: the job never counts its deliveries.
+//// A line with nothing left to refund is abandoned, which is no failure.
 
 // snips-start: expect-then-recommend
 import decisions
@@ -61,60 +62,51 @@ pub fn correct(
   |> result.map(fn(superseded) { superseded.not_begun })
 }
 
-/// The classifier's job: take the key's try, run the classifier outside
-/// any transaction, and settle the try with what it answered. A key whose
-/// expectation ended answers `Ended(cause)`, and the classifier never runs.
-pub fn recommend(
-  store: Memory,
-  fee: String,
-) -> Result(decisions.Standing(Refund), decisions.Refusal) {
-  let key = "refund:" <> fee
-  use standing <- result.try(
-    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
-  )
-  case standing {
-    decisions.Open(try) ->
-      memory.transaction(store, decisions.settle(
-        desk(),
-        _,
-        attempt: try,
-        with: decisions.Recommend(decisions.proposal(
-          context: Manifest(refs: [], renderer: "refund-1"),
-          recommending: Recommendation(
-            output: Refund(fee:, cents: 4000),
-            by: Classifier(name: "refund-classifier", version: "v5"),
-            explanation: Receipt(Ref("classifier", fee, "1")),
-            signals: [],
-            reads: vocabulary.no_reads,
-          ),
-        )),
-      ))
-    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
-  }
+/// What the classifier says about a statement line.
+pub type Classified {
+  /// It recommends refunding this much.
+  Refunds(cents: Int)
+  /// It could not classify the line.
+  Down(model.Failure)
+  /// The fee was paid back another way meanwhile: nothing is owed.
+  AlreadyRefunded
 }
 
-/// The classifier's job when the classifier fails: the try is settled
-/// `Failed`. With tries left the key answers `Open` for the next delivery;
-/// the failure of the last answers `Ended(GaveUp(failure))`.
-pub fn classifier_failed(
+/// The classifier's job: `work` takes the key's try in one transaction,
+/// runs the classifier outside any transaction, and settles the try with
+/// what it answered in another. A key whose expectation ended answers
+/// `Ended(cause)`, and the classifier never runs. A failure with tries
+/// left answers `Open` for the next delivery; the failure of the last
+/// answers `Ended(GaveUp(failure))`. A line with nothing left to refund
+/// is abandoned: the key ends `Abandoned(reason)` and no failure is
+/// written.
+pub fn classify(
   store: Memory,
   fee: String,
-  failure: model.Failure,
+  classifier: fn(String) -> Classified,
 ) -> Result(decisions.Standing(Refund), decisions.Refusal) {
-  let key = "refund:" <> fee
-  use standing <- result.try(
-    memory.transaction(store, decisions.attempt(desk(), _, key: clinic.key(key))),
+  decisions.work(
+    desk(),
+    in: memory.transaction(store, _),
+    key: clinic.key("refund:" <> fee),
+    try: fn(_) {
+      case classifier(fee) {
+        Refunds(cents:) ->
+          decisions.Recommend(decisions.proposal(
+            context: Manifest(refs: [], renderer: "refund-1"),
+            recommending: Recommendation(
+              output: Refund(fee:, cents:),
+              by: Classifier(name: "refund-classifier", version: "v5"),
+              explanation: Receipt(Ref("classifier", fee, "1")),
+              signals: [],
+              reads: vocabulary.no_reads,
+            ),
+          ))
+        Down(failure) -> decisions.Failed(failure)
+        AlreadyRefunded -> decisions.Abandon("the fee was already refunded")
+      }
+    },
   )
-  case standing {
-    decisions.Open(try) ->
-      memory.transaction(store, decisions.settle(
-        desk(),
-        _,
-        attempt: try,
-        with: decisions.Failed(failure),
-      ))
-    decisions.Recommended(_) | decisions.Ended(_) -> Ok(standing)
-  }
 }
 
 // snips-end: expect-then-recommend
@@ -128,7 +120,7 @@ pub fn run() -> #(
   let store = memory.new()
   let assert Ok(Nil) = receive(store, "fee-7")
   let superseded = correct(store)
-  #(superseded, recommend(store, "fee-7"))
+  #(superseded, classify(store, "fee-7", fn(_) { Refunds(cents: 4000) }))
 }
 
 /// A classifier down for good: the line is expected with three tries, and
@@ -136,11 +128,24 @@ pub fn run() -> #(
 pub fn run_down() -> List(Result(decisions.Standing(Refund), decisions.Refusal)) {
   let store = memory.new()
   let assert Ok(Nil) = receive(store, "fee-8")
-  let down = model.failure(model.ProviderFailed("classifier", "down"))
+  let down = fn(_) {
+    Down(model.failure(model.ProviderFailed("classifier", "down")))
+  }
   [
-    classifier_failed(store, "fee-8", down),
-    classifier_failed(store, "fee-8", down),
-    classifier_failed(store, "fee-8", down),
-    classifier_failed(store, "fee-8", down),
+    classify(store, "fee-8", down),
+    classify(store, "fee-8", down),
+    classify(store, "fee-8", down),
+    classify(store, "fee-8", down),
   ]
+}
+
+/// A line refunded another way before the classifier ran: the job
+/// abandons the key, and a delivery again finds it ended.
+pub fn run_refunded() -> List(
+  Result(decisions.Standing(Refund), decisions.Refusal),
+) {
+  let store = memory.new()
+  let assert Ok(Nil) = receive(store, "fee-9")
+  let refunded = fn(_) { AlreadyRefunded }
+  [classify(store, "fee-9", refunded), classify(store, "fee-9", refunded)]
 }

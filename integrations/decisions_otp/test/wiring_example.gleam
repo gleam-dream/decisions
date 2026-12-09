@@ -76,7 +76,7 @@ pub fn start(
         ..runtime.config(
           store.backlog(s),
           points: [runtime.point(refund_desk(), settled: tell_the_customer)],
-          work: fn(_trigger) { Ok(Nil) },
+          work: fn(_trigger) { Ok(runtime.Done) },
         ),
         name: "refunds",
         control: Some(control),

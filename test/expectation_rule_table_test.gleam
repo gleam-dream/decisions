@@ -5,7 +5,7 @@
 //// - state: `open` (before recommend_by), `last_try` (open, and the fresh
 ////   try is the last of its tries), `lapsed_unwritten` (recommend_by
 ////   passed, the wake-up not delivered), `lapsed` (expiry written),
-////   `withdrawn`, `gave_up`, `superseded`, `recommended`;
+////   `abandoned`, `gave_up`, `superseded`, `recommended`;
 //// - number: `older` (a try already failed and recorded), `fresh` (count +
 ////   1), `newer` (count + 2: taken in a transaction that wrote a fresh
 ////   failure and rolled back).
@@ -17,7 +17,7 @@
 //// settlement notices, that settling the same try again writes nothing,
 //// and the record invariants.
 
-import decisions.{type Attempt, Ended, Open, Recommend, Recommended}
+import decisions.{type Attempt, Abandon, Ended, Open, Recommend, Recommended}
 import decisions/ending.{DeadlinePassed, Superseded}
 import decisions/memory
 import decisions/occurrence
@@ -25,8 +25,8 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import support/expecting.{
-  attempt, deliver, failed, gave_up, invariants, kinds, newer_attempt, notices,
-  open15, open15_with, opened, proposal_saying, settle, supersede, withdraw,
+  abandon, attempt, deliver, failed, gave_up, invariants, kinds, newer_attempt,
+  notices, open15, open15_with, opened, proposal_saying, settle, supersede,
 }
 import support/proposing
 import support/world
@@ -36,7 +36,7 @@ type KeyState {
   KLastTry
   KLapsedUnwritten
   KLapsed
-  KWithdrawn
+  KAbandoned
   KGaveUp
   KSuperseded
   KRecommended
@@ -46,6 +46,7 @@ type Outcome {
   ORecommend
   OFailed
   OGaveUp
+  OAbandon
 }
 
 type Number {
@@ -87,8 +88,8 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
       assert deliver(w) == 1
       Nil
     }
-    KWithdrawn -> {
-      let assert Ok(Ended(_)) = withdraw(w, "moot")
+    KAbandoned -> {
+      let assert Ok(Ended(_)) = abandon(w, "moot")
       Nil
     }
     KGaveUp -> {
@@ -118,6 +119,7 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
     ORecommend -> Recommend(proposing.bare(proposal_saying("late")))
     OFailed -> failed()
     OGaveUp -> gave_up()
+    OAbandon -> Abandon("stop")
   }
   let #(appended, answer, notices_after) = expected(state, outcome, number)
   let result = settle(w, a, o)
@@ -155,6 +157,11 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
       let assert Ok(last) =
         list.last(memory.entries(w.db, proposing.key_of(expecting.key)))
       assert string.contains(last.event, "\"gave_up\"")
+    }
+    True, OAbandon, KOpen | True, OAbandon, KLastTry -> {
+      let assert Ok(last) =
+        list.last(memory.entries(w.db, proposing.key_of(expecting.key)))
+      assert string.contains(last.event, "\"abandoned\"")
     }
     _, _, _ -> Nil
   }
@@ -200,6 +207,7 @@ fn expected(
       AEnded(ending.GaveUp(expecting.gave_up_failure())),
       1,
     )
+    KOpen, OAbandon, _ -> #(["expired"], AEnded(ending.Abandoned("stop")), 1)
     KLastTry, OFailed, Fresh -> #(
       ["attempt_failed", "expired"],
       AEnded(ending.GaveUp(expecting.failed_failure())),
@@ -214,12 +222,12 @@ fn expected(
     KLapsedUnwritten, _, _ -> #(["expired"], AEnded(DeadlinePassed), 1)
     KLapsed, ORecommend, _ -> #(["recommended"], late(DeadlinePassed), 0)
     KLapsed, _, _ -> #([], AEnded(DeadlinePassed), 0)
-    KWithdrawn, ORecommend, _ -> #(
+    KAbandoned, ORecommend, _ -> #(
       ["recommended"],
-      late(ending.Withdrawn("moot")),
+      late(ending.Abandoned("moot")),
       0,
     )
-    KWithdrawn, _, _ -> #([], AEnded(ending.Withdrawn("moot")), 0)
+    KAbandoned, _, _ -> #([], AEnded(ending.Abandoned("moot")), 0)
     KGaveUp, ORecommend, _ -> #(
       ["recommended"],
       late(ending.GaveUp(expecting.gave_up_failure())),
@@ -367,40 +375,40 @@ pub fn rt_lapsed_gave_up_newer_test() {
   cell(KLapsed, OGaveUp, Newer)
 }
 
-pub fn rt_withdrawn_recommend_older_test() {
-  cell(KWithdrawn, ORecommend, Older)
+pub fn rt_abandoned_recommend_older_test() {
+  cell(KAbandoned, ORecommend, Older)
 }
 
-pub fn rt_withdrawn_recommend_fresh_test() {
-  cell(KWithdrawn, ORecommend, Fresh)
+pub fn rt_abandoned_recommend_fresh_test() {
+  cell(KAbandoned, ORecommend, Fresh)
 }
 
-pub fn rt_withdrawn_recommend_newer_test() {
-  cell(KWithdrawn, ORecommend, Newer)
+pub fn rt_abandoned_recommend_newer_test() {
+  cell(KAbandoned, ORecommend, Newer)
 }
 
-pub fn rt_withdrawn_failed_older_test() {
-  cell(KWithdrawn, OFailed, Older)
+pub fn rt_abandoned_failed_older_test() {
+  cell(KAbandoned, OFailed, Older)
 }
 
-pub fn rt_withdrawn_failed_fresh_test() {
-  cell(KWithdrawn, OFailed, Fresh)
+pub fn rt_abandoned_failed_fresh_test() {
+  cell(KAbandoned, OFailed, Fresh)
 }
 
-pub fn rt_withdrawn_failed_newer_test() {
-  cell(KWithdrawn, OFailed, Newer)
+pub fn rt_abandoned_failed_newer_test() {
+  cell(KAbandoned, OFailed, Newer)
 }
 
-pub fn rt_withdrawn_gave_up_older_test() {
-  cell(KWithdrawn, OGaveUp, Older)
+pub fn rt_abandoned_gave_up_older_test() {
+  cell(KAbandoned, OGaveUp, Older)
 }
 
-pub fn rt_withdrawn_gave_up_fresh_test() {
-  cell(KWithdrawn, OGaveUp, Fresh)
+pub fn rt_abandoned_gave_up_fresh_test() {
+  cell(KAbandoned, OGaveUp, Fresh)
 }
 
-pub fn rt_withdrawn_gave_up_newer_test() {
-  cell(KWithdrawn, OGaveUp, Newer)
+pub fn rt_abandoned_gave_up_newer_test() {
+  cell(KAbandoned, OGaveUp, Newer)
 }
 
 pub fn rt_gave_up_recommend_older_test() {
@@ -509,4 +517,96 @@ pub fn rt_recommended_gave_up_fresh_test() {
 
 pub fn rt_recommended_gave_up_newer_test() {
   cell(KRecommended, OGaveUp, Newer)
+}
+
+pub fn rt_open_abandon_older_test() {
+  cell(KOpen, OAbandon, Older)
+}
+
+pub fn rt_open_abandon_fresh_test() {
+  cell(KOpen, OAbandon, Fresh)
+}
+
+pub fn rt_open_abandon_newer_test() {
+  cell(KOpen, OAbandon, Newer)
+}
+
+pub fn rt_last_try_abandon_older_test() {
+  cell(KLastTry, OAbandon, Older)
+}
+
+pub fn rt_last_try_abandon_fresh_test() {
+  cell(KLastTry, OAbandon, Fresh)
+}
+
+pub fn rt_lapsed_unwritten_abandon_older_test() {
+  cell(KLapsedUnwritten, OAbandon, Older)
+}
+
+pub fn rt_lapsed_unwritten_abandon_fresh_test() {
+  cell(KLapsedUnwritten, OAbandon, Fresh)
+}
+
+pub fn rt_lapsed_unwritten_abandon_newer_test() {
+  cell(KLapsedUnwritten, OAbandon, Newer)
+}
+
+pub fn rt_lapsed_abandon_older_test() {
+  cell(KLapsed, OAbandon, Older)
+}
+
+pub fn rt_lapsed_abandon_fresh_test() {
+  cell(KLapsed, OAbandon, Fresh)
+}
+
+pub fn rt_lapsed_abandon_newer_test() {
+  cell(KLapsed, OAbandon, Newer)
+}
+
+pub fn rt_abandoned_abandon_older_test() {
+  cell(KAbandoned, OAbandon, Older)
+}
+
+pub fn rt_abandoned_abandon_fresh_test() {
+  cell(KAbandoned, OAbandon, Fresh)
+}
+
+pub fn rt_abandoned_abandon_newer_test() {
+  cell(KAbandoned, OAbandon, Newer)
+}
+
+pub fn rt_gave_up_abandon_older_test() {
+  cell(KGaveUp, OAbandon, Older)
+}
+
+pub fn rt_gave_up_abandon_fresh_test() {
+  cell(KGaveUp, OAbandon, Fresh)
+}
+
+pub fn rt_gave_up_abandon_newer_test() {
+  cell(KGaveUp, OAbandon, Newer)
+}
+
+pub fn rt_superseded_abandon_older_test() {
+  cell(KSuperseded, OAbandon, Older)
+}
+
+pub fn rt_superseded_abandon_fresh_test() {
+  cell(KSuperseded, OAbandon, Fresh)
+}
+
+pub fn rt_superseded_abandon_newer_test() {
+  cell(KSuperseded, OAbandon, Newer)
+}
+
+pub fn rt_recommended_abandon_older_test() {
+  cell(KRecommended, OAbandon, Older)
+}
+
+pub fn rt_recommended_abandon_fresh_test() {
+  cell(KRecommended, OAbandon, Fresh)
+}
+
+pub fn rt_recommended_abandon_newer_test() {
+  cell(KRecommended, OAbandon, Newer)
 }

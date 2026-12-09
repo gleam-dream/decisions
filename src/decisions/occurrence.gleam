@@ -225,7 +225,7 @@ pub fn fold(
       [entry.Entry(event: entry.Expected(trigger:, subject:, ..), ..), ..]
     ->
       case late_start(prefix) {
-        // A recommendation after the expectation lapsed, was withdrawn or
+        // A recommendation after the expectation lapsed, was abandoned or
         // given up is kept on the record, and the occurrence starts
         // expired with that cause: inert, nothing runs, shows or releases.
         Ok(Some(cause)) ->
@@ -280,7 +280,7 @@ pub fn fold(
 
 /// How the expectation before a recommendation ended, when it did:
 /// `Ok(None)` when it did not, `Ok(Some(cause))` when it lapsed, was
-/// withdrawn or given up, after which a recommendation is still kept, and
+/// abandoned or given up, after which a recommendation is still kept, and
 /// `Error(Nil)` when nothing may follow: a supersession, a recall, or two
 /// endings. The desk never writes those.
 fn late_start(prefix: List(Entry(o))) -> Result(Option(ExpiryCause), Nil) {
@@ -288,7 +288,7 @@ fn late_start(prefix: List(Entry(o))) -> Result(Option(ExpiryCause), Nil) {
     [] -> Ok(None)
     [cause] ->
       case cause {
-        ending.DeadlinePassed | ending.Withdrawn(_) | ending.GaveUp(_) ->
+        ending.DeadlinePassed | ending.Abandoned(_) | ending.GaveUp(_) ->
           Ok(Some(cause))
         ending.Superseded(_) | ending.Recalled -> Error(Nil)
       }
@@ -297,7 +297,7 @@ fn late_start(prefix: List(Entry(o))) -> Result(Option(ExpiryCause), Nil) {
 }
 
 /// How the expectation ended before the occurrence's recommendation, when
-/// it did: it lapsed, was withdrawn or given up, and the occurrence began
+/// it did: it lapsed, was abandoned or given up, and the occurrence began
 /// expired with this cause. `None` for an occurrence recommended while
 /// its expectation was open, or never expected.
 pub fn ended_before(occurrence: Occurrence(o)) -> Option(ExpiryCause) {

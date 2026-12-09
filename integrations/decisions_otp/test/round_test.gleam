@@ -5,9 +5,7 @@ import decisions/model
 import decisions/occurrence
 import decisions/policy
 import decisions/store as port_types
-import decisions/vocabulary.{
-  Approve, Manifest, Person, Recommendation, RuleFired, Rules, Trigger,
-}
+import decisions/vocabulary.{Approve, Manifest, Person, Rules}
 import decisions/wire
 import decisions_otp/backlog
 import decisions_otp/isolated
@@ -98,7 +96,7 @@ pub fn a_handler_failure_is_acted_on_by_kind_test() {
             Error(decisions.ApplicationFailed("the mail server is down"))
           }),
         ],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       )
       |> fn(config) { runtime.Config(..config, attempts: 3) }
       |> quick,
@@ -209,7 +207,7 @@ pub fn events_carry_the_runtime_s_name_test() {
         ..runtime.config(
           store.backlog(s),
           points: [runtime.point(desk, settled: runtime.nothing_follows)],
-          work: fn(_) { Ok(Nil) },
+          work: fn(_) { Ok(runtime.Done) },
         ),
         name: "moderation",
       )
@@ -279,13 +277,13 @@ pub fn the_runtime_is_paused_and_resumed_through_its_control_test() {
           store.transaction(s, lab.recommend(
             desk,
             _,
-            submitted.key,
+            decisions.key_to_string(submitted.key),
             about: lab.ana,
             output: "done",
             by: Rules("rules", "1"),
             score: 1.0,
           ))
-          |> result.replace(Nil)
+          |> result.replace(runtime.Done)
           |> result.map_error(decisions.DeskRefused)
         }),
         control: Some(control),
@@ -297,7 +295,9 @@ pub fn the_runtime_is_paused_and_resumed_through_its_control_test() {
   let assert Ok(Nil) = runtime.pause(control)
   assert runtime.is_paused(control) == Ok(True)
   let assert Ok(Nil) =
-    store.transaction(s, fn(tx) { store.backlog(s).submit(tx, "p-1", "") })
+    store.transaction(s, fn(tx) {
+      store.backlog(s).submit(tx, lab.key_of("p-1"), "")
+    })
   process.sleep(50)
   assert lab.effects(s, desk) == 0
   let assert Ok(Nil) = runtime.resume(control)
@@ -337,71 +337,6 @@ pub fn an_isolated_model_dies_with_its_caller_test() {
   let assert Ok(model_pid) = process.receive(started, 1000)
   lab.kill(caller)
   assert lab.wait_until(fn() { !process.is_alive(model_pid) }, within: 1000)
-}
-
-/// Item 8. A precondition checked inside the recommending transaction.
-pub fn a_precondition_that_fails_recommends_nothing_test() {
-  let s = lab.start()
-  let desk = lab.desk(lab.point("item8.auto", None), lab.proceeding())
-  let request = fn(key) {
-    isolated.Request(
-      source: "item8",
-      key: lab.key_of(key),
-      context: Manifest(refs: [], renderer: "lab-1"),
-      sources: model.recorded(context: [], reads: []),
-    )
-  }
-  let sound =
-    model.new(fn(_, _) {
-      Ok(Recommendation(
-        "ok",
-        Rules("r", "1"),
-        RuleFired("r"),
-        [],
-        vocabulary.no_reads,
-      ))
-    })
-  // The precondition reads the store in the same transaction.
-  let latest = fn(key) {
-    fn(tx) {
-      case store.get(tx, "latest", "ana") {
-        Ok(found) if found == key -> Ok(Nil)
-        _ -> Error(isolated.Skip("a later trigger arrived about ana"))
-      }
-    }
-  }
-  list.each(["t-1", "t-2"], fn(key) {
-    let assert Ok(Nil) =
-      store.transaction(s, lab.expect(
-        desk,
-        _,
-        key:,
-        trigger: Trigger("lab", key),
-        about: lab.ana,
-      ))
-  })
-  lab.within(s, store.put(_, "latest", "ana", "t-2"))
-  let assert Ok(isolated.Skipped(_)) =
-    isolated.recommend_when(
-      desk,
-      in: store.transaction(s, _),
-      request: request("t-1"),
-      model: sound,
-      holds: latest("t-1"),
-    )
-  let assert Ok(isolated.Recommended(_)) =
-    isolated.recommend_when(
-      desk,
-      in: store.transaction(s, _),
-      request: request("t-2"),
-      model: sound,
-      holds: latest("t-2"),
-    )
-  // t-1 holds its expectation only; t-2 was recommended.
-  assert list.map(["t-1", "t-2"], fn(key) {
-      list.map(store.entries(s, lab.key_of(key)), fn(stored) { stored.kind })
-    })
-    == [["expected"], ["expected", "recommended", "policy_applied", "released"]]
 }
 
 /// Item 9. A subscriber that dropped hints is told so, even when nothing
@@ -444,7 +379,7 @@ pub fn a_trigger_is_worked_once_test() {
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
       list.try_each(lab.numbers(1, 300), fn(n) {
-        store.backlog(s).submit(tx, "w-" <> int.to_string(n), "")
+        store.backlog(s).submit(tx, lab.key_of("w-" <> int.to_string(n)), "")
       })
     })
   let tree =
@@ -452,7 +387,7 @@ pub fn a_trigger_is_worked_once_test() {
       runtime.Config(
         ..runtime.config(store.backlog(s), points: [], work: fn(_) {
           let _ = calls(counter, "work")
-          Ok(Nil)
+          Ok(runtime.Done)
         }),
         workers: 8,
       )
@@ -501,7 +436,9 @@ pub fn the_review_queue_has_a_topic_and_an_index_test() {
 pub fn the_default_attempt_limit_is_twenty_test() {
   let s = lab.start()
   let config =
-    runtime.config(store.backlog(s), points: [], work: fn(_) { Ok(Nil) })
+    runtime.config(store.backlog(s), points: [], work: fn(_) {
+      Ok(runtime.Done)
+    })
   assert config.attempts == 20
 }
 
@@ -526,7 +463,7 @@ pub fn a_wake_up_that_cannot_consult_is_set_aside_test() {
         ..runtime.config(
           store.backlog(s),
           points: [runtime.point(desk, settled: runtime.nothing_follows)],
-          work: fn(_) { Ok(Nil) },
+          work: fn(_) { Ok(runtime.Done) },
         ),
         attempts: 3,
       )
@@ -594,7 +531,7 @@ pub fn a_wake_up_meeting_an_unsure_tool_is_backed_off_and_releases_test() {
       runtime.config(
         store.backlog(s),
         points: [runtime.point(desk, settled: runtime.nothing_follows)],
-        work: fn(_) { Ok(Nil) },
+        work: fn(_) { Ok(runtime.Done) },
       )
       |> quick,
     )

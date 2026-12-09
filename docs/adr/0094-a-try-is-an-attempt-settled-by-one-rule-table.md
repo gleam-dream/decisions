@@ -2,6 +2,8 @@
 
 <a id="adr-0094"></a>
 
+`withdraw_expectation` is replaced by the outcome `Abandon(reason)`, one column more in the rule table, which ends an open key fresh or stale ([ADR-0101](0101-one-work-per-delivery-and-abandon-is-an-outcome.md#adr-0101)).
+
 Its subject check on `settle` and the hand-over's `KeyExpected` refusal are replaced by [ADR-0098](0098-a-key-has-one-door.md#adr-0098): a proposal names no subject, and a hand-over on an expected key is refused `KeyTaken`.
 
 Its retry budget moves to the expectation with [ADR-0100](0100-an-expectation-holds-its-tries.md#adr-0100): `expectation` takes `tries`, and the failure of the last try ends the expectation `GaveUp`, one row more in the rule table.

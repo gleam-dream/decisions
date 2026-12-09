@@ -3,8 +3,8 @@
 
 import decisions
 import decisions/ending.{
-  AfterRecommendation, BeforeRecommendation, DeadlinePassed, GaveUp, Superseded,
-  Withdrawn,
+  Abandoned, AfterRecommendation, BeforeRecommendation, DeadlinePassed, GaveUp,
+  Superseded,
 }
 import decisions/memory.{type Memory}
 import decisions/model
@@ -69,17 +69,17 @@ pub fn every_ending_is_on_the_head_test() {
     expect(memory, _, hour),
   )
   let _ =
-    run(memory, decisions.withdraw_expectation(
+    run(memory, decisions.abandon(
       desk,
       _,
       key: proposing.key_of("withdrawn"),
       reason: "no longer needed",
     ))
-  // A try held before the withdrawal, whose model answers after it.
+  // A try held before the abandon, whose model answers after it.
   let assert decisions.Open(late_try) =
     run(memory, decisions.attempt(desk, _, key: proposing.key_of("late")))
   let _ =
-    run(memory, decisions.withdraw_expectation(
+    run(memory, decisions.abandon(
       desk,
       _,
       key: proposing.key_of("late"),
@@ -116,7 +116,7 @@ pub fn every_ending_is_on_the_head_test() {
         )),
       ),
     ))
-  // A recommendation after the withdrawal is kept and starts expired.
+  // A recommendation after the abandon is kept and starts expired.
   let assert decisions.Ended(_) =
     run(memory, decisions.attempt(desk, _, key: proposing.key_of("late")))
   let _ =
@@ -130,7 +130,7 @@ pub fn every_ending_is_on_the_head_test() {
   assert deliver_wakes(memory) == 2
 
   assert ended(memory, "withdrawn")
-    == Some(BeforeRecommendation(Withdrawn("no longer needed")))
+    == Some(BeforeRecommendation(Abandoned("no longer needed")))
   assert ended(memory, "gave-up")
     == Some(BeforeRecommendation(GaveUp(model.failure(model.Declined("no")))))
   // The failed attempts and the last one's cause are one value, so a
@@ -142,7 +142,7 @@ pub fn every_ending_is_on_the_head_test() {
   let assert Some(BeforeRecommendation(Superseded(_))) =
     ended(memory, "superseded")
   assert ended(memory, "late")
-    == Some(BeforeRecommendation(Withdrawn("too slow")))
+    == Some(BeforeRecommendation(Abandoned("too slow")))
   assert ended(memory, "own") == Some(AfterRecommendation(DeadlinePassed))
   assert list.all(
     ["withdrawn", "gave-up", "lapsed", "superseded", "late", "own"],

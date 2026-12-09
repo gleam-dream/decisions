@@ -280,7 +280,7 @@ fn backlog(
     },
     submit: fn(tx, key, payload) {
       pog.query("INSERT INTO test_triggers (key, payload) VALUES ($1, $2)")
-      |> pog.parameter(pog.text(key))
+      |> pog.parameter(pog.text(decisions.key_to_string(key)))
       |> pog.parameter(pog.text(payload))
       |> rows(decisions_postgres.connection(tx))
       |> result.replace(Nil)
@@ -297,7 +297,7 @@ fn backlog(
       |> pog.parameter(pog.int(wire.milliseconds(now())))
       |> pog.returning({
         use id <- decode.field(0, decode.int)
-        use key <- decode.field(1, decode.string)
+        use key <- decode.field(1, stored_key())
         use payload <- decode.field(2, decode.string)
         decode.success(Submitted(id:, key:, payload:))
       })
@@ -348,6 +348,26 @@ fn backlog(
           |> pog.returning(decode.at([0], decode.int))
           |> rows(decisions_postgres.connection(tx))
           |> result.map(fn(found) { list.first(found) |> result.unwrap(0) })
+        }
+      }
+    },
+    postpone: fn(tx, job, _failures) {
+      use present <- result.try(lock_job(tx, job))
+      case present {
+        False -> Ok(False)
+        True -> {
+          let #(kind, key) = job_key(job)
+          // Postponed by the backoff, and not counted.
+          pog.query(
+            "INSERT INTO test_failures (kind, job, attempts, until_ms)
+             VALUES ($1, $2, 0, $3)
+             ON CONFLICT (kind, job) DO UPDATE SET until_ms = EXCLUDED.until_ms",
+          )
+          |> pog.parameter(pog.text(kind))
+          |> pog.parameter(pog.text(key))
+          |> pog.parameter(pog.int(wire.milliseconds(now()) + retry_backoff_ms))
+          |> rows(decisions_postgres.connection(tx))
+          |> result.replace(True)
         }
       }
     },
@@ -477,7 +497,7 @@ fn aside(db: pog.Connection) -> Result(List(backlog.Aside), StoreError) {
     )
     |> pog.returning({
       use id <- decode.field(0, decode.int)
-      use key <- decode.field(1, decode.string)
+      use key <- decode.field(1, stored_key())
       use payload <- decode.field(2, decode.string)
       use reason <- decode.field(3, decode.string)
       use attempts <- decode.field(4, decode.int)
@@ -587,4 +607,16 @@ fn rows(
   pog.execute(query, connection)
   |> result.map(fn(returned) { returned.rows })
   |> result.map_error(sql.store_error)
+}
+
+/// A trigger's key as the table stores it: the text of a key it was given.
+fn stored_key() -> decode.Decoder(decisions.Key) {
+  use text <- decode.then(decode.string)
+  case decisions.key(text) {
+    Ok(key) -> decode.success(key)
+    Error(_) -> {
+      let assert Ok(zero) = decisions.key("-")
+      decode.failure(zero, "Key")
+    }
+  }
 }

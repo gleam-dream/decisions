@@ -83,7 +83,7 @@ fn recommend_expected(
   key: String,
   recommendation: Recommendation(String),
 ) -> occurrence.Occurrence(String) {
-  let assert Ok(recommended) =
+  let assert Ok(decisions.Recommended(recommended)) =
     world.in_tx(w, expecting.recommend(
       desk(),
       _,

@@ -284,8 +284,8 @@ pub fn an_expected_key_superseded_while_the_model_runs_is_refused_test() {
   assert not_begun == proposing.key_of("owner:req-1")
   // The model for req-1 finishes: refused, nothing written or released.
   let before = memory.entries(db, proposing.key_of("owner:req-1"))
-  assert commit(db, d, "owner:req-1") |> result.replace(Nil)
-    == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
+  assert commit(db, d, "owner:req-1")
+    == Ok(decisions.Ended(ending.Superseded("newer_request")))
   assert memory.entries(db, proposing.key_of("owner:req-1")) == before
   assert world.all(db, "paid") == []
   assert decisions.disposition(decisions.EndedBefore(ending.Superseded("x")))
@@ -325,8 +325,8 @@ pub fn a_failed_attempt_in_between_changes_nothing_test() {
       failure: model.failure(model.Raised("again")),
     ))
     == Ok(decisions.Ended(ending.Superseded("newer_request")))
-  assert commit(db, d, "owner:req-3") |> result.replace(Nil)
-    == Error(decisions.EndedBefore(ending.Superseded("newer_request")))
+  assert commit(db, d, "owner:req-3")
+    == Ok(decisions.Ended(ending.Superseded("newer_request")))
   audit(db, d)
 }
 
@@ -340,7 +340,7 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
     list.key_find(memory.heads(db), proposing.key_of("owner:req-4"))
   assert head.status == store.Pending
   audit(db, d)
-  let assert Ok(w) = commit(db, d, "owner:req-4")
+  let assert Ok(decisions.Recommended(w)) = commit(db, d, "owner:req-4")
   assert list.map(w.entries, fn(e) { e.seq }) == [1, 2, 3]
   // On a recommended key it does nothing.
   let assert Ok(Nil) = admit(db, d, "owner:req-4")
@@ -363,7 +363,7 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
       superseded_before: 0,
       lapsed_before: 0,
       still_expected: 1,
-      withdrawn_before: 0,
+      abandoned_before: 0,
       gave_up_before: 0,
     )
   audit(db, d)

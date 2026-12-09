@@ -2,6 +2,8 @@
 
 <a id="adr-0054"></a>
 
+`isolated.recommend` is replaced by `decisions.work` with `isolated.try` ([ADR-0101](0101-one-work-per-delivery-and-abandon-is-an-outcome.md#adr-0101)); `work` answers the same expired occurrence as `Recommended`.
+
 Recorded on 2026-11-17. Extends [ADR-0008](0008-time-and-the-record-decide-never-the-delivery-of-a-job.md#adr-0008) and [ADR-0050](0050-a-trigger-is-admitted-before-the-model-runs.md#adr-0050).
 
 ## Decision

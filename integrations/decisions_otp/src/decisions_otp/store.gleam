@@ -88,6 +88,7 @@
 ////   store.transaction(s, decisions.recommend_once(desk, _, key:, proposal:))
 //// ```
 
+import decisions/entry
 import decisions/key as keys
 import decisions/model.{type Evidence, Evidence}
 import decisions/store.{
@@ -96,7 +97,7 @@ import decisions/store.{
   Notice, Port, Stored, Unavailable, Wake,
 } as port_types
 import decisions/vocabulary.{
-  type Ref, type Stop, type Subject as About, type Validator,
+  type Ref, type Stop, type Subject as About, type Trigger, type Validator,
 }
 import decisions/wire
 import decisions_otp/backlog.{
@@ -106,10 +107,10 @@ import decisions_otp/backlog.{
 import decisions_otp/internal/owner.{type Change, type Message, Change}
 import decisions_otp/internal/rows.{
   type Buffer, type Key, type Lock, type Row, AppKey, AppRow, AsideKey, AsideRow,
-  EntryKey, EntryRow, EvidenceKey, EvidenceRow, HeadKey, HeadRow, IndexRow,
-  NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow, PointKey,
-  QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey, WakeAtKey,
-  WakeKey, WakeRow,
+  EntryKey, EntryRow, EvidenceKey, EvidenceRow, ExpectKey, HeadKey, HeadRow,
+  IndexRow, NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow,
+  PointKey, QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey,
+  WakeAtKey, WakeKey, WakeRow,
 }
 import decisions_otp/live.{type Hint, type Topic}
 import gleam/bool
@@ -756,6 +757,7 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
       })
       rows.delete(open.buffer, WaitingKey(#(old.point, old.subject), id))
       rows.delete(open.buffer, ReviewKey(old.point, id))
+      rows.delete(open.buffer, ExpectKey(old.point, expect_order(id, old)))
     }
     None -> rows.put(open.buffer, PointKey(new.point, #(-1, id)), IndexRow)
   }
@@ -775,11 +777,32 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
   list.each(new.awaiting, fn(set) {
     rows.put(open.buffer, QueueKey(set, queue_order(id, new)), IndexRow)
   })
+  case new.status {
+    port_types.Pending ->
+      rows.put(
+        open.buffer,
+        ExpectKey(new.point, expect_order(id, new)),
+        IndexRow,
+      )
+    _ -> Nil
+  }
   case port_types.is_waiting(new.status) {
     True ->
       rows.put(open.buffer, WaitingKey(#(new.point, new.subject), id), IndexRow)
     False -> Nil
   }
+}
+
+/// The soonest `recommend_by` first, then by id. A pending head's due time
+/// is its `recommend_by`.
+fn expect_order(id: String, head: Head) -> #(Int, String) {
+  #(
+    case head.due {
+      Some(due) -> wire.milliseconds(due)
+      None -> no_due
+    },
+    id,
+  )
 }
 
 /// An id the store holds, as a key. The port is given only keys, so text
@@ -1289,6 +1312,94 @@ fn paged(
   }
 }
 
+/// A record of a point that has not begun, as its head and entries keep
+/// it: an expectation not yet recommended. The fields of
+/// `decisions_postgres/queue.Expectation`.
+pub type Expectation {
+  Expectation(
+    key: keys.Key,
+    subject: About,
+    /// The trigger of the record's first entry: every record the desk
+    /// writes has one; `None` only on a record written through the port
+    /// whose first entry holds none.
+    trigger: Option(Trigger),
+    /// When it lapses.
+    recommend_by: Timestamp,
+    /// Its failed attempts, and the last one's cause; `None` when no
+    /// attempt failed.
+    failures: Option(port_types.Failures),
+  )
+}
+
+/// A page of the records of `point` that have not begun, at most `limit`
+/// (at least 1): the soonest `recommend_by` first, then by key, as
+/// `decisions_postgres/queue.expectations` lists them. `after` is the last
+/// row of the previous page, or `None` for the first. A record that ended
+/// before it began is not listed, nor one that has begun. Committed rows
+/// only, read from an index kept in this order, so a page costs what it
+/// returns.
+pub fn expectations(
+  store: Store,
+  point point: String,
+  limit limit: Int,
+  after after: Option(Expectation),
+) -> List(Expectation) {
+  let after =
+    option.map(after, fn(last) {
+      ExpectKey(point, #(
+        wire.milliseconds(last.recommend_by),
+        keys.to_string(last.key),
+      ))
+    })
+  let keys =
+    range(store, ExpectKey(point, #(-1, "")), after, int.max(1, limit))
+    |> list.filter_map(fn(pair) {
+      case pair.0 {
+        ExpectKey(order: #(_, key), ..) -> Ok(key)
+        _ -> Error(Nil)
+      }
+    })
+  reading(store, fn(store, open) {
+    list.filter_map(keys, expectation_in(store, open, _))
+  })
+}
+
+/// The listing of `id`, read from its head and first entry in one read,
+/// so its failures are the head's: the count and the last cause the
+/// record keeps, as PostgreSQL reads them from its row. The trigger is
+/// the first entry's, `None` when that entry holds none or does not
+/// decode.
+fn expectation_in(
+  store: Store,
+  open: Open,
+  id: String,
+) -> Result(Expectation, Nil) {
+  case rows.read(store.tables.rows, open.buffer, HeadKey(id, 0)) {
+    Ok(HeadRow(
+      head: port_types.Head(status: port_types.Pending, due: Some(due), ..) as head,
+      ..,
+    )) -> {
+      let trigger = case entries_in(store, open, id) {
+        [first, ..] ->
+          case entry.from_stored(first, wire.text()) {
+            Ok(entry.Entry(event: entry.Expected(trigger:, ..), ..)) ->
+              Some(trigger)
+            _ -> None
+          }
+        [] -> None
+      }
+      Ok(Expectation(
+        key: stored_key(id),
+        subject: head.subject,
+        trigger:,
+        recommend_by: due,
+        failures: head.failures,
+      ))
+    }
+    _ -> Error(Nil)
+  }
+}
+
 /// Every committed pending wake-up.
 pub fn wakes(store: Store) -> List(Wake) {
   reading(store, wakes_in)
@@ -1586,6 +1697,10 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
       use store, open <- within(tx)
       failed(store, open, job)
     },
+    postpone: fn(tx, job, failures) {
+      use store, open <- within(tx)
+      postpone(store, open, job, failures)
+    },
     set_aside: fn(tx, job, reason) {
       use store, open <- within(tx)
       set_aside(store, open, job, reason)
@@ -1729,6 +1844,66 @@ fn failed(store: Store, open: Open, job: Job) -> Result(Int, StoreError) {
           Ok(attempts + 1)
         }
         _ -> Ok(0)
+      }
+    }
+  }
+}
+
+/// Postpone a job as `failed` does after `failures` failures, without
+/// counting one.
+fn postpone(
+  store: Store,
+  open: Open,
+  job: Job,
+  failures: Int,
+) -> Result(Bool, StoreError) {
+  let until = later(store, failures)
+  case job {
+    WakeJob(wake:) -> {
+      use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
+      let key = wake_key(wake)
+      case rows.read(store.tables.rows, open.buffer, key) {
+        Ok(WakeRow(attempts:, ..)) -> {
+          put_wake(store, open, key, WakeRow(attempts, until))
+          Ok(True)
+        }
+        _ -> Ok(False)
+      }
+    }
+    NoticeJob(pending:) -> {
+      use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
+      case rows.read(store.tables.rows, open.buffer, NoticeKey(pending.id, 0)) {
+        Ok(NoticeRow(..) as row) -> {
+          rows.put(
+            open.buffer,
+            NoticeKey(pending.id, 0),
+            NoticeRow(..row, not_before: until),
+          )
+          case
+            rows.read(store.tables.rows, open.buffer, PendingKey(pending.id, 0))
+          {
+            Ok(_) ->
+              rows.put(
+                open.buffer,
+                PendingKey(pending.id, 0),
+                PendingRow(until),
+              )
+            Error(Nil) -> Nil
+          }
+          Ok(True)
+        }
+        _ -> Ok(False)
+      }
+    }
+    TriggerJob(submitted:) -> {
+      use Nil <- result.try(take(store, open, rows.TriggerLock(submitted.id)))
+      let key = TriggerKey(submitted.id, 0)
+      case rows.read(store.tables.rows, open.buffer, key) {
+        Ok(TriggerRow(..) as row) -> {
+          rows.put(open.buffer, key, TriggerRow(..row, not_before: until))
+          Ok(True)
+        }
+        _ -> Ok(False)
       }
     }
   }

@@ -2141,7 +2141,7 @@ pub fn an_occurrence_of_the_applications_own_is_never_a_delegate_test() {
       ),
     )
     |> proposing.hanging_from(
-      vocabulary.ParentOccurrence(proposing.key_of("order-1")),
+      vocabulary.FromOccurrence(proposing.key_of("order-1")),
     )
   let assert Ok(_) =
     world.in_tx(w, proposing.recommend_once(
@@ -2157,33 +2157,9 @@ pub fn an_occurrence_of_the_applications_own_is_never_a_delegate_test() {
   assert tool == "invoicer"
   assert world.all(w.db, "invoiced") == ["invoice 30"]
   assert decisions.return_of(judged) == None
-  // And an application cannot make a delegate: a proposal that hangs from
-  // a bundle is refused, since its release would run no tool.
-  let forged =
-    proposing.proposal(
-      trigger: Trigger(kind: "message", id: "order-1/invoice/1"),
-      about: world.ana,
-      context: Manifest(refs: [], renderer: "invoice-1"),
-      recommending: Recommendation(
-        output: IssueInvoice(30),
-        by: Rules("order-model", "1"),
-        explanation: RuleFired("order"),
-        signals: [],
-        reads: vocabulary.no_reads,
-      ),
-    )
-    |> proposing.hanging_from(
-      vocabulary.ParentBundle(proposing.key_of("order-1")),
-    )
-  assert world.in_tx(w, proposing.recommend(finance, _, forged))
-    == Error(decisions.ReservedParent(proposing.key_of("order-1")))
-  assert world.in_tx(w, proposing.recommend_once(
-      finance,
-      _,
-      key: "order-1/invoice/1",
-      proposal: forged,
-    ))
-    == Error(decisions.ReservedParent(proposing.key_of("order-1")))
+  // And an application cannot make a delegate: a proposal cannot hang
+  // from a bundle (`HangsFrom` has no bundle; the fixture
+  // a_proposal_hanging_from_a_bundle does not compile).
 }
 
 /// An item goes only to a delegate point the bundle point declares: an
@@ -4088,7 +4064,7 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
       key: proposing.key_of(key),
     ))
     == reserved
-  assert world.in_tx(w, decisions.withdraw_expectation(
+  assert world.in_tx(w, decisions.abandon(
       finance,
       _,
       key: proposing.key_of(key),

@@ -283,7 +283,7 @@ pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
             runtime.point(stuck, settled: runtime.nothing_follows),
             runtime.point(healthy, settled: runtime.nothing_follows),
           ],
-          work: fn(_) { Ok(Nil) },
+          work: fn(_) { Ok(runtime.Done) },
         ),
         batch: 2,
         poll: duration.milliseconds(20),
@@ -307,7 +307,7 @@ pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
       list.try_each(lab.numbers(1, 300), fn(n) {
-        jobs.submit(tx, "old-" <> int.to_string(n), "")
+        jobs.submit(tx, lab.key_of("old-" <> int.to_string(n)), "")
       })
     })
   // Claim each and count a failure: each backs off for an hour.
@@ -320,9 +320,9 @@ pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
     jobs.release(submitted)
   })
   let assert Ok(Nil) =
-    store.transaction(s, fn(tx) { jobs.submit(tx, "new", "") })
+    store.transaction(s, fn(tx) { jobs.submit(tx, lab.key_of("new"), "") })
   let assert Ok(Some(found)) = jobs.claim_trigger()
-  assert found.key == "new"
+  assert found.key == lab.key_of("new")
 }
 
 /// O6. A page of a validator's queue is the head of their whole queue.
@@ -470,3 +470,40 @@ fn resume(pid: process.Pid) -> Nil {
 
 @external(erlang, "decisions_otp_ffi", "mailbox")
 fn mailbox(pid: process.Pid) -> Int
+
+/// The listing of a key still expected reads its failures from the head
+/// it is listed under, as PostgreSQL reads them from the row, so a commit
+/// between two reads cannot list a count the head does not hold.
+pub fn an_expectation_is_listed_with_its_head_failures_test() {
+  let s = lab.start()
+  let port = store.port()
+  let assert Ok(Nil) =
+    store.transaction(s, fn(tx) {
+      port.append(
+        tx,
+        lab.key_of("pending-x"),
+        port_types.Head(
+          ..head("listed", port_types.Pending, [], Some(1000)),
+          failures: option.from_result(port_types.failures(
+            count: 2,
+            last: model.Raised("down"),
+          )),
+        ),
+        [
+          port_types.Stored(
+            seq: 1,
+            at: wire.from_milliseconds(1),
+            kind: "expected",
+            event: "{\"trigger\":{\"kind\":\"t\",\"id\":\"x\"}}",
+          ),
+        ],
+      )
+    })
+  let assert [listed] =
+    store.expectations(s, point: "listed", limit: 5, after: None)
+  assert listed.failures
+    == option.from_result(port_types.failures(
+      count: 2,
+      last: model.Raised("down"),
+    ))
+}

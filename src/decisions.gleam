@@ -53,8 +53,8 @@
 ////   two admissions about one subject run one after the other.
 //// - A recommender: `recommend_once`, the one door to a key, which writes
 ////   the key's expectation with its recommendation on a key that holds
-////   nothing; or, on an expected key, `attempt` and `settle`, and
-////   `withdraw_expectation` to end it.
+////   nothing; or, on an expected key, `work` (one delivery: `attempt`, the
+////   try outside any transaction, `settle`), and `Abandon` to end it.
 //// - A validator: `open`, `resume` (with a `Ticket`), `expand`, `note`,
 ////   `decide`, `review`, `withdraw`, `record_refusal`. On a bundle point
 ////   (`bundle_point`), `decide_bundle`, `reject_bundle`, `review_bundle`
@@ -97,11 +97,11 @@ import decisions/policy.{type Eligible, type Fault, type Policy, type Sample}
 import decisions/store.{type Port, type StoreError}
 import decisions/tries as budget
 import decisions/vocabulary.{
-  type Assessment, type Effect, type Fact, type Facts, type Item, type Manifest,
-  type Parent, type Reason, type Recommendation, type Ref, type Stop,
-  type Subject, type Surface, type Trigger, type Validator, type Verdict,
-  type Verdicts, Approve, ApproveOrReject, ApproveRejectOrCorrect, Correct,
-  Person, Ref, Refuse, Reject, Unsure,
+  type Assessment, type Effect, type Fact, type Facts, type HangsFrom, type Item,
+  type Manifest, type Parent, type Reason, type Recommendation, type Ref,
+  type Stop, type Subject, type Surface, type Trigger, type Validator,
+  type Verdict, type Verdicts, Approve, ApproveOrReject, ApproveRejectOrCorrect,
+  Correct, Person, Ref, Refuse, Reject, Unsure,
 }
 import decisions/wire.{type Codec}
 import gleam/bit_array
@@ -910,8 +910,8 @@ pub const return_tool = "return"
 
 /// Whether the occurrence is a delegate occurrence: one `take` recommended
 /// for an item a bundle handed over. Its parent says so, and nothing else
-/// does: only `take` records `ParentBundle`, which `recommend_once` and
-/// `settle` refuse and which no record written before hand-overs
+/// does: only `take` records `ParentBundle`, which no proposal can hang
+/// from (`HangsFrom`) and which no record written before hand-overs
 /// existed can hold. So no occurrence an application recommended, under
 /// whatever trigger kind and parent, is released without its tool.
 fn is_delegate(current: Occurrence(o)) -> Bool {
@@ -1042,11 +1042,13 @@ pub fn take(
         desk,
         tx,
         key,
-        proposal(
-          context: hand_over.context,
-          recommending: hand_over.recommendation,
-        )
-          |> hanging_from(parent),
+        Proposal(
+          ..proposal(
+            context: hand_over.context,
+            recommending: hand_over.recommendation,
+          ),
+          parent: Some(parent),
+        ),
         NewKey(expected:, decide_by: None),
         now,
       )
@@ -1123,7 +1125,7 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
         // No verb writes a delegate that began expired after its
         // expectation ended: `take` refuses an expected key and `settle` a
         // bundle parent. Named for exhaustiveness, unjudged, with how.
-        occurrence.Expired(ending.Withdrawn(_) as cause)
+        occurrence.Expired(ending.Abandoned(_) as cause)
         | occurrence.Expired(ending.GaveUp(_) as cause) ->
           sent(ReturnUnjudged(ending.describe(cause)))
         occurrence.Withdrawn(..) -> sent(ReturnUnjudged("withdrawn"))
@@ -1229,8 +1231,14 @@ pub fn asked_by(proposal: Proposal(o), requester: String) -> Proposal(o) {
   Proposal(..proposal, requester: Some(requester))
 }
 
-/// What the occurrence hangs from, so settling it can start what follows.
-pub fn hanging_from(proposal: Proposal(o), parent: Parent) -> Proposal(o) {
+/// What the occurrence hangs from, so settling it can start what follows:
+/// a run, or the occurrence that consulted this one. Only a hand-over
+/// hangs an occurrence from a bundle, so a proposal cannot.
+pub fn hanging_from(proposal: Proposal(o), parent: HangsFrom) -> Proposal(o) {
+  let parent = case parent {
+    vocabulary.FromRun(run:) -> vocabulary.ParentRun(run:)
+    vocabulary.FromOccurrence(id:) -> vocabulary.ParentOccurrence(id:)
+  }
   Proposal(..proposal, parent: Some(parent))
 }
 
@@ -1353,13 +1361,13 @@ pub type Refusal {
   /// The key's expectation ended before anything was recommended under it,
   /// with this cause: it lapsed at its own deadline by the store clock
   /// (`DeadlinePassed`; the instant is on the record), a newer event
-  /// superseded it (`Superseded`), the application withdrew it
-  /// (`Withdrawn`) or gave up on it (`GaveUp`, with the failure). Nothing
+  /// superseded it (`Superseded`), the application abandoned it
+  /// (`Abandoned`) or gave up on it (`GaveUp`, with the failure). Nothing
   /// can be decided under the key. Nothing was written. `read` and every
   /// verb that needs an occurrence refuse such a key this way. A runtime
   /// drops the job as done.
   EndedBefore(cause: ending.ExpiryCause)
-  /// `attempt`, `settle` or `withdraw_expectation` on a key nothing
+  /// `attempt`, `settle` or `work` on a key nothing
   /// expects: it holds nothing. Its expectation may not be visible yet
   /// (its transaction has not committed), so a runtime delivers the job
   /// again after a backoff, and sets it aside once the attempts are used.
@@ -1378,11 +1386,9 @@ pub type Refusal {
   /// hand-over's own occurrence, such as a key the application expected
   /// at the delegate point itself; `point` then names that point.
   KeyTaken(point: String)
-  /// `recommend_once` or `settle` was given a proposal that hangs from
-  /// a bundle (`vocabulary.ParentBundle`): the parent of a delegate
-  /// occurrence, which only `take` recommends. `expect`, `attempt`,
-  /// `settle` and `withdraw_expectation` refuse a delegate occurrence's key
-  /// the same way: it belongs to its hand-over.
+  /// `expect`, `attempt` or `settle` was given the key of a delegate
+  /// occurrence, which hangs from the bundle that handed it an item: the
+  /// key belongs to its hand-over, and only `take` recommends it.
   ReservedParent(bundle: Key)
   /// `recommend_once` or `settle` was given reads
   /// that give one read two contents: on the recommendation, across it and
@@ -1639,7 +1645,7 @@ pub fn describe(refusal: Refusal) -> String {
     ContradictoryReads(two:) ->
       "the reads give " <> two.name <> "(" <> two.argument <> ") two contents"
     ReservedParent(bundle:) ->
-      "only a hand-over hangs an occurrence from the bundle "
+      "the key belongs to a hand-over from the bundle "
       <> keys.to_string(bundle)
     EndedBefore(cause:) ->
       "ended before it was recommended: " <> ending.describe(cause)
@@ -1788,7 +1794,7 @@ pub fn recommend_once(
 pub type Once(output) {
   /// The key's occurrence: the one just recommended, or the one the same
   /// trigger already made. It began expired when it came after a lapse,
-  /// a withdrawal or a give-up: read its status.
+  /// an abandon or a give-up: read its status.
   OnceRecommended(Occurrence(output))
   /// The key's expectation ended before anything was recommended, with
   /// this cause.
@@ -1811,24 +1817,12 @@ pub fn once_occurrence(once: Once(o)) -> Result(Occurrence(o), Refusal) {
 /// checked: they hang from the bundle by design, and their reads are the
 /// bundle's, which this check passed when the bundle was recommended.
 fn own_proposal(proposal: Proposal(o)) -> Result(Nil, Refusal) {
-  use Nil <- result.try(own_parent(proposal))
   let recommendation = proposal.recommendation
   // The stages that abstained read first, as the export orders them.
   vocabulary.abstained(recommendation.explanation)
   |> list.map(fn(stage) { stage.reads })
   |> list.append([recommendation.reads])
   |> one_content_each
-}
-
-/// A proposal an application recommends hangs from no bundle: that parent
-/// makes a delegate occurrence, which is the library's to recommend.
-fn own_parent(proposal: Proposal(o)) -> Result(Nil, Refusal) {
-  case proposal.parent {
-    Some(vocabulary.ParentBundle(id:)) -> Error(ReservedParent(bundle: id))
-    Some(vocabulary.ParentRun(_))
-    | Some(vocabulary.ParentOccurrence(_))
-    | None -> Ok(Nil)
-  }
 }
 
 /// A record that has not begun may still be expected or attempted: it has
@@ -1969,6 +1963,12 @@ pub fn expectation(
   Expectation(trigger:, subject:, recommend_by:, decide_by: None, tries:)
 }
 
+/// The tries an expectation allows before it gives up. A runtime that
+/// bounds a key's deliveries reads them to refuse a bound below them.
+pub fn expectation_tries(expectation: Expectation) -> Tries {
+  expectation.tries
+}
+
 /// The decision deadline the occurrence that follows is given: one bound
 /// of its effective deadline, with the point's validity counted from the
 /// recommendation and the proposal's own. A `recommend_by` later than it
@@ -1989,7 +1989,7 @@ pub type Standing(output) {
   /// may try, as this numbered attempt.
   Open(Attempt)
   /// The recommendation exists, and this is the first and only one. It
-  /// began expired when it came after a lapse, a withdrawal or a give-up:
+  /// began expired when it came after a lapse, an abandon or a give-up:
   /// read its status. Nothing is recommended after a supersession.
   Recommended(Occurrence(output))
   /// The expectation ended before anything was recommended, with this
@@ -2017,6 +2017,16 @@ pub fn attempt_number(attempt: Attempt) -> Int {
   attempt.number
 }
 
+/// The key the try is a try of.
+pub fn attempt_key(attempt: Attempt) -> Key {
+  attempt.key
+}
+
+/// The name of the point whose key the try is a try of.
+pub fn attempt_point(attempt: Attempt) -> String {
+  attempt.point
+}
+
 /// When the try's expectation lapses: its `recommend_by` as the store
 /// resolved it.
 pub fn attempt_due(attempt: Attempt) -> Timestamp {
@@ -2034,11 +2044,14 @@ pub type Outcome(output) {
   /// It failed, and the application will not try again, whatever tries
   /// are left: the expectation ends `GaveUp` with this failure, kept on the
   /// ending whether or not the try was fresh. Use it to stop early when a
-  /// try that holds an `Attempt` fails; the last try's `Failed` ends the
-  /// expectation the same way. Use `withdraw_expectation` to stop without a try, such
-  /// as when the trigger no longer matters. A caller holding a failure who
-  /// withdraws instead loses it: the withdrawal keeps only its reason.
+  /// try fails; the last try's `Failed` ends the expectation the same way.
   GaveUp(Failure)
+  /// The application stops trying for a reason that is no failure (the
+  /// input is gone, the trigger no longer matters, its job was set aside):
+  /// the expectation ends `Abandoned(reason)`, whether or not the try was
+  /// fresh, and no failed attempt is written. A caller holding a failure
+  /// settles `GaveUp(failure)` instead, so the record says why.
+  Abandon(reason: String)
 }
 
 /// Expect a recommendation under `key`, in the transaction that receives
@@ -2220,17 +2233,17 @@ pub fn attempt(
 /// fresh when its number is the count plus one, stale otherwise (an older
 /// try, or a newer one from a transaction that rolled back).
 ///
-/// | The key | `Recommend` | `Failed` | `GaveUp` |
-/// | --- | --- | --- | --- |
-/// | open | recorded, the policy runs: `Recommended` | fresh: the attempt is written, `Open(count + 2)`; stale: nothing, `Open(count + 1)` | fresh: the attempt and the ending; stale: the ending only; `Ended(GaveUp(failure))`, one notice |
-/// | open, the fresh try is the last of its tries | the same | fresh: the attempt and the ending, `Ended(GaveUp(failure))`, one notice; stale: nothing, `Open(count + 1)` | the same |
-/// | open, `recommend_by` passed, expiry not written | the expiry, then the recommendation, which starts `Expired(DeadlinePassed)` | the expiry: `Ended(DeadlinePassed)` | the same |
-/// | lapsed, withdrawn or given up | recorded, starts `Expired(cause)`: no policy, no second notice | nothing: `Ended(cause)` | nothing |
-/// | superseded | nothing: `Ended(Superseded(event))` | nothing | nothing |
-/// | recommended | nothing: `Recommended(the first)` | nothing | nothing |
+/// | The key | `Recommend` | `Failed` | `GaveUp` | `Abandon` |
+/// | --- | --- | --- | --- | --- |
+/// | open | recorded, the policy runs: `Recommended` | fresh: the attempt is written, `Open(count + 2)`; stale: nothing, `Open(count + 1)` | fresh: the attempt and the ending; stale: the ending only; `Ended(GaveUp(failure))`, one notice | fresh or stale: the ending only, `Ended(Abandoned(reason))`, one notice |
+/// | open, the fresh try is the last of its tries | the same | fresh: the attempt and the ending, `Ended(GaveUp(failure))`, one notice; stale: nothing, `Open(count + 1)` | the same | the same |
+/// | open, `recommend_by` passed, expiry not written | the expiry, then the recommendation, which starts `Expired(DeadlinePassed)` | the expiry: `Ended(DeadlinePassed)` | the same | the same |
+/// | lapsed, abandoned or given up | recorded, starts `Expired(cause)`: no policy, no second notice | nothing: `Ended(cause)` | nothing | nothing |
+/// | superseded | nothing: `Ended(Superseded(event))` | nothing | nothing | nothing |
+/// | recommended | nothing: `Recommended(the first)` | nothing | nothing | nothing |
 ///
 /// The number never matters for `Recommend`: the first recommendation is
-/// the only one; one that comes after a lapse, a withdrawal or a give-up
+/// the only one; one that comes after a lapse, an abandon or a give-up
 /// is kept inert, and one that comes after a supersession is not recorded.
 /// The occurrence's trigger and subject are the expectation's. An attempt
 /// of another point is refused `UnknownOccurrence`.
@@ -2247,6 +2260,7 @@ pub fn settle(
   use Nil <- result.try(case outcome {
     Recommend(proposal) -> own_proposal(proposal)
     Failed(failure) | GaveUp(failure) -> one_content_each([failure.reads])
+    Abandon(_) -> Ok(Nil)
   })
   let key = attempt.key
   use #(entries, now) <- result.try(fetch(desk, tx, key))
@@ -2299,51 +2313,109 @@ pub fn settle(
               write([failed(failure), entry.Expired(ending.GaveUp(failure))])
             False -> write([entry.Expired(ending.GaveUp(failure))])
           }
+        Abandon(reason:), None, False ->
+          write([entry.Expired(ending.Abandoned(reason:))])
       }
     }
   }
 }
 
-/// End the key's expectation now, with the application's reason, and
-/// admit its settlement notice: `Ended(Withdrawn(reason))`. It needs no
-/// `Attempt` and keeps no failure: to stop after a try that failed, settle
-/// that try `GaveUp(failure)` instead, so the record says why. A
-/// recommendation that comes after is kept and starts expired, as after a
-/// lapse. A key already recommended or ended answers its standing and
-/// writes nothing; one whose `recommend_by` passed lapses instead. A key
-/// nothing expects is refused `NotExpected`. (`withdraw` takes back a held
-/// occurrence.)
-pub fn withdraw_expectation(
+/// One delivery of an expected key (ADR 0101): take the key's try in one
+/// transaction (`attempt`), run `try` outside any transaction, and settle
+/// what it answered in another (`settle`), and answer where the key
+/// stands. `in` runs a body in a transaction of the store's; the two
+/// bodies never share one, so the model call holds no lock. A key that is
+/// not open (recommended, ended, superseded) answers its standing and
+/// `try` does not run; a key nothing expects is refused `NotExpected`, and
+/// a delivery should retry while the expectation may not have committed.
+///
+/// `Open(next)` is an answer, not a failure: the try failed and another
+/// may follow, so a job queue delivers it again after a backoff, without
+/// counting it against the job's own attempts: the expectation's tries
+/// end the key, `GaveUp` with the last failure. When the queue gives up on
+/// the job for another reason, `abandon` the key with that reason, so it
+/// ends with one notice.
+///
+/// `work` is for a try that runs outside any transaction, such as a model
+/// call. A step whose output must be kept in the transaction that settles
+/// it (`decisions_fabric.outcome`, which keeps a run's reads as evidence)
+/// takes the try and settles it there itself, with `expect` or `attempt`
+/// and `settle`.
+pub fn work(
+  desk: Desk(o, k, tx),
+  in run: fn(fn(tx) -> Result(Standing(o), Refusal)) ->
+    Result(Standing(o), Refusal),
+  key key: Key,
+  try try: fn(Attempt) -> Outcome(o),
+) -> Result(Standing(o), Refusal) {
+  case run(attempt(desk, _, key:)) {
+    Ok(Open(taken)) -> {
+      let outcome = try(taken)
+      run(settle(desk, _, attempt: taken, with: outcome))
+    }
+    other -> other
+  }
+}
+
+/// End the open expectation under `key` with `reason` (ADR 0101): its try
+/// is taken (`attempt`) and settled `Abandon(reason)`, in the caller's
+/// transaction, so the key ends `Abandoned(reason)` with one notice. A key
+/// that is not open answers its standing and writes nothing; a key nothing
+/// expects is refused `NotExpected`. A runtime calls it when it gives up on
+/// a key's job, so the expectation does not lapse without a trace.
+pub fn abandon(
   desk: Desk(o, k, tx),
   tx: tx,
   key key: Key,
   reason reason: String,
 ) -> Result(Standing(o), Refusal) {
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
-  case occurrence.fold(key, entries) {
-    Ok(found) ->
-      mine(desk, found)
-      |> result.try(fn(found) {
-        not_handed_over(found) |> result.replace(Recommended(found))
-      })
-    Error(occurrence.NoEntries) -> Error(NotExpected)
-    Error(occurrence.NoRecommendation) -> Error(not_a_record())
-    Error(occurrence.NotYet(pending)) ->
-      case pending.ended, occurrence.pending_has_lapsed(pending, now) {
-        Some(cause), _ -> Ok(Ended(cause))
-        None, True -> lapse(desk, tx, key, entries, pending, now)
-        None, False ->
-          write_pending(
-            desk,
-            tx,
-            key,
-            entries,
-            Some(pending),
-            [entry.Expired(ending.Withdrawn(reason:))],
-            now,
-          )
-          |> result.map(standing_of(key, _))
-      }
+  case attempt(desk, tx, key:) {
+    Ok(Open(taken)) -> settle(desk, tx, attempt: taken, with: Abandon(reason))
+    other -> other
+  }
+}
+
+/// Why `admit` admitted nothing: the desk refused, or `enqueue` failed
+/// with the runtime's own error, kept as its type. Either way the
+/// transaction is to roll back.
+pub type AdmitError(e) {
+  AdmitRefused(refusal: Refusal)
+  EnqueueFailed(error: e)
+}
+
+/// Admit a trigger under `key`, in the transaction that learnt of it
+/// (ADR 0101): `expect` the key, and run `enqueue`, in the same
+/// transaction, only when the key was not expected before and is open
+/// now, so a job queue holds at most one job per key and every job has an
+/// expectation. Answers where the key stands. A refusal of `expect`
+/// (`AdmitRefused`) or an error of `enqueue` (`EnqueueFailed`) fails the
+/// transaction, and nothing is admitted.
+///
+/// Safe to repeat: a key already expected, recommended or ended runs no
+/// `enqueue`, and `expect` still applies an earlier deadline.
+pub fn admit(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: Key,
+  expectation expectation: Expectation,
+  enqueue enqueue: fn() -> Result(Nil, e),
+) -> Result(Standing(o), AdmitError(e)) {
+  // `attempt` locks the key, whether it exists or not, and refuses a key
+  // nothing expects without writing.
+  use new <- result.try(case attempt(desk, tx, key:) {
+    Error(NotExpected) -> Ok(True)
+    Error(refusal) -> Error(AdmitRefused(refusal))
+    Ok(_) -> Ok(False)
+  })
+  use standing <- result.try(
+    expect(desk, tx, key:, expectation:) |> result.map_error(AdmitRefused),
+  )
+  case new, standing {
+    True, Open(_) ->
+      enqueue()
+      |> result.replace(standing)
+      |> result.map_error(EnqueueFailed)
+    _, _ -> Ok(standing)
   }
 }
 

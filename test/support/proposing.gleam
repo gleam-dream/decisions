@@ -10,7 +10,7 @@
 import decisions.{type Desk, type Key, type Proposal, type Refusal}
 import decisions/occurrence.{type Occurrence}
 import decisions/vocabulary.{
-  type Manifest, type Parent, type Recommendation, type Subject, type Trigger,
+  type HangsFrom, type Manifest, type Recommendation, type Subject, type Trigger,
 }
 import gleam/result
 import gleam/time/duration
@@ -41,7 +41,7 @@ pub fn asked_by(proposed: Proposed(o), requester: String) -> Proposed(o) {
   )
 }
 
-pub fn hanging_from(proposed: Proposed(o), parent: Parent) -> Proposed(o) {
+pub fn hanging_from(proposed: Proposed(o), parent: HangsFrom) -> Proposed(o) {
   Proposed(
     ..proposed,
     proposal: decisions.hanging_from(proposed.proposal, parent),

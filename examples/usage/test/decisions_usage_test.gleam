@@ -118,6 +118,14 @@ pub fn a_classifier_down_for_good_gives_the_key_up_test() {
   assert again == down
 }
 
+pub fn a_line_with_nothing_to_refund_abandons_its_key_test() {
+  assert expect_then_recommend.run_refunded()
+    == [
+      Ok(decisions.Ended(ending.Abandoned("the fee was already refunded"))),
+      Ok(decisions.Ended(ending.Abandoned("the fee was already refunded"))),
+    ]
+}
+
 pub fn a_draft_expires_when_its_own_window_closes_test() {
   assert deadline_per_occurrence.run() == #(True, "expired")
 }

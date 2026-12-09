@@ -1,5 +1,5 @@
 //// Evidence for the expectation verbs (`expect`,
-//// `attempt`, `settle`, `withdraw_expectation`), scenarios S01-S18 of
+//// `attempt`, `settle` with every outcome, `Abandon` among them), scenarios S01-S18 of
 //// ADR 0094. Each test name starts with its scenario id. The settle rule
 //// table is checked cell by cell in expectation_rule_table_test, and what
 //// it could break in expectation_late_test.
@@ -116,8 +116,8 @@ fn settle(
   world.in_tx(w, decisions.settle(desk(), _, attempt: a, with: outcome))
 }
 
-fn withdraw(w: World, reason: String) {
-  world.in_tx(w, decisions.withdraw_expectation(
+fn abandon(w: World, reason: String) {
+  world.in_tx(w, decisions.abandon(
     desk(),
     _,
     key: proposing.key_of(key),
@@ -352,7 +352,7 @@ pub fn s04_a_decided_by_past_the_year_9999_is_refused_test() {
 pub fn s04_a_bad_deadline_on_an_ended_key_is_refused_not_ended_test() {
   let w = world.new()
   let _ = open15(w)
-  let assert Ok(Ended(_)) = withdraw(w, "moot")
+  let assert Ok(Ended(_)) = abandon(w, "moot")
   assert expect(w, expectation(decisions.At(year_10000())))
     == Error(decisions.BadDeadline)
 }
@@ -552,8 +552,8 @@ pub fn s07_on_a_recommended_key_the_subject_decides_test() {
 pub fn s07_on_an_ended_key_it_answers_ended_and_writes_nothing_test() {
   let w = world.new()
   let _ = open15(w)
-  let assert Ok(Ended(ending.Withdrawn("moot"))) = withdraw(w, "moot")
-  let assert Ok(Ended(ending.Withdrawn("moot"))) =
+  let assert Ok(Ended(ending.Abandoned("moot"))) = abandon(w, "moot")
+  let assert Ok(Ended(ending.Abandoned("moot"))) =
     expect(w, expectation(decisions.Within(minutes(1))))
   assert kinds(w) == ["expected", "expired"]
   assert notices(w) == 1
@@ -579,8 +579,8 @@ pub fn s07_another_trigger_on_an_ended_key_answers_the_ending_test() {
     )
   let w = world.new()
   let _ = open15(w)
-  let assert Ok(Ended(_)) = withdraw(w, "moot")
-  assert expect(w, other_trigger) == Ok(Ended(ending.Withdrawn("moot")))
+  let assert Ok(Ended(_)) = abandon(w, "moot")
+  assert expect(w, other_trigger) == Ok(Ended(ending.Abandoned("moot")))
   assert expect(w, other_subject)
     == Error(decisions.ExpectedOtherwise(trigger: m1, subject: ana))
   assert kinds(w) == ["expected", "expired"]
@@ -849,21 +849,21 @@ pub fn s13_superseded_in_flight_gave_up_writes_nothing_test() {
 pub fn s14_withdraw_admits_one_notice_and_ends_test() {
   let w = world.new()
   let a = open15(w)
-  let assert Ok(Ended(ending.Withdrawn("customer left"))) =
-    withdraw(w, "customer left")
+  let assert Ok(Ended(ending.Abandoned("customer left"))) =
+    abandon(w, "customer left")
   assert kinds(w) == ["expected", "expired"]
   assert notices(w) == 1
   assert wake_times(w) == []
   // Withdraw twice: the second writes nothing.
-  let assert Ok(Ended(ending.Withdrawn("customer left"))) =
-    withdraw(w, "another reason")
+  let assert Ok(Ended(ending.Abandoned("customer left"))) =
+    abandon(w, "another reason")
   assert kinds(w) == ["expected", "expired"]
   assert notices(w) == 1
   // settle(Recommend) after is kept, late: it starts expired with the
-  // withdrawal as its cause, and no second notice.
+  // abandon as its cause, and no second notice.
   let assert Ok(Recommended(occ)) =
     settle(w, a, Recommend(proposing.bare(proposal())))
-  assert occ.status == occurrence.Expired(ending.Withdrawn("customer left"))
+  assert occ.status == occurrence.Expired(ending.Abandoned("customer left"))
   // recommend_once after finds that occurrence and writes nothing.
   let assert Ok(again) =
     world.in_tx(w, proposing.recommend_once(
@@ -878,22 +878,23 @@ pub fn s14_withdraw_admits_one_notice_and_ends_test() {
   invariants(w)
 }
 
-/// A recommendation after a withdrawal comes from a try taken before it,
+/// A recommendation after an abandon comes from a try taken before it,
 /// and is kept late; `recommend_once` on the ended key writes nothing.
-pub fn s14_a_try_settled_after_a_withdrawal_is_kept_late_test() {
+pub fn s14_a_try_settled_after_an_abandon_is_kept_late_test() {
   let w = world.new()
   let a = open15(w)
-  let assert Ok(Ended(_)) = withdraw(w, "customer left")
-  assert world.in_tx(w, proposing.recommend_once(
+  let assert Ok(Ended(_)) = abandon(w, "customer left")
+  assert world.in_tx(w, decisions.recommend_once(
       desk(),
       _,
-      key:,
-      proposal: proposal(),
+      key: proposing.key_of(key),
+      expectation: expectation(decisions.Within(minutes(15))),
+      proposal: proposing.bare(proposal()),
     ))
-    == Error(decisions.EndedBefore(ending.Withdrawn("customer left")))
+    == Ok(decisions.OnceEnded(ending.Abandoned("customer left")))
   let assert Ok(Recommended(occ)) =
     settle(w, a, Recommend(proposing.bare(proposal())))
-  assert occ.status == occurrence.Expired(ending.Withdrawn("customer left"))
+  assert occ.status == occurrence.Expired(ending.Abandoned("customer left"))
   assert kinds(w) == ["expected", "expired", "recommended"]
   assert notices(w) == 1
   invariants(w)
@@ -905,13 +906,13 @@ pub fn s14_withdraw_on_a_recommended_key_answers_recommended_test() {
   let assert Ok(Recommended(_)) =
     settle(w, a, Recommend(proposing.bare(proposal())))
   let written = kinds(w)
-  let assert Ok(Recommended(_)) = withdraw(w, "moot")
+  let assert Ok(Recommended(_)) = abandon(w, "moot")
   assert kinds(w) == written
 }
 
 pub fn s14_withdraw_on_an_empty_key_is_not_expected_test() {
   let w = world.new()
-  assert withdraw(w, "moot") == Error(decisions.NotExpected)
+  assert abandon(w, "moot") == Error(decisions.NotExpected)
   assert kinds(w) == []
 }
 
@@ -919,7 +920,7 @@ pub fn s14_withdraw_on_a_lapsed_key_lapses_instead_test() {
   let w = world.new()
   let _ = open15(w)
   world.at(w, minutes(20))
-  let assert Ok(Ended(DeadlinePassed)) = withdraw(w, "moot")
+  let assert Ok(Ended(DeadlinePassed)) = abandon(w, "moot")
   assert kinds(w) == ["expected", "expired"]
   assert notices(w) == 1
 }
@@ -928,7 +929,7 @@ pub fn s14_settle_failed_then_withdraw_test() {
   let w = world.new()
   let a = open15(w)
   let _ = opened(settle(w, a, failed()))
-  let assert Ok(Ended(ending.Withdrawn("moot"))) = withdraw(w, "moot")
+  let assert Ok(Ended(ending.Abandoned("moot"))) = abandon(w, "moot")
   assert kinds(w) == ["expected", "attempt_failed", "expired"]
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert list.length(pending.attempts) == 1
@@ -937,8 +938,8 @@ pub fn s14_settle_failed_then_withdraw_test() {
 pub fn s14_withdraw_then_settle_failed_writes_nothing_test() {
   let w = world.new()
   let a = open15(w)
-  let assert Ok(Ended(_)) = withdraw(w, "moot")
-  let assert Ok(Ended(ending.Withdrawn("moot"))) = settle(w, a, failed())
+  let assert Ok(Ended(_)) = abandon(w, "moot")
+  let assert Ok(Ended(ending.Abandoned("moot"))) = settle(w, a, failed())
   assert kinds(w) == ["expected", "expired"]
 }
 
@@ -948,7 +949,7 @@ pub fn s14_withdraw_in_a_transaction_that_rolls_back_leaves_it_open_test() {
   let assert Error(Nil) =
     world.in_tx(w, fn(tx) {
       let assert Ok(Ended(_)) =
-        decisions.withdraw_expectation(
+        decisions.abandon(
           desk(),
           tx,
           key: proposing.key_of(key),
@@ -989,15 +990,15 @@ pub fn s15_a_stale_gave_up_ends_without_an_attempt_test() {
 }
 
 /// a give-up is its own cause, told apart from an application's
-/// withdrawal whatever reason that gives.
-pub fn s15_a_give_up_is_told_apart_from_a_withdrawal_test() {
+/// abandon whatever reason that gives.
+pub fn s15_a_give_up_is_told_apart_from_an_abandon_test() {
   let w = world.new()
   let _ = open15(w)
-  let assert Ok(Ended(by_app)) = withdraw(w, "gave up after attempt 1")
+  let assert Ok(Ended(by_app)) = abandon(w, "gave up after attempt 1")
   let w2 = world.new()
   let a = open15(w2)
   let assert Ok(Ended(by_settle)) = settle(w2, a, gave_up())
-  assert by_app == ending.Withdrawn("gave up after attempt 1")
+  assert by_app == ending.Abandoned("gave up after attempt 1")
   assert by_settle == ending.GaveUp(gave_up_failure())
 }
 
@@ -1068,7 +1069,7 @@ pub fn s17_another_points_desk_cannot_touch_the_key_test() {
       key: proposing.key_of(key),
     ))
     == taken
-  assert world.in_tx(w, decisions.withdraw_expectation(
+  assert world.in_tx(w, decisions.abandon(
       other_desk(),
       _,
       key: proposing.key_of(key),
@@ -1146,14 +1147,15 @@ pub fn recommend_once_on_an_expected_key_is_its_redelivery_test() {
   // The expectation's own redelivery still finds it open.
   let assert Ok(Open(_)) = expect(w, expectation(decisions.Within(minutes(15))))
   // Ended or recommended, the key still has an expectation.
-  let _ = withdraw(w, "moot")
-  assert world.in_tx(w, proposing.recommend_once(
+  let _ = abandon(w, "moot")
+  assert world.in_tx(w, decisions.recommend_once(
       desk(),
       _,
-      key:,
-      proposal: proposal(),
+      key: proposing.key_of(key),
+      expectation: expectation(decisions.Within(minutes(15))),
+      proposal: proposing.bare(proposal()),
     ))
-    == Error(decisions.EndedBefore(ending.Withdrawn("moot")))
+    == Ok(decisions.OnceEnded(ending.Abandoned("moot")))
 }
 
 /// An entry is stamped when the desk wrote it, also an expiry written late

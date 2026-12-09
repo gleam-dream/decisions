@@ -6,7 +6,7 @@ import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{AnyoneHolding, Never, OwnAct, Proceed, When}
 import decisions/vocabulary.{
-  type Manifest, Agent, ApproveRejectOrCorrect, ParentRun, Recommendation,
+  type Manifest, Agent, ApproveRejectOrCorrect, FromRun, Recommendation,
   RunAnswer, Trigger,
 }
 import decisions/wire
@@ -98,7 +98,7 @@ pub fn draft(
             signals: [],
           ),
         )
-          |> proposing.hanging_from(ParentRun(run)),
+          |> proposing.hanging_from(FromRun(run)),
       )
     })
   drafted

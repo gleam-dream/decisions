@@ -2,9 +2,9 @@
 //// after its recommendation (`Ending`).
 ////
 //// An expectation ends one of five ways: it is recommended, or it lapses
-//// (`DeadlinePassed`), is superseded (`Superseded`), withdrawn
-//// (`Withdrawn`) or given up (`GaveUp`). The last four are expiry causes.
-//// A recommendation that came after a lapse, a withdrawal or a give-up is
+//// (`DeadlinePassed`), is superseded (`Superseded`), abandoned
+//// (`Abandoned`) or given up (`GaveUp`). The last four are expiry causes.
+//// A recommendation that came after a lapse, an abandon or a give-up is
 //// kept on the record, and the occurrence it began is `Expired` with that
 //// cause. An occurrence that began can still expire: its validity passes
 //// (`DeadlinePassed`), a newer event supersedes it (`Superseded`), or its
@@ -33,9 +33,9 @@ pub type ExpiryCause {
   /// A delegate occurrence whose bundle settled first (`decisions.recall`):
   /// nobody needs its judgment any more, and it returns nothing.
   Recalled
-  /// The application ended the expectation before anything was
-  /// recommended, with its reason.
-  Withdrawn(reason: String)
+  /// A try settled `Abandon(reason)`: the application stopped trying for
+  /// a reason that is no failure, before anything was recommended.
+  Abandoned(reason: String)
   /// A try failed and no other follows: the last of the expectation's
   /// tries failed, or the application gave up early. The failure is the
   /// one it ended on, kept on the ending whether or not a failed attempt
@@ -46,15 +46,15 @@ pub type ExpiryCause {
 /// How a record ended by expiry, as its head keeps it.
 ///
 /// Each stage admits only some causes, and `admits` says which:
-/// `Withdrawn` and `GaveUp` end only an expectation, `Recalled` ends only
+/// `Abandoned` and `GaveUp` end only an expectation, `Recalled` ends only
 /// an occurrence, and `DeadlinePassed` and `Superseded` end either. The
 /// fold writes no other pair, `decoder` refuses one, and an adapter's head
 /// holds an ending exactly when its status is `Expired`. One cause type
 /// serves both stages (ADR 0092 says why).
 pub type Ending {
   /// The expectation ended before anything was recommended: it lapsed, was
-  /// withdrawn, given up or superseded. A recommendation that came after a
-  /// lapse, a withdrawal or a give-up is kept, and the occurrence it began
+  /// abandoned, given up or superseded. A recommendation that came after a
+  /// lapse, an abandon or a give-up is kept, and the occurrence it began
   /// is `Expired` with this cause. A supersession admits none: a record
   /// with a recommendation after its supersession does not fold.
   BeforeRecommendation(cause: ExpiryCause)
@@ -69,18 +69,18 @@ pub fn admits(ending: Ending) -> Bool {
   case ending {
     BeforeRecommendation(cause: DeadlinePassed)
     | BeforeRecommendation(cause: Superseded(_))
-    | BeforeRecommendation(cause: Withdrawn(_))
+    | BeforeRecommendation(cause: Abandoned(_))
     | BeforeRecommendation(cause: GaveUp(_))
     | AfterRecommendation(cause: DeadlinePassed)
     | AfterRecommendation(cause: Superseded(_))
     | AfterRecommendation(cause: Recalled) -> True
     BeforeRecommendation(cause: Recalled)
-    | AfterRecommendation(cause: Withdrawn(_))
+    | AfterRecommendation(cause: Abandoned(_))
     | AfterRecommendation(cause: GaveUp(_)) -> False
   }
 }
 
-/// Tagged `deadline`, `superseded`, `recalled`, `withdrawn` or `gave_up`.
+/// Tagged `deadline`, `superseded`, `recalled`, `abandoned` or `gave_up`.
 /// A give-up keeps its failure as a failed attempt does: the cause under
 /// `failure`, then `evidence` and `reads`.
 pub fn cause_to_json(cause: ExpiryCause) -> Json {
@@ -89,8 +89,8 @@ pub fn cause_to_json(cause: ExpiryCause) -> Json {
     Superseded(event:) ->
       wire.tagged("superseded", [#("event", json.string(event))])
     Recalled -> wire.tagged("recalled", [])
-    Withdrawn(reason:) ->
-      wire.tagged("withdrawn", [#("reason", json.string(reason))])
+    Abandoned(reason:) ->
+      wire.tagged("abandoned", [#("reason", json.string(reason))])
     GaveUp(failure:) ->
       wire.tagged("gave_up", [
         #("failure", model.cause_to_json(failure.cause)),
@@ -110,9 +110,9 @@ pub fn cause_decoder() -> Decoder(ExpiryCause) {
       use event <- decode.field("event", decode.string)
       decode.success(Superseded(event:))
     }
-    "withdrawn" -> {
+    "abandoned" -> {
       use reason <- decode.field("reason", decode.string)
-      decode.success(Withdrawn(reason:))
+      decode.success(Abandoned(reason:))
     }
     "gave_up" -> {
       use cause <- decode.field("failure", model.cause_decoder())
@@ -164,7 +164,7 @@ pub fn describe(cause: ExpiryCause) -> String {
     DeadlinePassed -> "its deadline passed"
     Superseded(event:) -> "superseded by " <> event
     Recalled -> "recalled by its bundle"
-    Withdrawn(reason:) -> "withdrawn: " <> reason
+    Abandoned(reason:) -> "abandoned: " <> reason
     GaveUp(failure:) -> "gave up: " <> model.describe(failure.cause)
   }
 }

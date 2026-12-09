@@ -18,6 +18,7 @@ import gleam/erlang/process.{type Pid}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
 import support/policies
@@ -166,7 +167,7 @@ pub fn recommend(
       )
     other -> other
   }
-  case standing {
+  let standing = case standing {
     Error(decisions.NotExpected) ->
       decisions.recommend_once(
         desk,
@@ -180,10 +181,18 @@ pub fn recommend(
         ),
         proposal:,
       )
-      |> result.try(decisions.once_occurrence)
+      |> result.map(fn(once) {
+        case once {
+          decisions.OnceRecommended(known) -> decisions.Recommended(known)
+          decisions.OnceEnded(cause) -> decisions.Ended(cause)
+        }
+      })
+    other -> other
+  }
+  case standing {
     Ok(decisions.Recommended(known)) -> Ok(known)
-    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
-    Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
+    Ok(other) ->
+      panic as { "lab.recommend left no occurrence: " <> string.inspect(other) }
     Error(refusal) -> Error(refusal)
   }
 }
