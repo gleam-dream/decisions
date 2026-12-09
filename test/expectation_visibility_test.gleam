@@ -136,7 +136,7 @@ pub fn every_ending_is_on_the_head_test() {
   // The failed attempts and the last one's cause are one value, so a
   // head cannot hold a count without a cause or a cause without a count.
   assert head(memory, "gave-up").failures
-    == Some(store.Failures(count: 1, last: model.Declined("no")))
+    == option.from_result(store.failures(count: 1, last: model.Declined("no")))
   assert head(memory, "lapsed").failures == None
   assert ended(memory, "lapsed") == Some(BeforeRecommendation(DeadlinePassed))
   let assert Some(BeforeRecommendation(Superseded(_))) =

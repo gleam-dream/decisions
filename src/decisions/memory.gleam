@@ -481,15 +481,23 @@ fn head_to_json(head: Head) -> Json {
 
 fn failures_to_json(failures: store.Failures) -> Json {
   json.object([
-    #("count", json.int(failures.count)),
-    #("last", model.cause_to_json(failures.last)),
+    #("count", json.int(store.failure_count(failures))),
+    #("last", model.cause_to_json(store.last_failure(failures))),
   ])
 }
 
 fn failures_decoder() -> Decoder(store.Failures) {
   use count <- decode.field("count", decode.int)
   use last <- decode.field("last", model.cause_decoder())
-  decode.success(store.Failures(count:, last:))
+  case store.failures(count:, last:) {
+    Ok(failures) -> decode.success(failures)
+    // A count below one is refused, as PostgreSQL's check refuses it.
+    // One failure stands in as the value the failed decoder carries.
+    Error(Nil) -> {
+      let assert Ok(placeholder) = store.failures(count: 1, last:)
+      decode.failure(placeholder, "failed attempts, at least one")
+    }
+  }
 }
 
 fn head_decoder() -> Decoder(Head) {

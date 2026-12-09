@@ -446,7 +446,9 @@ fn append(
       |> pog.parameter(pog.int(store.failed_attempts(head.failures)))
       |> pog.parameter(pog.nullable(
         fn(failures: store.Failures) {
-          pog.text(json.to_string(model.cause_to_json(failures.last)))
+          pog.text(
+            json.to_string(model.cause_to_json(store.last_failure(failures))),
+          )
         },
         head.failures,
       ))
