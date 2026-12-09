@@ -208,7 +208,7 @@ pub fn a_first_entry_holding_a_nul_is_appended_test() {
     kit.tx(env, kit.expect(desk, _, key:, trigger:, about: kit.ana))
   let assert Ok([listed]) =
     queue.expectations(env.pool, point: spec.name, limit: 10, after: None)
-  assert listed.key == key
+  assert listed.key == kit.key_of(key)
   assert listed.trigger == trigger
 }
 

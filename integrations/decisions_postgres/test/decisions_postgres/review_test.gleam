@@ -241,8 +241,7 @@ pub fn settled_since_never_skips_a_late_commit_test() {
   let assert [first] = page_of_one(env, spec.name, since, None)
   let assert [second] = page_of_one(env, spec.name, since, Some(first))
   assert page_of_one(env, spec.name, since, Some(second)) == []
-  assert [first.occurrence, second.occurrence]
-    == [decisions.key_to_string(early), decisions.key_to_string(late.id)]
+  assert [first.occurrence, second.occurrence] == [early, late.id]
 }
 
 fn page_of_one(env: kit.Env, point, since, after) {

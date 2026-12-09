@@ -409,7 +409,7 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
     })
   let bia = kit.finance(kit.tag("bia"))
   let assert Ok(page) = queue.page(env.pool, for: bia, limit: 10, after: None)
-  assert list.any(page, fn(card) { card.occurrence == bad })
+  assert list.any(page, fn(card) { card.occurrence == kit.key_of(bad) })
   // The first good one is decided; the other two expire at their deadline.
   let assert [first, ..] = good
   let assert Ok(_) =
@@ -447,9 +447,9 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
       })
     })
   let assert Ok(page) = queue.page(env.pool, for: bia, limit: 10, after: None)
-  assert !list.any(page, fn(card) { card.occurrence == bad })
+  assert !list.any(page, fn(card) { card.occurrence == kit.key_of(bad) })
   let assert Ok(set_aside) = queue.set_aside(env.pool, limit: 100)
-  assert list.any(set_aside, fn(record) { record.occurrence == bad })
+  assert list.any(set_aside, fn(record) { record.occurrence == kit.key_of(bad) })
   let assert Error(decisions_postgres.Refused(decisions.Unreadable(_))) =
     kit.tx(env, decisions.read(poisoned_desk, _, occurrence: kit.key_of(bad)))
   kit.check(env, [desk])

@@ -222,7 +222,7 @@ pub fn pending_records_are_found_and_kept_out_of_queues_test() {
   let assert Ok(rest) =
     queue.pending(env.pool, point: spec.name, limit: 10, after: Some(second))
   let found = list.map([first, second, ..rest], fn(r) { r.occurrence })
-  assert found == keys
+  assert found == list.map(keys, kit.key_of)
   assert list.all([first, second, ..rest], fn(r) { r.status == store.Pending })
   let validator = kit.finance(kit.tag("bia"))
   let assert Ok(page) =
@@ -233,8 +233,7 @@ pub fn pending_records_are_found_and_kept_out_of_queues_test() {
       limit: 50,
       after: None,
     )
-  assert list.map(page, fn(c) { c.occurrence })
-    == [decisions.key_to_string(waiting.id)]
+  assert list.map(page, fn(c) { c.occurrence }) == [waiting.id]
   let assert Ok(counts) = queue.counts(env.pool, spec.name)
   assert list.contains(counts, queue.Count(store.Pending, 3))
   kit.check(env, [desk])

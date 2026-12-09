@@ -37,7 +37,7 @@ pub fn the_other_validator_is_told_when_the_card_is_decided_test() {
   process.spawn(fn() {
     let hints = process.new_subject()
     let assert Ok(subscription) =
-      store.subscribe(s, live.ToOccurrence("refund-1"), hints)
+      store.subscribe(s, live.ToOccurrence(lab.key_of("refund-1")), hints)
     let assert Ok(_) =
       store.transaction(
         s,
@@ -118,8 +118,9 @@ pub fn a_transaction_that_rolls_back_tells_nobody_test() {
   // Seen positively: the next hint is for a later commit, not for the
   // rolled-back one.
   refund(s, "refund-after")
-  let assert Ok(Changed(occurrence: "refund-after", ..)) =
+  let assert Ok(Changed(occurrence: occurrence, ..)) =
     process.receive(hints, 1000)
+  assert occurrence == lab.key_of("refund-after")
 }
 
 pub fn a_queue_subscriber_is_told_when_a_card_enters_and_leaves_test() {
@@ -130,7 +131,7 @@ pub fn a_queue_subscriber_is_told_when_a_card_enters_and_leaves_test() {
   let assert Ok(_) = store.subscribe(s, live.ToQueue("finance"), hints)
   refund(s, "refund-3")
   assert process.receive(hints, 500)
-    == Ok(Changed("billing.fee_refund", "refund-3", "awaiting"))
+    == Ok(Changed("billing.fee_refund", lab.key_of("refund-3"), "awaiting"))
   let assert Ok(_) =
     store.transaction(s, lab.open_and_decide(
       desk,
@@ -159,8 +160,9 @@ pub fn a_queue_subscriber_is_told_when_a_card_enters_and_leaves_test() {
       by: Rules("rules", "1"),
       score: 0.5,
     ))
-  let assert Ok(Changed(occurrence: "ticket-1", ..)) =
+  let assert Ok(Changed(occurrence: occurrence, ..)) =
     process.receive(other, 1000)
+  assert occurrence == lab.key_of("ticket-1")
 }
 
 pub fn a_subscriber_that_falls_behind_is_told_how_much_it_missed_test() {
@@ -182,12 +184,17 @@ pub fn a_subscriber_that_falls_behind_is_told_how_much_it_missed_test() {
   let assert Ok(asks) = process.receive(subscribed, 1000)
   list.each(["r-1", "r-2", "r-3", "r-4", "r-5"], refund(s, _))
   process.send(asks, Nil)
-  let assert Ok([Changed(occurrence: "r-1", ..), Changed(occurrence: "r-2", ..)]) =
-    process.receive(reports, 1000)
+  let assert Ok([
+    Changed(occurrence: first, ..),
+    Changed(occurrence: second, ..),
+  ]) = process.receive(reports, 1000)
+  assert first == lab.key_of("r-1")
+  assert second == lab.key_of("r-2")
   refund(s, "r-6")
   process.send(asks, Nil)
-  let assert Ok([Missed(3), Changed(occurrence: "r-6", ..)]) =
+  let assert Ok([Missed(3), Changed(occurrence: occurrence, ..)]) =
     process.receive(reports, 1000)
+  assert occurrence == lab.key_of("r-6")
   lab.kill(subscriber)
 }
 
@@ -230,5 +237,7 @@ pub fn a_subscriber_that_dies_is_forgotten_test() {
   let assert Ok(_) =
     store.subscribe(s, live.ToPoint("billing.fee_refund"), hints)
   refund(s, "after")
-  let assert Ok(Changed(occurrence: "after", ..)) = process.receive(hints, 500)
+  let assert Ok(Changed(occurrence: occurrence, ..)) =
+    process.receive(hints, 500)
+  assert occurrence == lab.key_of("after")
 }

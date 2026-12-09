@@ -34,6 +34,7 @@
 //// }
 //// ```
 
+import decisions/key.{type Key}
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -52,7 +53,7 @@ pub const channel = "decisions_changed"
 
 /// What a notification says: enough to decide whether to read again.
 pub type Change {
-  Change(occurrence: String, point: String, status: String, seq: Int)
+  Change(occurrence: Key, point: String, status: String, seq: Int)
 }
 
 /// Which changes a subscriber receives.
@@ -62,7 +63,7 @@ pub type Topic {
   /// The changes to occurrences of this point.
   Point(name: String)
   /// The changes to this occurrence.
-  Occurrence(id: String)
+  Occurrence(id: Key)
 }
 
 /// The listener's messages. Use `subscribe` and `unsubscribe`.
@@ -365,7 +366,7 @@ fn drop_topic(state: State, subject: Subject(Change)) -> State {
 }
 
 fn change_decoder() -> decode.Decoder(Change) {
-  use occurrence <- decode.field("id", decode.string)
+  use occurrence <- decode.field("id", decode.string |> decode.map(key.stored))
   use point <- decode.field("point", decode.string)
   use status <- decode.field("status", decode.string)
   use seq <- decode.field("seq", decode.int)

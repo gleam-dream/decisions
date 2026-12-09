@@ -6,6 +6,7 @@
 //// Its mailbox holds at most one request per process using the store:
 //// every request but `Unsubscribe` and `Stop` is synchronous.
 
+import decisions/key
 import decisions_otp/internal/rows.{type Lock, type Table}
 import decisions_otp/live.{type Hint, type Topic}
 import gleam/dict.{type Dict}
@@ -466,7 +467,7 @@ fn tell(state: State, changes: List(Change)) -> State {
 
 fn tell_one(state: State, change: Change) -> State {
   let topics = [
-    live.ToOccurrence(change.occurrence),
+    live.ToOccurrence(key.stored(change.occurrence)),
     live.ToPoint(change.point),
     ..list.map(change.queues, live.ToQueue)
   ]
@@ -482,7 +483,7 @@ fn tell_one(state: State, change: Change) -> State {
   let hint =
     live.Changed(
       point: change.point,
-      occurrence: change.occurrence,
+      occurrence: key.stored(change.occurrence),
       status: change.status,
     )
   let subscribers =

@@ -490,8 +490,9 @@ pub fn the_review_queue_has_a_topic_and_an_index_test() {
   let hints = process.new_subject()
   let assert Ok(_) = store.subscribe(s, live.ToReviews("item11"), hints)
   recommend(s, desk, "r-1")
-  let assert Ok(live.Changed(occurrence: "r-1", ..)) =
+  let assert Ok(live.Changed(occurrence: occurrence, ..)) =
     process.receive(hints, 500)
+  assert occurrence == lab.key_of("r-1")
   assert store.review_queue_of(s, "item11", 10) == [lab.key_of("r-1")]
   assert store.review_queue(s) == [lab.key_of("r-1")]
 }

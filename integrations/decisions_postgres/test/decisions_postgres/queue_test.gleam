@@ -106,19 +106,19 @@ pub fn a_page_orders_by_due_time_and_leaves_out_what_is_not_mine_test() {
   }
   assert ids(bia)
     == [
-      decisions.key_to_string(short_1),
-      decisions.key_to_string(short_2),
-      decisions.key_to_string(long_1),
-      decisions.key_to_string(open_1),
-      decisions.key_to_string(asked.id),
+      short_1,
+      short_2,
+      long_1,
+      open_1,
+      asked.id,
     ]
   assert ids(caio)
     == [
-      decisions.key_to_string(short_1),
-      decisions.key_to_string(short_2),
-      decisions.key_to_string(long_1),
-      decisions.key_to_string(open_1),
-      decisions.key_to_string(four_1),
+      short_1,
+      short_2,
+      long_1,
+      open_1,
+      four_1,
     ]
   // Pages follow on from the last card.
   let assert Ok([first, second]) =
@@ -133,10 +133,9 @@ pub fn a_page_orders_by_due_time_and_leaves_out_what_is_not_mine_test() {
     == ids(caio)
   let assert Ok(next) =
     queue.page(env.pool, for: caio, limit: 2, after: Some(second))
-  assert list.map(next, fn(c) { c.occurrence })
-    == [decisions.key_to_string(long_1), decisions.key_to_string(open_1)]
+  assert list.map(next, fn(c) { c.occurrence }) == [long_1, open_1]
   // Neither card Caio may not decide is anywhere on his pages.
-  assert !list.contains(ids(caio), decisions.key_to_string(asked.id))
+  assert !list.contains(ids(caio), asked.id)
   // A validator holding no set sees nothing.
   assert ids(Validator(kit.tag("nobody"), [])) == []
   kit.check(env, desks)
@@ -191,16 +190,16 @@ pub fn counts_subjects_reviews_and_positions_test() {
   let assert Ok(about) = queue.about(env.pool, subject, limit: 10)
   assert list.length(about) == 4
   let assert Ok(last) = list.last(about)
-  assert last.occurrence == decisions.key_to_string(released.id)
+  assert last.occurrence == released.id
   let assert Ok(reviews) = queue.review_queue(env.pool, sampled.name, limit: 10)
-  assert reviews == [decisions.key_to_string(released.id)]
+  assert reviews == [released.id]
   let assert Ok(positions) =
     queue.positions(env.pool, [
-      decisions.key_to_string(one),
-      kit.tag("absent"),
+      one,
+      kit.key_of(kit.tag("absent")),
     ])
   let assert [#(id, seq)] = positions
-  assert id == decisions.key_to_string(one)
+  assert id == one
   assert seq >= 4
   kit.check(env, [sampled_desk, waiting_desk])
 }
@@ -246,14 +245,11 @@ pub fn point_pages_reviews_and_exports_test() {
       limit: 50,
       after: Some(last),
     )
-  assert list.map(list.append(page, rest), fn(c) { c.occurrence })
-    == list.map(mine, decisions.key_to_string)
+  assert list.map(list.append(page, rest), fn(c) { c.occurrence }) == mine
   // Reviews across points.
   let reviewed = recommend(sampled_desk, sampled)
   let assert Ok(reviews) = queue.review_queue_all(env.pool, limit: 1000)
-  assert list.any(reviews, fn(r) {
-    r.occurrence == decisions.key_to_string(reviewed)
-  })
+  assert list.any(reviews, fn(r) { r.occurrence == reviewed })
   // Every record of a point, two at a time.
   let all =
     page_through(
@@ -265,7 +261,7 @@ pub fn point_pages_reviews_and_exports_test() {
       None,
       [],
     )
-  assert all
+  assert list.map(all, decisions.key_to_string)
     == list.sort(list.map(mine, decisions.key_to_string), string.compare)
   // Settled since a time: decide three, then read them in pages of two.
   let since = kit.now(env)
@@ -299,17 +295,20 @@ pub fn point_pages_reviews_and_exports_test() {
       after: Some(last_settled),
     )
   let settled = list.append(first, second)
-  assert list.sort(list.map(settled, fn(s) { s.occurrence }), string.compare)
+  assert list.sort(
+      list.map(settled, fn(s) { decisions.key_to_string(s.occurrence) }),
+      string.compare,
+    )
     == list.sort(list.map(decided, decisions.key_to_string), string.compare)
   assert list.all(settled, fn(s) { s.status == store.Released })
   kit.check(env, [one_desk, other_desk, sampled_desk])
 }
 
 fn page_through(
-  read: fn(option.Option(String)) -> List(String),
-  after: option.Option(String),
-  found: List(String),
-) -> List(String) {
+  read: fn(option.Option(decisions.Key)) -> List(decisions.Key),
+  after: option.Option(decisions.Key),
+  found: List(decisions.Key),
+) -> List(decisions.Key) {
   case read(after) {
     [] -> found
     page -> {
@@ -567,7 +566,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
   assert all
     == [
       queue.Expectation(
-        key: sooner,
+        key: kit.key_of(sooner),
         subject: kit.ana,
         trigger:,
         recommend_by: in_one_hour,
@@ -575,7 +574,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
         last_failure: Some(model.Raised("down")),
       ),
       queue.Expectation(
-        key: later,
+        key: kit.key_of(later),
         subject: kit.ana,
         trigger:,
         recommend_by: in_two_hours,
@@ -583,7 +582,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
         last_failure: None,
       ),
       queue.Expectation(
-        key: latest,
+        key: kit.key_of(latest),
         subject: kit.ana,
         trigger:,
         recommend_by: timestamp.add(now, duration.hours(3)),

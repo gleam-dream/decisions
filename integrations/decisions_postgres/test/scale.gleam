@@ -422,7 +422,7 @@ fn notify_latency(
         kit.tx(env, kit.recommend(desk, _, kit.proposal(point, kit.ana)))
       let returned = kit.monotonic_us()
       let assert Ok(change) = process.receive(changes, 5000)
-      let assert True = change.occurrence == decisions.key_to_string(made.id)
+      let assert True = change.occurrence == made.id
       let received = kit.monotonic_us()
       #(received - begun, received - returned)
     })

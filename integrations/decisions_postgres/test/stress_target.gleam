@@ -137,7 +137,7 @@ fn over(
           limit:,
           after: None,
         )
-        |> result.map(list.map(_, fn(card) { kit.key_of(card.occurrence) }))
+        |> result.map(list.map(_, fn(card) { card.occurrence }))
         |> result.map_error(string.inspect)
       },
       advance: fn(by: Duration) {
