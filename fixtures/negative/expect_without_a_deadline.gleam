@@ -2,9 +2,10 @@
 import decisions
 import decisions/vocabulary.{Subject, Trigger}
 
-pub fn endless() {
+pub fn endless(tries) {
   decisions.expectation(
     trigger: Trigger("message", "m1"),
     about: Subject("party", "ana"),
+    tries:,
   )
 }

@@ -134,6 +134,16 @@ pub fn t(offset: Duration) -> Timestamp {
   timestamp.add(world.t0(), offset)
 }
 
+/// `expectation` with `tries` tries.
+pub fn expectation_with(by: decisions.Deadline, tries: Int) {
+  decisions.expectation(
+    trigger: m1,
+    about: ana,
+    recommend_by: by,
+    tries: proposing.tries(tries),
+  )
+}
+
 pub fn expectation(by: decisions.Deadline) {
   decisions.expectation(trigger: m1, about: ana, recommend_by: by)
 }
@@ -168,8 +178,13 @@ pub fn withdraw(w: World, reason: String) {
   ))
 }
 
+/// The failure a failed try records.
+pub fn failed_failure() -> model.Failure {
+  model.failure(model.Raised("provider timed out"))
+}
+
 pub fn failed() {
-  Failed(model.failure(model.Raised("provider timed out")))
+  Failed(failed_failure())
 }
 
 /// The failure a give-up gives up on.
@@ -190,6 +205,11 @@ pub fn opened(
 
 pub fn open15(w: World) -> Attempt {
   opened(expect(w, expectation(decisions.Within(minutes(15)))))
+}
+
+/// `open15` with `tries` tries.
+pub fn open15_with(w: World, tries: Int) -> Attempt {
+  opened(expect(w, expectation_with(decisions.Within(minutes(15)), tries)))
 }
 
 /// An attempt whose number is one past the record's: taken in a

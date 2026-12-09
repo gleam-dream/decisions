@@ -2,7 +2,8 @@
 //// key x every outcome x every kind of attempt number. Each test is named
 //// `rt_<state>_<outcome>_<number>`:
 ////
-//// - state: `open` (before recommend_by), `lapsed_unwritten` (recommend_by
+//// - state: `open` (before recommend_by), `last_try` (open, and the fresh
+////   try is the last of its tries), `lapsed_unwritten` (recommend_by
 ////   passed, the wake-up not delivered), `lapsed` (expiry written),
 ////   `withdrawn`, `gave_up`, `superseded`, `recommended`;
 //// - number: `older` (a try already failed and recorded), `fresh` (count +
@@ -11,7 +12,8 @@
 ////
 //// Every key starts the same way: expected for 15 minutes, attempt 1
 //// failed and recorded, so the older try is number 1, the fresh one 2 and
-//// the newer one 3. Each cell checks what is appended, the answer, the
+//// the newer one 3. A `last_try` key is given two tries, so it has no
+//// newer one: its fresh failure ends it. Each cell checks what is appended, the answer, the
 //// settlement notices, that settling the same try again writes nothing,
 //// and the record invariants.
 
@@ -20,16 +22,18 @@ import decisions/ending.{DeadlinePassed, Superseded}
 import decisions/memory
 import decisions/occurrence
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/string
 import support/expecting.{
   attempt, deliver, failed, gave_up, invariants, kinds, newer_attempt, notices,
-  open15, opened, proposal_saying, settle, supersede, withdraw,
+  open15, open15_with, opened, proposal_saying, settle, supersede, withdraw,
 }
 import support/proposing
 import support/world
 
 type KeyState {
   KOpen
+  KLastTry
   KLapsedUnwritten
   KLapsed
   KWithdrawn
@@ -61,16 +65,22 @@ type Answer {
 
 fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
   let w = world.new()
-  let older = open15(w)
+  let older = case state {
+    KLastTry -> open15_with(w, 2)
+    _ -> open15(w)
+  }
   let fresh = opened(settle(w, older, failed()))
-  let newer = newer_attempt(w)
+  // A last try has no newer one: its fresh failure ends the key.
+  let newer = case state {
+    KLastTry -> None
+    _ -> Some(newer_attempt(w))
+  }
   assert decisions.attempt_number(older) == 1
   assert decisions.attempt_number(fresh) == 2
-  assert decisions.attempt_number(newer) == 3
   assert kinds(w) == ["expected", "attempt_failed"]
   // The key's state.
   case state {
-    KOpen -> Nil
+    KOpen | KLastTry -> Nil
     KLapsedUnwritten -> world.at(w, expecting.minutes(20))
     KLapsed -> {
       world.at(w, expecting.minutes(20))
@@ -98,7 +108,11 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
   let a: Attempt = case number {
     Older -> older
     Fresh -> fresh
-    Newer -> newer
+    Newer -> {
+      let assert Some(newer) = newer
+      assert decisions.attempt_number(newer) == 3
+      newer
+    }
   }
   let o = case outcome {
     ORecommend -> Recommend(proposing.bare(proposal_saying("late")))
@@ -125,7 +139,7 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
   let added = list.drop(after, list.length(before))
   case state, outcome {
     // The policy runs and may append its own entries after.
-    KOpen, ORecommend -> {
+    KOpen, ORecommend | KLastTry, ORecommend -> {
       assert list.take(added, 1) == appended
       assert !list.contains(added, "expired")
     }
@@ -137,7 +151,7 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
   assert notices(w) == notices_before + notices_after
   // A give-up is stored as its own cause.
   case list.contains(appended, "expired"), outcome, state {
-    True, OGaveUp, KOpen -> {
+    True, OGaveUp, KOpen | True, OGaveUp, KLastTry | True, OFailed, KLastTry -> {
       let assert Ok(last) = list.last(memory.entries(w.db, expecting.key))
       assert string.contains(last.event, "\"gave_up\"")
     }
@@ -185,6 +199,12 @@ fn expected(
       AEnded(ending.GaveUp(expecting.gave_up_failure())),
       1,
     )
+    KLastTry, OFailed, Fresh -> #(
+      ["attempt_failed", "expired"],
+      AEnded(ending.GaveUp(expecting.failed_failure())),
+      1,
+    )
+    KLastTry, _, _ -> expected(KOpen, outcome, number)
     KLapsedUnwritten, ORecommend, _ -> #(
       ["expired", "recommended"],
       late(DeadlinePassed),
@@ -248,6 +268,30 @@ pub fn rt_open_gave_up_fresh_test() {
 
 pub fn rt_open_gave_up_newer_test() {
   cell(KOpen, OGaveUp, Newer)
+}
+
+pub fn rt_last_try_recommend_older_test() {
+  cell(KLastTry, ORecommend, Older)
+}
+
+pub fn rt_last_try_recommend_fresh_test() {
+  cell(KLastTry, ORecommend, Fresh)
+}
+
+pub fn rt_last_try_failed_older_test() {
+  cell(KLastTry, OFailed, Older)
+}
+
+pub fn rt_last_try_failed_fresh_test() {
+  cell(KLastTry, OFailed, Fresh)
+}
+
+pub fn rt_last_try_gave_up_older_test() {
+  cell(KLastTry, OGaveUp, Older)
+}
+
+pub fn rt_last_try_gave_up_fresh_test() {
+  cell(KLastTry, OGaveUp, Fresh)
 }
 
 pub fn rt_lapsed_unwritten_recommend_older_test() {
