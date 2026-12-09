@@ -148,7 +148,8 @@ pub opaque type Wired(tx) {
 /// transaction and settles it (`handled` gives `work`'s answer as the
 /// runtime wants it). A key that ended, superseded or otherwise, or was
 /// recommended, runs nothing: the trigger is done. A failed try that
-/// leaves the next open is counted and delivered again.
+/// leaves the next open is delivered again without counting (`Again`):
+/// only the expectation's tries limit how often it fails.
 ///
 /// A trigger set aside (its attempts used up, or a refusal that sets it
 /// aside at once) has its key's open expectation abandoned by the point
