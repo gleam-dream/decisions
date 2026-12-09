@@ -106,10 +106,14 @@ fn build(
 ) -> Audit(tx) {
   let point = decisions.name(decisions.point_of(desk))
   Audit(point:, effects:, read: fn(tx, id) {
-    case decisions.read_record(desk, tx, key: id) {
-      Ok(decisions.Begun(known)) -> Ok(Some(see(known)))
-      Ok(decisions.NotBegun(pending)) -> Ok(Some(see_pending(pending)))
-      Error(refusal) -> Error(decisions.describe(refusal))
+    case decisions.key(id) {
+      Error(_) -> Error("the store holds an id that is not a key: " <> id)
+      Ok(key) ->
+        case decisions.read_record(desk, tx, key:) {
+          Ok(decisions.Begun(known)) -> Ok(Some(see(known)))
+          Ok(decisions.NotBegun(pending)) -> Ok(Some(see_pending(pending)))
+          Error(refusal) -> Error(decisions.describe(refusal))
+        }
     }
   })
 }

@@ -24,6 +24,7 @@ import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 /// What the accountant needs to pick a service code.
@@ -127,11 +128,11 @@ fn recommended(w: World) -> occurrence.Occurrence(String) {
   let assert [Ref(kind: "tax_standing", id: "clinica-x", ..)] =
     vocabulary.received(recommendation.reads)
   let assert Ok(waiting) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key: "code-1",
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger(kind: "message", id: "m9"),
         about: world.clinica,
         context:,
@@ -384,7 +385,7 @@ pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
   // Every entry has its kind and its time.
   assert list.map(decided.entries, fn(e) { entry.kind(e.event) })
     == [
-      "recommended", "policy_applied", "opened", "expanded", "noted", "decided",
-      "released",
+      "expected", "recommended", "policy_applied", "opened", "expanded", "noted",
+      "decided", "released",
     ]
 }

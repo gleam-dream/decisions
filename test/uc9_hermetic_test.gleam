@@ -18,6 +18,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/held
 import support/invoice.{type Invoice, Invoice}
+import support/proposing
 import support/world.{type World}
 
 const cnpj = "12.345.678/0001-90"
@@ -100,16 +101,16 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
     )
   let assert Ok(recommended) =
     world.in_tx(w, fn(tx) {
-      decisions.recommend(
+      proposing.recommend(
         invoice.desk(),
         tx,
-        decisions.proposal(
+        proposing.proposal(
           trigger: Trigger(kind: "run", id: "run-9"),
           about: world.clinica,
           context: context(),
           recommending: recommendation,
         )
-          |> decisions.hanging_from(ParentRun("run-9")),
+          |> proposing.hanging_from(ParentRun("run-9")),
       )
     })
 

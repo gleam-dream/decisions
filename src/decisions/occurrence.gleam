@@ -199,17 +199,13 @@ pub fn fold(
         Ok(found) -> Error(NotYet(found))
         Error(Nil) -> Error(NoRecommendation)
       }
-    // What comes before a recommendation begins with its expectation.
-    [_, ..], [entry.Entry(event: entry.AttemptFailed(..), ..), ..]
-    | [_, ..], [entry.Entry(event: entry.Expired(..), ..), ..]
-    -> Error(NoRecommendation)
+    // A recommendation follows its expectation, the record's first entry,
+    // which names the trigger and the subject.
     [
       entry.Entry(
         event: entry.Recommended(
           point:,
-          trigger:,
           parent:,
-          subject:,
           requester:,
           context:,
           recommendation:,
@@ -219,7 +215,7 @@ pub fn fold(
       ) as first,
       ..later
     ],
-      _
+      [entry.Entry(event: entry.Expected(trigger:, subject:, ..), ..), ..]
     ->
       case late_start(prefix) {
         // A recommendation after the expectation lapsed, was withdrawn or
@@ -444,16 +440,6 @@ fn ended(occurrence: Occurrence(o)) -> Option(ending.Ending) {
     Expired(cause:), None -> Some(ending.AfterRecommendation(cause:))
     _, _ -> None
   }
-}
-
-/// Whether the recommendation was expected first (`decisions.expect`).
-pub fn was_expected(occurrence: Occurrence(o)) -> Bool {
-  list.any(occurrence.entries, fn(entry) {
-    case entry.event {
-      entry.Expected(..) -> True
-      _ -> False
-    }
-  })
 }
 
 fn attempt(entry: Entry(o)) -> Result(FailedAttempt, Nil) {

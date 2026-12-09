@@ -25,6 +25,7 @@ import gleam/string
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 const ana = Subject("party", "ana")
@@ -58,7 +59,7 @@ fn desk() {
 }
 
 fn proposal_about(subject: Subject) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: m1,
     about: subject,
     context: Manifest([], "r"),
@@ -89,11 +90,16 @@ fn expectation(by: decisions.Deadline) {
 }
 
 fn expect(w: World, e) -> Result(Standing(String), decisions.Refusal) {
-  world.in_tx(w, decisions.expect(desk(), _, key:, expectation: e))
+  world.in_tx(w, decisions.expect(
+    desk(),
+    _,
+    key: proposing.key_of(key),
+    expectation: e,
+  ))
 }
 
 fn attempt(w: World) -> Result(Standing(String), decisions.Refusal) {
-  world.in_tx(w, decisions.attempt(desk(), _, key:))
+  world.in_tx(w, decisions.attempt(desk(), _, key: proposing.key_of(key)))
 }
 
 fn settle(
@@ -105,7 +111,12 @@ fn settle(
 }
 
 fn withdraw(w: World, reason: String) {
-  world.in_tx(w, decisions.withdraw_expectation(desk(), _, key:, reason:))
+  world.in_tx(w, decisions.withdraw_expectation(
+    desk(),
+    _,
+    key: proposing.key_of(key),
+    reason:,
+  ))
 }
 
 fn failed() {
@@ -161,7 +172,7 @@ fn deliver(w: World) -> Int {
 }
 
 fn read(w: World) {
-  world.in_tx(w, decisions.read_record(desk(), _, key:))
+  world.in_tx(w, decisions.read_record(desk(), _, key: proposing.key_of(key)))
 }
 
 // -- S01: see fixtures/negative/build_an_expectation.gleam and ---------------
@@ -213,7 +224,7 @@ pub fn s02_within_is_resolved_after_the_keys_lock_test() {
     world.in_tx(w, decisions.expect(
       moved,
       _,
-      key:,
+      key: proposing.key_of(key),
       expectation: expectation(decisions.Within(minutes(15))),
     ))
   assert decisions.attempt_due(a) == t(minutes(20))
@@ -250,7 +261,12 @@ fn ends_at_once(by: decisions.Deadline) {
   let assert Ok(Ended(DeadlinePassed)) =
     world.in_tx(w, fn(tx) {
       world.push(tx, "received", "m1")
-      decisions.expect(desk(), tx, key:, expectation: expectation(by))
+      decisions.expect(
+        desk(),
+        tx,
+        key: proposing.key_of(key),
+        expectation: expectation(by),
+      )
     })
   assert world.all(w.db, "received") == ["m1"]
   assert kinds(w) == ["expected", "expired"]
@@ -363,7 +379,12 @@ fn split(w: World, desk_point) {
     expectation(decisions.Within(minutes(15)))
     |> decisions.decided_by(at: t(duration.hours(4)))
   let assert Ok(Open(a)) =
-    world.in_tx(w, decisions.expect(d, _, key:, expectation: e))
+    world.in_tx(w, decisions.expect(
+      d,
+      _,
+      key: proposing.key_of(key),
+      expectation: e,
+    ))
   world.at(w, minutes(14))
   #(d, a)
 }
@@ -376,21 +397,21 @@ pub fn s06_recommend_by_does_not_bound_the_decision_test() {
       d,
       _,
       attempt: a,
-      with: Recommend(proposal()),
+      with: Recommend(proposing.bare(proposal())),
     ))
   assert occ.valid_until == Some(t(duration.hours(4)))
   // At 15 minutes the expectation's deadline passes; the occurrence lives.
   world.at(w, minutes(16))
   assert world.deliver_due(w, [decisions.waker(d)]) == 0
   let assert Ok(decisions.Begun(now)) =
-    world.in_tx(w, decisions.read_record(d, _, key:))
+    world.in_tx(w, decisions.read_record(d, _, key: proposing.key_of(key)))
   let assert occurrence.Awaiting(_) = now.status
   assert wake_times(w) == [t(duration.hours(4))]
   // At 4 hours it expires.
   world.at(w, duration.hours(4))
   assert world.deliver_due(w, [decisions.waker(d)]) == 1
   let assert Ok(decisions.Begun(later)) =
-    world.in_tx(w, decisions.read_record(d, _, key:))
+    world.in_tx(w, decisions.read_record(d, _, key: proposing.key_of(key)))
   assert later.status == occurrence.Expired(DeadlinePassed)
   world.invariants_hold(w, [testing.audit_record(d)])
 }
@@ -403,7 +424,7 @@ pub fn s06_the_point_validity_counts_from_the_recommendation_test() {
       d,
       _,
       attempt: a,
-      with: Recommend(proposal()),
+      with: Recommend(proposing.bare(proposal())),
     ))
   assert occ.valid_until == Some(t(minutes(74)))
 }
@@ -411,9 +432,14 @@ pub fn s06_the_point_validity_counts_from_the_recommendation_test() {
 pub fn s06_the_proposal_deadline_counts_when_earliest_test() {
   let w = world.new()
   let #(d, a) = split(w, point() |> decisions.valid_for(duration.hours(3)))
-  let p = proposal() |> decisions.valid_until(at: t(duration.hours(2)))
+  let p = proposal() |> proposing.valid_until(at: t(duration.hours(2)))
   let assert Ok(Recommended(occ)) =
-    world.in_tx(w, decisions.settle(d, _, attempt: a, with: Recommend(p)))
+    world.in_tx(w, decisions.settle(
+      d,
+      _,
+      attempt: a,
+      with: Recommend(proposing.bare(p)),
+    ))
   assert occ.valid_until == Some(t(duration.hours(2)))
 }
 
@@ -421,7 +447,8 @@ pub fn s06_without_decided_by_the_decision_is_unbounded_test() {
   let w = world.new()
   let a = open15(w)
   world.at(w, minutes(14))
-  let assert Ok(Recommended(occ)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(occ)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   assert occ.valid_until == None
 }
 
@@ -485,7 +512,8 @@ pub fn s07_another_trigger_or_subject_on_an_open_key_is_refused_test() {
 pub fn s07_on_a_recommended_key_the_subject_decides_test() {
   let w = world.new()
   let a = open15(w)
-  let assert Ok(Recommended(_)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   let written = kinds(w)
   let assert Ok(Recommended(_)) =
     expect(w, expectation(decisions.Within(minutes(15))))
@@ -565,7 +593,8 @@ pub fn s08_fail_fail_recommend_test() {
   assert decisions.attempt_number(a2) == 2
   let a3 = opened(settle(w, a2, failed()))
   assert decisions.attempt_number(a3) == 3
-  let assert Ok(Recommended(occ)) = settle(w, a3, Recommend(proposal()))
+  let assert Ok(Recommended(occ)) =
+    settle(w, a3, Recommend(proposing.bare(proposal())))
   assert list.length(occ.attempts) == 2
   let assert ["expected", "attempt_failed", "attempt_failed", "recommended", ..] =
     kinds(w)
@@ -590,17 +619,20 @@ pub fn s08_an_old_attempt_after_a_newer_failure_answers_open_next_test() {
   assert decisions.attempt_number(next) == 3
   assert kinds(w) == ["expected", "attempt_failed", "attempt_failed"]
   // A good output from the old try is still taken.
-  let assert Ok(Recommended(_)) = settle(w, a1, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, a1, Recommend(proposing.bare(proposal())))
 }
 
 pub fn s08_after_recommendation_a_settle_writes_nothing_test() {
   let w = world.new()
   let a1 = open15(w)
-  let assert Ok(Recommended(_)) = settle(w, a1, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, a1, Recommend(proposing.bare(proposal())))
   let written = kinds(w)
   let assert Ok(Recommended(_)) = settle(w, a1, failed())
   let assert Ok(Recommended(_)) = settle(w, a1, gave_up())
-  let assert Ok(Recommended(_)) = settle(w, a1, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, a1, Recommend(proposing.bare(proposal())))
   assert kinds(w) == written
 }
 
@@ -618,14 +650,16 @@ pub fn s09_failed_then_recommend_keeps_the_output_test() {
   let w = world.new()
   let #(a, b) = two_holders(w)
   let _ = opened(settle(w, a, failed()))
-  let assert Ok(Recommended(_)) = settle(w, b, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, b, Recommend(proposing.bare(proposal())))
   let assert ["expected", "attempt_failed", "recommended", ..] = kinds(w)
 }
 
 pub fn s09_recommend_then_failed_writes_nothing_more_test() {
   let w = world.new()
   let #(a, b) = two_holders(w)
-  let assert Ok(Recommended(_)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   let written = kinds(w)
   let assert Ok(Recommended(_)) = settle(w, b, failed())
   assert kinds(w) == written
@@ -643,9 +677,10 @@ pub fn s09_failed_then_failed_records_one_test() {
 pub fn s09_recommend_then_recommend_keeps_the_first_test() {
   let w = world.new()
   let #(a, b) = two_holders(w)
-  let assert Ok(Recommended(first)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(first)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   let other =
-    decisions.proposal(
+    proposing.proposal(
       trigger: m1,
       about: ana,
       context: Manifest([], "r"),
@@ -657,7 +692,8 @@ pub fn s09_recommend_then_recommend_keeps_the_first_test() {
         vocabulary.no_reads,
       ),
     )
-  let assert Ok(Recommended(second)) = settle(w, b, Recommend(other))
+  let assert Ok(Recommended(second)) =
+    settle(w, b, Recommend(proposing.bare(other)))
   assert second.recommendation.output == first.recommendation.output
 }
 
@@ -670,7 +706,8 @@ pub fn s09_gave_up_beside_a_good_output_keeps_it_late_test() {
   let #(a, b) = two_holders(w)
   let assert Ok(Ended(ending.GaveUp(_))) = settle(w, a, gave_up())
   assert notices(w) == 1
-  let assert Ok(Recommended(occ)) = settle(w, b, Recommend(proposal()))
+  let assert Ok(Recommended(occ)) =
+    settle(w, b, Recommend(proposing.bare(proposal())))
   assert occ.status == occurrence.Expired(ending.GaveUp(gave_up_failure()))
   assert kinds(w) == ["expected", "attempt_failed", "expired", "recommended"]
   assert notices(w) == 1
@@ -686,7 +723,8 @@ pub fn s10_a_rolled_back_settle_keeps_the_number_test() {
   // what settle wrote. A worker that dies is the adapters' to test.
   let assert Error(lost) =
     world.in_tx(w, fn(tx) {
-      let assert Ok(Open(a)) = decisions.attempt(desk(), tx, key:)
+      let assert Ok(Open(a)) =
+        decisions.attempt(desk(), tx, key: proposing.key_of(key))
       let assert Ok(Open(_)) =
         decisions.settle(desk(), tx, attempt: a, with: failed())
       Error(a)
@@ -713,7 +751,8 @@ fn late_recommendation(deliver_first: Bool) {
     }
     False -> Nil
   }
-  let assert Ok(Recommended(occ)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(occ)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   assert occ.status == occurrence.Expired(DeadlinePassed)
   assert kinds(w) == ["expected", "expired", "recommended"]
   assert notices(w) == 1
@@ -778,7 +817,7 @@ fn superseded_in_flight(outcome) {
 }
 
 pub fn s13_superseded_in_flight_recommend_writes_nothing_test() {
-  superseded_in_flight(Recommend(proposal()))
+  superseded_in_flight(Recommend(proposing.bare(proposal())))
 }
 
 pub fn s13_superseded_in_flight_failed_writes_nothing_test() {
@@ -806,11 +845,12 @@ pub fn s14_withdraw_admits_one_notice_and_ends_test() {
   assert notices(w) == 1
   // settle(Recommend) after is kept, late: it starts expired with the
   // withdrawal as its cause, and no second notice.
-  let assert Ok(Recommended(occ)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(occ)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   assert occ.status == occurrence.Expired(ending.Withdrawn("customer left"))
   // recommend_once after finds that occurrence and writes nothing.
   let assert Ok(again) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key:,
@@ -823,19 +863,20 @@ pub fn s14_withdraw_admits_one_notice_and_ends_test() {
 }
 
 /// A recommendation after a withdrawal comes from a try taken before it,
-/// and is kept late; `recommend_once` is no door to an expected key.
+/// and is kept late; `recommend_once` on the ended key writes nothing.
 pub fn s14_a_try_settled_after_a_withdrawal_is_kept_late_test() {
   let w = world.new()
   let a = open15(w)
   let assert Ok(Ended(_)) = withdraw(w, "customer left")
-  assert world.in_tx(w, decisions.recommend_once(
+  assert world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key:,
       proposal: proposal(),
     ))
-    == Error(decisions.KeyExpected)
-  let assert Ok(Recommended(occ)) = settle(w, a, Recommend(proposal()))
+    == Error(decisions.EndedBefore(ending.Withdrawn("customer left")))
+  let assert Ok(Recommended(occ)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   assert occ.status == occurrence.Expired(ending.Withdrawn("customer left"))
   assert kinds(w) == ["expected", "expired", "recommended"]
   assert notices(w) == 1
@@ -845,7 +886,8 @@ pub fn s14_a_try_settled_after_a_withdrawal_is_kept_late_test() {
 pub fn s14_withdraw_on_a_recommended_key_answers_recommended_test() {
   let w = world.new()
   let a = open15(w)
-  let assert Ok(Recommended(_)) = settle(w, a, Recommend(proposal()))
+  let assert Ok(Recommended(_)) =
+    settle(w, a, Recommend(proposing.bare(proposal())))
   let written = kinds(w)
   let assert Ok(Recommended(_)) = withdraw(w, "moot")
   assert kinds(w) == written
@@ -890,7 +932,12 @@ pub fn s14_withdraw_in_a_transaction_that_rolls_back_leaves_it_open_test() {
   let assert Error(Nil) =
     world.in_tx(w, fn(tx) {
       let assert Ok(Ended(_)) =
-        decisions.withdraw_expectation(desk(), tx, key:, reason: "moot")
+        decisions.withdraw_expectation(
+          desk(),
+          tx,
+          key: proposing.key_of(key),
+          reason: "moot",
+        )
       Error(Nil)
     })
   assert notices(w) == 0
@@ -957,12 +1004,13 @@ pub fn s16_settle_before_expect_committed_is_not_expected_test() {
         decisions.expect(
           desk(),
           tx,
-          key:,
+          key: proposing.key_of(key),
           expectation: expectation(decisions.Within(minutes(15))),
         )
       Error(a)
     })
-  assert settle(w, a, Recommend(proposal())) == Error(decisions.NotExpected)
+  assert settle(w, a, Recommend(proposing.bare(proposal())))
+    == Error(decisions.NotExpected)
   assert settle(w, a, failed()) == Error(decisions.NotExpected)
   assert settle(w, a, gave_up()) == Error(decisions.NotExpected)
   assert kinds(w) == []
@@ -981,7 +1029,7 @@ pub fn s17_an_attempt_settled_at_another_points_desk_test() {
       other_desk(),
       _,
       attempt: a,
-      with: Recommend(proposal()),
+      with: Recommend(proposing.bare(proposal())),
     ))
     == Error(decisions.UnknownOccurrence)
   assert world.in_tx(w, decisions.settle(
@@ -998,18 +1046,23 @@ pub fn s17_another_points_desk_cannot_touch_the_key_test() {
   let w = world.new()
   let _ = open15(w)
   let taken = Error(decisions.KeyTaken(point: "exp.reply"))
-  assert world.in_tx(w, decisions.attempt(other_desk(), _, key:)) == taken
+  assert world.in_tx(w, decisions.attempt(
+      other_desk(),
+      _,
+      key: proposing.key_of(key),
+    ))
+    == taken
   assert world.in_tx(w, decisions.withdraw_expectation(
       other_desk(),
       _,
-      key:,
+      key: proposing.key_of(key),
       reason: "x",
     ))
     == taken
   assert world.in_tx(w, decisions.expect(
       other_desk(),
       _,
-      key:,
+      key: proposing.key_of(key),
       expectation: expectation(decisions.Within(minutes(15))),
     ))
     == taken
@@ -1037,15 +1090,15 @@ pub fn s07_an_attempts_due_time_goes_stale_after_an_earlier_expect_test() {
 
 // -- One door for an expected key --------------------------------------------------
 
-/// A key that has an expectation is recommended only by settling its try:
-/// `recommend_once` on it is refused `KeyExpected` and writes nothing, so a
-/// proposal about another subject cannot take the key and refuse the
-/// expectation's own redelivery.
-pub fn recommend_once_on_an_expected_key_is_refused_test() {
+/// `recommend_once` on a key that has an expectation is that expectation's
+/// redelivery: about another subject it is refused `ExpectedOtherwise` and
+/// writes nothing, so it cannot take the key from the expectation's own
+/// redelivery; on an ended key it writes nothing.
+pub fn recommend_once_on_an_expected_key_is_its_redelivery_test() {
   let w = world.new()
   let _ = open15(w)
   let about_bob =
-    decisions.proposal(
+    proposing.proposal(
       trigger: m1,
       about: bob,
       context: Manifest([], "r"),
@@ -1057,26 +1110,25 @@ pub fn recommend_once_on_an_expected_key_is_refused_test() {
         vocabulary.no_reads,
       ),
     )
-  assert world.in_tx(w, decisions.recommend_once(
+  assert world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key:,
       proposal: about_bob,
     ))
-    == Error(decisions.KeyExpected)
-  assert decisions.disposition(decisions.KeyExpected) == decisions.Poisoned
+    == Error(decisions.ExpectedOtherwise(trigger: m1, subject: ana))
   assert kinds(w) == ["expected"]
   // The expectation's own redelivery still finds it open.
   let assert Ok(Open(_)) = expect(w, expectation(decisions.Within(minutes(15))))
   // Ended or recommended, the key still has an expectation.
   let _ = withdraw(w, "moot")
-  assert world.in_tx(w, decisions.recommend_once(
+  assert world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key:,
       proposal: proposal(),
     ))
-    == Error(decisions.KeyExpected)
+    == Error(decisions.EndedBefore(ending.Withdrawn("moot")))
 }
 
 /// An entry is stamped when the desk wrote it, also an expiry written late

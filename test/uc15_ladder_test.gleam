@@ -21,6 +21,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/classify
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 /// What a careful person writes. The cascade differs from it exactly when
@@ -67,11 +68,11 @@ fn key(n: Int) -> String {
 /// Stage 1 only: Caio classifies by hand.
 fn by_hand(w: World, n: Int) -> Occurrence(String) {
   let assert Ok(done) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       classify.desk(version(1)),
       _,
       key: key(n),
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger(kind: "transaction", id: int.to_string(n)),
         about: world.clinica,
         context: classify.context(n),
@@ -93,11 +94,11 @@ fn arrive(w: World, policy: Policy, n: Int) -> Occurrence(String) {
   let assert Ok(recommendation) =
     model.run(classify.cascade(), classify.context(n), classify.sources())
   let assert Ok(arrived) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       classify.desk(policy),
       _,
       key: key(n),
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger(kind: "transaction", id: int.to_string(n)),
         about: world.clinica,
         context: classify.context(n),

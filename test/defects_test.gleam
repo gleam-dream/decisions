@@ -22,6 +22,7 @@ import gleam/time/timestamp
 import support/expecting
 import support/held
 import support/policies
+import support/proposing
 import support/refund.{Refund}
 import support/reply
 import support/world
@@ -128,7 +129,7 @@ pub fn defect_2_entries_are_stored_in_time_order_test() {
     })
   let times =
     list.map(memory.entries(w.db, waiting.id), fn(stored) { stored.at })
-  assert list.length(times) == 4
+  assert list.length(times) == 5
   assert list.sort(times, timestamp.compare) == times
 }
 
@@ -221,7 +222,7 @@ pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
       over: logged,
     )
   let proposal =
-    decisions.proposal(
+    proposing.proposal(
       trigger: Trigger("ticket", "t5"),
       about: world.clinica,
       context: Manifest(refs: [], renderer: "refund-1"),
@@ -234,7 +235,7 @@ pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
       ),
     )
   let assert Ok(_) =
-    world.in_tx(w, decisions.recommend_once(desk, _, key: "refund-5", proposal:))
+    world.in_tx(w, proposing.recommend_once(desk, _, key: "refund-5", proposal:))
   assert world.all(w.db, "calls") == ["load refund-5", "append refund-5"]
 }
 
@@ -351,10 +352,10 @@ pub fn defect_9_a_changed_read_is_flagged_test() {
   let desk = refund.desk(ask())
   let read = Ref("balance", "clinica-x", "r1")
   let assert Ok(waiting) =
-    world.in_tx(w, decisions.recommend(
+    world.in_tx(w, proposing.recommend(
       desk,
       _,
-      decisions.proposal(
+      proposing.proposal(
         trigger: Trigger("ticket", "t9"),
         about: world.clinica,
         context: Manifest(
@@ -490,7 +491,7 @@ pub fn a_failed_attempt_is_on_the_record_test() {
       desk,
       _,
       key: "refund-11",
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger("ticket", "t11"),
         about: world.clinica,
         context: Manifest(refs: [], renderer: "refund-1"),

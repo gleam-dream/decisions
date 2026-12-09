@@ -3,11 +3,15 @@
 //// together on a new key, or settles the open try on an expected one.
 
 import decisions
+import decisions/ending
 import decisions/memory
+import decisions/occurrence
 import gleam/list
 import gleam/string
 import gleam/time/duration
+import gleam/time/timestamp
 import support/mixed
+import support/proposing
 
 fn kinds(memory: memory.Memory, key: String) -> List(String) {
   memory.entries(memory, key) |> list.map(fn(stored) { stored.kind })
@@ -19,58 +23,109 @@ fn fresh() -> memory.Memory {
   memory
 }
 
+fn once(
+  memory: memory.Memory,
+  key: String,
+  by: decisions.Deadline,
+) -> Result(decisions.Standing(String), decisions.Refusal) {
+  memory.transaction(memory, decisions.recommend_once(
+    mixed.desk(),
+    _,
+    key: proposing.key_of(key),
+    expectation: mixed.expectation(key, by),
+    proposal: proposing.bare(mixed.proposal(key)),
+  ))
+}
+
 /// A new key holds its expectation before its recommendation, both written
 /// by the one call.
 pub fn recommend_once_on_a_new_key_writes_the_expectation_first_test() {
   let memory = fresh()
-  let assert Ok(_) =
-    memory.transaction(memory, decisions.recommend_once(
-      mixed.desk(),
-      _,
-      key: "new",
-      proposal: mixed.proposal("new"),
-    ))
+  let assert Ok(decisions.Recommended(_)) =
+    once(memory, "new", decisions.Within(duration.hours(1)))
   let assert ["expected", "recommended", ..] = kinds(memory, "new")
 }
 
 /// A key with an open expectation is recommended by the same call: it
-/// settles the key's open try instead of being refused.
+/// settles the key's open try.
 pub fn recommend_once_on_an_expected_key_recommends_it_test() {
   let memory = fresh()
-  let assert Ok(_) =
+  let assert Ok(decisions.Open(_)) =
     memory.transaction(memory, decisions.expect(
       mixed.desk(),
       _,
-      key: "open",
+      key: proposing.key_of("open"),
       expectation: mixed.expectation(
         "open",
         decisions.Within(duration.hours(1)),
       ),
     ))
-  let assert Ok(_) =
-    memory.transaction(memory, decisions.recommend_once(
-      mixed.desk(),
-      _,
-      key: "open",
-      proposal: mixed.proposal("open"),
-    ))
+  let assert Ok(decisions.Recommended(_)) =
+    once(memory, "open", decisions.Within(duration.hours(1)))
   let assert ["expected", "recommended", ..] = kinds(memory, "open")
 }
 
+/// The same call again finds the occurrence and writes nothing.
+pub fn recommend_once_again_writes_nothing_test() {
+  let memory = fresh()
+  let assert Ok(decisions.Recommended(first)) =
+    once(memory, "twice", decisions.Within(duration.hours(1)))
+  let written = kinds(memory, "twice")
+  let assert Ok(decisions.Recommended(again)) =
+    once(memory, "twice", decisions.Within(duration.hours(1)))
+  assert again.id == first.id
+  assert kinds(memory, "twice") == written
+}
+
+/// A recommendation written in the same append as its expectation is
+/// never late, even when the expectation's `recommend_by` has passed.
+pub fn a_recommendation_written_with_its_expectation_is_never_late_test() {
+  let memory = fresh()
+  let past = timestamp.add(mixed.t0(), duration.hours(-1))
+  let assert Ok(decisions.Recommended(made)) =
+    once(memory, "past", decisions.At(past))
+  let assert ["expected", "recommended", ..rest] = kinds(memory, "past")
+  assert !list.contains(rest, "expired")
+  assert made.status != occurrence.Expired(ending.DeadlinePassed)
+}
+
 /// The stored recommendation names neither the trigger nor the subject:
-/// the record's expectation holds them.
+/// the record's expectation holds them, and the occurrence reads them
+/// from it.
 pub fn the_stored_recommendation_repeats_no_trigger_or_subject_test() {
   let memory = fresh()
-  let assert Ok(_) =
-    memory.transaction(memory, decisions.recommend_once(
-      mixed.desk(),
-      _,
-      key: "plain",
-      proposal: mixed.proposal("plain"),
-    ))
+  let assert Ok(decisions.Recommended(made)) =
+    once(memory, "plain", decisions.Within(duration.hours(1)))
   let assert Ok(recommended) =
     memory.entries(memory, "plain")
     |> list.find(fn(stored) { stored.kind == "recommended" })
   assert !string.contains(recommended.event, "\"trigger\"")
   assert !string.contains(recommended.event, "\"subject\"")
+  let proposed = mixed.proposal("plain")
+  assert made.trigger == proposed.trigger
+  assert made.subject == proposed.about
+}
+
+/// A key is text a store can hold: not empty, at most 255 bytes, and no
+/// U+0000.
+pub fn a_key_is_text_a_store_can_hold_test() {
+  assert decisions.key("") == Error(decisions.EmptyKey)
+  assert decisions.key(string.repeat("é", 128))
+    == Error(decisions.KeyTooLong(bytes: 256))
+  assert decisions.key("a\u{0}b") == Error(decisions.KeyHoldsNul)
+  let assert Ok(key) = decisions.key(string.repeat("a", 255))
+  assert decisions.key_to_string(key) == string.repeat("a", 255)
+}
+
+/// `new_key` takes a fresh key from the store.
+pub fn new_key_takes_a_fresh_key_test() {
+  let memory = fresh()
+  let assert Ok(#(one, two)) =
+    memory.transaction(memory, fn(tx) {
+      Ok(#(
+        decisions.new_key(mixed.desk(), tx),
+        decisions.new_key(mixed.desk(), tx),
+      ))
+    })
+  assert one != two
 }

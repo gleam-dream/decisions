@@ -769,7 +769,7 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
   let key = fresh_id(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -777,7 +777,7 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
   // The same key again finds what the first admission made.
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -833,11 +833,12 @@ fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
   // What `recommend_once` returned, as text: a transaction passes out text.
   use returned <- result.try(
     adapter.transaction(fn(tx) {
-      decisions.recommend_once(
+      recommended_once(
         desk,
         tx,
-        key:,
-        proposal: proposal_reading(name, reads, explanation),
+        key,
+        name,
+        proposal_reading(reads, explanation),
       )
       |> result.map(fn(returned) { string.inspect(returned.recommendation) })
       |> result.map_error(decisions.describe)
@@ -878,7 +879,7 @@ fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
   let key = fresh_id(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -910,7 +911,7 @@ fn early_wake(adapter: Adapter(tx)) -> Result(Nil, String) {
   let key = fresh_id(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -983,7 +984,7 @@ fn desk_wakes(adapter: Adapter(tx)) -> Result(Nil, String) {
   let key = fresh_id(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
-      decisions.recommend_once(desk, tx, key:, proposal: proposal(name))
+      recommended_once(desk, tx, key, name, proposal())
       |> result.replace(Nil)
       |> result.map_error(decisions.describe)
     }),
@@ -1072,7 +1073,7 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
         use _ <- result.map(decisions.expect(
           desk,
           tx,
-          key:,
+          key: to_key(key),
           expectation: decisions.expectation(
             trigger: Trigger("message", key),
             about: ana,
@@ -1199,18 +1200,52 @@ fn well_formed(
   made
 }
 
-fn proposal(name: String) -> decisions.Proposal(String) {
-  proposal_reading(name, vocabulary.no_reads, OwnAct)
+/// `recommend_once` under `key`, expected as `proposal` would be, with the
+/// occurrence it made or found.
+fn recommended_once(
+  desk: decisions.Desk(String, k, tx),
+  tx: tx,
+  key: String,
+  name: String,
+  proposal: decisions.Proposal(String),
+) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
+  let expectation =
+    decisions.expectation(
+      trigger: Trigger("conformance", name),
+      about: Subject("company", "clinica-x"),
+      recommend_by: decisions.Within(duration.hours(24)),
+    )
+  case
+    decisions.recommend_once(
+      desk,
+      tx,
+      key: to_key(key),
+      expectation:,
+      proposal:,
+    )
+  {
+    Ok(decisions.Recommended(found)) -> Ok(found)
+    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
+    Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
+    Error(refusal) -> Error(refusal)
+  }
+}
+
+/// A key the check made: never empty, short and without U+0000.
+fn to_key(id: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(id) as "a check's key is a key"
+  key
+}
+
+fn proposal() -> decisions.Proposal(String) {
+  proposal_reading(vocabulary.no_reads, OwnAct)
 }
 
 fn proposal_reading(
-  name: String,
   reads: vocabulary.Reads,
   explanation: vocabulary.Explanation,
 ) -> decisions.Proposal(String) {
   decisions.proposal(
-    trigger: Trigger("conformance", name),
-    about: Subject("company", "clinica-x"),
     context: Manifest(refs: [Ref("message", "m1", "1")], renderer: "test-1"),
     recommending: Recommendation(
       output: "approve the refund",

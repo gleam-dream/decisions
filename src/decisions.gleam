@@ -29,8 +29,12 @@
 ////     over: memory.port(),
 ////   )
 ////
-//// // A request: the recommendation is recorded and waits for finance.
-//// let assert Ok(waiting) = memory.transaction(store, decisions.recommend(desk, _, proposal))
+//// // A request: its expectation and recommendation are recorded under
+//// // one key, and wait for finance.
+//// let assert Ok(decisions.Recommended(waiting)) =
+////   memory.transaction(store, fn(tx) {
+////     decisions.recommend_once(desk, tx, key: decisions.new_key(desk, tx), expectation:, proposal:)
+////   })
 ////
 //// // Another request: Bia opens the card and approves. The refund is
 //// // released to the gated tool in her verdict's transaction.
@@ -47,8 +51,10 @@
 ////   then `expect` (with the instant a recommendation must exist by), in
 ////   the transaction that receives it, before the recommender runs. `happened` locks the point and subject first, so
 ////   two admissions about one subject run one after the other.
-//// - A recommender: `recommend` or `recommend_once`; or, on an expected
-////   key, `attempt` and `settle`, and `withdraw_expectation` to end it.
+//// - A recommender: `recommend_once`, the one door to a key, which writes
+////   the key's expectation with its recommendation on a key that holds
+////   nothing; or, on an expected key, `attempt` and `settle`, and
+////   `withdraw_expectation` to end it.
 //// - A validator: `open`, `resume` (with a `Ticket`), `expand`, `note`,
 ////   `decide`, `review`, `withdraw`, `record_refusal`. On a bundle point
 ////   (`bundle_point`), `decide_bundle`, `reject_bundle`, `review_bundle`
@@ -82,7 +88,7 @@
 import decisions/bundle.{type Bundle}
 import decisions/ending
 import decisions/entry.{type Entry, type Event}
-import decisions/fact.{type Key, type Kind}
+import decisions/fact.{type Kind}
 import decisions/item_policy.{type ItemPolicy}
 import decisions/model.{type Failure}
 import decisions/occurrence.{type Decider, type Occurrence}
@@ -273,7 +279,7 @@ pub fn bundle_point(
 /// earlier declaration. It applies to a point built with `bundle_point`.
 pub fn item_fact(
   point: Point(Bundle(o), Bundled),
-  key: Key(a),
+  key: fact.Key(a),
   from: fn(o) -> a,
 ) -> Point(Bundle(o), Bundled) {
   let name = fact.name(key)
@@ -386,7 +392,11 @@ type Source(output) {
 /// `from` computes it from the recommended output. Declaring a name again,
 /// with this or with `signal` or `answer`, replaces its earlier
 /// declaration, so each fact has one source.
-pub fn fact(point: Point(o, k), key: Key(a), from: fn(o) -> a) -> Point(o, k) {
+pub fn fact(
+  point: Point(o, k),
+  key: fact.Key(a),
+  from: fn(o) -> a,
+) -> Point(o, k) {
   declare(
     point,
     key,
@@ -397,11 +407,11 @@ pub fn fact(point: Point(o, k), key: Key(a), from: fn(o) -> a) -> Point(o, k) {
 }
 
 /// Declare a fact the recommendation carries beside its output in its
-/// signals, such as a model's score, that a policy may read. `recommend`
-/// refuses a recommendation whose signals hold a fact not declared with
+/// signals, such as a model's score, that a policy may read.
+/// `recommend_once` and `settle` refuse a recommendation whose signals hold a fact not declared with
 /// `signal`, or of another type, with `InvalidFacts`. Declaring a name
 /// again replaces its earlier declaration.
-pub fn signal(point: Point(o, k), key: Key(a)) -> Point(o, k) {
+pub fn signal(point: Point(o, k), key: fact.Key(a)) -> Point(o, k) {
   declare(point, key, FromSignal(kind: fact.kind(key)))
 }
 
@@ -412,13 +422,17 @@ pub fn signal(point: Point(o, k), key: Key(a)) -> Point(o, k) {
 /// declaration.
 pub fn answer(
   point: Point(o, k),
-  key: Key(a),
+  key: fact.Key(a),
   from consulted: String,
 ) -> Point(o, k) {
   declare(point, key, FromAnswer(kind: fact.kind(key), point: consulted))
 }
 
-fn declare(point: Point(o, k), key: Key(a), source: Source(o)) -> Point(o, k) {
+fn declare(
+  point: Point(o, k),
+  key: fact.Key(a),
+  source: Source(o),
+) -> Point(o, k) {
   let name = fact.name(key)
   Point(..point, facts: [
     #(name, source),
@@ -640,8 +654,8 @@ pub fn output(released: Released(o)) -> o {
 
 /// A stable key for the outside effect: the idempotency key a provider is
 /// sent and the cause a command log cites. An uncertain outcome is settled
-/// by looking the effect up by this key.
-pub fn key(released: Released(o)) -> String {
+/// by looking the effect up by this key. (A record's key is `Key`.)
+pub fn release_key(released: Released(o)) -> String {
   released.key
 }
 
@@ -883,8 +897,8 @@ pub const return_tool = "return"
 
 /// Whether the occurrence is a delegate occurrence: one `take` recommended
 /// for an item a bundle handed over. Its parent says so, and nothing else
-/// does: only `take` records `ParentBundle`, which `recommend` and
-/// `recommend_once` refuse and which no record written before hand-overs
+/// does: only `take` records `ParentBundle`, which `recommend_once` and
+/// `settle` refuse and which no record written before hand-overs
 /// existed can hold. So no occurrence an application recommended, under
 /// whatever trigger kind and parent, is released without its tool.
 fn is_delegate(current: Occurrence(o)) -> Bool {
@@ -974,10 +988,12 @@ fn recommended_seq(current: Occurrence(o)) -> Int {
 /// output. It is judged with the ordinary verbs; its release runs no tool
 /// and is the return to the bundle.
 ///
+/// The delegate's record begins with an expectation due now and its
+/// recommendation, written together, so the recommendation is never late.
 /// A hand-over taken again finds the occurrence it made and writes
 /// nothing. A desk of another point than the hand-over names is refused
-/// `HandOverFailed`, and a key that already holds an occurrence which is
-/// not this hand-over's `KeyTaken`.
+/// `HandOverFailed`, and a key that already holds anything but this
+/// hand-over's occurrence `KeyTaken`.
 pub fn take(
   desk: Desk(o, Ordinary, tx),
   tx: tx,
@@ -992,24 +1008,43 @@ pub fn take(
   ))
   let trigger = vocabulary.Trigger(kind: hand_over_kind, id: hand_over.key)
   let parent = vocabulary.ParentBundle(hand_over.bundle)
-  use taken <- result.try(recommend_keyed(
-    desk,
-    tx,
-    hand_over.key,
-    proposal(
-      trigger:,
-      about: hand_over.subject,
-      context: hand_over.context,
-      recommending: hand_over.recommendation,
-    )
-      |> hanging_from(parent),
-  ))
-  // An occurrence already under the key must be this hand-over's own.
-  check(
-    taken.trigger == trigger && taken.parent == Some(parent),
-    KeyTaken(point: taken.point),
-  )
-  |> result.replace(taken)
+  let key = hand_over.key
+  use #(entries, now) <- result.try(fetch(desk, tx, key))
+  case occurrence.fold(key, entries) {
+    // The delegate's expectation and recommendation, in one append: due
+    // now, and never late (ADR 0098).
+    Error(occurrence.NoEntries) -> {
+      use expected <- result.try(expected_event(
+        desk,
+        expectation(trigger:, about: hand_over.subject, recommend_by: At(now)),
+        now,
+      ))
+      begin_expected(
+        desk,
+        tx,
+        key,
+        expected,
+        proposal(
+          context: hand_over.context,
+          recommending: hand_over.recommendation,
+        )
+          |> hanging_from(parent),
+        now,
+      )
+    }
+    // An occurrence already under the key must be this hand-over's own.
+    Ok(found) -> {
+      use taken <- result.try(mine(desk, found))
+      check(
+        taken.trigger == trigger && taken.parent == Some(parent),
+        KeyTaken(point: taken.point),
+      )
+      |> result.replace(taken)
+    }
+    // A key the application expected is not the hand-over's.
+    Error(occurrence.NotYet(pending)) -> Error(KeyTaken(point: pending.point))
+    Error(occurrence.NoRecommendation) -> Error(not_a_record())
+  }
 }
 
 /// How a delegate point's desk returns its results (ADR 0078): when an
@@ -1139,12 +1174,11 @@ pub fn point_of(desk: Desk(o, k, tx)) -> Point(o, k) {
   desk.point
 }
 
-/// What a recommender proposes, and about whom. Build one with `proposal`
-/// and add what applies with `asked_by`, `hanging_from` and `valid_until`.
+/// What a recommender proposes. The trigger and the subject are the key's
+/// expectation's. Build one with `proposal` and add what applies with
+/// `asked_by`, `hanging_from` and `valid_until`.
 pub opaque type Proposal(output) {
   Proposal(
-    trigger: Trigger,
-    subject: Subject,
     context: Manifest,
     recommendation: Recommendation(output),
     parent: Option(Parent),
@@ -1155,14 +1189,10 @@ pub opaque type Proposal(output) {
 
 /// A proposal that hangs from nothing and that nobody asked for.
 pub fn proposal(
-  trigger trigger: Trigger,
-  about subject: Subject,
   context context: Manifest,
   recommending recommendation: Recommendation(o),
 ) -> Proposal(o) {
   Proposal(
-    trigger:,
-    subject:,
     context:,
     recommendation:,
     parent: None,
@@ -1305,41 +1335,33 @@ pub type Refusal {
   /// superseded it (`Superseded`), the application withdrew it
   /// (`Withdrawn`) or gave up on it (`GaveUp`, with the failure). Nothing
   /// can be decided under the key. Nothing was written. `read` and every
-  /// verb that needs an occurrence refuse such a key this way;
-  /// `recommend_once` does not, except after a supersession: it records
-  /// the late recommendation expired. A runtime drops the job as done.
+  /// verb that needs an occurrence refuse such a key this way. A runtime
+  /// drops the job as done.
   EndedBefore(cause: ending.ExpiryCause)
-  /// `recommend_once` on a key that has an expectation, open or ended: such
-  /// a key is recommended only by settling its try (`attempt`, `settle`),
-  /// which checks the proposal against the expectation. Nothing was
-  /// written. The job is set aside: the caller uses the wrong verb, and
-  /// the trigger still waits for its try.
-  KeyExpected
   /// `attempt`, `settle` or `withdraw_expectation` on a key nothing
   /// expects: it holds nothing. Its expectation may not be visible yet
   /// (its transaction has not committed), so a runtime delivers the job
   /// again after a backoff, and sets it aside once the attempts are used.
   NotExpected
-  /// `expect` on a key expected about another subject, or, while it is
-  /// open, for another trigger; or `settle` with a proposal about another
-  /// subject than the expectation's. These are the key's. Nothing was
-  /// written.
+  /// `expect` or `recommend_once` on a key expected about another
+  /// subject, or, while it is open, for another trigger. These are the
+  /// key's. Nothing was written.
   ExpectedOtherwise(trigger: Trigger, subject: Subject)
   /// A deadline no store can hold: beyond the year 9999. Nothing was
   /// written.
   BadDeadline
   /// `recommend_once`, `expect` or `settle` was given a key that an
   /// occurrence of another point already holds. Keys are one namespace
-  /// across every point of a store. `take` refuses with it a key whose
-  /// occurrence is not the hand-over's own.
+  /// across every point of a store. `take` refuses with it a key that holds
+  /// anything but the hand-over's own occurrence.
   KeyTaken(point: String)
-  /// `recommend` or `recommend_once` was given a proposal that hangs from
+  /// `recommend_once` or `settle` was given a proposal that hangs from
   /// a bundle (`vocabulary.ParentBundle`): the parent of a delegate
   /// occurrence, which only `take` recommends. `expect`, `attempt`,
   /// `settle` and `withdraw_expectation` refuse a delegate occurrence's key
   /// the same way: it belongs to its hand-over.
   ReservedParent(bundle: String)
-  /// `recommend`, `recommend_once` or `settle` was given reads
+  /// `recommend_once` or `settle` was given reads
   /// that give one read two contents: on the recommendation, across it and
   /// the reads of the cascade stages that abstained before it, or on the
   /// failure. No run makes such reads, and no replay could give each reader
@@ -1450,7 +1472,7 @@ pub type Disposition {
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
 /// | `NoPolicy`, `ConsultFailed`, `HandOverFailed`, `ReturnFailed`, `RecallFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
 /// | `NotExpected` | `Retry` | The expectation's transaction may not have committed yet; a key that is never expected is set aside once the attempts are used |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken`, `KeyExpected` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec, the key or the verb; the occurrence or its trigger still waits |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec or the key; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {
@@ -1470,8 +1492,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | ContradictoryReads(_)
     | Unencodable(_)
     | KeyTaken(_)
-    | ReservedParent(_)
-    | KeyExpected -> Poisoned
+    | ReservedParent(_) -> Poisoned
     UnknownOccurrence
     | NotRecommended(_)
     | NotAwaiting
@@ -1598,8 +1619,6 @@ pub fn describe(refusal: Refusal) -> String {
     EndedBefore(cause:) ->
       "ended before it was recommended: " <> ending.describe(cause)
     NotExpected -> "nothing is expected under this key"
-    KeyExpected ->
-      "the key is expected: settle its try instead of recommending it"
     ExpectedOtherwise(..) ->
       "the key is expected for another trigger or about another subject"
     BadDeadline -> "the deadline is beyond what a store can hold"
@@ -1615,20 +1634,128 @@ pub fn describe(refusal: Refusal) -> String {
 
 // -- Recommending -----------------------------------------------------------------
 
-/// Record a recommendation under a new id and apply the policy. When the
-/// policy proceeds and the point has no hold, the gated tool runs here,
-/// once; when it refuses, the occurrence ends `Refused`. When the
-/// proposal's own deadline (`valid_until`) has already passed, the
-/// recommendation is recorded and expires at once, and no policy runs.
-pub fn recommend(
+/// A key: the id of the record a trigger's expectation and recommendation
+/// live under. Keys are one namespace across every point of a store. Build
+/// one with `key`, or take a fresh one with `new_key`.
+pub opaque type Key {
+  Key(text: String)
+}
+
+/// Why a text is not a key.
+pub type KeyError {
+  /// The text is empty.
+  EmptyKey
+  /// The text is longer than `max_key_bytes`.
+  KeyTooLong(bytes: Int)
+  /// The text holds U+0000, which a PostgreSQL text column cannot hold.
+  KeyHoldsNul
+}
+
+/// The longest key, in bytes: the longest occurrence id the PostgreSQL
+/// store keeps (`decisions_postgres.max_name_bytes`).
+pub const max_key_bytes = 255
+
+/// The key `text` names, when a store can hold it: not empty, at most
+/// `max_key_bytes` bytes, and without U+0000.
+pub fn key(text: String) -> Result(Key, KeyError) {
+  let bytes = string.byte_size(text)
+  case bytes, bytes > max_key_bytes, string.contains(text, "\u{0}") {
+    0, _, _ -> Error(EmptyKey)
+    _, True, _ -> Error(KeyTooLong(bytes:))
+    _, False, True -> Error(KeyHoldsNul)
+    _, False, False -> Ok(Key(text))
+  }
+}
+
+/// A fresh key from the store (`new_id`), for a recommendation no trigger
+/// names twice.
+pub fn new_key(desk: Desk(o, k, tx), tx: tx) -> Key {
+  Key(desk.port.new_id(tx))
+}
+
+/// The key as text: the id of the record it names, which `read` and the
+/// verbs that take an occurrence id accept.
+pub fn key_to_string(key: Key) -> String {
+  key.text
+}
+
+/// Recommend under `key`, once: the only verb that starts an occurrence.
+/// The record a key names always begins with its expectation.
+///
+/// - **A new key** gets the expectation and the recommendation in one
+///   append, and answers `Recommended(occurrence)`. A recommendation
+///   written with its expectation is never late, so `recommend_by` does
+///   not bound it, even when it has already passed (ADR 0098); its
+///   `decided_by` bounds the decision as it bounds any.
+/// - **A key already expected** is `expect`ed again with this expectation,
+///   and when the expectation is still open its try is settled with
+///   `Recommend(proposal)`: the same trigger delivered again finds the
+///   occurrence it made, `Recommended(first)`, and writes nothing; an
+///   ended key answers `Ended(cause)`; another subject, or another trigger
+///   while the key is open, is refused `ExpectedOtherwise`.
+///
+/// Safe under concurrent deliveries because the port locks a key that does
+/// not exist yet. A key another point's occurrence holds is refused
+/// `KeyTaken`, so prefix keys with something the point owns; a
+/// recommendation no trigger names twice takes `new_key`.
+///
+/// **Deadlines.** The deadline written on the recommendation is the
+/// earliest of the point's validity counted from now, the proposal's
+/// (`valid_until`) and the expectation's `decided_by`. When the
+/// occurrence's own has already passed by the store clock, the
+/// recommendation is recorded and the occurrence expires at once with
+/// `DeadlinePassed`: no policy runs and nothing is shown or released.
+///
+/// **The superseding window.** `happened` supersedes what the record holds
+/// when it runs. A trigger whose key must be superseded while the model
+/// works is expected in the transaction that receives it and settled
+/// through `attempt` and `settle`.
+pub fn recommend_once(
   desk: Desk(o, k, tx),
   tx: tx,
-  proposal: Proposal(o),
-) -> Result(Occurrence(o), Refusal) {
+  key key: Key,
+  expectation expectation: Expectation,
+  proposal proposal: Proposal(o),
+) -> Result(Standing(o), Refusal) {
   use Nil <- result.try(own_proposal(proposal))
-  let id = desk.port.new_id(tx)
-  use now <- result.try(clock(desk, tx))
-  begin(desk, tx, id, proposal, [], None, now)
+  let key = key.text
+  use #(entries, now) <- result.try(fetch(desk, tx, key))
+  case entries {
+    [] -> {
+      use expected <- result.try(expected_event(desk, expectation, now))
+      begin_expected(desk, tx, key, expected, proposal, now)
+      |> result.map(Recommended)
+    }
+    _ ->
+      case expect_key(desk, tx, key, expectation) {
+        Ok(Open(attempt)) ->
+          settle(desk, tx, attempt:, with: Recommend(proposal))
+        other -> other
+      }
+  }
+}
+
+/// Begin an occurrence on a key that holds nothing: its expectation and
+/// its recommendation in one append. The expectation's `recommend_by` does
+/// not bound a recommendation written with it.
+fn begin_expected(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key: String,
+  expected: Event(o),
+  proposal: Proposal(o),
+  now: Timestamp,
+) -> Result(Occurrence(o), Refusal) {
+  begin(
+    desk,
+    tx,
+    key,
+    proposal,
+    [],
+    [entry.Entry(seq: 1, at: now, event: expected)],
+    None,
+    now,
+  )
 }
 
 /// A proposal an application recommends hangs from no bundle, and its
@@ -1653,60 +1780,6 @@ fn own_parent(proposal: Proposal(o)) -> Result(Nil, Refusal) {
     Some(vocabulary.ParentRun(_))
     | Some(vocabulary.ParentOccurrence(_))
     | None -> Ok(Nil)
-  }
-}
-
-/// `recommend`, at most once per `key`, which becomes the occurrence's id.
-/// A trigger delivered again finds the occurrence it already made and
-/// writes nothing. Safe under concurrent deliveries because the port locks
-/// a key that does not exist yet. Keys are one namespace across every
-/// point of a store: a key another point's occurrence holds is refused
-/// with `KeyTaken`, so prefix keys with something the point owns.
-///
-/// It is for a key nothing expects. A key that has an expectation
-/// (`expect`), open or ended, is refused `KeyExpected` and nothing is
-/// written: take its try with `attempt` before the model runs and record
-/// the output with `settle(attempt:, with: Recommend(proposal))`, which
-/// keeps the key's deadlines and a late output.
-///
-/// **Deadlines.** The deadline written on the recommendation is the
-/// earliest of the point's validity counted from now and the proposal's
-/// (`valid_until`). When the proposal's has already passed by the store
-/// clock, the recommendation is recorded and the occurrence expires at
-/// once with `DeadlinePassed`: no policy runs and nothing is shown or
-/// released, and the expired occurrence is returned.
-///
-/// **The superseding window.** `happened` supersedes what the record holds
-/// when it runs, and until the recommendation the record holds nothing
-/// under this key. A trigger whose key must be superseded while the model
-/// works is expected in the transaction that receives it and settled
-/// through `attempt` and `settle`.
-pub fn recommend_once(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  key key: String,
-  proposal proposal: Proposal(o),
-) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(own_proposal(proposal))
-  recommend_keyed(desk, tx, key, proposal)
-}
-
-/// `recommend_once`, for the application's proposals and for the
-/// library's own (`take`).
-fn recommend_keyed(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  key: String,
-  proposal: Proposal(o),
-) -> Result(Occurrence(o), Refusal) {
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
-  case occurrence.fold(key, entries) {
-    Ok(found) -> mine(desk, found)
-    Error(occurrence.NoEntries) -> begin(desk, tx, key, proposal, [], None, now)
-    // A key that has an expectation is recommended only by settling its
-    // try (ADR 0095).
-    Error(occurrence.NotYet(_)) -> Error(KeyExpected)
-    Error(occurrence.NoRecommendation) -> Error(not_a_record())
   }
 }
 
@@ -1922,10 +1995,20 @@ pub type Outcome(output) {
 pub fn expect(
   desk: Desk(o, k, tx),
   tx: tx,
-  key key: String,
+  key key: Key,
   expectation expectation: Expectation,
 ) -> Result(Standing(o), Refusal) {
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
+  expect_key(desk, tx, key.text, expectation)
+}
+
+/// The `expected` entry of an expectation, its `recommend_by` counted on
+/// the store clock read after the key's lock, and refused `BadDeadline`
+/// when no store can hold a deadline.
+fn expected_event(
+  desk: Desk(o, k, tx),
+  expectation: Expectation,
+  now: Timestamp,
+) -> Result(Event(o), Refusal) {
   let by = case expectation.recommend_by {
     Within(span) -> timestamp.add(now, span)
     At(at) -> at
@@ -1938,14 +2021,28 @@ pub fn expect(
     holdable(by) && option.map(expectation.decide_by, holdable) != Some(False),
     BadDeadline,
   ))
-  let expected =
-    entry.Expected(
-      point: desk.point.name,
-      trigger: expectation.trigger,
-      subject: expectation.subject,
-      recommend_by: by,
-      decide_by: expectation.decide_by,
-    )
+  Ok(entry.Expected(
+    point: desk.point.name,
+    trigger: expectation.trigger,
+    subject: expectation.subject,
+    recommend_by: by,
+    decide_by: expectation.decide_by,
+  ))
+}
+
+/// `expect`, on a key as text.
+fn expect_key(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key: String,
+  expectation: Expectation,
+) -> Result(Standing(o), Refusal) {
+  use #(entries, now) <- result.try(fetch(desk, tx, key))
+  use expected <- result.try(expected_event(desk, expectation, now))
+  let by = case expected {
+    entry.Expected(recommend_by:, ..) -> recommend_by
+    _ -> now
+  }
   let otherwise = fn(trigger, subject) {
     Error(ExpectedOtherwise(trigger:, subject:))
   }
@@ -2017,8 +2114,9 @@ fn earlier(new: Option(Timestamp), old: Option(Timestamp)) -> Bool {
 pub fn attempt(
   desk: Desk(o, k, tx),
   tx: tx,
-  key key: String,
+  key key: Key,
 ) -> Result(Standing(o), Refusal) {
+  let key = key.text
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
     Ok(found) ->
@@ -2053,8 +2151,7 @@ pub fn attempt(
 /// The number never matters for `Recommend`: the first recommendation is
 /// the only one; one that comes after a lapse, a withdrawal or a give-up
 /// is kept inert, and one that comes after a supersession is not recorded.
-/// A proposal about another subject than the expectation's is refused
-/// `ExpectedOtherwise`; its trigger is the occurrence's own. An attempt
+/// The occurrence's trigger and subject are the expectation's. An attempt
 /// of another point is refused `UnknownOccurrence`.
 pub fn settle(
   desk: Desk(o, k, tx),
@@ -2097,16 +2194,8 @@ pub fn settle(
       case outcome, pending.ended, occurrence.pending_has_lapsed(pending, now) {
         _, Some(ending.Superseded(_) as cause), _ -> Ok(Ended(cause))
         Recommend(proposal), _, _ ->
-          case proposal.subject == pending.subject {
-            False ->
-              Error(ExpectedOtherwise(
-                trigger: pending.trigger,
-                subject: pending.subject,
-              ))
-            True ->
-              begin(desk, tx, key, proposal, entries, Some(pending), now)
-              |> result.map(Recommended)
-          }
+          begin(desk, tx, key, proposal, entries, [], Some(pending), now)
+          |> result.map(Recommended)
         _, Some(cause), _ -> Ok(Ended(cause))
         _, None, True -> lapse(desk, tx, key, entries, pending, now)
         Failed(failure), None, False ->
@@ -2137,9 +2226,10 @@ pub fn settle(
 pub fn withdraw_expectation(
   desk: Desk(o, k, tx),
   tx: tx,
-  key key: String,
+  key key: Key,
   reason reason: String,
 ) -> Result(Standing(o), Refusal) {
+  let key = key.text
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
     Ok(found) ->
@@ -2231,7 +2321,9 @@ fn one_content_each(all: List(vocabulary.Reads)) -> Result(Nil, Refusal) {
 }
 
 /// Begin an occurrence under `id` with the proposal, after what the record
-/// already holds (`prior`, a record not begun when `pending` is given).
+/// already holds (`prior`, a record not begun when `pending` is given) and
+/// the entries written with it (`leading`: the expectation of a key that
+/// held nothing, which never makes the recommendation late).
 /// The recommendation carries the effective deadline. When the
 /// occurrence's own deadline (the record's or the proposal's) has passed,
 /// the occurrence is recorded expired and no policy runs; a record not
@@ -2243,6 +2335,7 @@ fn begin(
   id: String,
   proposal: Proposal(o),
   prior: List(Entry(o)),
+  leading: List(Entry(o)),
   pending: Option(occurrence.Pending),
   now: Timestamp,
 ) -> Result(Occurrence(o), Refusal) {
@@ -2256,13 +2349,19 @@ fn begin(
   use Nil <- result.try(check(faults == [], InvalidFacts(faults)))
   // The deadline the occurrence was given itself, on its expectation or
   // its proposal; the point's validity bounds it further.
+  let decide_by = case pending {
+    Some(pending) -> pending.decide_by
+    None ->
+      list.find_map(leading, fn(entry) {
+        case entry.event {
+          entry.Expected(decide_by: Some(at), ..) -> Ok(at)
+          _ -> Error(Nil)
+        }
+      })
+      |> option.from_result
+  }
   let own =
-    occurrence.earliest(
-      option.values([
-        option.then(pending, fn(pending) { pending.decide_by }),
-        proposal.valid_until,
-      ]),
-    )
+    occurrence.earliest(option.values([decide_by, proposal.valid_until]))
   let deadline =
     occurrence.earliest(
       option.values([
@@ -2284,23 +2383,21 @@ fn begin(
   let expiry = case lapsed_first {
     True -> [
       entry.Entry(
-        seq: list.length(prior) + 1,
+        seq: list.length(prior) + list.length(leading) + 1,
         at: now,
         event: entry.Expired(ending.DeadlinePassed),
       ),
     ]
     False -> []
   }
-  let prior_written = list.append(prior, expiry)
+  let prior_written = list.append(prior, leading) |> list.append(expiry)
   let first =
     entry.Entry(
       seq: list.length(prior_written) + 1,
       at: now,
       event: entry.Recommended(
         point: desk.point.name,
-        trigger: proposal.trigger,
         parent: proposal.parent,
-        subject: proposal.subject,
         requester: case proposal.requester, proposal.recommendation.by {
           Some(requester), _ -> Some(requester)
           None, Person(subject:) -> Some(subject)
@@ -3790,7 +3887,7 @@ pub type Supersession(output) {
 /// and the second sees every record the first committed, including the key
 /// its transaction `expect`ed: two triggers about one subject admitted at
 /// the same moment cannot both miss each other. A transaction that calls
-/// only `expect`, `recommend` or `recommend_once`, without `happened`,
+/// only `expect` or `recommend_once`, without `happened`,
 /// takes no subject lock and is ordered by nothing here. An event the
 /// point does not declare takes no lock. A store error while waiting for
 /// the lock is `StoreFailed` (`Contended` after a long wait), so the
@@ -4395,8 +4492,9 @@ pub type Record(output) {
 pub fn read_record(
   desk: Desk(o, k, tx),
   tx: tx,
-  key key: String,
+  key key: Key,
 ) -> Result(Record(o), Refusal) {
+  let key = key.text
   use #(entries, _) <- result.try(
     fetch(desk, tx, key) |> result.map_error(by_id),
   )

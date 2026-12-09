@@ -25,8 +25,11 @@
 ////
 //// let store = memory.new()
 //// let desk = decisions.desk(point, drives:, under:, over: memory.port())
-//// let assert Ok(waiting) =
-////   memory.transaction(store, decisions.recommend(desk, _, proposal))
+//// let assert Ok(decisions.Recommended(waiting)) =
+////   memory.transaction(store, fn(tx) {
+////     let key = decisions.new_key(desk, tx)
+////     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+////   })
 //// memory.queue(store, "finance")
 //// ```
 ////

@@ -38,6 +38,7 @@ import json/blueprint/codec
 import json/blueprint/number.{type Number}
 import json/blueprint/value
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 /// What the deployment tool can be told to do. A command describes an
@@ -205,8 +206,8 @@ fn amount(text: String) -> Number {
 fn proposal(
   key: String,
   output: Bundle(Command),
-) -> decisions.Proposal(Bundle(Command)) {
-  decisions.proposal(
+) -> proposing.Proposed(Bundle(Command)) {
+  proposing.proposal(
     trigger: Trigger(kind: "build", id: key),
     about: world.ana,
     context: Manifest(refs: [], renderer: "deploy-1"),
@@ -240,7 +241,7 @@ fn deploy_9_final() -> Bundle(Command) {
 
 fn recommend(w: World, d, key: String, output) -> Occurrence(Bundle(Command)) {
   let assert Ok(known) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       d,
       _,
       key:,
@@ -554,9 +555,7 @@ pub fn a_recommended_entry_written_by_0_3_still_decodes_test() {
       at: world.t0(),
       event: entry.Recommended(
         point: "expense.line",
-        trigger: Trigger("report", "report-7"),
         parent: None,
-        subject: world.ana,
         requester: None,
         context: Manifest([], "expense-1"),
         recommendation: Recommendation(
@@ -718,7 +717,7 @@ pub fn an_added_large_invoice_waits_for_finance_test() {
     decide_on(w, desk(), shown, reply_and_bill(), [#("bill", "owed")])
   assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
   assert world.all(w.db, "deployed") == []
-  let assert [_, _, "opened", "decided", "policy_applied"] = kinds(corrected)
+  let assert [_, _, _, "opened", "decided", "policy_applied"] = kinds(corrected)
   let assert Ok(entry.Entry(event: entry.PolicyApplied(version: 1, ..), ..)) =
     list.last(corrected.entries)
   // Sending the same verdict on the same card again writes nothing more.
@@ -753,7 +752,7 @@ pub fn a_change_that_keeps_the_policys_answer_releases_at_once_test() {
       #("smoke", "missed the smoke test"),
     ])
   let assert occurrence.Released(..) = judged.status
-  let assert [_, _, "opened", "decided", "policy_applied", "released"] =
+  let assert [_, _, _, "opened", "decided", "policy_applied", "released"] =
     kinds(judged)
   world.invariants_hold(w, [testing.audit_record(desk())])
 }
@@ -1144,7 +1143,7 @@ fn consulting_desk() {
   // The consulted point is handed the list to check, as its own
   // recommendation.
   |> decisions.consulting(fn(tx, consultation: decisions.Consultation(_)) {
-    decisions.recommend_once(
+    proposing.recommend_once(
       check_desk(),
       tx,
       key: "check:" <> consultation.occurrence,
@@ -1365,7 +1364,7 @@ fn credit_desk() -> Desk(Bundle(Command), Bundled, Tx) {
     ),
   )
   |> decisions.consulting(fn(tx, consultation: decisions.Consultation(_)) {
-    decisions.recommend_once(
+    proposing.recommend_once(
       check_desk(),
       tx,
       key: "check:" <> consultation.occurrence,
@@ -1425,7 +1424,7 @@ pub fn a_correction_drops_the_recommenders_signals_test() {
     )
   let w = world.new()
   let confident =
-    decisions.proposal(
+    proposing.proposal(
       trigger: Trigger(kind: "build", id: "bill-2"),
       about: world.ana,
       context: Manifest(refs: [], renderer: "deploy-1"),
@@ -1438,7 +1437,7 @@ pub fn a_correction_drops_the_recommenders_signals_test() {
       ),
     )
   let assert Ok(waiting) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       d,
       _,
       key: "bill-2",

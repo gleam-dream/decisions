@@ -12,6 +12,7 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import support/policies
+import support/proposing
 import support/world
 
 fn desk(
@@ -46,10 +47,10 @@ fn desk(
 
 fn waiting(w: world.World, desk: Desk(String, Ordinary, Tx)) -> String {
   let assert Ok(known) =
-    world.in_tx(w, decisions.recommend(
+    world.in_tx(w, proposing.recommend(
       desk,
       _,
-      decisions.proposal(
+      proposing.proposal(
         trigger: Trigger(kind: "request", id: "r1"),
         about: world.ana,
         context: Manifest(refs: [], renderer: "payout-1"),

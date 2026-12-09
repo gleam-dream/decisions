@@ -38,6 +38,7 @@ import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 // -- The generator -----------------------------------------------------------------
@@ -99,10 +100,8 @@ fn own_trigger(key: String) -> Trigger {
   Trigger("message", key)
 }
 
-fn proposal(key: String, subject: Subject) {
+fn proposal(key: String) {
   decisions.proposal(
-    trigger: own_trigger(key),
-    about: subject,
     context: Manifest([], "r"),
     recommending: Recommendation(
       "out:" <> key,
@@ -127,7 +126,7 @@ type Deadline {
 
 type Kind {
   Fail
-  Rec(Subject)
+  Rec
   GiveUp
 }
 
@@ -196,13 +195,16 @@ fn gen_op(rng: Rng, keys: List(String), held: Int) -> #(Op, Rng) {
         _ -> between(rng, 0, held - 1)
       }
       let #(kind_roll, rng) = between(rng, 0, 9)
-      let kind = case kind_roll {
-        0 | 1 | 2 -> Fail
-        3 | 4 -> GiveUp
-        5 -> Rec(bob)
-        _ -> Rec(ana)
+      // Rolls of 5 and 6 stand where recommendations about another
+      // subject than the key's stood, refused, before proposals lost their
+      // subject: they change nothing, so recommendations end keys about as
+      // often as they did and the walks keep their reach.
+      case kind_roll {
+        0 | 1 | 2 -> #(Settle(index, Fail), rng)
+        3 | 4 -> #(Settle(index, GiveUp), rng)
+        5 | 6 -> #(Clock(0), rng)
+        _ -> #(Settle(index, Rec), rng)
       }
-      #(Settle(index, kind), rng)
     }
     r if r < 69 -> #(Withdraw(key), rng)
     r if r < 72 -> #(WakeNow(key), rng)
@@ -436,21 +438,10 @@ fn cell(model: M, now: Timestamp, kind: Kind, number: Int) -> String {
     order.Eq -> "fresh"
     order.Gt -> "newer"
   }
-  // A proposal about another subject than the key's is refused, so it is
-  // a cell of its own and never fills a Recommend cell.
-  let subject = case model {
-    Empty -> None
-    MOpen(subject:, ..) | MEnded(subject:, ..) | MRec(subject:, ..) ->
-      Some(subject)
-  }
   let outcome = case kind {
     Fail -> "Failed"
     GiveUp -> "GaveUp"
-    Rec(proposed) ->
-      case subject {
-        Some(subject) if subject != proposed -> "Recommend other subject"
-        _ -> "Recommend"
-      }
+    Rec -> "Recommend"
   }
   "cell " <> state <> " x " <> outcome <> " x " <> class
 }
@@ -508,7 +499,13 @@ fn apply(state: State, op: Op) -> State {
         Some(at) -> decisions.decided_by(e, at: minutes(at))
         None -> e
       }
-      let result = world.in_tx(w, decisions.expect(d, _, key:, expectation: e))
+      let result =
+        world.in_tx(w, decisions.expect(
+          d,
+          _,
+          key: proposing.key_of(key),
+          expectation: e,
+        ))
       let model = m(state, key)
       let other = fn(t, s) {
         #(ARefused(decisions.ExpectedOtherwise(trigger: t, subject: s)), model)
@@ -584,7 +581,7 @@ fn apply(state: State, op: Op) -> State {
             decisions.expect(
               d,
               tx,
-              key:,
+              key: proposing.key_of(key),
               expectation: decisions.expectation(
                 trigger:,
                 about: subject,
@@ -604,7 +601,8 @@ fn apply(state: State, op: Op) -> State {
 
     TryNext(key:) -> {
       let now = now_for(state, key)
-      let result = world.in_tx(w, decisions.attempt(d, _, key:))
+      let result =
+        world.in_tx(w, decisions.attempt(d, _, key: proposing.key_of(key)))
       let model = m(state, key)
       let after = case lapsed(model, now) {
         True -> lapse(model)
@@ -619,7 +617,7 @@ fn apply(state: State, op: Op) -> State {
     CrashedTry(key:) -> {
       let result =
         world.in_tx(w, fn(tx) {
-          case decisions.attempt(d, tx, key:) {
+          case decisions.attempt(d, tx, key: proposing.key_of(key)) {
             Ok(Open(a)) -> {
               let _ = decisions.settle(d, tx, attempt: a, with: failure())
               Error(Some(a))
@@ -636,7 +634,7 @@ fn apply(state: State, op: Op) -> State {
     CrashedAfterFailure(key:) -> {
       let result =
         world.in_tx(w, fn(tx) {
-          case decisions.attempt(d, tx, key:) {
+          case decisions.attempt(d, tx, key: proposing.key_of(key)) {
             Ok(Open(a)) ->
               case decisions.settle(d, tx, attempt: a, with: failure()) {
                 Ok(Open(next)) -> Error(Some(next))
@@ -658,7 +656,7 @@ fn apply(state: State, op: Op) -> State {
       let outcome = case kind {
         Fail -> failure()
         GiveUp -> GaveUp(model.failure(model.Raised("gone")))
-        Rec(subject) -> Recommend(proposal(key, subject))
+        Rec -> Recommend(proposal(key))
       }
       let result =
         world.in_tx(w, decisions.settle(d, _, attempt: a, with: outcome))
@@ -672,26 +670,20 @@ fn apply(state: State, op: Op) -> State {
         // superseded: nothing, whatever the outcome or subject.
         MEnded(cause: Superseded(_) as cause, ..), _ -> #(AEnded(cause), model)
         // Recommend, any number: kept; late after any other ending.
-        MOpen(subject: s, trigger: t, failures:, ..), Rec(p)
-        | MEnded(subject: s, trigger: t, failures:, ..), Rec(p)
-        ->
-          case p == s {
-            False -> #(
-              ARefused(decisions.ExpectedOtherwise(trigger: t, subject: s)),
-              model,
-            )
-            True -> {
-              let late = case model {
-                MEnded(cause:, ..) -> Some(cause)
-                _ ->
-                  case lapsed(model, now) {
-                    True -> Some(DeadlinePassed)
-                    False -> None
-                  }
+        // The occurrence has the expectation's trigger and subject.
+        MOpen(subject: s, trigger: t, failures:, ..), Rec
+        | MEnded(subject: s, trigger: t, failures:, ..), Rec
+        -> {
+          let late = case model {
+            MEnded(cause:, ..) -> Some(cause)
+            _ ->
+              case lapsed(model, now) {
+                True -> Some(DeadlinePassed)
+                False -> None
               }
-              #(ARec(Some(late)), MRec(s, own_trigger(key), failures, late))
-            }
           }
+          #(ARec(Some(late)), MRec(s, t, failures, late))
+        }
         // lapsed / withdrawn / gave up: a failure or give-up writes nothing.
         MEnded(cause:, ..), _ -> #(AEnded(cause), model)
         MOpen(subject: s, trigger: t, due:, failures:), _ ->
@@ -721,7 +713,7 @@ fn apply(state: State, op: Op) -> State {
                 failures,
               ),
             )
-            False, _, Rec(_) -> panic as "unreachable"
+            False, _, Rec -> panic as "unreachable"
           }
       }
       check_answer(state, key, expected, result)
@@ -740,7 +732,12 @@ fn apply(state: State, op: Op) -> State {
     Withdraw(key:) -> {
       let now = now_for(state, key)
       let result =
-        world.in_tx(w, decisions.withdraw_expectation(d, _, key:, reason: "w"))
+        world.in_tx(w, decisions.withdraw_expectation(
+          d,
+          _,
+          key: proposing.key_of(key),
+          reason: "w",
+        ))
       let model = m(state, key)
       let after = case model, lapsed(model, now) {
         MOpen(..), True -> lapse(model)
@@ -915,7 +912,12 @@ fn invariants(state: State, keys: List(String)) -> Nil {
     let failures = count(prefix, fn(k) { k == "attempt_failed" })
     let expiries = count(prefix, fn(k) { k == "expired" })
     // The record folds, and stands where the model says.
-    let read = world.in_tx(w, decisions.read_record(desk(), _, key:))
+    let read =
+      world.in_tx(w, decisions.read_record(
+        desk(),
+        _,
+        key: proposing.key_of(key),
+      ))
     let notices =
       count(memory.notices(w.db), fn(notice) { notice.occurrence == key })
     let decide = dict.get(state.decide, key) |> option.from_result
@@ -1005,7 +1007,13 @@ fn liveness(state: State, keys: List(String)) -> Nil {
   memory.set_clock(copy.db, minutes(60 * 24 * 30))
   let rounds = drain(copy, 0)
   list.each(keys, fn(key) {
-    case world.in_tx(copy, decisions.read_record(desk(), _, key:)) {
+    case
+      world.in_tx(copy, decisions.read_record(
+        desk(),
+        _,
+        key: proposing.key_of(key),
+      ))
+    {
       Ok(decisions.Begun(_)) -> Nil
       Ok(decisions.NotBegun(pending)) ->
         case pending.ended {
@@ -1186,22 +1194,13 @@ pub fn a_repeated_expect_keeps_each_earlier_deadline_test() {
       state
     })
   let assert Ok(decisions.NotBegun(pending)) =
-    world.in_tx(state.w, decisions.read_record(desk(), _, key:))
+    world.in_tx(state.w, decisions.read_record(
+      desk(),
+      _,
+      key: proposing.key_of(key),
+    ))
   assert pending.recommend_by == minutes(15)
   assert pending.decide_by == Some(minutes(120))
-}
-
-/// A rule-table cell is the key's state against the outcome: a
-/// recommendation about another subject than the key's is never counted
-/// as one the key could take, whichever subject the key is about.
-pub fn a_cell_compares_the_proposal_with_the_keys_subject_test() {
-  let open = fn(subject) { MOpen(subject, own_trigger("k"), minutes(15), 0) }
-  assert cell(open(bob), minutes(0), Rec(ana), 1)
-    == "cell open x Recommend other subject x fresh"
-  assert cell(open(bob), minutes(0), Rec(bob), 1)
-    == "cell open x Recommend x fresh"
-  assert cell(open(ana), minutes(0), Rec(bob), 1)
-    == "cell open x Recommend other subject x fresh"
 }
 
 /// The random walks reach every outcome the model names, and every cell of
@@ -1249,11 +1248,10 @@ pub fn s20_the_walks_reach_every_outcome_test() {
     "attempt: refused NotExpected",
     "settle Fail: open",
     "settle GiveUp: ended gave up",
-    "settle Rec(Subject(\"party\", \"ana\")): recommended",
-    "settle Rec(Subject(\"party\", \"ana\")): late recommendation deadline",
-    "settle Rec(Subject(\"party\", \"ana\")): late recommendation withdrawn",
-    "settle Rec(Subject(\"party\", \"ana\")): late recommendation gave up",
-    "settle Rec(Subject(\"party\", \"bob\")): refused ExpectedOtherwise",
+    "settle Rec: recommended",
+    "settle Rec: late recommendation deadline",
+    "settle Rec: late recommendation withdrawn",
+    "settle Rec: late recommendation gave up",
     "settle Fail: refused NotExpected",
     "settle stale: open",
     "settle stale: ended gave up",

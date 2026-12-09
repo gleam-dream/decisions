@@ -27,6 +27,7 @@ import gleam/time/duration
 import support/expecting
 import support/held
 import support/policies
+import support/proposing
 import support/world
 
 fn sources() -> model.Sources {
@@ -86,7 +87,7 @@ fn recommend_expected(
       desk(),
       _,
       key:,
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger("probe", key),
         about: world.clinica,
         context: context(),
@@ -102,11 +103,11 @@ fn recommend(
   recommendation: Recommendation(String),
 ) -> occurrence.Occurrence(String) {
   let assert Ok(recommended) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key:,
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger("probe", key),
         about: world.clinica,
         context: context(),
@@ -1049,7 +1050,7 @@ pub fn two_contents_for_one_read_are_refused_at_write_test() {
     )
   let w = world.new()
   let proposal = fn(recommendation) {
-    decisions.proposal(
+    proposing.proposal(
       trigger: Trigger("probe", "k-two"),
       about: world.clinica,
       context: context(),
@@ -1065,7 +1066,7 @@ pub fn two_contents_for_one_read_are_refused_at_write_test() {
         answer: RuleFired("probe"),
       ),
     )
-  assert world.in_tx(w, decisions.recommend(desk(), _, proposal(across)))
+  assert world.in_tx(w, proposing.recommend(desk(), _, proposal(across)))
     == Error(decisions.ContradictoryReads(
       vocabulary.TwoContents(..conflict, first: one, second: two),
     ))

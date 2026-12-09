@@ -79,13 +79,12 @@ pub type Event(output) {
     recommend_by: Timestamp,
     decide_by: Option(Timestamp),
   )
-  /// The recommendation the occurrence began with.
+  /// The recommendation the occurrence began with. Its trigger and subject
+  /// are its expectation's, the entry the record begins with.
   Recommended(
     /// The decision point this is an occurrence of.
     point: String,
-    trigger: Trigger,
     parent: Option(Parent),
-    subject: Subject,
     /// Who asked, when a person did.
     requester: Option(String),
     context: Manifest,
@@ -503,9 +502,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
     }
     Recommended(
       point:,
-      trigger:,
       parent:,
-      subject:,
       requester:,
       context:,
       recommendation:,
@@ -518,9 +515,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
       exact_object(
         [
           #("point", json.string(point)),
-          #("trigger", wire.trigger(trigger)),
           #("parent", wire.optional(parent, wire.parent)),
-          #("subject", wire.subject(subject)),
           #("requester", wire.optional(requester, json.string)),
           #("context", wire.manifest(context)),
         ],
@@ -822,21 +817,16 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
 /// which is read exactly.
 fn recommended_decoder(recommendation: Recommendation(o)) -> Decoder(Event(o)) {
   use point <- decode.field("point", decode.string)
-  use trigger <- decode.field("trigger", wire.trigger_decoder())
   use parent <- decode.field("parent", decode.optional(wire.parent_decoder()))
-  use subject <- decode.field("subject", wire.subject_decoder())
   use requester <- decode.field("requester", decode.optional(decode.string))
   use context <- decode.field("context", wire.manifest_decoder())
   use valid_until <- decode.field(
     "valid_until",
     decode.optional(wire.time_decoder()),
   )
-  // A record written by 0.3 may hold a `bundle` member; it is not read.
   decode.success(Recommended(
     point:,
-    trigger:,
     parent:,
-    subject:,
     requester:,
     context:,
     recommendation:,

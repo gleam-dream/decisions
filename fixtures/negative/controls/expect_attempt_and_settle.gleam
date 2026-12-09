@@ -9,7 +9,7 @@ import decisions/model
 import decisions_usage/first_point
 import gleam/time/duration
 
-pub fn fail(tx, trigger, subject, closes, exchange) {
+pub fn fail(tx, key, trigger, subject, closes, exchange) {
   let expectation =
     decisions.expectation(
       trigger:,
@@ -17,7 +17,7 @@ pub fn fail(tx, trigger, subject, closes, exchange) {
       recommend_by: decisions.Within(duration.hours(1)),
     )
     |> decisions.decided_by(at: closes)
-  case decisions.expect(first_point.desk(), tx, key: "fee-1", expectation:) {
+  case decisions.expect(first_point.desk(), tx, key:, expectation:) {
     Ok(decisions.Open(try)) ->
       decisions.settle(
         first_point.desk(),

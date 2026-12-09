@@ -17,6 +17,7 @@ import gleam/option.{None}
 import gleam/string
 import json/blueprint/codec
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 pub type Invoice {
@@ -57,7 +58,7 @@ pub fn issue_nfse() -> Gated(Invoice, Tx) {
     guard: fn(_, _) { Ok([]) },
     execute: fn(tx, released) {
       let invoice: Invoice = decisions.output(released)
-      let key = decisions.key(released)
+      let key = decisions.release_key(released)
       case memory.get(tx, "tax_id_held:" <> invoice.taker) {
         Ok(_) ->
           Error(vocabulary.Refuse("the taker's tax id is held by another party"))
@@ -94,10 +95,10 @@ pub fn recommend(
 ) -> Occurrence(Invoice) {
   let assert Ok(recommended) =
     world.in_tx(world, fn(tx) {
-      decisions.recommend(
+      proposing.recommend(
         desk(),
         tx,
-        decisions.proposal(
+        proposing.proposal(
           trigger: Trigger(kind: "run", id: run),
           about: world.clinica,
           context:,
@@ -113,7 +114,7 @@ pub fn recommend(
             signals: [],
           ),
         )
-          |> decisions.hanging_from(ParentRun(run)),
+          |> proposing.hanging_from(ParentRun(run)),
       )
     })
   recommended

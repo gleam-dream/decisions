@@ -14,6 +14,7 @@ import gleam/result
 import gleam/string
 import support/expecting
 import support/policies
+import support/proposing
 import support/world
 
 const subject = Subject("contact", "c-1")
@@ -61,7 +62,7 @@ fn desk() {
 }
 
 fn proposal(text: String) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("message", text),
     about: subject,
     context: Manifest([], "r"),
@@ -79,7 +80,7 @@ fn seeded() -> Memory {
   let db = world.new().db
   let d = desk()
   let assert Ok(_) =
-    memory.transaction(db, decisions.recommend_once(
+    memory.transaction(db, proposing.recommend_once(
       d,
       _,
       key: "reply:m1",
@@ -176,7 +177,7 @@ pub fn happened_loads_each_record_once_test() {
   let keys = ["reply:a", "reply:b", "reply:c", "reply:d"]
   list.each(keys, fn(key) {
     let assert Ok(_) =
-      memory.transaction(db, decisions.recommend_once(
+      memory.transaction(db, proposing.recommend_once(
         d,
         _,
         key:,

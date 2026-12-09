@@ -15,6 +15,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import support/policies
+import support/proposing
 import support/refund.{type Refund, Refund}
 import support/world.{type World}
 
@@ -97,10 +98,10 @@ fn run_reviews(w: World, verdict: String) -> List(String) {
       let queued = world.list_in(tx, "reviews_to_run")
       memory.put(tx, "reviews_to_run", "[]")
       list.try_map(queued, fn(consulted_by) {
-        decisions.recommend(
+        proposing.recommend(
           review(),
           tx,
-          decisions.proposal(
+          proposing.proposal(
             trigger: Trigger(kind: "occurrence", id: consulted_by),
             about: world.clinica,
             context: Manifest(
@@ -119,7 +120,7 @@ fn run_reviews(w: World, verdict: String) -> List(String) {
               signals: [],
             ),
           )
-            |> decisions.hanging_from(ParentOccurrence(consulted_by)),
+            |> proposing.hanging_from(ParentOccurrence(consulted_by)),
         )
         |> result.map(fn(reviewed) { reviewed.id })
       })

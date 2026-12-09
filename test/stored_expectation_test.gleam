@@ -15,6 +15,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/expecting
 import support/mixed
+import support/proposing
 
 const point = "replies"
 
@@ -131,7 +132,11 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
       )
     })
   let assert Ok(decisions.NotBegun(pending)) =
-    memory.transaction(memory, decisions.read_record(desk, _, key: "split"))
+    memory.transaction(memory, decisions.read_record(
+      desk,
+      _,
+      key: proposing.key_of("split"),
+    ))
   assert pending.recommend_by == recommend_by
   assert pending.decide_by == Some(decide_by)
   assert occurrence.pending_head(pending).due == Some(recommend_by)

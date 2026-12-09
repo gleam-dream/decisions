@@ -19,6 +19,7 @@ import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp
 import support/policies
+import support/proposing
 import support/world
 
 const bia = Validator("bia", ["finance"])
@@ -64,10 +65,10 @@ fn echoing() -> model.Model(String) {
 
 fn propose(db: Memory, desk, output: String, by) -> Occurrence(String) {
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
-      decisions.proposal(
+      proposing.proposal(
         trigger: Trigger("t", output),
         about: Subject("company", "x"),
         context: Manifest([Ref("line", output, "1")], "r"),
@@ -106,7 +107,7 @@ pub fn record_refusal_is_safe_to_repeat_test() {
     memory.transaction(db, decisions.expect(
       refusing,
       _,
-      key: "design-k",
+      key: proposing.key_of("design-k"),
       expectation: decisions.expectation(
         trigger: Trigger("t", "k"),
         about: Subject("company", "x"),
@@ -126,7 +127,11 @@ pub fn record_refusal_is_safe_to_repeat_test() {
   let assert Ok(decisions.Open(again)) = settle()
   assert decisions.attempt_number(again) == 2
   let assert Ok(decisions.NotBegun(pending)) =
-    memory.transaction(db, decisions.read_record(refusing, _, key: "design-k"))
+    memory.transaction(db, decisions.read_record(
+      refusing,
+      _,
+      key: proposing.key_of("design-k"),
+    ))
   let assert [_] = pending.attempts
 }
 

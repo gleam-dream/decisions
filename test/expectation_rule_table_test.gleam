@@ -25,6 +25,7 @@ import support/expecting.{
   attempt, deliver, failed, gave_up, invariants, kinds, newer_attempt, notices,
   open15, opened, proposal_saying, settle, supersede, withdraw,
 }
+import support/proposing
 import support/world
 
 type KeyState {
@@ -88,7 +89,7 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
     KSuperseded -> supersede(w)
     KRecommended -> {
       let assert Ok(Recommended(_)) =
-        settle(w, older, Recommend(proposal_saying("first")))
+        settle(w, older, Recommend(proposing.bare(proposal_saying("first"))))
       Nil
     }
   }
@@ -100,7 +101,7 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
     Newer -> newer
   }
   let o = case outcome {
-    ORecommend -> Recommend(proposal_saying("late"))
+    ORecommend -> Recommend(proposing.bare(proposal_saying("late")))
     OFailed -> failed()
     OGaveUp -> gave_up()
   }

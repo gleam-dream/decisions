@@ -18,6 +18,7 @@ import gleam/option.{None, Some}
 import gleam/time/duration
 import gleam/time/timestamp
 import support/mixed
+import support/proposing
 import support/written
 
 fn fresh() -> Memory {
@@ -32,7 +33,11 @@ fn in15() -> timestamp.Timestamp {
 
 fn read_record(memory: Memory, key: String) -> decisions.Record(String) {
   let assert Ok(record) =
-    memory.transaction(memory, decisions.read_record(mixed.desk(), _, key:))
+    memory.transaction(memory, decisions.read_record(
+      mixed.desk(),
+      _,
+      key: proposing.key_of(key),
+    ))
   record
 }
 
@@ -180,21 +185,21 @@ pub fn nothing_follows_a_supersession_test() {
   })
 }
 
-/// `recommend_once` on a key that was expected, even one withdrawn, is
-/// refused: such a key is recommended only by settling a try.
-pub fn recommend_once_after_a_withdrawal_is_refused_test() {
+/// `recommend_once` on a key whose expectation was withdrawn writes
+/// nothing and answers how it ended.
+pub fn recommend_once_after_a_withdrawal_writes_nothing_test() {
   let memory = fresh()
   written.write(memory, "w", [
     written.expected("w", in15()),
     entry.Expired(ending.Withdrawn("customer left")),
   ])
-  assert memory.transaction(memory, decisions.recommend_once(
+  assert memory.transaction(memory, proposing.recommend_once(
       mixed.desk(),
       _,
       key: "w",
       proposal: mixed.proposal("w"),
     ))
-    == Error(decisions.KeyExpected)
+    == Error(decisions.EndedBefore(ending.Withdrawn("customer left")))
 }
 
 /// Coverage counts a record by how its expectation ended before anything
@@ -244,12 +249,14 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
     )
 }
 
-/// Coverage's columns partition the expected records: each expected
-/// record counts in exactly one, and a record never expected
-/// (`recommend_once`) counts nowhere.
-pub fn coverage_counts_endings_only_of_expected_records_test() {
+/// Coverage's columns partition the records, every one of which was
+/// expected: each counts in exactly one.
+pub fn coverage_partitions_the_records_test() {
   let memory = fresh()
-  written.write(memory, "plain", [written.recommended("plain", Some(in15()))])
+  written.write(memory, "plain", [
+    written.expected("plain", in15()),
+    written.recommended("plain", Some(in15())),
+  ])
   written.write(memory, "expected", [
     written.expected("expected", in15()),
     entry.Expired(ending.GaveUp(give_up())),
@@ -258,8 +265,8 @@ pub fn coverage_counts_endings_only_of_expected_records_test() {
   let c = learning.coverage(records)
   assert c
     == learning.Coverage(
-      expected: 1,
-      recommended_in_time: 0,
+      expected: 2,
+      recommended_in_time: 1,
       superseded_before: 0,
       lapsed_before: 0,
       still_expected: 0,

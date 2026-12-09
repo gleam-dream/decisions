@@ -17,6 +17,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 pub fn score() -> Key(Float) {
@@ -190,10 +191,10 @@ pub fn batch(
       list.try_map(world.numbers(from, to), fn(n) {
         let assert Ok(recommendation) =
           model.run(cascade(), context(n), sources())
-        decisions.recommend(
+        proposing.recommend(
           desk(policy),
           tx,
-          decisions.proposal(
+          proposing.proposal(
             trigger: Trigger(kind: "transaction", id: int.to_string(n)),
             about: world.clinica,
             context: context(n),

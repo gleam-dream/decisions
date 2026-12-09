@@ -11,6 +11,7 @@ import gleam/int
 import gleam/list
 import gleam/result
 import support/classify
+import support/proposing
 import support/world.{type World}
 
 /// The same tool with a guard: a company whose books are closed takes no
@@ -39,10 +40,10 @@ fn waiting(w: World) -> List(String) {
   let assert Ok(ids) =
     world.in_tx(w, fn(tx) {
       list.try_map(world.numbers(1, 200), fn(n) {
-        decisions.recommend(
+        proposing.recommend(
           desk(),
           tx,
-          decisions.proposal(
+          proposing.proposal(
             trigger: Trigger(kind: "transaction", id: int.to_string(n)),
             about: case n {
               77 -> world.clinica_y

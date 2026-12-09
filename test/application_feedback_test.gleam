@@ -27,6 +27,7 @@ import gleam/time/timestamp
 import json/blueprint/codec as blueprint
 import support/expecting
 import support/policies
+import support/proposing
 import support/world
 
 const felipe = Validator("felipe", ["finance"])
@@ -57,7 +58,7 @@ fn base_point() {
 }
 
 fn proposal(output: String, by) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("t", output),
     about: Subject("company", "clinica-x"),
     context: Manifest([Ref("request", output, "1")], "r"),
@@ -73,7 +74,7 @@ fn proposal(output: String, by) {
 
 fn recommend(db: Memory, desk, output: String) {
   let assert Ok(w) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
       proposal(output, Agent("treasury", "2")),
@@ -166,7 +167,7 @@ pub fn b_finance_may_withdraw_what_the_policy_let_proceed_test() {
       ),
     )
   let assert Ok(held) =
-    memory.transaction(db, decisions.recommend(d, _, small("80")))
+    memory.transaction(db, proposing.recommend(d, _, small("80")))
   let assert occurrence.Held(by: occurrence.ByPolicy(1), ..) = held.status
   // Nobody decided it, so `withdraw` by name finds no decider.
   assert memory.transaction(db, decisions.withdraw(
@@ -244,7 +245,7 @@ pub fn c_a_proceed_hold_takes_the_place_of_the_points_hold_test() {
     )
   // The policy's own hold wins for what it lets proceed ...
   let assert Ok(by_policy) =
-    memory.transaction(db, decisions.recommend(d, _, small("80")))
+    memory.transaction(db, proposing.recommend(d, _, small("80")))
   let assert occurrence.Held(until:, ..) = by_policy.status
   assert until == timestamp.add(world.t0(), duration.minutes(30))
   // ... and the point's hold applies to what a person accepted.
@@ -259,7 +260,7 @@ fn fact_small() {
 }
 
 fn small(output: String) {
-  decisions.proposal(
+  proposing.proposal(
     trigger: Trigger("t", output),
     about: Subject("company", "clinica-x"),
     context: Manifest([], "r"),
@@ -475,7 +476,7 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   assert occurrence.decided_by(withdrawn) == Some(occurrence.APerson("felipe"))
   // Refused by the tool, after the policy let it proceed.
   let assert Ok(refused) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       refusing,
       _,
       proposal("e", Agent("treasury", "2")),
@@ -541,14 +542,14 @@ pub fn i_a_release_check_records_its_evidence_test() {
       }
     })
   let assert Ok(paid) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       d,
       _,
       proposal("80", Agent("treasury", "2")),
     ))
   assert occurrence.relied(paid) == [balance]
   let assert Ok(refused) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       d,
       _,
       proposal("too much", Agent("treasury", "2")),
@@ -607,7 +608,7 @@ pub fn k_sampling_is_uniform_over_sequential_and_random_keys_test() {
     )
   list.each(list.take(sequential, 40), fn(id) {
     let assert Ok(made) =
-      memory.transaction(db, decisions.recommend_once(
+      memory.transaction(db, proposing.recommend_once(
         d,
         _,
         key: id,
@@ -811,7 +812,7 @@ pub fn o_a_release_check_reads_the_context_test() {
       }
     })
   let assert Ok(paid) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       d,
       _,
       proposal("80", Agent("treasury", "2")),

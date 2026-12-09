@@ -23,6 +23,7 @@ import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
 import support/policies
+import support/proposing
 import support/world
 
 const bia = Validator("bia", ["finance"])
@@ -57,10 +58,10 @@ fn ok_tool(_, _) {
 
 fn propose(db: Memory, desk, output: String) -> Occurrence(String) {
   let assert Ok(proposed) =
-    memory.transaction(db, decisions.recommend(
+    memory.transaction(db, proposing.recommend(
       desk,
       _,
-      decisions.proposal(
+      proposing.proposal(
         trigger: Trigger("t", output),
         about: Subject("company", "x"),
         context: Manifest([Ref("line", output, "1")], "r"),
@@ -237,7 +238,7 @@ pub fn a_verdict_without_a_surface_is_stored_as_before_test() {
   let assert Ok(decided) = give(db, d, w.id, None, Approve, decisions.decide)
   let assert entry.Decided(surface: None, ..) = last_decided(decided).event
   assert stored_text(last_decided(decided))
-    == "{\"by\":\"bia\",\"verdict\":{\"t\":\"approve\"},\"seen\":3,\"holds\":[\"finance\"]}"
+    == "{\"by\":\"bia\",\"verdict\":{\"t\":\"approve\"},\"seen\":4,\"holds\":[\"finance\"]}"
 }
 
 fn last_decided(known: Occurrence(o)) -> Entry(o) {

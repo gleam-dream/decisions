@@ -12,6 +12,7 @@ import decisions/vocabulary.{
 import decisions/wire.{type Codec}
 import gleam/int
 import json/blueprint/codec
+import support/proposing
 import support/world.{type World}
 
 pub type Refund {
@@ -80,10 +81,10 @@ pub fn request(
   by: Recommender,
   refund: Refund,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  decisions.recommend(
+  proposing.recommend(
     desk,
     tx,
-    decisions.proposal(
+    proposing.proposal(
       trigger:,
       about: world.clinica,
       context: Manifest(refs: [], renderer: "refund-1"),

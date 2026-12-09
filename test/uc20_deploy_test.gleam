@@ -17,6 +17,7 @@ import gleam/option.{None}
 import gleam/time/duration
 import json/blueprint/codec
 import support/policies
+import support/proposing
 import support/world.{type World}
 
 type Promotion {
@@ -94,11 +95,11 @@ fn desk() -> Desk(Promotion, Ordinary, Tx) {
 
 fn build_passed(w: World, build: Int, to: String) -> Occurrence(Promotion) {
   let assert Ok(arrived) =
-    world.in_tx(w, decisions.recommend_once(
+    world.in_tx(w, proposing.recommend_once(
       desk(),
       _,
       key: "promote-" <> int.to_string(build) <> "-" <> to,
-      proposal: decisions.proposal(
+      proposal: proposing.proposal(
         trigger: Trigger(kind: "build_passed", id: int.to_string(build)),
         about: api,
         context: Manifest(

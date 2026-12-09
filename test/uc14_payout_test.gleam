@@ -129,7 +129,7 @@ fn pay_at_provider() -> Gated(Payout, Tx) {
       let payout: Payout = decisions.output(released)
       memory.put(
         tx,
-        "instruction:" <> decisions.key(released),
+        "instruction:" <> decisions.release_key(released),
         decisions.occurrence_of(released)
           <> "|"
           <> payout.to

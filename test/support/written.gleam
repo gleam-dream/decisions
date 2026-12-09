@@ -77,9 +77,7 @@ pub fn failed(key: String, failure: model.Failure) -> Event(String) {
 pub fn recommended(key: String, deadline: Option(Timestamp)) -> Event(String) {
   entry.Recommended(
     point:,
-    trigger: Trigger("mixed", key),
     parent: None,
-    subject: Subject("person", key),
     requester: None,
     context: Manifest(refs: [], renderer: "mixed-1"),
     recommendation: Recommendation(

@@ -11,6 +11,7 @@ import decisions/vocabulary.{
 import decisions/wire.{type Codec}
 import gleam/int
 import json/blueprint/codec
+import support/proposing
 import support/world.{type World}
 
 pub type Payout {
@@ -76,11 +77,11 @@ pub fn request(
   by requester: String,
   payout payout: Payout,
 ) -> Result(Occurrence(Payout), decisions.Refusal) {
-  decisions.recommend_once(
+  proposing.recommend_once(
     desk,
     tx,
     key:,
-    proposal: decisions.proposal(
+    proposal: proposing.proposal(
       trigger: Trigger(kind: "payout_request", id: key),
       about: world.clinica,
       context: Manifest(refs: [], renderer: "payout-1"),
@@ -92,7 +93,7 @@ pub fn request(
         reads: vocabulary.no_reads,
       ),
     )
-      |> decisions.asked_by(requester),
+      |> proposing.asked_by(requester),
   )
 }
 
