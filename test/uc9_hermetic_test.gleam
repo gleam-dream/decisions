@@ -7,8 +7,8 @@ import decisions/memory
 import decisions/model.{type Model, type Sources}
 import decisions/occurrence
 import decisions/vocabulary.{
-  type Manifest, type Ref, Agent, Assessment, Correct, Manifest, ParentRun,
-  Reason, Recommendation, Ref, RunAction, Trigger, Wrong,
+  type Manifest, type Ref, Agent, Assessment, Correct, FromRun, Manifest,
+  ParentRun, Reason, Recommendation, Ref, RunAction, Trigger, Wrong,
 }
 import gleam/list
 import gleam/option.{None, Some}
@@ -110,7 +110,7 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
           context: context(),
           recommending: recommendation,
         )
-          |> proposing.hanging_from(ParentRun("run-9")),
+          |> proposing.hanging_from(FromRun("run-9")),
       )
     })
 

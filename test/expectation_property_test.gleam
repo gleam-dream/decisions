@@ -408,7 +408,7 @@ fn note_if(state: State, when: Bool, op: String, answer: Answer) -> State {
 fn cause_name(cause: ExpiryCause) -> String {
   case cause {
     DeadlinePassed -> "deadline"
-    ending.Withdrawn(_) -> "withdrawn"
+    ending.Abandoned(_) -> "withdrawn"
     ending.GaveUp(_) -> "gave up"
     Superseded(_) -> "superseded"
     ending.Recalled -> "recalled"
@@ -738,7 +738,7 @@ fn apply(state: State, op: Op) -> State {
     Withdraw(key:) -> {
       let now = now_for(state, key)
       let result =
-        world.in_tx(w, decisions.withdraw_expectation(
+        world.in_tx(w, proposing.abandon(
           d,
           _,
           key: proposing.key_of(key),
@@ -748,7 +748,7 @@ fn apply(state: State, op: Op) -> State {
       let after = case model, lapsed(model, now) {
         MOpen(..), True -> lapse(model)
         MOpen(subject:, trigger:, failures:, ..), False ->
-          MEnded(subject:, trigger:, cause: ending.Withdrawn("w"), failures:)
+          MEnded(subject:, trigger:, cause: ending.Abandoned("w"), failures:)
         _, _ -> model
       }
       check_answer(state, key, standing_of(key, after), result)

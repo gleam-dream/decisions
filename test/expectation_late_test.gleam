@@ -61,7 +61,7 @@ fn ended(w: World, ending: Ending) -> Attempt {
 fn cause_of(ending: Ending) -> ending.ExpiryCause {
   case ending {
     Lapsed | LapsedUnwritten -> DeadlinePassed
-    WithdrawnBy -> ending.Withdrawn("moot")
+    WithdrawnBy -> ending.Abandoned("moot")
     GaveUpBy -> ending.GaveUp(expecting.gave_up_failure())
     SupersededBy -> Superseded(expecting.event)
   }
@@ -210,7 +210,7 @@ pub fn late_with_a_future_deadline_gets_no_wake_up_test() {
       expectation: e,
     ))
   let assert Ok(Ended(_)) =
-    world.in_tx(w, decisions.withdraw_expectation(
+    world.in_tx(w, proposing.abandon(
       d,
       _,
       key: proposing.key_of(key),
@@ -224,7 +224,7 @@ pub fn late_with_a_future_deadline_gets_no_wake_up_test() {
       attempt: a,
       with: Recommend(proposing.bare(p)),
     ))
-  assert late.status == occurrence.Expired(ending.Withdrawn("moot"))
+  assert late.status == occurrence.Expired(ending.Abandoned("moot"))
   assert wake_times(w) == []
   assert head(w).due == None
 }
@@ -346,7 +346,7 @@ pub fn follower_of_a_supersession_test() {
 }
 
 pub fn follower_of_a_withdrawal_test() {
-  follower(WithdrawnBy, decisions.EndedBefore(ending.Withdrawn("moot")))
+  follower(WithdrawnBy, decisions.EndedBefore(ending.Abandoned("moot")))
 }
 
 /// `read` on a key that gave up refuses it as given up, with the failure
@@ -360,7 +360,7 @@ pub fn follower_of_a_give_up_reads_a_give_up_test() {
   let _ = open15(w)
   let assert Ok(Ended(_)) = withdraw(w, "gave up")
   assert world.in_tx(w, decisions.read(desk(), _, occurrence: key))
-    == Error(decisions.EndedBefore(ending.Withdrawn("gave up")))
+    == Error(decisions.EndedBefore(ending.Abandoned("gave up")))
 }
 
 // -- 4. Audit: a good output after a give-up -------------------------------------
@@ -455,7 +455,7 @@ pub fn coverage_counts_the_give_up_whatever_came_after_test() {
       superseded_before: 0,
       lapsed_before: 0,
       still_expected: 0,
-      withdrawn_before: 0,
+      abandoned_before: 0,
       gave_up_before: 1,
     )
   let assert Ok(Recommended(_)) =

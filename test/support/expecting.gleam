@@ -176,7 +176,7 @@ pub fn settle(
 }
 
 pub fn withdraw(w: World, reason: String) {
-  world.in_tx(w, decisions.withdraw_expectation(
+  world.in_tx(w, proposing.abandon(
     desk(),
     _,
     key: proposing.key_of(key),

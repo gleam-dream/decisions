@@ -487,7 +487,7 @@ pub fn the_lapsed_record_is_counted_in_coverage_test() {
       superseded_before: 0,
       lapsed_before: 1,
       still_expected: 0,
-      withdrawn_before: 0,
+      abandoned_before: 0,
       gave_up_before: 0,
     )
 }

@@ -55,15 +55,15 @@ fn give_up() -> model.Failure {
 /// up on: cause, evidence and reads, stored as a failed attempt stores
 /// them.
 pub fn the_new_endings_are_stored_with_what_they_carry_test() {
-  assert json.to_string(ending.cause_to_json(ending.Withdrawn("dropped")))
-    == "{\"t\":\"withdrawn\",\"reason\":\"dropped\"}"
+  assert json.to_string(ending.cause_to_json(ending.Abandoned("dropped")))
+    == "{\"t\":\"abandoned\",\"reason\":\"dropped\"}"
   assert json.to_string(ending.cause_to_json(ending.GaveUp(give_up())))
     == "{\"t\":\"gave_up\",\"failure\":{\"t\":\"provider_failed\",\"provider\":\"llm\",\"reason\":\"timed out\"},\"evidence\":[{\"kind\":\"exchange\",\"id\":\"x1\",\"revision\":\"1\"}],\"reads\":[{\"kind\":\"balance\",\"id\":\"c1\",\"revision\":\"r1\"}]}"
   let each = [
     ending.DeadlinePassed,
     ending.Superseded("newer"),
     ending.Recalled,
-    ending.Withdrawn("dropped"),
+    ending.Abandoned("dropped"),
     ending.GaveUp(give_up()),
   ]
   assert each
@@ -94,10 +94,10 @@ pub fn a_withdrawn_expectation_ends_with_its_reason_test() {
   let memory = fresh()
   written.write(memory, "w", [
     written.expected("w", in15()),
-    entry.Expired(ending.Withdrawn("customer left")),
+    entry.Expired(ending.Abandoned("customer left")),
   ])
   let assert decisions.NotBegun(pending) = read_record(memory, "w")
-  assert pending.ended == Some(ending.Withdrawn("customer left"))
+  assert pending.ended == Some(ending.Abandoned("customer left"))
   assert occurrence.pending_head(pending).status == store.Expired
   assert occurrence.pending_head(pending).due == None
   assert occurrence.pending_wake_times(pending) == []
@@ -106,7 +106,7 @@ pub fn a_withdrawn_expectation_ends_with_its_reason_test() {
       _,
       occurrence: "w",
     ))
-    == Error(decisions.EndedBefore(ending.Withdrawn("customer left")))
+    == Error(decisions.EndedBefore(ending.Abandoned("customer left")))
 }
 
 /// A give-up keeps on its ending the failure it gave up on, whether or not
@@ -149,7 +149,7 @@ pub fn read_on_a_key_given_up_refuses_it_as_given_up_test() {
 pub fn a_late_recommendation_begins_expired_with_the_ending_before_it_test() {
   let endings = [
     #("lapsed", ending.DeadlinePassed),
-    #("withdrawn", ending.Withdrawn("customer left")),
+    #("abandoned", ending.Abandoned("customer left")),
     #("gave-up", ending.GaveUp(give_up())),
   ]
   let memory = fresh()
@@ -191,7 +191,7 @@ pub fn recommend_once_after_a_withdrawal_writes_nothing_test() {
   let memory = fresh()
   written.write(memory, "w", [
     written.expected("w", in15()),
-    entry.Expired(ending.Withdrawn("customer left")),
+    entry.Expired(ending.Abandoned("customer left")),
   ])
   assert memory.transaction(memory, proposing.recommend_once(
       mixed.desk(),
@@ -199,7 +199,7 @@ pub fn recommend_once_after_a_withdrawal_writes_nothing_test() {
       key: "w",
       proposal: mixed.proposal("w"),
     ))
-    == Error(decisions.EndedBefore(ending.Withdrawn("customer left")))
+    == Error(decisions.EndedBefore(ending.Abandoned("customer left")))
 }
 
 /// Coverage counts a record by how its expectation ended before anything
@@ -209,7 +209,7 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
   let memory = fresh()
   let ended = [
     #("lapsed", ending.DeadlinePassed),
-    #("withdrawn", ending.Withdrawn("customer left")),
+    #("abandoned", ending.Abandoned("customer left")),
     #("gave-up", ending.GaveUp(give_up())),
   ]
   list.each(ended, fn(pair) {
@@ -244,7 +244,7 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
       superseded_before: 0,
       lapsed_before: 2,
       still_expected: 1,
-      withdrawn_before: 2,
+      abandoned_before: 2,
       gave_up_before: 2,
     )
 }
@@ -270,7 +270,7 @@ pub fn coverage_partitions_the_records_test() {
       superseded_before: 0,
       lapsed_before: 0,
       still_expected: 0,
-      withdrawn_before: 0,
+      abandoned_before: 0,
       gave_up_before: 1,
     )
   assert partition(c) == c.expected
@@ -282,7 +282,7 @@ fn partition(c: learning.Coverage) -> Int {
   c.recommended_in_time
   + c.superseded_before
   + c.lapsed_before
-  + c.withdrawn_before
+  + c.abandoned_before
   + c.gave_up_before
   + c.still_expected
 }
@@ -292,7 +292,7 @@ fn partition(c: learning.Coverage) -> Int {
 /// ending: its bundle never waits for ever.
 pub fn a_delegate_ended_before_it_began_returns_to_its_bundle_test() {
   let endings = [
-    #(ending.Withdrawn("customer left"), "withdrawn: customer left"),
+    #(ending.Abandoned("customer left"), "abandoned: customer left"),
     #(ending.GaveUp(give_up()), "gave up: the provider llm failed: timed out"),
   ]
   list.each(endings, fn(pair) {
@@ -330,7 +330,7 @@ pub fn an_ending_holds_only_a_cause_its_stage_admits_test() {
   let valid = [
     ending.BeforeRecommendation(ending.DeadlinePassed),
     ending.BeforeRecommendation(ending.Superseded("newer")),
-    ending.BeforeRecommendation(ending.Withdrawn("left")),
+    ending.BeforeRecommendation(ending.Abandoned("left")),
     ending.BeforeRecommendation(ending.GaveUp(give_up())),
     ending.AfterRecommendation(ending.DeadlinePassed),
     ending.AfterRecommendation(ending.Superseded("newer")),
@@ -341,7 +341,7 @@ pub fn an_ending_holds_only_a_cause_its_stage_admits_test() {
   })
   let invalid = [
     ending.BeforeRecommendation(ending.Recalled),
-    ending.AfterRecommendation(ending.Withdrawn("left")),
+    ending.AfterRecommendation(ending.Abandoned("left")),
     ending.AfterRecommendation(ending.GaveUp(give_up())),
   ]
   list.each(invalid, fn(ending) {

@@ -7,8 +7,8 @@ import decisions/memory.{type Tx}
 import decisions/occurrence
 import decisions/policy.{All, AnyoneHolding, Consult, Never, Not, Proceed, When}
 import decisions/vocabulary.{
-  Agent, Approve, Manifest, ModelCall, ParentOccurrence, Receipt, Recommendation,
-  Ref, Trigger,
+  Agent, Approve, FromOccurrence, Manifest, ModelCall, ParentOccurrence, Receipt,
+  Recommendation, Ref, Trigger,
 }
 import decisions/wire
 import gleam/list
@@ -120,7 +120,7 @@ fn run_reviews(w: World, verdict: String) -> List(String) {
               signals: [],
             ),
           )
-            |> proposing.hanging_from(ParentOccurrence(consulted_by)),
+            |> proposing.hanging_from(FromOccurrence(consulted_by)),
         )
         |> result.map(fn(reviewed) { reviewed.id })
       })

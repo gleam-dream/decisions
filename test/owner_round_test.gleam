@@ -351,7 +351,7 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
       superseded_before: 0,
       lapsed_before: 0,
       still_expected: 1,
-      withdrawn_before: 0,
+      abandoned_before: 0,
       gave_up_before: 0,
     )
   audit(db, d)

@@ -7,8 +7,8 @@ import decisions/memory.{type Tx}
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{AnyoneHolding, Never, OwnAct, Proceed, When}
 import decisions/vocabulary.{
-  type Explanation, type Manifest, Agent, ApproveRejectOrCorrect, ParentRun,
-  Recommendation, Trigger,
+  type Explanation, type Manifest, Agent, ApproveRejectOrCorrect, FromRun,
+  ParentRun, Recommendation, Trigger,
 }
 import decisions/wire.{type Codec}
 import gleam/int
@@ -114,7 +114,7 @@ pub fn recommend(
             signals: [],
           ),
         )
-          |> proposing.hanging_from(ParentRun(run)),
+          |> proposing.hanging_from(FromRun(run)),
       )
     })
   recommended

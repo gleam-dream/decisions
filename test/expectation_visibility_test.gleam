@@ -3,8 +3,8 @@
 
 import decisions
 import decisions/ending.{
-  AfterRecommendation, BeforeRecommendation, DeadlinePassed, GaveUp, Superseded,
-  Withdrawn,
+  Abandoned, AfterRecommendation, BeforeRecommendation, DeadlinePassed, GaveUp,
+  Superseded,
 }
 import decisions/memory.{type Memory}
 import decisions/model
@@ -63,7 +63,7 @@ pub fn every_ending_is_on_the_head_test() {
     expect(memory, _, hour),
   )
   let _ =
-    run(memory, decisions.withdraw_expectation(
+    run(memory, proposing.abandon(
       desk,
       _,
       key: proposing.key_of("withdrawn"),
@@ -73,7 +73,7 @@ pub fn every_ending_is_on_the_head_test() {
   let assert decisions.Open(late_try) =
     run(memory, decisions.attempt(desk, _, key: proposing.key_of("late")))
   let _ =
-    run(memory, decisions.withdraw_expectation(
+    run(memory, proposing.abandon(
       desk,
       _,
       key: proposing.key_of("late"),
@@ -124,7 +124,7 @@ pub fn every_ending_is_on_the_head_test() {
   assert deliver_wakes(memory) == 2
 
   assert head(memory, "withdrawn").ended
-    == Some(BeforeRecommendation(Withdrawn("no longer needed")))
+    == Some(BeforeRecommendation(Abandoned("no longer needed")))
   assert head(memory, "gave-up").ended
     == Some(BeforeRecommendation(GaveUp(model.failure(model.Declined("no")))))
   assert head(memory, "gave-up").attempts == 1
@@ -134,7 +134,7 @@ pub fn every_ending_is_on_the_head_test() {
   let assert Some(BeforeRecommendation(Superseded(_))) =
     head(memory, "superseded").ended
   assert head(memory, "late").ended
-    == Some(BeforeRecommendation(Withdrawn("too slow")))
+    == Some(BeforeRecommendation(Abandoned("too slow")))
   assert head(memory, "own").ended == Some(AfterRecommendation(DeadlinePassed))
   assert list.all(
     ["withdrawn", "gave-up", "lapsed", "superseded", "late", "own"],

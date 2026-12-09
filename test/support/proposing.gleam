@@ -10,7 +10,7 @@
 import decisions.{type Desk, type Key, type Proposal, type Refusal}
 import decisions/occurrence.{type Occurrence}
 import decisions/vocabulary.{
-  type Manifest, type Parent, type Recommendation, type Subject, type Trigger,
+  type HangsFrom, type Manifest, type Recommendation, type Subject, type Trigger,
 }
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
@@ -40,7 +40,7 @@ pub fn asked_by(proposed: Proposed(o), requester: String) -> Proposed(o) {
   )
 }
 
-pub fn hanging_from(proposed: Proposed(o), parent: Parent) -> Proposed(o) {
+pub fn hanging_from(proposed: Proposed(o), parent: HangsFrom) -> Proposed(o) {
   Proposed(
     ..proposed,
     proposal: decisions.hanging_from(proposed.proposal, parent),
@@ -123,4 +123,19 @@ pub fn key_of(text: String) -> Key {
 pub fn tries(n: Int) -> decisions.Tries {
   let assert Ok(tries) = decisions.tries(n)
   tries
+}
+
+/// Abandon the key's expectation as one try: `attempt`, then `settle`
+/// with `Abandon(reason)`. A key that is not open answers its standing.
+pub fn abandon(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: decisions.Key,
+  reason reason: String,
+) -> Result(decisions.Standing(o), Refusal) {
+  case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(attempt)) ->
+      decisions.settle(desk, tx, attempt:, with: decisions.Abandon(reason))
+    other -> other
+  }
 }
