@@ -120,20 +120,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 GRANT SELECT, INSERT ON decisions_entries TO app_role;
 ```
 
-The functions `decisions_load`, `decisions_append`, `decisions_at` and
+The functions `decisions_load_v5`, `decisions_append_v5`, `decisions_at` and
 `decisions_ms` are executable by every role unless the schema's owner revoked
 that from `PUBLIC`.
 
 ## What the database guarantees
 
-| Guarantee                                                     | Mechanism                                                                                                                          |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Two deliveries of one trigger admit one occurrence            | `decisions_load` locks the head row, or takes an advisory lock on an id that has no row yet (the absence lock), then reads entries |
-| A tool that writes and then refuses or raises leaves nothing  | `atomically` is a savepoint                                                                                                        |
-| At most one release per occurrence                            | Unique index `decisions_entries_one_release`                                                                                       |
-| Entries are never changed and follow each other without a gap | Trigger `decisions_entries_append_only`; foreign key `decisions_entries_no_gap`                                                    |
-| One settlement notice per occurrence                          | Unique constraint `decisions_settled_once`                                                                                         |
-| The store clock                                               | `clock_timestamp()` at the moment of the call, never `now()`, truncated to the millisecond                                         |
+| Guarantee                                                     | Mechanism                                                                                                                             |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Two deliveries of one trigger admit one occurrence            | `decisions_load_v5` locks the head row, or takes an advisory lock on an id that has no row yet (the absence lock), then reads entries |
+| A tool that writes and then refuses or raises leaves nothing  | `atomically` is a savepoint                                                                                                           |
+| At most one release per occurrence                            | Unique index `decisions_entries_one_release`                                                                                          |
+| Entries are never changed and follow each other without a gap | Trigger `decisions_entries_append_only`; foreign key `decisions_entries_no_gap`                                                       |
+| One settlement notice per occurrence                          | Unique constraint `decisions_settled_once`                                                                                            |
+| The store clock                                               | `clock_timestamp()` at the moment of the call, never `now()`, truncated to the millisecond                                            |
 
 The port reports an integrity violation (SQLSTATE class 23) as `Conflict`; a
 deadlock, a serialization failure, a lock wait that timed out, a statement the
@@ -219,6 +219,18 @@ Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
 
+## Upgrading to decisions 0.6
+
+- Follow the `decisions_postgres` part of the migration guide
+  (`docs/MIGRATION.md`), in its order: stop every node of the release
+  before, `migrate`, start the new nodes, `backfill_heads(store, db,
+batch:)`, then `bound_legacy(db, desk, recommend_by:, batch:)` for each
+  point.
+- Migration 5 is the fence: from its commit a node of the release before
+  fails with SQLSTATE 55000 and neither reads nor writes, and a delivery it
+  keeps failing is set aside past the snooze limit, so stop those nodes
+  first. It has no way down; take a backup first.
+
 ## Upgrading to 0.6.0
 
 - Take decisions 0.5 (`decisions = ">= 0.5.0 and < 0.6.0"`) and follow its
@@ -297,7 +309,14 @@ A record is `pending` when a trigger was expected (`decisions.expect`) or
 only failed attempts are recorded. It is never in a validator's queue
 (`page`, `page_at`); `queue.counts` reports it under `store.Pending`, and
 `queue.pending(db, point:, limit:, after:)` lists the records still
-expected, the oldest first, with the time each began (`arrived`). The port's
+expected, the oldest first, with the time each began (`arrived`).
+`queue.expectations(db, point:, limit:, after:)` lists the same records by
+deadline, the soonest first and those with none last, each with its key,
+subject, trigger, `recommend_by`, failed attempts and last failure, from the
+head alone. Records decisions 0.5 left with failed attempts only, or expected
+with no deadline, appear with no deadline until `bound_legacy` runs for the
+point; a head written before migration 5 shows no trigger, no attempts and no
+last failure until `backfill_heads` fills it. The port's
 `waiting` returns pending, recommended, awaiting and held records, so a newer
 event supersedes each of them.
 
@@ -344,6 +363,7 @@ setting aside and paging differ.
 | `decisions_occurrences_review_all (arrived, id) WHERE review_pending`                                                                |                                                                                                                                                                                                                              | `queue.review_queue_all`                                                     |
 | `decisions_occurrences_point (point, id)`                                                                                            |                                                                                                                                                                                                                              | `queue.occurrences_of`                                                       |
 | `decisions_occurrences_pending (point, arrived, id) WHERE status = 'pending'`                                                        |                                                                                                                                                                                                                              | `queue.pending`: the triggers still expected, oldest first                   |
+| `decisions_occurrences_expectations (point, coalesce(due, 'infinity'), id) WHERE status = 'pending'`                                 |                                                                                                                                                                                                                              | `queue.pending`: the triggers still expected, oldest first                   |
 | `decisions_occurrences_set_aside (set_aside_at, id) WHERE set_aside_at IS NOT NULL`                                                  |                                                                                                                                                                                                                              | `queue.set_aside`                                                            |
 | `decisions_entries`                                                                                                                  | The append-only record: `(occurrence_id, seq)` primary key, `at`, `kind` (check `decisions_entries_kind`), the event's JSON text                                                                                             | `load`                                                                       |
 | `decisions_entries_no_gap`                                                                                                           | Foreign key from entry `n` to entry `n - 1`                                                                                                                                                                                  | Refuses a gap                                                                |
@@ -355,7 +375,7 @@ setting aside and paging differ.
 | `decisions_wakes`                                                                                                                    | One row per pending wake-up; a delivered one is removed, a poisoned one set aside                                                                                                                                            | The wake-up worker; `decisions_wakes_pending` keeps one pending row per time |
 | `decisions_settled`                                                                                                                  | One settlement notice per occurrence (`decisions_settled_once`), delivered or set aside                                                                                                                                      | The settlement worker                                                        |
 | `decisions_settled_point (point, admitted_xid, id)`                                                                                  |                                                                                                                                                                                                                              | `queue.settled_since`                                                        |
-| `decisions_load(id)`, `decisions_append(...)`                                                                                        | The port's two hot statements, one round trip each                                                                                                                                                                           |                                                                              |
+| `decisions_load_v5(id)`, `decisions_append_v5(...)`                                                                                  | The port's two hot statements, one round trip each                                                                                                                                                                           |                                                                              |
 | `decisions_at(ms)`, `decisions_ms(at)`                                                                                               | Time as Unix milliseconds on the wire                                                                                                                                                                                        | Every query                                                                  |
 
 ## Tests

@@ -2,15 +2,18 @@
 //// volume, that each is served by its index.
 
 import decisions
+import decisions/entry
+import decisions/model
 import decisions/policy.{AnyoneHolding, PerCent, Proceed, Several}
 import decisions/store
-import decisions/vocabulary.{Approve, Subject, Validator}
+import decisions/vocabulary.{Approve, Subject, Trigger, Validator}
 import decisions_postgres/queue
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
+import gleam/time/timestamp
 import kit
 import pog
 import support/policies
@@ -400,8 +403,26 @@ pub fn every_query_is_served_by_its_index_at_volume_test() {
          AND (arrived, id) > ('-infinity'::timestamptz, '' COLLATE \"C\")
        ORDER BY arrived, id LIMIT 100",
       [pog.text(tag <> "-p1")],
-    ),
+    )
+      // The two partial indexes over the records not begun both serve it;
+      // with few such rows per point the planner may sort what either
+      // returns.
+      |> string.replace(
+        "decisions_occurrences_expectations",
+        "decisions_occurrences_pending",
+      ),
     "decisions_occurrences_pending",
+  )
+  served_by(
+    plan(
+      "SELECT id FROM decisions_occurrences
+       WHERE point = $1 AND status = 'pending'
+         AND (coalesce(due, 'infinity'::timestamptz), id)
+           > ('-infinity'::timestamptz, '' COLLATE \"C\")
+       ORDER BY coalesce(due, 'infinity'::timestamptz), id LIMIT 100",
+      [pog.text(tag <> "-p1")],
+    ),
+    "decisions_occurrences_expectations",
   )
   served_by(
     plan(
@@ -447,4 +468,116 @@ pub fn every_query_is_served_by_its_index_at_volume_test() {
       after: None,
     )
   assert list.length(page) == 50
+}
+
+/// The expectations of a point, from the heads alone: every record not
+/// begun, the soonest deadline first and those with none last, each with
+/// its trigger, subject, deadline, failed attempts and last failure. A
+/// record begun, and one of another point, are left out. Paged by the
+/// last row of the page before.
+pub fn expectations_list_the_records_not_begun_by_deadline_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let spec = kit.spec("expectations")
+  let desk = kit.desk(env.store, spec)
+  let other = kit.desk(env.store, kit.spec("expectations_other"))
+  let now = kit.now(env)
+  let later = kit.tag("later")
+  let sooner = kit.tag("sooner")
+  let undated = kit.tag("undated")
+  let begun = kit.tag("begun")
+  let elsewhere = kit.tag("elsewhere")
+  let trigger = Trigger("message", kit.tag("m"))
+  let expect = fn(desk, key, by) {
+    let assert Ok(_) =
+      kit.tx(env, decisions.expect(
+        desk,
+        _,
+        key:,
+        expectation: decisions.expectation(
+          trigger:,
+          about: kit.ana,
+          recommend_by: decisions.At(by),
+        ),
+      ))
+    Nil
+  }
+  let in_two_hours = timestamp.add(now, duration.hours(2))
+  let in_one_hour = timestamp.add(now, duration.hours(1))
+  expect(desk, later, in_two_hours)
+  expect(desk, sooner, in_one_hour)
+  expect(other, elsewhere, in_one_hour)
+  let assert Ok(_) =
+    kit.tx(env, kit.fail_next(
+      desk,
+      _,
+      key: sooner,
+      failure: model.failure(model.Raised("down")),
+    ))
+  kit.legacy(
+    env,
+    undated,
+    entry.AttemptFailed(
+      point: spec.name,
+      trigger:,
+      subject: kit.ana,
+      failure: model.failure(model.Raised("old")),
+    ),
+    now,
+  )
+  let assert Ok(_) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key: begun,
+      proposal: kit.proposal(spec.name, about: kit.ana),
+    ))
+  let assert Ok(all) =
+    queue.expectations(env.pool, point: spec.name, limit: 10, after: None)
+  assert all
+    == [
+      queue.Expectation(
+        key: sooner,
+        subject: kit.ana,
+        trigger: Some(trigger),
+        recommend_by: Some(in_one_hour),
+        attempts: 1,
+        last_failure: Some(model.Raised("down")),
+      ),
+      queue.Expectation(
+        key: later,
+        subject: kit.ana,
+        trigger: Some(trigger),
+        recommend_by: Some(in_two_hours),
+        attempts: 0,
+        last_failure: None,
+      ),
+      queue.Expectation(
+        key: undated,
+        subject: kit.ana,
+        trigger: Some(trigger),
+        recommend_by: None,
+        attempts: 1,
+        last_failure: Some(model.Raised("old")),
+      ),
+    ]
+  let assert Ok(first) =
+    queue.expectations(env.pool, point: spec.name, limit: 2, after: None)
+  assert first == list.take(all, 2)
+  let assert Ok(second) =
+    queue.expectations(
+      env.pool,
+      point: spec.name,
+      limit: 2,
+      after: list.last(first) |> option.from_result,
+    )
+  assert second == list.drop(all, 2)
+  let assert Ok(third) =
+    queue.expectations(
+      env.pool,
+      point: spec.name,
+      limit: 2,
+      after: list.last(second) |> option.from_result,
+    )
+  assert third == []
 }

@@ -20,12 +20,15 @@
 //// on a page may be decided by someone else a moment later; the verdict
 //// then gets `decisions.AlreadyDecided`, which the page cannot prevent.
 
+import decisions/model
 import decisions/store.{type Status}
-import decisions/vocabulary.{type Subject, type Validator}
+import decisions/vocabulary.{type Subject, type Trigger, type Validator, Subject}
+import decisions/wire
 import decisions_postgres.{type Pool}
 import decisions_postgres/internal/sql
 import gleam/dynamic/decode
 import gleam/int
+import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/time/timestamp.{type Timestamp}
@@ -316,6 +319,97 @@ pub fn pending(
   |> pog.parameter(pog.int(limit))
   |> pog.returning(summary_decoder())
   |> rows(db)
+}
+
+/// A record of a point that has not begun, as its head keeps it: an
+/// expectation, or a record decisions 0.5 left holding failed attempts
+/// only.
+pub type Expectation {
+  Expectation(
+    key: String,
+    subject: Subject,
+    /// The trigger of the record's first entry. `None` on a head written
+    /// before migration 5 until `decisions_postgres.backfill_heads` fills
+    /// it.
+    trigger: Option(Trigger),
+    /// When it lapses; `None` on a record decisions 0.5 left undated,
+    /// until `decisions_postgres.bound_legacy` gives it a deadline.
+    recommend_by: Option(Timestamp),
+    /// Its failed attempts, and the last one's cause. 0 and `None` on a
+    /// head written before migration 5 until `backfill_heads` fills it.
+    attempts: Int,
+    last_failure: Option(model.Cause),
+  )
+}
+
+/// A page of the records of a point that have not begun: the soonest
+/// `recommend_by` first, those with none last, then by key. `after` is the
+/// last row of the previous page, or `None` for the first. A record that
+/// ended before it began is not listed (its head is `expired`), nor one
+/// that has begun. Records decisions 0.5 left with failed attempts only,
+/// or expected with no deadline, are listed with no deadline until
+/// `decisions_postgres.bound_legacy` runs for the point.
+///
+/// Index: `decisions_occurrences_expectations (point, coalesce(due,
+/// 'infinity'), id) WHERE status = 'pending'`; a page reads from its
+/// cursor.
+pub fn expectations(
+  db: Pool,
+  point point: String,
+  limit limit: Int,
+  after after: Option(Expectation),
+) -> Result(List(Expectation), pog.QueryError) {
+  let #(start, due, id) = case after {
+    None -> #(True, None, "")
+    Some(last) -> #(False, last.recommend_by, last.key)
+  }
+  pog.query(
+    "SELECT id, subject_kind, subject_id, first_trigger,
+            decisions_ms(due), attempts, last_failure
+     FROM decisions_occurrences
+     WHERE point = $1 AND status = 'pending'
+       AND (coalesce(due, 'infinity'::timestamptz), id) > (
+         CASE WHEN $2 THEN '-infinity'::timestamptz
+              ELSE coalesce(decisions_at($3::bigint), 'infinity') END,
+         CASE WHEN $2 THEN '' ELSE $4::text END COLLATE \"C\")
+     ORDER BY coalesce(due, 'infinity'::timestamptz), id LIMIT $5",
+  )
+  |> pog.parameter(pog.text(point))
+  |> pog.parameter(pog.bool(start))
+  |> pog.parameter(pog.nullable(sql.at, due))
+  |> pog.parameter(pog.text(id))
+  |> pog.parameter(pog.int(limit))
+  |> pog.returning({
+    use key <- decode.field(0, decode.string)
+    use kind <- decode.field(1, decode.string)
+    use subject_id <- decode.field(2, decode.string)
+    use trigger <- decode.field(3, json_column(wire.trigger_decoder()))
+    use recommend_by <- decode.field(4, decode.optional(sql.time()))
+    use attempts <- decode.field(5, decode.optional(decode.int))
+    use last_failure <- decode.field(6, json_column(model.cause_decoder()))
+    decode.success(Expectation(
+      key:,
+      subject: Subject(kind:, id: subject_id),
+      trigger:,
+      recommend_by:,
+      attempts: option.unwrap(attempts, 0),
+      last_failure:,
+    ))
+  })
+  |> rows(db)
+}
+
+/// A nullable column of JSON text, decoded with `inner`.
+fn json_column(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
+  use text <- decode.then(decode.optional(decode.string))
+  case text {
+    None -> decode.success(None)
+    Some(text) ->
+      case json.parse(text, inner) {
+        Ok(value) -> decode.success(Some(value))
+        Error(_) -> decode.failure(None, "a JSON column")
+      }
+  }
 }
 
 /// An occurrence that settled, and when its settlement was recorded.

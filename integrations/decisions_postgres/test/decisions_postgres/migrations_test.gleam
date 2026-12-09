@@ -3,16 +3,21 @@
 //// statements, and the constraints name exactly the core's entry kinds and
 //// head statuses.
 
+import decisions
 import decisions/ending
 import decisions/entry
 import decisions/model
 import decisions/store.{type Head, type Stored, Head, Stored}
+import decisions/vocabulary
 import decisions/wire
 import decisions_postgres
 import decisions_postgres/internal/migrations
+import decisions_postgres/queue
 import gleam/dynamic/decode
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import gleam/time/timestamp
 import kit
@@ -158,20 +163,24 @@ fn run_statements(db: pog.Connection, statements: List(String)) -> Nil {
 
 /// Version 3 removes everything version 2 added, and its `down` puts it
 /// back: the columns, their check, their index and the append of
-/// seventeen arguments.
+/// seventeen arguments. From version 2, `migrate` removes them again; from
+/// version 5 on, the only `decisions_append` is the stub of fifteen
+/// arguments that refuses a node of the release before.
 pub fn version_3_removes_the_bundle_state_and_its_down_restores_it_test() {
   let #(name, store) = kit.store()
-  use env <- kit.run_in_own_schema(name, store)
-  assert bundle_state(env.db) == #(0, 0, [15, 18])
-  // Steps come down in reverse order: version 5, then 4 and 3.
-  let assert [fifth, fourth, third, ..] = list.reverse(migrations.all())
-  assert #(fifth.version, fourth.version, third.version) == #(5, 4, 3)
-  run_statements(env.db, fifth.down)
-  run_statements(env.db, fourth.down)
-  run_statements(env.db, third.down)
+  {
+    use env <- kit.run_in_own_schema_at(name, store, 3)
+    assert bundle_state(env.db) == #(0, 0, [15])
+    let assert Ok(third) =
+      list.find(migrations.all(), fn(migration) { migration.version == 3 })
+    run_statements(env.db, third.down)
+    assert bundle_state(env.db) == #(2, 2, [15, 17])
+  }
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema_at(name, store, 2)
   assert bundle_state(env.db) == #(2, 2, [15, 17])
   assert decisions_postgres.migrate(env.pool) == Ok(Nil)
-  assert bundle_state(env.db) == #(0, 0, [15, 18])
+  assert bundle_state(env.db) == #(0, 0, [15])
 }
 
 /// The append of fifteen arguments version 1 defines, as a node of the
@@ -181,28 +190,27 @@ fn append_v1(
   id: String,
   head: Head,
   entries: List(Stored),
-) -> Nil {
-  let assert Ok(_) =
-    pog.query(
-      "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
-    )
-    |> pog.parameter(pog.text(id))
-    |> pog.parameter(pog.text(head.point))
-    |> pog.parameter(pog.text(head.subject.kind))
-    |> pog.parameter(pog.text(head.subject.id))
-    |> pog.parameter(pog.text(store.status_name(head.status)))
-    |> pog.parameter(pog.array(pog.text, head.awaiting))
-    |> pog.parameter(pog.array(pog.text, head.approved))
-    |> pog.parameter(pog.array(pog.text, head.may_not_decide))
-    |> pog.parameter(pog.nullable(at_ms, head.due))
-    |> pog.parameter(at_ms(head.arrived))
-    |> pog.parameter(pog.bool(head.review_pending))
-    |> pog.parameter(pog.array(pog.int, list.map(entries, fn(e) { e.seq })))
-    |> pog.parameter(pog.array(at_ms, list.map(entries, fn(e) { e.at })))
-    |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.kind })))
-    |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.event })))
-    |> pog.execute(db)
-  Nil
+) -> Result(Nil, pog.QueryError) {
+  pog.query(
+    "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+  )
+  |> pog.parameter(pog.text(id))
+  |> pog.parameter(pog.text(head.point))
+  |> pog.parameter(pog.text(head.subject.kind))
+  |> pog.parameter(pog.text(head.subject.id))
+  |> pog.parameter(pog.text(store.status_name(head.status)))
+  |> pog.parameter(pog.array(pog.text, head.awaiting))
+  |> pog.parameter(pog.array(pog.text, head.approved))
+  |> pog.parameter(pog.array(pog.text, head.may_not_decide))
+  |> pog.parameter(pog.nullable(at_ms, head.due))
+  |> pog.parameter(at_ms(head.arrived))
+  |> pog.parameter(pog.bool(head.review_pending))
+  |> pog.parameter(pog.array(pog.int, list.map(entries, fn(e) { e.seq })))
+  |> pog.parameter(pog.array(at_ms, list.map(entries, fn(e) { e.at })))
+  |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.kind })))
+  |> pog.parameter(pog.array(pog.text, list.map(entries, fn(e) { e.event })))
+  |> pog.execute(db)
+  |> result.replace(Nil)
 }
 
 fn at_ms(at: timestamp.Timestamp) -> pog.Value {
@@ -215,10 +223,7 @@ fn at_ms(at: timestamp.Timestamp) -> pog.Value {
 /// them.
 pub fn a_head_written_before_version_5_reads_its_new_columns_as_none_test() {
   let #(name, store) = kit.store()
-  use env <- kit.run_in_own_schema(name, store)
-  let assert [fifth, ..] = list.reverse(migrations.all())
-  assert fifth.version == 5
-  run_statements(env.db, fifth.down)
+  use env <- kit.run_in_own_schema_at(name, store, 4)
   let id = kit.tag("before_v5")
   let at = wire.from_milliseconds(1_800_000_000_000)
   let written =
@@ -236,7 +241,8 @@ pub fn a_head_written_before_version_5_reads_its_new_columns_as_none_test() {
       attempts: 0,
       last_failure: None,
     )
-  append_v1(env.db, id, written, [Stored(1, at, "expected", "{}")])
+  let assert Ok(Nil) =
+    append_v1(env.db, id, written, [Stored(1, at, "expected", "{}")])
   assert decisions_postgres.migrate(env.pool) == Ok(Nil)
   assert decisions_postgres.head(env.pool, id) == Ok(Some(written))
   let ended =
@@ -252,47 +258,128 @@ pub fn a_head_written_before_version_5_reads_its_new_columns_as_none_test() {
   assert decisions_postgres.head(env.pool, id) == Ok(Some(ended))
 }
 
-/// A node of the previous release, writing through the append of fifteen
-/// arguments after version 5, leaves the head's ending, attempts and last
-/// failure unknown (none), as on a head written before version 5: never a
-/// stale ending beside a status that says otherwise.
-pub fn the_old_append_leaves_the_new_head_columns_unknown_test() {
+/// The SQLSTATE of a query that failed in the database, and its message.
+fn refused(result: Result(a, pog.QueryError)) -> #(String, String) {
+  case result {
+    Error(pog.PostgresqlError(code:, message:, ..)) -> #(code, message)
+    other -> #("not refused", string.inspect(other))
+  }
+}
+
+/// From version 5, a node of the release before can neither write nor
+/// read: the append of fifteen arguments it calls raises SQLSTATE 55000,
+/// naming the upgrade, and writes nothing. So every head written after
+/// version 5 is written by this release, whole.
+pub fn the_old_append_raises_55000_test() {
   let #(name, store) = kit.store()
   use env <- kit.run_in_own_schema(name, store)
   let id = kit.tag("old_append")
   let at = wire.from_milliseconds(1_800_000_000_000)
-  let ended =
+  let pending =
     Head(
       point: kit.tag("old_append_point"),
       subject: kit.ana,
-      status: store.Expired,
+      status: store.Pending,
       awaiting: [],
       due: None,
       arrived: at,
       approved: [],
       may_not_decide: [],
       review_pending: False,
-      ended: Some(ending.BeforeRecommendation(ending.Withdrawn("dropped"))),
-      attempts: 2,
+      ended: None,
+      attempts: 1,
       last_failure: Some(model.Raised("down")),
     )
-  let port = decisions_postgres.port(env.store)
-  let assert Ok(Nil) =
-    kit.within(
-      env,
-      port.append(_, id, ended, [Stored(1, at, "expected", "{}")]),
+  let #(code, message) =
+    refused(
+      append_v1(env.db, id, pending, [Stored(1, at, "attempt_failed", "{}")]),
     )
-  let pending =
+  assert code == "55000"
+  assert string.contains(message, "decisions 0.6")
+  assert decisions_postgres.head(env.pool, id) == Ok(None)
+}
+
+/// The same for the read every verb of the release before makes first.
+pub fn the_old_load_raises_55000_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let #(code, message) =
+    refused(
+      pog.query("SELECT * FROM decisions_load($1, NULL)")
+      |> pog.parameter(pog.text(kit.tag("old_load")))
+      |> pog.execute(env.db),
+    )
+  assert code == "55000"
+  assert string.contains(message, "decisions 0.6")
+}
+
+/// Version 5 cannot be undone: its `down` refuses and changes nothing,
+/// since a node of the release before would read a split deadline as
+/// none and fail on an ending it does not know.
+pub fn version_5_has_no_way_down_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let assert [fifth, ..] = list.reverse(migrations.all())
+  assert fifth.version == 5
+  let #(code, message) =
+    refused(
+      pog.transaction(env.db, fn(tx) {
+        list.try_each(fifth.down, fn(statement) {
+          pog.query(statement) |> pog.execute(tx) |> result.replace(Nil)
+        })
+      })
+      |> result.map_error(fn(error) {
+        case error {
+          pog.TransactionQueryError(error) | pog.TransactionRolledBack(error) ->
+            error
+        }
+      }),
+    )
+  assert code == "55000"
+  assert string.contains(message, "no rollback to 0.5")
+  let versions =
+    kit.scalar(
+      env.db,
+      "SELECT array_agg(version ORDER BY version) FROM decisions_schema_migrations",
+      [],
+      decode.list(decode.int),
+    )
+  assert versions == [1, 2, 3, 4, 5]
+}
+
+/// This release on a schema not migrated to version 5 fails with an error
+/// that says to migrate, not with an undefined function.
+pub fn a_schema_before_version_5_asks_for_migrate_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema_at(name, store, 4)
+  let port = decisions_postgres.port(env.store)
+  let assert Error(store.Conflict(detail)) =
+    kit.within(env, port.load(_, kit.tag("unmigrated")))
+  assert string.contains(detail, "decisions_postgres.migrate")
+  let at = wire.from_milliseconds(1_800_000_000_000)
+  let head =
     Head(
-      ..ended,
+      point: kit.tag("unmigrated_point"),
+      subject: kit.ana,
       status: store.Pending,
+      awaiting: [],
+      due: None,
+      arrived: at,
+      approved: [],
+      may_not_decide: [],
+      review_pending: False,
       ended: None,
-      attempts: 3,
+      attempts: 0,
       last_failure: None,
     )
-  append_v1(env.db, id, pending, [Stored(2, at, "attempt_failed", "{}")])
-  assert decisions_postgres.head(env.pool, id)
-    == Ok(Some(Head(..pending, attempts: 0)))
+  let assert Error(store.Conflict(detail)) =
+    kit.within(
+      env,
+      port.append(_, kit.tag("unmigrated"), head, [
+        Stored(1, at, "expected", "{}"),
+      ]),
+    )
+  assert string.contains(detail, "decisions_postgres.migrate")
 }
 
 /// Whether the entry-kind check of the schema the connection resolves
@@ -338,13 +425,9 @@ fn insert_entry(
 /// finds no row that fails.
 pub fn the_widened_kind_check_holds_without_being_validated_test() {
   let #(name, store) = kit.store()
-  use env <- kit.run_in_own_schema(name, store)
-  let assert [fifth, fourth, ..] = list.reverse(migrations.all())
-  assert #(fifth.version, fourth.version) == #(5, 4)
   // At version 3, a record written under the check of eighteen kinds, by
   // the append of fifteen arguments a node of that release calls.
-  run_statements(env.db, fifth.down)
-  run_statements(env.db, fourth.down)
+  use env <- kit.run_in_own_schema_at(name, store, 3)
   let id = kit.tag("kinds")
   let at = wire.from_milliseconds(1_800_000_000_000)
   let head =
@@ -362,7 +445,8 @@ pub fn the_widened_kind_check_holds_without_being_validated_test() {
       attempts: 0,
       last_failure: None,
     )
-  append_v1(env.db, id, head, [Stored(1, at, "recommended", "{}")])
+  let assert Ok(Nil) =
+    append_v1(env.db, id, head, [Stored(1, at, "recommended", "{}")])
   assert insert_entry(env.db, id, 2, "handed_over") == "decisions_entries_kind"
   // Version 4 widens the check and scans nothing.
   assert decisions_postgres.migrate(env.pool) == Ok(Nil)
@@ -423,4 +507,56 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
       port.append(_, id, gave_up, [Stored(2, at, "expired", "{}")]),
     )
   assert decisions_postgres.head(env.pool, id) == Ok(Some(gave_up))
+}
+
+/// Whatever an entry can store, the append takes as a record's first
+/// entry: a recommendation whose output holds U+0000 begins its record,
+/// and a trigger holding it is kept on the head and read back the same.
+pub fn a_first_entry_holding_a_nul_is_appended_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let spec = kit.spec("nul_first")
+  let desk = kit.desk(env.store, spec)
+  let assert Ok(_) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key: kit.tag("nul_output"),
+      proposal: kit.proposal("before\u{0000}after", about: kit.ana),
+    ))
+  let trigger = vocabulary.Trigger("te\u{0000}st", "id\u{0000}1")
+  let key = kit.tag("nul_trigger")
+  let assert Ok(Nil) =
+    kit.tx(env, kit.expect(desk, _, key:, trigger:, about: kit.ana))
+  let assert Ok([listed]) =
+    queue.expectations(env.pool, point: spec.name, limit: 10, after: None)
+  assert listed.key == key
+  assert listed.trigger == Some(trigger)
+}
+
+/// A first recommendation whose output is an exact number past a float's
+/// range (`1e400`) keeps its trigger on the head: the append reads only
+/// the trigger, never the output.
+pub fn a_first_recommendation_of_an_exact_number_keeps_its_trigger_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let spec = kit.spec("huge_first")
+  let desk = kit.number_desk(env.store, spec)
+  let trigger = vocabulary.Trigger("test", kit.tag("huge"))
+  let key = kit.tag("huge")
+  let assert Ok(_) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key:,
+      proposal: kit.proposal_of(kit.huge(), trigger:, about: kit.ana),
+    ))
+  assert kit.scalar(
+      env.db,
+      "SELECT coalesce(first_trigger, '') FROM decisions_occurrences
+        WHERE id = $1",
+      [pog.text(key)],
+      decode.string,
+    )
+    == json.to_string(wire.trigger(trigger))
 }

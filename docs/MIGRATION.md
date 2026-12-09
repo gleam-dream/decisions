@@ -20,16 +20,14 @@ them, and writes them again, byte for byte, and a 0.5.0 `valid_until` keeps
 both meanings. A record 0.5.0 left holding only failed attempts, from
 `record_failure` on a key nothing expected, is not expected: `attempt`,
 `settle` and `withdraw_expectation` refuse it `NotExpected`. Give it an
-expectation with `expect` (the integrations' legacy bound will do it in
+expectation with `expect` (decisions_postgres' `bound_legacy` does it in
 bulk) before a worker tries it; until then `recommend_once` still
 recommends it and a newer event still supersedes it, so no such record is
 left without a way to end.
 
-decisions_postgres applies the head columns of migration 5 before a 0.6.0
-node starts. Its fence, which makes a node still on 0.5.0 fail instead of
-reading or writing, and `backfill_heads`, which fills the new head columns
-of records written before the migration, come with the integration's
-release, with the steps to run them.
+On decisions_postgres, migration 5 is the fence: from it on a 0.5.0 node
+fails instead of reading or writing, and there is no way back. The order is
+under [Upgrade in this order](#upgrade-in-this-order).
 
 ## decisions
 
@@ -371,30 +369,75 @@ runtime.config(jobs, points:, work: fn(submitted) {
 
 ## decisions_postgres
 
-- Migration 5 adds the head's `ended` and `last_failure` columns as nullable
-  `text` holding JSON, as entries do (`jsonb` refuses U+0000, which a
-  failure's reason may hold), and `attempts` as an `integer` with a constant
-  default, so it is a catalog change that reads and rewrites no row. It adds
-  the `decisions_append` of eighteen arguments that writes them, which the
-  store calls: run `decisions_postgres.migrate` before a 0.6.0 node starts.
-- A head written before it reads the three as none until a 0.6.0 node writes
-  its record again or the head is backfilled; its status column is right
-  whatever they say. Only `decisions_postgres.head`, `Inspection.head` and
-  the queue reads that return a head show the gap.
-- Version 1's append of fifteen arguments stays, so a node still on 0.5.0
-  keeps running; migration 5 replaces it so that a head such a node writes
-  leaves the three none too, rather than keeping an ending its new status
-  contradicts.
+### Upgrade in this order
+
+1. **Stop every 0.5.0 node.** From migration 5 on, a 0.5.0 node fails: its
+   load and append raise SQLSTATE 55000 naming the upgrade, so it neither
+   reads nor writes. One left running fails every delivery it takes, and a
+   wake-up or notice delivered again past the store's snooze limit is set
+   aside, which `sweep` does not bring back.
+2. **Migrate** (`decisions_postgres.migrate`, or the shipped
+   `priv/migrations` file of version 5). The jobs admitted before wait in
+   Grind.
+3. **Start the 0.6.0 nodes.** They deliver the waiting jobs. Do not start
+   one before migrating: against an older schema every verb fails with a
+   `Conflict` that says to run `decisions_postgres.migrate`, and a delivery
+   that fails on its last attempt is set aside.
+4. **Run `backfill_heads(store, db, batch:)`** once, until it returns. It
+   fills the ending, failed attempts and last failure of every head written
+   before the migration, from its entries, one transaction per batch, and
+   returns how many it filled. 0.6.0 is correct without it, since a head's
+   status is always right; until it runs, `decisions_postgres.head`,
+   `Inspection.head` and the queue reads show no ending, no attempts and no
+   last failure on those heads, and `queue.expectations` no trigger. A second run fills none.
+5. **Run `bound_legacy(db, desk, recommend_by:, batch:)`** once per point.
+   It gives every record of the point that has not begun and has no
+   deadline (one 0.5.0 left holding failed attempts only, or expected with
+   no deadline) the deadline you pass, by `expect` with the record's own
+   trigger and subject, and returns how many it bounded. A record dated
+   or ended since it was selected is left as it is. `Within(span)` counts
+   from the moment `bound_legacy` runs, not from when each record began, so
+   a positive span never ends a record at once. **A deadline already past,
+   an `At` before now or a `Within` of zero or less, ends every such record
+   at once** as `Ended(DeadlinePassed)`, each with its notice: one run can end
+   many old keys together. Until it runs, such records have no deadline,
+   never lapse, and appear last in `queue.expectations`, with no deadline.
+
+### Migration 5 cannot be undone
+
+Migration 5 is the one migration with no way down: its `down` refuses with
+an error that decisions 0.6 has no rollback to 0.5. A 0.5.0 node would read
+an expectation whose two deadlines differ as one with no deadline, and fail
+to read a record that ended `Withdrawn` or `GaveUp`. Take a backup before
+you migrate if you may need to go back.
+
+### What migration 5 changes
+
+- It adds the head's `ended` and `last_failure` columns as nullable `text`
+  holding JSON, as entries do (`jsonb` refuses U+0000, which a failure's
+  reason may hold), and `attempts` as a nullable `integer`. All of its
+  columns have no default, so it is a catalog change that reads and rewrites no row; a
+  head written before it holds `NULL` in them, which is what
+  `backfill_heads` looks for.
+- It adds `first_trigger`, the trigger of the record's first entry as JSON
+  text, so it holds whatever the trigger holds, which the append writes on a
+  record's first write and only `queue.expectations` reads, and the partial index
+  `decisions_occurrences_expectations` over the records not begun, by
+  deadline. Building the index reads `decisions_occurrences` once inside
+  the step.
+- `queue.expectations(db, point:, limit:, after:)` lists a point's records
+  not begun from the head alone, the soonest `recommend_by` first, each
+  with its key, subject, trigger, deadline, failed attempts and last
+  failure.
+- It renames version 1's `decisions_load` to `decisions_load_v5` and adds
+  `decisions_append_v5`, the append that writes them; 0.6.0 calls only these. The old `decisions_load` and the
+  old fifteen-argument `decisions_append` become stubs that raise SQLSTATE 55000. No 0.5.0 node writes after the migration, so every head written
+  after it is whole.
 - Once it holds the migration's advisory lock, the step waits at most five
   seconds for each lock it takes after, first its `ALTER`'s on
   `decisions_occurrences`, so it fails rather than queue every query behind a
   long transaction; if it gives up, run `migrate` again. The wait for the
   advisory lock itself, held while another node migrates, is not bounded.
-- The release's second migration, its fence (the old `decisions_load` and
-  `decisions_append` refuse, so a node on core 0.5 can neither read nor
-  write), and `backfill_heads`, which fills the three columns from each
-  record's entries wherever they are unknown, come with the integration's
-  release.
 - `scripts/test-postgres.sh s21` runs the S21 scenarios and the S22
   expectation races against PostgreSQL ten times each.
 
