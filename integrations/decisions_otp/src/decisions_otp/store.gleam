@@ -88,14 +88,15 @@
 ////   store.transaction(s, decisions.recommend_once(desk, _, key:, proposal:))
 //// ```
 
-import decisions/model.{type Evidence, Evidence}
+import decisions/entry
+import decisions/model.{type Cause, type Evidence, Evidence}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Notice, type Port,
   type StoreError, type Stored, type Wake, Conflict, Contended, Inspection,
   Notice, Port, Stored, Unavailable, Wake,
 } as port_types
 import decisions/vocabulary.{
-  type Ref, type Stop, type Subject as About, type Validator,
+  type Ref, type Stop, type Subject as About, type Trigger, type Validator,
 }
 import decisions/wire
 import decisions_otp/backlog.{
@@ -105,10 +106,10 @@ import decisions_otp/backlog.{
 import decisions_otp/internal/owner.{type Change, type Message, Change}
 import decisions_otp/internal/rows.{
   type Buffer, type Key, type Lock, type Row, AppKey, AppRow, AsideKey, AsideRow,
-  EntryKey, EntryRow, EvidenceKey, EvidenceRow, HeadKey, HeadRow, IndexRow,
-  NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow, PointKey,
-  QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey, WakeAtKey,
-  WakeKey, WakeRow,
+  EntryKey, EntryRow, EvidenceKey, EvidenceRow, ExpectKey, HeadKey, HeadRow,
+  IndexRow, NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow,
+  PointKey, QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey,
+  WakeAtKey, WakeKey, WakeRow,
 }
 import decisions_otp/live.{type Hint, type Topic}
 import gleam/bool
@@ -749,6 +750,11 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
       })
       rows.delete(open.buffer, WaitingKey(#(old.point, old.subject), id))
       rows.delete(open.buffer, ReviewKey(old.point, id))
+      case old.status {
+        port_types.Pending ->
+          rows.delete(open.buffer, ExpectKey(old.point, expect_order(id, old)))
+        _ -> Nil
+      }
     }
     None -> rows.put(open.buffer, PointKey(new.point, #(-1, id)), IndexRow)
   }
@@ -768,6 +774,15 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
   list.each(new.awaiting, fn(set) {
     rows.put(open.buffer, QueueKey(set, queue_order(id, new)), IndexRow)
   })
+  case new.status {
+    port_types.Pending ->
+      rows.put(
+        open.buffer,
+        ExpectKey(new.point, expect_order(id, new)),
+        IndexRow,
+      )
+    _ -> Nil
+  }
   case port_types.is_waiting(new.status) {
     True ->
       rows.put(open.buffer, WaitingKey(#(new.point, new.subject), id), IndexRow)
@@ -801,6 +816,18 @@ fn queue_order(id: String, head: Head) -> #(Int, Int, String) {
     wire.milliseconds(head.arrived),
     id,
   )
+}
+
+/// The soonest `recommend_by` first, those with none last, then by id.
+fn expect_order(id: String, head: Head) -> #(Int, Int, String) {
+  expect_order_at(id, head.due)
+}
+
+fn expect_order_at(id: String, due: Option(Timestamp)) -> #(Int, Int, String) {
+  case due {
+    Some(due) -> #(0, wire.milliseconds(due), id)
+    None -> #(1, 0, id)
+  }
 }
 
 /// Later than any due time a store will hold (the year 2286).
@@ -1271,6 +1298,91 @@ fn paged(
   case list.length(found) > limit, list.last(shown) {
     True, Ok(#(last, _)) -> Page(ids:, next: Some(Cursor(last)))
     _, _ -> Page(ids:, next: None)
+  }
+}
+
+/// A record of a point that has not begun, as its head keeps it: an
+/// expectation, or a record decisions 0.5 left holding failed attempts
+/// only. The fields of `decisions_postgres/queue.Expectation`.
+pub type Expectation {
+  Expectation(
+    key: String,
+    subject: About,
+    /// The trigger of the record's first entry; `None` when that entry
+    /// does not decode.
+    trigger: Option(Trigger),
+    /// When it lapses; `None` on a record decisions 0.5 left undated.
+    recommend_by: Option(Timestamp),
+    /// Its failed attempts, and the last one's cause.
+    attempts: Int,
+    last_failure: Option(Cause),
+  )
+}
+
+/// A page of the records of `point` that have not begun, at most `limit`
+/// (at least 1): the soonest `recommend_by` first, those with none last,
+/// then by key, as `decisions_postgres/queue.expectations` lists them.
+/// `after` is the last row of the previous page, or `None` for the first.
+/// A record that ended before it began is not listed, nor one that has
+/// begun. Committed rows only, read from an index kept in this order, so
+/// a page costs what it returns.
+pub fn expectations(
+  store: Store,
+  point point: String,
+  limit limit: Int,
+  after after: Option(Expectation),
+) -> List(Expectation) {
+  let after =
+    option.map(after, fn(last) {
+      ExpectKey(point, expect_order_at(last.key, last.recommend_by))
+    })
+  stable(store, fn() {
+    rows.range(
+      store.tables.rows,
+      ExpectKey(point, #(0, 0, "")),
+      after,
+      int.max(1, limit),
+    )
+    |> list.filter_map(fn(pair) {
+      case pair.0 {
+        ExpectKey(order: #(_, _, key), ..) -> expectation_of(store, key)
+        _ -> Error(Nil)
+      }
+    })
+  })
+}
+
+/// The listing of `key`, read from its committed head and first entry.
+fn expectation_of(store: Store, key: String) -> Result(Expectation, Nil) {
+  case rows.read_committed(store.tables.rows, HeadKey(key, 0)) {
+    Ok(HeadRow(head:, ..)) -> {
+      let trigger = case
+        rows.read_committed(store.tables.rows, EntryKey(key, 1))
+      {
+        Ok(EntryRow(stored:)) -> first_trigger(stored)
+        _ -> None
+      }
+      Ok(Expectation(
+        key:,
+        subject: head.subject,
+        trigger:,
+        recommend_by: head.due,
+        attempts: head.attempts,
+        last_failure: head.last_failure,
+      ))
+    }
+    _ -> Error(Nil)
+  }
+}
+
+/// The trigger of a record's first entry, which holds no output while the
+/// record has not begun, so any codec reads it.
+fn first_trigger(stored: Stored) -> Option(Trigger) {
+  case entry.from_stored(stored, wire.text()) {
+    Ok(entry.Entry(event: entry.Expected(trigger:, ..), ..))
+    | Ok(entry.Entry(event: entry.AttemptFailed(trigger:, ..), ..)) ->
+      Some(trigger)
+    _ -> None
   }
 }
 

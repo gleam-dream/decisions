@@ -39,6 +39,11 @@ pub type Key {
   SettledKey(point: String, at: #(Int, Int, String))
   /// Released, sampled and not yet reviewed.
   ReviewKey(point: String, id: String)
+  /// Present while a record of a point has not begun (its head is
+  /// `Pending`), in the order `expectations` lists it:
+  /// `#(0, recommend_by ms, id)`, or `#(1, 0, id)` when it has no
+  /// `recommend_by`.
+  ExpectKey(point: String, order: #(Int, Int, String))
 }
 
 /// Where a settlement notice stands.
