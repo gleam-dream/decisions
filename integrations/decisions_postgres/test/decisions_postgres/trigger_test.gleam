@@ -357,8 +357,8 @@ pub fn a_contended_store_at_the_snooze_limit_abandons_the_key_test() {
 }
 
 /// At the snooze limit an abandon the store refuses does not discard the
-/// job: it is a counted failure, and a later delivery abandons the key.
-/// The key is never left open without a job.
+/// job: it is a counted failure, and a later delivery abandons the key,
+/// while counted attempts are left.
 pub fn a_failed_abandon_at_the_snooze_limit_is_counted_test() {
   let #(name, store) = kit.store()
   let spec =
