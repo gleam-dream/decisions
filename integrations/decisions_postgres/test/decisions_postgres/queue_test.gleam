@@ -71,7 +71,7 @@ pub fn a_page_orders_by_due_time_and_leaves_out_what_is_not_mine_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let recommend = fn(desk, spec: kit.Spec) {
     let assert Ok(made) =
-      kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+      kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
     made.id
   }
   let open_1 = recommend(open_desk, open_ended)
@@ -84,11 +84,11 @@ pub fn a_page_orders_by_due_time_and_leaves_out_what_is_not_mine_test() {
   let caio = Validator(kit.tag("caio"), [set])
   // Caio asked for this one, so only someone else may decide it.
   let assert Ok(asked) =
-    kit.tx(env, decisions.recommend(
+    kit.tx(env, kit.recommend(
       someone_else_desk,
       _,
       kit.proposal(someone_else.name, kit.ana)
-        |> decisions.asked_by(caio.subject),
+        |> kit.asked_by(caio.subject),
     ))
   // Bia gives the first of two approvals.
   let assert Ok(_) =
@@ -140,7 +140,7 @@ pub fn counts_subjects_reviews_and_positions_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let subject = Subject("company", kit.tag("clinica"))
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(
+    kit.tx(env, kit.recommend(
       sampled_desk,
       _,
       kit.proposal(sampled.name, subject),
@@ -148,7 +148,7 @@ pub fn counts_subjects_reviews_and_positions_test() {
   let made =
     list.map(kit.int_range(3), fn(_) {
       let assert Ok(made) =
-        kit.tx(env, decisions.recommend(
+        kit.tx(env, kit.recommend(
           waiting_desk,
           _,
           kit.proposal(waiting.name, subject),
@@ -204,7 +204,7 @@ pub fn point_pages_reviews_and_exports_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let recommend = fn(desk, spec: kit.Spec) {
     let assert Ok(made) =
-      kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+      kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
     made.id
   }
   let mine = list.map(kit.int_range(5), fn(_) { recommend(one_desk, one) })
@@ -496,7 +496,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
       kit.tx(env, decisions.expect(
         desk,
         _,
-        key:,
+        key: kit.key_of(key),
         expectation: decisions.expectation(
           trigger:,
           about: kit.ana,
@@ -519,7 +519,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
     ))
   expect(desk, latest, timestamp.add(now, duration.hours(3)))
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: begun,

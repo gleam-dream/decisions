@@ -64,7 +64,7 @@ pub fn a_follower_that_raises_is_counted_and_set_aside_test() {
   let #(aside, watch) = watch_aside(spec.name)
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(record) = process.receive(aside, 15_000)
   let _ = sinal.detach(watch)
   assert record.occurrence == released.id
@@ -97,7 +97,7 @@ pub fn a_notice_snoozed_to_its_limit_is_set_aside_test() {
   let #(aside, watch) = watch_aside(spec.name)
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(record) = process.receive(aside, 20_000)
   let _ = sinal.detach(watch)
   assert record.occurrence == released.id
@@ -121,7 +121,7 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
   let #(other_name, other_store) = kit.store()
   let other = kit.start(other_name, other_store, kit.options(), [], [], None)
   let assert Ok(waiting) =
-    kit.tx(other, decisions.recommend(
+    kit.tx(other, kit.recommend(
       kit.desk(other_store, held),
       _,
       kit.proposal(held.name, kit.ana),
@@ -152,7 +152,7 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
   let settled =
     list.map(kit.int_range(3), fn(_) {
       let assert Ok(made) =
-        kit.tx(env, decisions.recommend(
+        kit.tx(env, kit.recommend(
           unfollowed_desk,
           _,
           kit.proposal(spec.name, kit.ana),
@@ -212,7 +212,7 @@ pub fn settled_since_never_skips_a_late_commit_test() {
     let _ =
       decisions_postgres.transaction(env.pool, fn(tx) {
         let assert Ok(early) =
-          decisions.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
+          kit.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
         let release = process.new_subject()
         process.send(holding, #(early.id, release))
         let _ = process.receive(release, 10_000)
@@ -224,7 +224,7 @@ pub fn settled_since_never_skips_a_late_commit_test() {
   let assert Ok(#(early, release)) = process.receive(holding, 5000)
   // A later transaction settles B and commits first.
   let assert Ok(late) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let read = fn(after) {
     let assert Ok(page) =
       queue.settled_since(env.pool, point: spec.name, since:, limit: 10, after:)
@@ -258,16 +258,11 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
   let long_desk = kit.desk(store, long_point)
   use env <- kit.run(name, store, kit.options(), [], [])
   let key = string.repeat("k", decisions_postgres.max_name_bytes + 1)
+  // A key longer than the store keeps is no key: it never reaches it.
+  assert decisions.key(key)
+    == Error(decisions.KeyTooLong(bytes: decisions_postgres.max_name_bytes + 1))
   let assert Error(decisions_postgres.Conflict(detail)) =
-    kit.tx(env, decisions.recommend_once(
-      desk,
-      _,
-      key:,
-      proposal: kit.proposal(spec.name, kit.ana),
-    ))
-  assert string.contains(detail, "at most 255")
-  let assert Error(decisions_postgres.Conflict(detail)) =
-    kit.tx(env, decisions.recommend(
+    kit.tx(env, kit.recommend(
       long_desk,
       _,
       kit.proposal(long_point.name, kit.ana),
@@ -275,7 +270,7 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
   assert string.contains(detail, "the point name")
   // At the limit it is kept.
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: string.repeat("k", decisions_postgres.max_name_bytes),
@@ -360,7 +355,7 @@ pub fn an_application_role_cannot_rewrite_the_record_test() {
   let spec = kit.Spec(..kit.spec("app_role"), execute: fn(_, _) { Ok(Nil) })
   let desk = kit.desk(store, spec)
   let assert Ok(waiting) =
-    decisions_postgres.transaction(app, decisions.recommend(
+    decisions_postgres.transaction(app, kit.recommend(
       desk,
       _,
       kit.proposal(spec.name, kit.ana),
@@ -399,7 +394,7 @@ pub fn a_deadlock_and_a_serialization_failure_are_contention_test() {
   let port = decisions_postgres.port(store)
   let make = fn() {
     let assert Ok(made) =
-      kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+      kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
     made.id
   }
   let x = make()

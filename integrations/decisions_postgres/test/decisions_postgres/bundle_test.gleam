@@ -74,8 +74,8 @@ fn desk(env: kit.Env, name: String) -> Desk(Bundle(String), Bundled, Tx) {
   )
 }
 
-fn proposal(output: Bundle(String)) -> decisions.Proposal(Bundle(String)) {
-  decisions.proposal(
+fn proposal(output: Bundle(String)) -> kit.Proposed(Bundle(String)) {
+  kit.propose(
     trigger: Trigger("build", kit.tag("build")),
     about: kit.ana,
     context: Manifest(refs: [], renderer: "deploy-1"),
@@ -150,7 +150,7 @@ pub fn a_bundle_round_trips_through_the_store_test() {
       #("smoke", "smoke"),
     ])
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,
@@ -302,7 +302,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
   let desk = orders(env, point, review_point)
   let id = kit.tag("order")
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,
@@ -360,8 +360,8 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
     == plan([#("reply", "reply thanks"), #("invoice", "invoice 1150")])
   assert list.map(known.entries, fn(e) { entry.kind(e.event) })
     == [
-      "recommended", "policy_applied", "opened", "handed_over", "returned",
-      "policy_applied", "released",
+      "expected", "recommended", "policy_applied", "opened", "handed_over",
+      "returned", "policy_applied", "released",
     ]
   assert occurrence.item_states(known)
     == [
@@ -384,7 +384,7 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
   // The refund goes to its delegate point at admission; the invoice needs
   // the operators.
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,
@@ -451,7 +451,7 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
   let id = kit.tag("order")
   // The refund is handed over at admission; the invoice needs the operators.
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,
@@ -594,7 +594,7 @@ pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
   assert string.byte_size(id) == 255
   // The refund is handed over at admission.
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: id,

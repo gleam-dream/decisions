@@ -88,7 +88,7 @@ pub fn a_follower_killed_after_the_provider_accepted_pays_once_test() {
     )
     |> pog.execute(env.db)
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(released) =
     kit.tx(env, kit.open_and_decide(
       desk,
@@ -125,7 +125,7 @@ pub fn an_unknown_outcome_is_recorded_and_settled_by_a_lookup_test() {
     )
     |> pog.execute(env.db)
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(released) =
     kit.tx(env, kit.open_and_decide(
       desk,

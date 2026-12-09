@@ -59,7 +59,7 @@ pub fn a_held_occurrence_superseded_releases_nothing_test() {
   use env <- kit.run(name, store, kit.delivering(), [decisions.waker(desk)], [])
   let about = subject()
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, about)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, about)))
   let assert occurrence.Held(..) = held.status
   let assert Ok(superseded) =
     kit.tx(env, decisions.happened(desk, _, "closed", about:))
@@ -184,7 +184,7 @@ pub fn an_expected_key_superseded_is_refused_at_its_try_test() {
       desk,
       _,
       key:,
-      proposal: kit.proposal(spec.name, about),
+      proposal: kit.bare(kit.proposal(spec.name, about)),
     ))
   let assert Ok(after) = kit.within(env, port.load(_, key))
   assert after == before
@@ -214,7 +214,7 @@ pub fn pending_records_are_found_and_kept_out_of_queues_test() {
       key
     })
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok([first, second]) =
     queue.pending(env.pool, point: spec.name, limit: 2, after: None)
   let assert Ok(rest) =
@@ -256,7 +256,7 @@ pub fn a_follower_that_meets_superseded_before_ends_done_test() {
       next_desk,
       tx,
       key: next_key,
-      proposal: kit.proposal(next.name, about),
+      proposal: kit.bare(kit.proposal(next.name, about)),
     )
     |> result.replace(Nil)
     |> result.map_error(decisions.DeskRefused)
@@ -273,7 +273,7 @@ pub fn a_follower_that_meets_superseded_before_ends_done_test() {
   let assert Ok(_) =
     kit.tx(env, decisions.happened(next_desk, _, "closed", about:))
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, about)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, about)))
   let assert [#("succeeded", 1)] =
     kit.finished_jobs(env, "decisions.settlement")
   assert kit.scalar(
@@ -304,7 +304,7 @@ pub fn refusing_keeps_refusals_and_store_classifications_test() {
       occurrence: kit.tag("absent"),
     ))
   let assert Ok(made) =
-    decisions_postgres.refusing(env.pool, decisions.recommend(
+    decisions_postgres.refusing(env.pool, kit.recommend(
       desk,
       _,
       kit.proposal(spec.name, kit.ana),
@@ -393,7 +393,7 @@ pub fn every_notice_reaches_the_follower_as_not_begun_test() {
   let followed = spec.name <> ".followed"
   let follower = #(spec.name, fn(tx, id) {
     use record <- result.try(
-      decisions.read_record(desk, tx, key: id)
+      decisions.read_record(desk, tx, key: kit.key_of(id))
       |> result.map_error(decisions.DeskRefused),
     )
     let handed = case record {

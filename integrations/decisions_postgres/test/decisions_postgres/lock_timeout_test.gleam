@@ -65,7 +65,7 @@ fn read_with(
 
 fn made(env: kit.Env, desk, spec: kit.Spec) -> String {
   let assert Ok(made) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   made.id
 }
 

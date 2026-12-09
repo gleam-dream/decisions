@@ -1,7 +1,6 @@
 //// `sweep` over many pending rows: its cost is a few reads per batch of
 //// rows, not reads per row, and it still finds every row without a job.
 
-import decisions
 import decisions_postgres
 import gleam/dynamic/decode
 import gleam/list
@@ -21,7 +20,7 @@ pub fn sweep_reads_pending_rows_in_batches_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   list.each(kit.int_range(600), fn(_) {
     let assert Ok(_) =
-      kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+      kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   })
   let assert Ok(_) =
     pog.query(

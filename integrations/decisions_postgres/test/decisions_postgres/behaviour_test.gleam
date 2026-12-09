@@ -47,7 +47,7 @@ pub fn a_tool_that_writes_then_refuses_a_verdict_leaves_nothing_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let bia = kit.finance("bia")
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   // The card is opened in one request and decided in another.
   let assert Ok(ticket) =
     kit.tx(env, fn(tx) {
@@ -86,7 +86,7 @@ pub fn a_tool_that_writes_then_refuses_after_a_hold_leaves_nothing_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert occurrence.Held(until:, ..) = held.status
   kit.wait_for_store_clock(env, until)
   let assert Ok(decisions.Woken(woken)) =
@@ -118,7 +118,7 @@ pub fn a_tool_whose_statement_fails_after_a_hold_ends_refused_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert occurrence.Held(until:, ..) = held.status
   kit.wait_for_store_clock(env, until)
   let assert Ok(decisions.Woken(woken)) =
@@ -139,7 +139,7 @@ pub fn a_verdict_after_the_deadline_is_refused_before_any_wake_up_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Some(deadline) = waiting.valid_until
   kit.wait_for_store_clock(env, deadline)
   let assert Error(Refused(_)) =
@@ -220,14 +220,14 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
       late_desk,
       _,
       attempt: late_try,
-      with: decisions.Recommend(kit.proposal(spec.name, kit.ana)),
+      with: decisions.Recommend(kit.bare(kit.proposal(spec.name, kit.ana))),
     ))
   assert recorded.status == occurrence.Expired(ending.DeadlinePassed)
   assert recorded.valid_until == Some(deadline)
   assert kinds(recorded) == ["expected", "expired", "recommended"]
   // A late failure answers how the key ended, and nothing is written.
   let read = fn() {
-    kit.tx(env, decisions.read_record(late_desk, _, key: failing))
+    kit.tx(env, decisions.read_record(late_desk, _, key: kit.key_of(failing)))
   }
   let before = read()
   let assert Ok(decisions.Ended(ending.DeadlinePassed)) =
@@ -252,7 +252,7 @@ pub fn grind_delivers_a_record_s_own_deadline_test() {
   let assert Ok(Nil) = kit.tx(env, expect_by(desk, _, key, deadline))
   let assert [#("succeeded", 1)] = kit.finished_jobs(env, "decisions.wake")
   let assert Ok(decisions.NotBegun(pending)) =
-    kit.tx(env, decisions.read_record(desk, _, key:))
+    kit.tx(env, decisions.read_record(desk, _, key: kit.key_of(key)))
   assert pending.ended == Some(ending.DeadlinePassed)
   kit.check(env, [desk])
 }
@@ -295,7 +295,9 @@ pub fn a_wake_up_racing_a_late_recommendation_leaves_one_notice_test() {
             late_desk,
             _,
             attempt: try,
-            with: decisions.Recommend(kit.proposal(spec.name, kit.ana)),
+            with: decisions.Recommend(
+              kit.bare(kit.proposal(spec.name, kit.ana)),
+            ),
           ))
           |> result.replace(Nil)
           |> result.map_error(string.inspect)
@@ -392,7 +394,7 @@ pub fn a_store_clock_behind_the_job_queue_is_waited_for_test() {
   let wakers = [decisions.waker(desk)]
   use env <- kit.run(name, store, kit.delivering(), wakers, [])
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert occurrence.Held(until:, ..) = held.status
   // The wake-up is due on the database's clock (ten minutes past), so its
   // delivery now, through the worker's code path, comes before the hold's
@@ -436,7 +438,7 @@ pub fn the_store_clock_is_the_database_clock_test() {
   }
   let before = database()
   let assert Ok(made) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let after = database()
   let assert [first, ..] = made.entries
   let at = wire.milliseconds(first.at)
@@ -464,7 +466,7 @@ pub fn a_verb_that_waited_for_the_lock_is_stamped_after_it_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let port = decisions_postgres.port(store)
   let holding = process.new_subject()
   process.spawn(fn() {
@@ -541,7 +543,7 @@ pub fn the_transaction_helper_classifies_failures_test() {
   let assert Error(Conflict(_)) = kit.tx(env, append)
   // A lock that is not granted in time is contention: nothing was written.
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let holder = process.new_subject()
   process.spawn_unlinked(fn() {
     decisions_postgres.transaction(env.pool, fn(tx) {
@@ -582,7 +584,7 @@ pub fn a_transaction_keeps_the_application_error_typed_test() {
   let assert Ok(made) =
     decisions_postgres.transaction_with(env.pool, fn(tx) {
       use made <- result.try(
-        decisions.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
+        kit.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
         |> decisions_postgres.desk,
       )
       use Nil <- result.try(
@@ -596,7 +598,7 @@ pub fn a_transaction_keeps_the_application_error_typed_test() {
   let assert Error(decisions_postgres.OwnFailed(OwnRowRefused)) =
     decisions_postgres.transaction_with(env.pool, fn(tx) {
       use _ <- result.try(
-        decisions.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
+        kit.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
         |> decisions_postgres.desk,
       )
       Error(decisions_postgres.Own(OwnRowRefused))
@@ -638,11 +640,7 @@ pub fn a_store_clock_offset_stands_an_hour_later_test() {
   let later_desk = kit.desk(later, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(
-      now_desk,
-      _,
-      kit.proposal(spec.name, kit.ana),
-    ))
+    kit.tx(env, kit.recommend(now_desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(decisions.NotDue(_)) =
     kit.tx(env, decisions.wake(now_desk, _, occurrence: waiting.id))
   let assert Ok(decisions.Woken(expired)) =
@@ -666,7 +664,7 @@ pub fn an_offset_store_delivers_its_wake_ups_on_time_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.delivering(), [decisions.waker(desk)], [])
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   // Wait for Grind to acknowledge the job (it records the outcome after the
   // handler's transaction committed), then claim everything about it: one
   // delivery, and one release.

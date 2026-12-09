@@ -46,7 +46,7 @@ pub fn killed_inside_the_verdict_after_the_tool_wrote_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let proposal =
-    decisions.proposal(
+    kit.propose(
       trigger: vocabulary.Trigger("test", kit.tag("t")),
       about: kit.ana,
       context: vocabulary.Manifest(refs: [], renderer: "test-1"),
@@ -58,7 +58,7 @@ pub fn killed_inside_the_verdict_after_the_tool_wrote_test() {
         reads: vocabulary.no_reads,
       ),
     )
-  let assert Ok(waiting) = kit.tx(env, decisions.recommend(desk, _, proposal))
+  let assert Ok(waiting) = kit.tx(env, kit.recommend(desk, _, proposal))
   let victim =
     process.spawn_unlinked(fn() {
       kit.tx(env, kit.open_and_decide(
@@ -87,10 +87,11 @@ pub fn killed_inside_the_verdict_after_the_tool_wrote_test() {
     })
   assert kit.effects_of(env.db, waiting.id) == 0
   // The killed validator's showing is gone with its transaction, so the
-  // record holds only the recommendation and the policy's answer.
+  // record holds only the expectation, the recommendation and the policy's
+  // answer.
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: waiting.id))
-  assert list.length(known.entries) == 2
+  assert list.length(known.entries) == 3
   let assert Ok(released) =
     kit.tx(env, kit.open_and_decide(
       desk,
@@ -122,7 +123,7 @@ pub fn a_recommender_killed_mid_transaction_leaves_nothing_test() {
   let blocked = proposal_with(spec.name, spec.name <> "@block")
   let victim =
     process.spawn_unlinked(fn() {
-      kit.tx(env, decisions.recommend_once(desk, _, key:, proposal: blocked))
+      kit.tx(env, kit.recommend_once(desk, _, key:, proposal: blocked))
     })
   let assert Ok(_) = process.receive(inside, 10_000)
   process.kill(victim)
@@ -134,7 +135,7 @@ pub fn a_recommender_killed_mid_transaction_leaves_nothing_test() {
   let again = proposal_with(spec.name, spec.name <> "@again")
   let results =
     kit.race(3, 30_000, fn(_) {
-      kit.tx(env, decisions.recommend_once(desk, _, key:, proposal: again))
+      kit.tx(env, kit.recommend_once(desk, _, key:, proposal: again))
     })
   assert list.all(results, fn(result) {
     case result {
@@ -146,9 +147,9 @@ pub fn a_recommender_killed_mid_transaction_leaves_nothing_test() {
   kit.check(env, [desk])
 }
 
-fn proposal_with(point: String, output: String) -> decisions.Proposal(String) {
+fn proposal_with(point: String, output: String) -> kit.Proposed(String) {
   let _ = point
-  decisions.proposal(
+  kit.propose(
     trigger: vocabulary.Trigger("test", kit.tag("t")),
     about: kit.ana,
     context: vocabulary.Manifest(refs: [], renderer: "test-1"),
@@ -189,7 +190,7 @@ pub fn a_worker_killed_after_commit_is_replayed_and_does_nothing_test() {
       }
     })
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert True =
     kit.eventually(20_000, fn() {
       case kit.jobs(env, "decisions.wake") {
@@ -232,7 +233,7 @@ pub fn a_restart_with_holds_pending_loses_nothing_test() {
   let held =
     list.map(kit.int_range(30), fn(_) {
       let assert Ok(held) =
-        kit.tx(first, decisions.recommend(
+        kit.tx(first, kit.recommend(
           held_desk,
           _,
           kit.proposal(held_spec.name, kit.ana),
@@ -241,7 +242,7 @@ pub fn a_restart_with_holds_pending_loses_nothing_test() {
     })
   list.each(kit.int_range(10), fn(_) {
     let assert Ok(_) =
-      kit.tx(first, decisions.recommend(
+      kit.tx(first, kit.recommend(
         waiting_desk,
         _,
         kit.proposal(waiting_spec.name, kit.ana),

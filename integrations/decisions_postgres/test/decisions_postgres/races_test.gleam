@@ -28,7 +28,7 @@ pub fn forty_verdicts_eight_wakes_and_a_supersession_test() {
   list.each(kit.int_range(5), fn(_) {
     let subject = vocabulary.Subject("person", kit.tag("ana"))
     let assert Ok(waiting) =
-      kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, subject)))
+      kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, subject)))
     let id = waiting.id
     let results =
       kit.race(49, 30_000, fn(n) {
@@ -112,7 +112,7 @@ pub fn concurrent_recommend_once_makes_one_occurrence_test() {
     let proposal = kit.proposal(spec.name, kit.ana)
     let results =
       kit.race(8, 30_000, fn(_) {
-        kit.tx(env, decisions.recommend_once(desk, _, key:, proposal:))
+        kit.tx(env, kit.recommend_once(desk, _, key:, proposal:))
       })
     assert list.all(results, fn(result) {
       case result {
@@ -152,7 +152,7 @@ pub fn withdraw_races_the_wake_up_test() {
   let endings =
     list.map(kit.int_range(100), fn(_) {
       let assert Ok(held) =
-        kit.tx(env, decisions.recommend(
+        kit.tx(env, kit.recommend(
           desk,
           _,
           kit.own_act(spec.name, by: "caio", about: kit.ana),
@@ -217,11 +217,7 @@ pub fn supersede_against_decide_never_deadlocks_test() {
     let ids =
       list.map(kit.int_range(10), fn(_) {
         let assert Ok(waiting) =
-          kit.tx(env, decisions.recommend(
-            desk,
-            _,
-            kit.proposal(spec.name, subject),
-          ))
+          kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, subject)))
         waiting.id
       })
     let results =

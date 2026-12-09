@@ -104,7 +104,7 @@ pub fn a_settlement_reports_in_grinds_transaction_test() {
   }
   use env <- kit.run_configured(name, store, kit.options(), configure)
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(grind.Inserted(handle)) =
     grind.submit(
       env.jobs,

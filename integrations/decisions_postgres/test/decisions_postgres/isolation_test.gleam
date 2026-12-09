@@ -44,7 +44,7 @@ pub fn a_transaction_not_read_committed_is_refused_test() {
     kit.tx(
       env,
       at_level("SERIALIZABLE", fn(tx) {
-        decisions.recommend_once(
+        kit.recommend_once(
           desk,
           tx,
           key: kit.tag("key"),

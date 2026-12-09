@@ -30,23 +30,19 @@ pub fn a_committed_append_notifies_its_subscribers_test() {
   let assert Ok(_) =
     live.subscribe(listener, by_point, to: live.Point(spec.name))
   let assert Ok(made) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(change) = process.receive(by_point, 5000)
   assert change.occurrence == made.id
   assert change.point == spec.name
   assert change.status == "awaiting"
-  assert change.seq == 2
+  assert change.seq == 3
   // Another point's change does not reach it: the next change it receives
   // is the one about its own point made afterwards. Notifications reach
   // the listener in commit order.
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend(
-      other_desk,
-      _,
-      kit.proposal(other.name, kit.ana),
-    ))
+    kit.tx(env, kit.recommend(other_desk, _, kit.proposal(other.name, kit.ana)))
   let assert Ok(after_other) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(next) = process.receive(by_point, 5000)
   assert next.occurrence == after_other.id
   // An occurrence's subscriber hears of its verdict.
@@ -69,11 +65,11 @@ pub fn a_committed_append_notifies_its_subscribers_test() {
   let assert Error(_) =
     decisions_postgres.transaction(env.pool, fn(tx) {
       let assert Ok(_) =
-        decisions.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
+        kit.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
       Error(decisions.NotAwaiting)
     })
   let assert Ok(committed) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(next) = process.receive(by_point, 5000)
   assert next.occurrence == committed.id
   process.unlink(started.pid)
@@ -133,7 +129,7 @@ pub fn a_subscriber_that_exits_is_forgotten_test() {
   let still = process.new_subject()
   let assert Ok(_) = live.subscribe(listener, still, to: live.Everything)
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(_) = process.receive(still, 5000)
   process.unlink(started.pid)
   process.kill(started.pid)
@@ -154,7 +150,7 @@ pub fn the_listener_reconnects_and_polling_shows_what_was_missed_test() {
   let assert Ok(_) =
     live.subscribe(started.data, changes, to: live.Point(spec.name))
   let assert Ok(first) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(_) = process.receive(changes, 5000)
   // Terminate the listener's backend: its last statement was LISTEN.
   let terminated =
@@ -179,11 +175,7 @@ pub fn the_listener_reconnects_and_polling_shows_what_was_missed_test() {
   let heard =
     kit.eventually(10_000, fn() {
       let assert Ok(_) =
-        kit.tx(env, decisions.recommend(
-          desk,
-          _,
-          kit.proposal(spec.name, kit.ana),
-        ))
+        kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
       case process.receive(changes, 200) {
         Ok(_) -> True
         Error(Nil) -> False

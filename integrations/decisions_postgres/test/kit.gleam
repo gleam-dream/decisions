@@ -405,8 +405,8 @@ pub fn proposal_of(
   output: o,
   trigger trigger: vocabulary.Trigger,
   about subject: Subject,
-) -> decisions.Proposal(o) {
-  decisions.proposal(
+) -> Proposed(o) {
+  propose(
     trigger:,
     about: subject,
     context: Manifest(refs: [], renderer: "test-1"),
@@ -459,7 +459,7 @@ pub fn record_effect(
     "INSERT INTO test_effects (occurrence, key, point) VALUES ($1, $2, $3)",
   )
   |> pog.parameter(pog.text(decisions.occurrence_of(released)))
-  |> pog.parameter(pog.text(decisions.key(released)))
+  |> pog.parameter(pog.text(decisions.release_key(released)))
   |> pog.parameter(pog.text(point_of_key(released)))
   |> pog.execute(decisions_postgres.connection(tx))
   |> result.replace(Nil)
@@ -482,11 +482,8 @@ fn decisions_postgres_describe(error: pog.QueryError) -> String {
 
 /// A proposal whose output names the point, so the tool can file its
 /// effect under it.
-pub fn proposal(
-  point: String,
-  about subject: Subject,
-) -> decisions.Proposal(String) {
-  decisions.proposal(
+pub fn proposal(point: String, about subject: Subject) -> Proposed(String) {
+  propose(
     trigger: Trigger("test", tag("trigger")),
     about: subject,
     context: Manifest(refs: [], renderer: "test-1"),
@@ -506,8 +503,8 @@ pub fn own_act(
   point: String,
   by person: String,
   about subject: Subject,
-) -> decisions.Proposal(String) {
-  decisions.proposal(
+) -> Proposed(String) {
+  propose(
     trigger: Trigger("test", tag("trigger")),
     about: subject,
     context: Manifest(refs: [], renderer: "test-1"),
@@ -728,7 +725,7 @@ pub fn expect(
   decisions.expect(
     desk,
     tx,
-    key:,
+    key: key_of(key),
     expectation: decisions.expectation(
       trigger:,
       about: subject,
@@ -751,7 +748,7 @@ pub fn expect_by(
   decisions.expect(
     desk,
     tx,
-    key:,
+    key: key_of(key),
     expectation: decisions.expectation(
       trigger:,
       about: subject,
@@ -770,7 +767,7 @@ pub fn fail_next(
   key key: String,
   failure failure: model.Failure,
 ) -> Result(decisions.Standing(o), decisions.Refusal) {
-  case decisions.attempt(desk, tx, key:) {
+  case decisions.attempt(desk, tx, key: key_of(key)) {
     Ok(decisions.Open(try)) ->
       decisions.settle(desk, tx, attempt: try, with: decisions.Failed(failure))
     other -> other
@@ -783,7 +780,7 @@ pub fn take_try(
   tx: tx,
   key key: String,
 ) -> Result(decisions.Attempt, decisions.Refusal) {
-  case decisions.attempt(desk, tx, key:) {
+  case decisions.attempt(desk, tx, key: key_of(key)) {
     Ok(decisions.Open(try)) -> Ok(try)
     Ok(_) -> Error(decisions.NotAwaiting)
     Error(refusal) -> Error(refusal)
@@ -799,7 +796,7 @@ pub fn recommend_expected(
   key key: String,
   proposal proposal: decisions.Proposal(o),
 ) -> Result(occurrence.Occurrence(o), decisions.Refusal) {
-  let standing = case decisions.attempt(desk, tx, key:) {
+  let standing = case decisions.attempt(desk, tx, key: key_of(key)) {
     Ok(decisions.Open(try)) ->
       decisions.settle(
         desk,
@@ -815,4 +812,91 @@ pub fn recommend_expected(
     Ok(decisions.Open(_)) -> Error(decisions.NotAwaiting)
     Error(refusal) -> Error(refusal)
   }
+}
+
+/// A proposal kept with the trigger and the subject its key's expectation
+/// names: `recommend` and `recommend_once` expect the key for a day and
+/// recommend it in one `decisions.recommend_once`.
+pub type Proposed(output) {
+  Proposed(
+    trigger: vocabulary.Trigger,
+    about: Subject,
+    proposal: decisions.Proposal(output),
+  )
+}
+
+pub fn propose(
+  trigger trigger: vocabulary.Trigger,
+  about about: Subject,
+  context context: vocabulary.Manifest,
+  recommending recommendation: vocabulary.Recommendation(o),
+) -> Proposed(o) {
+  Proposed(
+    trigger:,
+    about:,
+    proposal: decisions.proposal(context:, recommending: recommendation),
+  )
+}
+
+pub fn asked_by(proposed: Proposed(o), requester: String) -> Proposed(o) {
+  Proposed(
+    ..proposed,
+    proposal: decisions.asked_by(proposed.proposal, requester),
+  )
+}
+
+/// The proposal alone, as `settle` takes it.
+pub fn bare(proposed: Proposed(o)) -> decisions.Proposal(o) {
+  proposed.proposal
+}
+
+/// `decisions.recommend_once` under a fresh key.
+pub fn recommend(
+  desk: Desk(o, k, Tx),
+  tx: Tx,
+  proposed: Proposed(o),
+) -> Result(occurrence.Occurrence(o), decisions.Refusal) {
+  recommend_under(desk, tx, decisions.new_key(desk, tx), proposed)
+}
+
+/// `decisions.recommend_once` under `key`.
+pub fn recommend_once(
+  desk: Desk(o, k, Tx),
+  tx: Tx,
+  key key: String,
+  proposal proposed: Proposed(o),
+) -> Result(occurrence.Occurrence(o), decisions.Refusal) {
+  recommend_under(desk, tx, key_of(key), proposed)
+}
+
+fn recommend_under(
+  desk: Desk(o, k, Tx),
+  tx: Tx,
+  key: decisions.Key,
+  proposed: Proposed(o),
+) -> Result(occurrence.Occurrence(o), decisions.Refusal) {
+  case
+    decisions.recommend_once(
+      desk,
+      tx,
+      key:,
+      expectation: decisions.expectation(
+        trigger: proposed.trigger,
+        about: proposed.about,
+        recommend_by: decisions.Within(duration.hours(24)),
+      ),
+      proposal: proposed.proposal,
+    )
+  {
+    Ok(decisions.Recommended(found)) -> Ok(found)
+    Ok(decisions.Ended(cause)) -> Error(decisions.EndedBefore(cause))
+    Ok(decisions.Open(_)) -> Error(decisions.NotExpected)
+    Error(refusal) -> Error(refusal)
+  }
+}
+
+/// A key a test names. Crashes on text that is not one: it is set-up.
+pub fn key_of(text: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(text) as "a test's key is a key"
+  key
 }

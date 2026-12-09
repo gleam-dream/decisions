@@ -23,8 +23,8 @@
 //// let assert Ok(Nil) = decisions_postgres.migrate(db)
 ////
 //// // A request: the verb runs in a transaction of its own.
-//// case decisions_postgres.transaction(db, decisions.recommend(refunds, _, proposal)) {
-////   Ok(waiting) -> show(waiting)
+//// case decisions_postgres.transaction(db, decisions.recommend_once(refunds, _, key:, expectation:, proposal:)) {
+////   Ok(standing) -> show(standing)
 ////   Error(decisions_postgres.Refused(refusal)) -> explain(refusal)
 ////   Error(decisions_postgres.Conflict(_)) -> retry()
 ////   Error(_) -> try_later()
@@ -915,7 +915,7 @@ pub fn describe(failure: Failure) -> String {
 
 /// Run `body` in a transaction of its own on the pool: commit on `Ok`,
 /// roll back on `Error` or a crash. `body` is usually one verb, such as
-/// `decisions.recommend(desk, _, proposal)`, with any writes of the
+/// `decisions.recommend_once(desk, _, key:, expectation:, proposal:)`, with any writes of the
 /// application's own that must commit with it (run them on
 /// `connection(tx)`).
 pub fn transaction(
@@ -958,12 +958,16 @@ pub type BodyFailure(error) {
 ///
 /// ```gleam
 /// decisions_postgres.transaction_with(db, fn(tx) {
-///   use waiting <- result.try(
-///     decisions.recommend(desk, tx, proposal) |> decisions_postgres.desk,
+///   let key = decisions.new_key(desk, tx)
+///   use standing <- result.try(
+///     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+///     |> decisions_postgres.desk,
 ///   )
 ///   let own = decisions_postgres.connection(tx)
-///   use Nil <- result.try(save_request(own, waiting.id) |> result.map_error(Own))
-///   Ok(waiting)
+///   use Nil <- result.try(
+///     save_request(own, decisions.key_to_string(key)) |> result.map_error(Own),
+///   )
+///   Ok(standing)
 /// })
 /// ```
 pub fn desk(result: Result(a, Refusal)) -> Result(a, BodyFailure(error)) {

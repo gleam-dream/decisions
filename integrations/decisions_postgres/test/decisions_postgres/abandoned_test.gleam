@@ -154,7 +154,7 @@ fn with_wake_up(
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [decisions.waker(desk)], [])
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let #(job, _) = wake_row(env, waiting.id)
   body(env, store, waiting.id, job)
 }
@@ -170,7 +170,7 @@ fn with_notice(
   let follower = #(spec.name, fn(_tx, _id) { Ok(Nil) })
   use env <- kit.run(name, store, kit.options(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let #(job, _) = notice_row(env, released.id)
   body(env, store, released.id, job)
 }

@@ -46,7 +46,7 @@ pub fn a_hold_ends_and_grind_releases_it_test() {
     })
   use env <- kit.run(name, store, kit.delivering(), [decisions.waker(desk)], [])
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(wake) = process.receive(delivered, 10_000)
   let _ = sinal.detach(watch)
   assert wake.occurrence == held.id
@@ -75,7 +75,7 @@ pub fn schedule_leaves_a_delivered_wake_up_alone_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.delivering(), [decisions.waker(desk)], [])
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert True =
     kit.eventually(10_000, fn() {
       kit.jobs(env, "decisions.wake") == [#("succeeded", 1)]
@@ -113,7 +113,7 @@ pub fn a_cancelled_wake_up_does_nothing_when_its_job_arrives_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.delivering(), [decisions.waker(desk)], [])
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(
+    kit.tx(env, kit.recommend(
       desk,
       _,
       kit.own_act(spec.name, by: "caio", about: kit.ana),
@@ -151,7 +151,7 @@ pub fn a_settlement_reaches_its_follower_once_test() {
   })
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert True =
     kit.eventually(10_000, fn() {
       kit.effects(env.db, "follow:" <> spec.name) == 1
@@ -212,7 +212,7 @@ pub fn a_follower_that_meets_contention_is_delivered_again_test() {
   })
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert True =
     kit.eventually(10_000, fn() {
       kit.effects(env.db, "follow:" <> spec.name) == 1
@@ -247,7 +247,7 @@ pub fn a_notice_whose_follower_finds_poison_is_set_aside_test() {
     })
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(record) = process.receive(aside, 10_000)
   let _ = sinal.detach(watch)
   assert record.kind == telemetry.Notice
@@ -287,7 +287,7 @@ pub fn an_application_failure_is_counted_then_set_aside_test() {
     })
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(record) = process.receive(aside, 10_000)
   let _ = sinal.detach(watch)
   assert record.kind == telemetry.Notice
@@ -378,11 +378,7 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
   let good =
     list.map(kit.int_range(3), fn(_) {
       let assert Ok(waiting) =
-        kit.tx(env, decisions.recommend(
-          desk,
-          _,
-          kit.proposal(spec.name, kit.ana),
-        ))
+        kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
       waiting.id
     })
   let bia = kit.finance(kit.tag("bia"))
@@ -456,11 +452,7 @@ pub fn deliver_due_delivers_an_escalation_once_after_a_restart_test() {
       None,
     )
   let assert Ok(waiting) =
-    kit.tx(first, decisions.recommend(
-      first_desk,
-      _,
-      kit.proposal(spec.name, kit.ana),
-    ))
+    kit.tx(first, kit.recommend(first_desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(Some(head)) =
     kit.within(first, decisions_postgres.inspection().head(_, waiting.id))
   assert head.awaiting == ["finance"]
@@ -512,7 +504,7 @@ pub fn deliver_due_delivers_an_escalation_once_after_a_restart_test() {
     )
   let assert Ok(known) =
     kit.tx(second, decisions.read(later_desk, _, occurrence: waiting.id))
-  assert list.length(known.entries) == 3
+  assert list.length(known.entries) == 4
   kit.check(second, [later_desk])
   kit.stop(second)
 }
@@ -561,7 +553,7 @@ pub fn a_wake_up_that_cannot_consult_is_counted_and_set_aside_test() {
     [],
   )
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(making, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(making, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(record) = process.receive(aside, 15_000)
   let _ = sinal.detach(watch)
   assert record.kind == telemetry.WakeUp
@@ -604,7 +596,7 @@ pub fn a_wake_up_that_meets_an_unsure_tool_is_retried_and_releases_once_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.delivering(), [decisions.waker(desk)], [])
   let assert Ok(held) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert True =
     kit.eventually(10_000, fn() { kit.effects_of(env.db, held.id) == 1 })
   let assert True =
@@ -651,7 +643,7 @@ pub fn a_notice_held_by_another_delivery_is_not_waited_for_test() {
   })
   use env <- kit.run(name, store, kit.options(), [], [follower])
   let assert Ok(released) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let notice =
     kit.scalar(
       env.db,

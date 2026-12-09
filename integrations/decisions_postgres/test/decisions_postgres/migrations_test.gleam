@@ -3,7 +3,6 @@
 //// statements, and the constraints name exactly the core's entry kinds and
 //// head statuses.
 
-import decisions
 import decisions/ending
 import decisions/entry
 import decisions/model
@@ -162,7 +161,7 @@ pub fn a_first_entry_holding_a_nul_is_appended_test() {
   let spec = kit.spec("nul_first")
   let desk = kit.desk(env.store, spec)
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key: kit.tag("nul_output"),
@@ -189,7 +188,7 @@ pub fn a_first_recommendation_of_an_exact_number_keeps_its_trigger_test() {
   let trigger = vocabulary.Trigger("test", kit.tag("huge"))
   let key = kit.tag("huge")
   let assert Ok(_) =
-    kit.tx(env, decisions.recommend_once(
+    kit.tx(env, kit.recommend_once(
       desk,
       _,
       key:,

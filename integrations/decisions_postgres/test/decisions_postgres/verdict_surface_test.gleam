@@ -46,7 +46,7 @@ pub fn a_verdict_keeps_its_surface_through_the_store_test() {
   }
   // Through the agent: the row holds the member, and it reads back.
   let assert Ok(waiting) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(card) = kit.tx(env, open(_, waiting.id))
   let assert Ok(_) =
     kit.tx(env, decisions.decide(
@@ -68,7 +68,7 @@ pub fn a_verdict_keeps_its_surface_through_the_store_test() {
     ]
   // With no surface: the row has no such member, as before surfaces.
   let assert Ok(plain) =
-    kit.tx(env, decisions.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok(card) = kit.tx(env, open(_, plain.id))
   let assert Ok(_) = kit.tx(env, decisions.decide(desk, _, card, Approve))
   assert !string.contains(stored(plain.id), "surface")
