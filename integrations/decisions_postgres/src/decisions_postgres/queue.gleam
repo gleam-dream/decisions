@@ -322,37 +322,30 @@ pub fn pending(
 }
 
 /// A record of a point that has not begun, as its head keeps it: an
-/// expectation, or a record decisions 0.5 left holding failed attempts
-/// only.
+/// expectation not yet recommended.
 pub type Expectation {
   Expectation(
     key: String,
     subject: Subject,
-    /// The trigger of the record's first entry. `None` on a head written
-    /// before migration 5 until `decisions_postgres.backfill_heads` fills
-    /// it.
+    /// The trigger of the record's first entry: every record the desk
+    /// writes has one; `None` only on a record written through the port
+    /// whose first entry holds none.
     trigger: Option(Trigger),
-    /// When it lapses; `None` on a record decisions 0.5 left undated,
-    /// until `decisions_postgres.bound_legacy` gives it a deadline.
-    recommend_by: Option(Timestamp),
-    /// Its failed attempts, and the last one's cause. 0 and `None` on a
-    /// head written before migration 5 until `backfill_heads` fills it.
+    /// When it lapses.
+    recommend_by: Timestamp,
+    /// Its failed attempts, and the last one's cause.
     attempts: Int,
     last_failure: Option(model.Cause),
   )
 }
 
 /// A page of the records of a point that have not begun: the soonest
-/// `recommend_by` first, those with none last, then by key. `after` is the
-/// last row of the previous page, or `None` for the first. A record that
-/// ended before it began is not listed (its head is `expired`), nor one
-/// that has begun. Records decisions 0.5 left with failed attempts only,
-/// or expected with no deadline, are listed with no deadline until
-/// `decisions_postgres.bound_legacy` runs for the point.
+/// `recommend_by` first, then by key. `after` is the last row of the
+/// previous page, or `None` for the first. A record that ended before it
+/// began is not listed (its head is `expired`), nor one that has begun.
 ///
-/// Index: `decisions_occurrences_expectations (point, coalesce(due,
-/// 'infinity'), id) WHERE status = 'pending'`; a page reads from its
-/// cursor.
+/// Index: `decisions_occurrences_expectations (point, due, id) WHERE
+/// status = 'pending'`; a page reads from its cursor.
 pub fn expectations(
   db: Pool,
   point point: String,
@@ -361,18 +354,18 @@ pub fn expectations(
 ) -> Result(List(Expectation), pog.QueryError) {
   let #(start, due, id) = case after {
     None -> #(True, None, "")
-    Some(last) -> #(False, last.recommend_by, last.key)
+    Some(last) -> #(False, Some(last.recommend_by), last.key)
   }
   pog.query(
     "SELECT id, subject_kind, subject_id, first_trigger,
             decisions_ms(due), attempts, last_failure
      FROM decisions_occurrences
      WHERE point = $1 AND status = 'pending'
-       AND (coalesce(due, 'infinity'::timestamptz), id) > (
+       AND (due, id) > (
          CASE WHEN $2 THEN '-infinity'::timestamptz
-              ELSE coalesce(decisions_at($3::bigint), 'infinity') END,
+              ELSE decisions_at($3::bigint) END,
          CASE WHEN $2 THEN '' ELSE $4::text END COLLATE \"C\")
-     ORDER BY coalesce(due, 'infinity'::timestamptz), id LIMIT $5",
+     ORDER BY due, id LIMIT $5",
   )
   |> pog.parameter(pog.text(point))
   |> pog.parameter(pog.bool(start))
@@ -384,15 +377,15 @@ pub fn expectations(
     use kind <- decode.field(1, decode.string)
     use subject_id <- decode.field(2, decode.string)
     use trigger <- decode.field(3, json_column(wire.trigger_decoder()))
-    use recommend_by <- decode.field(4, decode.optional(sql.time()))
-    use attempts <- decode.field(5, decode.optional(decode.int))
+    use recommend_by <- decode.field(4, sql.time())
+    use attempts <- decode.field(5, decode.int)
     use last_failure <- decode.field(6, json_column(model.cause_decoder()))
     decode.success(Expectation(
       key:,
       subject: Subject(kind:, id: subject_id),
       trigger:,
       recommend_by:,
-      attempts: option.unwrap(attempts, 0),
+      attempts:,
       last_failure:,
     ))
   })

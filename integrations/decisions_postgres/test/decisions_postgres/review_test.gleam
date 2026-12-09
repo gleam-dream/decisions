@@ -286,9 +286,9 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
     pog.query(
       "INSERT INTO decisions_occurrences
          (id, point, subject_kind, subject_id, status, awaiting, approved,
-          may_not_decide, arrived, review_pending, last_seq)
+          may_not_decide, arrived, review_pending, last_seq, attempts)
        VALUES ($1, 'p', 'person', 'ana', 'recommended', '{}', '{}', '{}',
-               clock_timestamp(), false, 1)",
+               clock_timestamp(), false, 1, 0)",
     )
     |> pog.parameter(pog.text(key))
     |> pog.execute(env.db)

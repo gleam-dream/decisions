@@ -91,7 +91,7 @@
 //// an earlier admission `expect`ed. Under REPEATABLE READ or SERIALIZABLE
 //// the snapshot is the transaction's first, and the second of two
 //// admissions about one subject would miss the first. So `load`
-//// (`decisions_load_v5`, which every verb reaches first) refuses a transaction
+//// (`decisions_load`, which every verb reaches first) refuses a transaction
 //// at another level with `store.Conflict` naming the level, in the same
 //// statement, without a round trip of its own.
 ////
@@ -109,7 +109,6 @@
 
 import decisions.{type Card, type Desk, type Ordinary, type Refusal}
 import decisions/ending
-import decisions/entry
 import decisions/model
 import decisions/occurrence.{type Occurrence}
 import decisions/store.{
@@ -139,7 +138,6 @@ import grind/abandoned.{type Abandoned}
 import grind/admin
 import grind/job
 import grind/worker
-import json/blueprint/codec
 import json/blueprint/value
 import pog
 import sinal
@@ -316,7 +314,7 @@ fn in_transaction(
 /// a verb, the application's own writes and the gated tool's commit or
 /// roll back together.
 ///
-/// - `load` is one statement (`decisions_load_v5`): it locks the head row,
+/// - `load` is one statement (`decisions_load`): it locks the head row,
 ///   or, when there is none, an advisory lock on the id and then the row
 ///   again, and reads the entries after the lock is held. An id with no
 ///   row, such as `decisions.subject_lock`, is locked and nothing is
@@ -324,7 +322,7 @@ fn in_transaction(
 ///   with `store.Conflict`. It first sets the
 ///   transaction's `lock_timeout` (`with_lock_timeout`, 4 s by default), so
 ///   a long lock wait ends as `store.Contended`.
-/// - `append` is one statement (`decisions_append_v5`): the head, the entries,
+/// - `append` is one statement (`decisions_append`): the head, the entries,
 ///   the queue rows and a `NOTIFY` on channel `decisions_changed`. The
 ///   database refuses a repeated sequence number, a gap and a second
 ///   release, which the port reports as `store.Conflict`. An occurrence id
@@ -332,8 +330,6 @@ fn in_transaction(
 ///   with a `store.Conflict` that says so. With no entries, the head is
 ///   replaced. It also writes the head's ending, failed attempts and
 ///   last failure.
-/// - Both functions are schema version 5's: on an older schema every call
-///   is `store.Conflict` saying to run `migrate`.
 /// - `schedule` keeps the pending wake-ups whose time is still wanted,
 ///   removes the others, and admits a Grind job for each new one.
 /// - `settled` admits the notice, and a Grind job for it when the point
@@ -375,7 +371,7 @@ fn load(
   tx: pog.Connection,
   id: String,
 ) -> Result(List(Stored), StoreError) {
-  pog.query("SELECT seq, at_ms, kind, event FROM decisions_load_v5($1, $2)")
+  pog.query("SELECT seq, at_ms, kind, event FROM decisions_load($1, $2)")
   |> pog.parameter(pog.text(id))
   |> pog.parameter(pog.nullable(
     fn(timeout) {
@@ -424,7 +420,7 @@ fn append(
     False, False ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
-        "SELECT decisions_append_v5($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
+        "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
       )
       |> pog.parameter(pog.text(id))
       |> pog.parameter(pog.text(head.point))
@@ -761,11 +757,7 @@ fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
   use may_not_decide <- decode.field(at + 8, decode.list(decode.string))
   use review_pending <- decode.field(at + 9, decode.bool)
   use ended <- decode.field(at + 10, json_column(ending.decoder()))
-  // NULL on a head written before migration 5, until `backfill_heads`.
-  use attempts <- decode.field(
-    at + 11,
-    decode.optional(decode.int) |> decode.map(option.unwrap(_, 0)),
-  )
+  use attempts <- decode.field(at + 11, decode.int)
   use last_failure <- decode.field(at + 12, json_column(model.cause_decoder()))
   decode.success(Head(
     point:,
@@ -873,200 +865,6 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
         sql.describe(error)
     })
   })
-}
-
-// -- Upgrading from decisions 0.5 ------------------------------------------------------
-
-/// Fill the heads written before migration 5: their ending, their failed
-/// attempts, their last failure and their trigger (which
-/// `queue.expectations` reads), folded from their entries. Each batch
-/// of at most `batch` heads is one transaction that locks each record as
-/// a verb does; every other column is left as it is. Returns how many
-/// heads it filled. Safe to run again, and beside nodes at work: a head a
-/// verb wrote since is whole and skipped, and a second run fills none.
-///
-/// This release reads and writes correctly without it, since a head's
-/// status is right either way; until it runs, a head written before
-/// migration 5 reads no ending, no failed attempts and no last failure,
-/// and `queue.expectations` shows it with no trigger.
-/// Run it once after the nodes run this release (ADR 0096).
-///
-/// A record whose entries do not decode or fold stops it with `Conflict`,
-/// naming the record; the batches before it are kept.
-pub fn backfill_heads(
-  store: Store,
-  db: Pool,
-  batch batch: Int,
-) -> Result(Int, Failure) {
-  each_batch(db, batch, None, 0, fn(tx, after) {
-    use ids <- result.try(
-      pog.query(
-        "SELECT id FROM decisions_occurrences
-          WHERE (attempts IS NULL OR first_trigger IS NULL)
-            AND ($1::text IS NULL OR id > $1)
-          ORDER BY id LIMIT $2",
-      )
-      |> pog.parameter(pog.nullable(pog.text, after))
-      |> pog.parameter(pog.int(batch))
-      |> pog.returning(decode.at([0], decode.string))
-      |> sql.run(tx.connection)
-      |> result.map_error(decisions.StoreFailed),
-    )
-    list.try_fold(ids, 0, fn(filled, id) {
-      use done <- result.try(backfill_one(store, tx.connection, id))
-      Ok(filled + done)
-    })
-    |> result.map(fn(filled) { #(ids, filled) })
-  })
-}
-
-/// Fill one head from its entries, under the record's lock: 1 when it was
-/// still unknown, 0 when a verb wrote it whole meanwhile.
-fn backfill_one(
-  store: Store,
-  tx: pog.Connection,
-  id: String,
-) -> Result(Int, Refusal) {
-  let unreadable = fn(reason) {
-    decisions.StoreFailed(store.Conflict(
-      "record " <> id <> " cannot be backfilled: " <> reason,
-    ))
-  }
-  use stored <- result.try(
-    load(store, tx, id) |> result.map_error(decisions.StoreFailed),
-  )
-  // Only the head's three columns are read off the fold, and none of them
-  // holds the output: any JSON stands for it, kept as an exact value, so a
-  // number a float cannot hold (`1e400`) still decodes.
-  let any = wire.codec(codec.value())
-  use entries <- result.try(
-    list.try_map(stored, entry.from_stored(_, any))
-    |> result.map_error(unreadable),
-  )
-  use head <- result.try(case occurrence.fold(id, entries) {
-    Ok(found) -> Ok(occurrence.head(found))
-    Error(occurrence.NotYet(pending)) -> Ok(occurrence.pending_head(pending))
-    Error(occurrence.NoEntries) -> Error(unreadable("it holds no entries"))
-    Error(occurrence.NoRecommendation) ->
-      Error(unreadable("its entries are not a record"))
-  })
-  // The first entry's trigger, read as the append reads it: a
-  // recommendation that follows an expectation may carry another.
-  use trigger <- result.try(
-    first_trigger(stored)
-    |> option.to_result(unreadable("its first entry holds no trigger")),
-  )
-  pog.query(
-    "UPDATE decisions_occurrences
-        SET ended = CASE WHEN attempts IS NULL THEN $2 ELSE ended END,
-            last_failure = CASE WHEN attempts IS NULL THEN $4
-                                ELSE last_failure END,
-            attempts = coalesce(attempts, $3),
-            first_trigger = coalesce(first_trigger, $5)
-      WHERE id = $1 AND (attempts IS NULL OR first_trigger IS NULL)",
-  )
-  |> pog.parameter(pog.text(id))
-  |> pog.parameter(pog.nullable(
-    fn(ended) { pog.text(json.to_string(ending.to_json(ended))) },
-    head.ended,
-  ))
-  |> pog.parameter(pog.int(head.attempts))
-  |> pog.parameter(pog.nullable(
-    fn(cause) { pog.text(json.to_string(model.cause_to_json(cause))) },
-    head.last_failure,
-  ))
-  |> pog.parameter(pog.text(trigger))
-  |> pog.execute(tx)
-  |> result.map(fn(returned) { returned.count })
-  |> result.map_error(fn(error) {
-    decisions.StoreFailed(sql.store_error(error))
-  })
-}
-
-/// Give every record of the desk's point that has not begun and has no
-/// deadline the deadline `recommend_by`: records decisions 0.5 left
-/// undated, those that hold failed attempts only and those expected with
-/// no deadline. Each is expected again (`decisions.expect`) with its own
-/// trigger and subject, so it lapses at the deadline as any expectation
-/// does. Each batch of at most `batch` records is one transaction.
-/// Returns how many records it bounded. Safe to run again: a bounded
-/// record has a deadline, and a second run finds none.
-///
-/// `Within(span)` counts from the run. A deadline already past ends every
-/// such record at once (`Ended(DeadlinePassed)`), each with its notice:
-/// one run can end many old keys together. Run it once per point, after
-/// `backfill_heads` (ADR 0096). A refusal stops it, with the batches
-/// before kept.
-pub fn bound_legacy(
-  db: Pool,
-  desk: Desk(o, k, Tx),
-  recommend_by recommend_by: decisions.Deadline,
-  batch batch: Int,
-) -> Result(Int, Failure) {
-  let point = decisions.name(decisions.point_of(desk))
-  each_batch(db, batch, None, 0, fn(tx, after) {
-    use ids <- result.try(
-      pog.query(
-        "SELECT id FROM decisions_occurrences
-          WHERE point = $1 AND status = 'pending' AND due IS NULL
-            AND ($2::text IS NULL OR id > $2)
-          ORDER BY id LIMIT $3",
-      )
-      |> pog.parameter(pog.text(point))
-      |> pog.parameter(pog.nullable(pog.text, after))
-      |> pog.parameter(pog.int(batch))
-      |> pog.returning(decode.at([0], decode.string))
-      |> sql.run(tx.connection)
-      |> result.map_error(decisions.StoreFailed),
-    )
-    list.try_fold(ids, 0, fn(bounded, key) {
-      use record <- result.try(decisions.read_record(desk, tx, key:))
-      case record {
-        decisions.Begun(_) -> Ok(bounded)
-        // Dated or ended since it was selected: under the record's lock it
-        // is no longer one to bound.
-        decisions.NotBegun(occurrence.Pending(recommend_by: Some(_), ..))
-        | decisions.NotBegun(occurrence.Pending(ended: Some(_), ..)) ->
-          Ok(bounded)
-        decisions.NotBegun(pending) ->
-          decisions.expect(
-            desk,
-            tx,
-            key:,
-            expectation: decisions.expectation(
-              trigger: pending.trigger,
-              about: pending.subject,
-              recommend_by:,
-            ),
-          )
-          |> result.replace(bounded + 1)
-      }
-    })
-    |> result.map(fn(bounded) { #(ids, bounded) })
-  })
-}
-
-/// Run `body` over batches of ids in id order, one transaction each,
-/// until a batch is not full; the sum of what the batches counted. The
-/// first batch has no cursor (`None`), so no id, the empty one included,
-/// is skipped; each later one starts after the last id of the one before.
-fn each_batch(
-  db: Pool,
-  batch: Int,
-  after: Option(String),
-  total: Int,
-  body: fn(Tx, Option(String)) -> Result(#(List(String), Int), Refusal),
-) -> Result(Int, Failure) {
-  use #(ids, counted) <- result.try(transaction(db, body(_, after)))
-  let total = total + counted
-  case list.last(ids) {
-    Ok(last) if batch > 0 ->
-      case list.length(ids) < batch {
-        True -> Ok(total)
-        False -> each_batch(db, batch, Some(last), total, body)
-      }
-    _ -> Ok(total)
-  }
 }
 
 // -- The transaction helper ----------------------------------------------------------

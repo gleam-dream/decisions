@@ -2,7 +2,6 @@
 //// volume, that each is served by its index.
 
 import decisions
-import decisions/entry
 import decisions/model
 import decisions/policy.{AnyoneHolding, PerCent, Proceed, Several}
 import decisions/store
@@ -295,13 +294,13 @@ pub fn every_query_is_served_by_its_index_at_volume_test() {
     pog.query(
       "INSERT INTO decisions_occurrences
          (id, point, subject_kind, subject_id, status, awaiting, approved,
-          may_not_decide, due, arrived, review_pending, last_seq)
+          may_not_decide, due, arrived, review_pending, last_seq, attempts)
        SELECT $1 || '-' || n, $1 || '-p' || (n % 20), 'person', 's' || (n % 500),
               CASE WHEN n % 3 = 0 THEN 'released'
                    WHEN n % 7 = 0 THEN 'pending' ELSE 'awaiting' END,
               ARRAY['set' || (n % 10)], ARRAY[]::text[], ARRAY[]::text[],
               clock_timestamp() + (n % 97) * interval '1 minute',
-              clock_timestamp() - n * interval '1 second', n % 50 = 0, 2
+              clock_timestamp() - n * interval '1 second', n % 50 = 0, 2, 0
        FROM generate_series(1, 10000) AS n",
     )
     |> pog.parameter(pog.text(tag))
@@ -417,11 +416,15 @@ pub fn every_query_is_served_by_its_index_at_volume_test() {
     plan(
       "SELECT id FROM decisions_occurrences
        WHERE point = $1 AND status = 'pending'
-         AND (coalesce(due, 'infinity'::timestamptz), id)
-           > ('-infinity'::timestamptz, '' COLLATE \"C\")
-       ORDER BY coalesce(due, 'infinity'::timestamptz), id LIMIT 100",
+         AND (due, id) > ('-infinity'::timestamptz, '' COLLATE \"C\")
+       ORDER BY due, id LIMIT 100",
       [pog.text(tag <> "-p1")],
-    ),
+    )
+      // As above: either partial index serves it.
+      |> string.replace(
+        "decisions_occurrences_pending",
+        "decisions_occurrences_expectations",
+      ),
     "decisions_occurrences_expectations",
   )
   served_by(
@@ -471,7 +474,7 @@ pub fn every_query_is_served_by_its_index_at_volume_test() {
 }
 
 /// The expectations of a point, from the heads alone: every record not
-/// begun, the soonest deadline first and those with none last, each with
+/// begun, the soonest deadline first, each with
 /// its trigger, subject, deadline, failed attempts and last failure. A
 /// record begun, and one of another point, are left out. Paged by the
 /// last row of the page before.
@@ -484,7 +487,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
   let now = kit.now(env)
   let later = kit.tag("later")
   let sooner = kit.tag("sooner")
-  let undated = kit.tag("undated")
+  let latest = kit.tag("latest")
   let begun = kit.tag("begun")
   let elsewhere = kit.tag("elsewhere")
   let trigger = Trigger("message", kit.tag("m"))
@@ -514,17 +517,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
       key: sooner,
       failure: model.failure(model.Raised("down")),
     ))
-  kit.legacy(
-    env,
-    undated,
-    entry.AttemptFailed(
-      point: spec.name,
-      trigger:,
-      subject: kit.ana,
-      failure: model.failure(model.Raised("old")),
-    ),
-    now,
-  )
+  expect(desk, latest, timestamp.add(now, duration.hours(3)))
   let assert Ok(_) =
     kit.tx(env, decisions.recommend_once(
       desk,
@@ -540,7 +533,7 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
         key: sooner,
         subject: kit.ana,
         trigger: Some(trigger),
-        recommend_by: Some(in_one_hour),
+        recommend_by: in_one_hour,
         attempts: 1,
         last_failure: Some(model.Raised("down")),
       ),
@@ -548,17 +541,17 @@ pub fn expectations_list_the_records_not_begun_by_deadline_test() {
         key: later,
         subject: kit.ana,
         trigger: Some(trigger),
-        recommend_by: Some(in_two_hours),
+        recommend_by: in_two_hours,
         attempts: 0,
         last_failure: None,
       ),
       queue.Expectation(
-        key: undated,
+        key: latest,
         subject: kit.ana,
         trigger: Some(trigger),
-        recommend_by: None,
-        attempts: 1,
-        last_failure: Some(model.Raised("old")),
+        recommend_by: timestamp.add(now, duration.hours(3)),
+        attempts: 0,
+        last_failure: None,
       ),
     ]
   let assert Ok(first) =
