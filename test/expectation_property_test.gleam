@@ -187,10 +187,10 @@ fn gen_op(rng: Rng, keys: List(String), held: Int) -> #(Op, Rng) {
         _ -> None
       }
       // The tries come from a draw already made, so the walks take the
-      // same turns they took before keys had tries: one key in four gets
-      // few.
-      let tries = case decided_at % 12 {
-        0 | 1 | 2 -> decided_at % 12 + 1
+      // same turns they took before keys had tries: about one key in
+      // seven gets few.
+      let tries = case decided_at % 20 {
+        0 | 1 | 2 -> decided_at % 20 + 1
         _ -> 1000
       }
       #(Expect(key:, subject:, trigger:, by:, decided:, tries:), rng)
