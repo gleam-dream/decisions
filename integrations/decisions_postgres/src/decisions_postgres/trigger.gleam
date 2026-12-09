@@ -172,7 +172,10 @@ pub fn submit(
 /// - A job snoozed `with_snooze_limit` times that would be snoozed again
 ///   is set aside instead: the key is abandoned, with the reason, and the
 ///   job discarded, so it never ends on Grind's own snooze limit with the
-///   key still open.
+///   key still open. An abandon the store refuses there is a counted
+///   failure instead: the job is retried, and each delivery at the limit
+///   tries the abandon again, until one commits or the last counted
+///   attempt.
 /// - On the last counted attempt (`with_attempts`), or when set aside, the
 ///   key is abandoned (`Abandon("set aside: " <> reason)`) and the job
 ///   ends failed: the expectation ends now, with its notice.
@@ -257,7 +260,9 @@ fn deliver(
   let pool = sql.pool_of(worker.connection(context))
   let last = worker.attempt(context) >= worker.max_attempts(context)
   // Delivered again without an outcome as often as the limit allows: the
-  // key is abandoned, with the reason, and the job discarded.
+  // key is abandoned, with the reason, and the job discarded. An abandon
+  // the store refuses is a counted failure, so the job's counted attempts
+  // take over and the key is never left open without a job.
   let again = fn(after, reason) {
     case worker.snooze_count(context) >= triggers.snooze_limit {
       False -> worker.Snoozed(after:, reason:)
@@ -266,8 +271,17 @@ fn deliver(
           "delivered again "
           <> int.to_string(triggers.snooze_limit)
           <> " times without an outcome"
-        abandon(desk, pool, submitted, reason)
-        worker.Discarded(reason)
+        case abandon(desk, pool, submitted, reason) {
+          Ok(Nil) -> worker.Discarded(reason)
+          Error(failed) ->
+            counted(
+              desk,
+              pool,
+              submitted,
+              reason <> "; abandoning the key failed: " <> failed,
+              last,
+            )
+        }
       }
     }
   }
@@ -302,7 +316,7 @@ fn deliver(
         decisions.Backoff -> counted(desk, pool, submitted, reason, last)
         decisions.Drop -> worker.Succeeded("done: " <> reason)
         decisions.SetAside -> {
-          abandon(desk, pool, submitted, reason)
+          let _ = abandon(desk, pool, submitted, reason)
           worker.Discarded(reason)
         }
       }
@@ -336,23 +350,32 @@ fn counted(
 ) -> worker.Response(String, String) {
   case last {
     False -> Nil
-    True -> abandon(desk, pool, submitted, reason)
+    True -> {
+      let _ = abandon(desk, pool, submitted, reason)
+      Nil
+    }
   }
   worker.Failed(reason)
 }
 
 /// Abandon the key, in a transaction of its own. A key no longer open is
-/// left as it is; a store that fails leaves the key to lapse at its
+/// left as it is. A store that fails is the error, described: the caller
+/// that can still deliver the job again counts it; the last counted
+/// attempt and a job set aside leave the key to lapse at its
 /// `recommend_by`.
 fn abandon(
   desk: Desk(o, k, Tx),
   pool: decisions_postgres.Pool,
   submitted: Submitted,
   reason: String,
-) -> Nil {
-  let _ =
+) -> Result(Nil, String) {
+  case
     decisions_postgres.refusing(pool, abandoning(desk, _, submitted, reason))
-  Nil
+  {
+    Error(decisions.StoreFailed(_) as refusal) ->
+      Error(decisions.describe(refusal))
+    _ -> Ok(Nil)
+  }
 }
 
 fn abandoning(
