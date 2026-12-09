@@ -7,6 +7,7 @@
 import decisions
 import decisions/ending
 import decisions/model
+import decisions/store as decisions_store
 import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules, Subject}
 import decisions_otp/telemetry
 import decisions_otp/worker as thin
@@ -162,22 +163,93 @@ pub fn the_worker_s_paths_on_postgresql_test() {
 
 const attempts = 3
 
+/// How many times a job is delivered again without an outcome before it is
+/// discarded.
+const snooze_limit = 2
+
 fn text() -> worker.Codec(String) {
   worker.codec(worker.infallible(json.string), decode.string)
 }
 
-/// A delivery as Grind wants it: what `decisions.handling` says, as the
-/// OTP runtime does.
-fn response(handled: Result(Nil, decisions.HandlerFailure)) {
-  case handled {
-    Ok(Nil) -> worker.Succeeded("done")
-    Error(failure) ->
-      case decisions.handling(failure) {
-        decisions.Redeliver | decisions.Backoff ->
-          worker.Failed(string.inspect(failure))
-        decisions.SetAside | decisions.Drop ->
-          worker.Discarded(string.inspect(failure))
+/// A Grind worker for jobs that carry an expected key: what `work` returns
+/// is acted on as `decisions.handling` says, as the OTP runtime does.
+/// `Redeliver` snoozes, which uses no attempt; `Backoff` counts the
+/// attempt. Every discard (a `SetAside` or `Drop` refusal, the snooze
+/// limit, a `Backoff` on the last attempt) first withdraws the key's open
+/// expectation with the reason, in a transaction of its own that commits
+/// before the job is discarded, so the record ends at once, with its
+/// notice, instead of lapsing at its deadline.
+fn trigger_worker(
+  id: String,
+  pool: decisions_postgres.Pool,
+  desk: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),
+  work: fn(String) -> Result(Nil, decisions.HandlerFailure),
+) -> worker.Worker(String, String, String) {
+  worker.responding(id, input: text(), output: text(), handle: fn(context, key) {
+    case work(key) {
+      Ok(Nil) -> worker.Succeeded("done")
+      Error(failure) -> {
+        let reason = string.inspect(failure)
+        let last = worker.attempt(context) >= worker.max_attempts(context)
+        let snoozed_out = worker.snooze_count(context) >= snooze_limit
+        case decisions.handling(failure) {
+          decisions.Redeliver if snoozed_out ->
+            discard(pool, desk, key, "delivered again without an outcome")
+          decisions.Redeliver ->
+            worker.Snoozed(after: duration.milliseconds(10), reason:)
+          decisions.Backoff if last -> discard(pool, desk, key, reason)
+          decisions.Backoff -> worker.Failed(reason)
+          decisions.SetAside | decisions.Drop ->
+            discard(pool, desk, key, reason)
+        }
       }
+    }
+  })
+  |> worker.with_error_codec(text())
+  |> worker.with_queue(decisions_postgres.default_queue)
+  |> worker.with_max_attempts(attempts)
+  // One snooze more than the limit, so the handler discards before Grind
+  // would end the job.
+  |> worker.with_max_snoozes(snooze_limit + 1)
+  |> worker.with_retry_policy(fn(_, _) {
+    worker.RetryAfter(duration.milliseconds(10))
+  })
+}
+
+/// Withdraw `key`'s open expectation with the reason, then discard the
+/// job. A key that is begun, ended or expected by nothing is left as it
+/// is. When the withdrawal does not commit, the job is snoozed and
+/// delivered again instead.
+fn discard(
+  pool: decisions_postgres.Pool,
+  desk: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),
+  key: String,
+  reason: String,
+) -> worker.Response(String, String) {
+  let withdrawn =
+    decisions_postgres.refusing(pool, fn(tx) {
+      case decisions.read_record(desk, tx, key:) {
+        Ok(decisions.NotBegun(pending))
+          if pending.expected && pending.ended == option.None
+        ->
+          decisions.withdraw_expectation(
+            desk,
+            tx,
+            key:,
+            reason: "set aside: " <> reason,
+          )
+          |> result.replace(Nil)
+        Ok(_) -> Ok(Nil)
+        Error(refusal) -> Error(refusal)
+      }
+    })
+  case withdrawn {
+    Ok(Nil) -> worker.Discarded(reason)
+    Error(failure) ->
+      worker.Snoozed(
+        after: duration.milliseconds(10),
+        reason: "not withdrawn: " <> string.inspect(failure),
+      )
   }
 }
 
@@ -188,37 +260,49 @@ fn register(
   desk: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),
   fails_until: fn(String) -> Int,
 ) -> worker.Worker(String, String, String) {
-  worker.responding(
-    "test.register",
-    input: text(),
-    output: text(),
-    handle: fn(_, key) {
-      thin.work(
-        desk,
-        in: decisions_postgres.refusing(pool, _),
-        source: "worker_test",
-        key:,
-        try: fn(attempt) {
-          let number = decisions.attempt_number(attempt)
-          thin.Ran(case number >= fails_until(key), number >= attempts {
-            True, _ -> answer(desk, key)
-            False, False -> decisions.Failed(down())
-            // The last attempt Grind gives: give up, so the expectation
-            // ends with the failure instead of lapsing.
-            False, True -> decisions.GaveUp(down())
-          })
-        },
-      )
-      |> thin.handled
-      |> response
-    },
-  )
-  |> worker.with_error_codec(text())
-  |> worker.with_queue(decisions_postgres.default_queue)
-  |> worker.with_max_attempts(attempts)
-  |> worker.with_retry_policy(fn(_, _) {
-    worker.RetryAfter(duration.milliseconds(10))
+  trigger_worker("test.register", pool, desk, fn(key) {
+    thin.work(
+      desk,
+      in: decisions_postgres.refusing(pool, _),
+      source: "worker_test",
+      key:,
+      try: fn(attempt) {
+        let number = decisions.attempt_number(attempt)
+        thin.Ran(case number >= fails_until(key), number >= attempts {
+          True, _ -> answer(desk, key)
+          False, False -> decisions.Failed(down())
+          // The last attempt Grind gives: give up, so the expectation
+          // ends with the failure instead of lapsing.
+          False, True -> decisions.GaveUp(down())
+        })
+      },
+    )
+    |> thin.handled
   })
+}
+
+/// Admit `key`: the expectation and its job, in one transaction.
+fn admit(
+  env: kit.Env,
+  desk: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),
+  registering: worker.Worker(String, String, String),
+  key: String,
+) -> Nil {
+  let assert Ok(_) =
+    kit.own(env, fn(tx) {
+      use _ <- result.try(
+        decisions.expect(desk, tx, key:, expectation: expectation(key))
+        |> result.map_error(decisions.describe),
+      )
+      grind.submit_in(
+        env.jobs,
+        decisions_postgres.connection(tx),
+        job.new(registering, key)
+          |> job.with_id(worker.id(registering) <> ":" <> key),
+      )
+      |> result.map_error(grind.describe_submit_error)
+    })
+  Nil
 }
 
 pub fn a_grind_job_that_carries_the_key_test() {
@@ -244,22 +328,8 @@ pub fn a_grind_job_that_carries_the_key_test() {
     kit.delivering(),
     configure,
   )
-  // Admission: the expectation and its job, in one transaction.
-  list.each([recovers, never], fn(key) {
-    let assert Ok(_) =
-      kit.own(env, fn(tx) {
-        use _ <- result.try(
-          decisions.expect(desk, tx, key:, expectation: expectation(key))
-          |> result.map_error(decisions.describe),
-        )
-        grind.submit_in(
-          env.jobs,
-          decisions_postgres.connection(tx),
-          job.new(registering, key) |> job.with_id("register:" <> key),
-        )
-        |> result.map_error(grind.describe_submit_error)
-      })
-  })
+  admit(env, desk, registering, recovers)
+  admit(env, desk, registering, never)
   let assert [#("succeeded", _), #("succeeded", _)] =
     kit.finished_jobs(env, "test.register")
   let assert Ok(decisions.Begun(known)) =
@@ -270,5 +340,51 @@ pub fn a_grind_job_that_carries_the_key_test() {
     kit.tx(env, decisions.read_record(desk, _, key: never))
   let assert Some(ending.GaveUp(_)) = pending.ended
   assert list.length(pending.attempts) == attempts
+  kit.check(env, [desk])
+}
+
+/// Every discard of a job that carries an expected key withdraws the
+/// expectation before the job is discarded: a refusal that sets it aside,
+/// the snooze limit, and a `Backoff` on the last attempt.
+pub fn a_discarded_grind_job_withdraws_its_expectation_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("grind_discard"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let config = kit.pool_config(20)
+  let pool = decisions_postgres.pool(config.pool_name)
+  let failing = fn(id, failure) {
+    trigger_worker(id, pool, desk, fn(_) { Error(failure) })
+  }
+  let jobs = [
+    failing(
+      "test.aside",
+      decisions.DeskRefused(decisions.KeyTaken("another point")),
+    ),
+    failing(
+      "test.snoozed",
+      decisions.DeskRefused(
+        decisions.StoreFailed(decisions_store.Contended("busy")),
+      ),
+    ),
+    failing("test.exhausted", decisions.ApplicationFailed("down")),
+  ]
+  let configure = fn(config) { list.fold(jobs, config, grind.with_worker) }
+  use env <- kit.run_configured_on(
+    name,
+    store,
+    config,
+    kit.delivering(),
+    configure,
+  )
+  let keyed = list.map(jobs, fn(job) { #(job, kit.tag(worker.id(job))) })
+  list.each(keyed, fn(pair) { admit(env, desk, pair.0, pair.1) })
+  list.each(keyed, fn(pair) {
+    let #(job, key) = pair
+    let assert [#("discarded", _)] = kit.finished_jobs(env, worker.id(job))
+    let assert Ok(decisions.NotBegun(pending)) =
+      kit.tx(env, decisions.read_record(desk, _, key:))
+    let assert Some(ending.Withdrawn(reason)) = pending.ended
+    assert string.starts_with(reason, "set aside: ")
+  })
   kit.check(env, [desk])
 }
