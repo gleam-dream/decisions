@@ -221,3 +221,16 @@ pub fn happened_reports_a_corrupt_id_and_supersedes_the_others_test() {
     ))
   assert superseded == key
 }
+
+/// `once_occurrence` gives the occurrence `recommend_once` answered, or
+/// refuses a key whose expectation ended with `EndedBefore`, the refusal
+/// `read` gives such a key.
+pub fn once_occurrence_is_the_occurrence_or_how_the_key_ended_test() {
+  let memory = fresh()
+  let by = decisions.Within(duration.hours(1))
+  let assert Ok(once) = once(memory, "found", by)
+  let assert Ok(found) = decisions.once_occurrence(once)
+  assert found.id == proposing.key_of("found")
+  assert decisions.once_occurrence(decisions.OnceEnded(ending.DeadlinePassed))
+    == Error(decisions.EndedBefore(ending.DeadlinePassed))
+}
