@@ -170,7 +170,9 @@ pub fn a_trigger_whose_lease_keeps_expiring_abandons_its_key_test() {
   let configure = fn(config) {
     grind.with_worker(
       config,
-      trigger.worker(triggers, desk:, try: fn(_) { fn(_) { recommending(spec.name) } }),
+      trigger.worker(triggers, desk:, try: fn(_) {
+        fn(_) { recommending(spec.name) }
+      }),
     )
   }
   use env <- kit.run_configured(name, store, kit.options(), configure)
