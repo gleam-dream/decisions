@@ -115,6 +115,9 @@ pub opaque type Wired(tx) {
     name: String,
     wake: fn(tx, String) -> Result(Option(Timestamp), Refusal),
     settled: fn(tx, String) -> Result(Nil, Fault),
+    /// Withdraw the open expectation under a key, when the key is this
+    /// point's; nothing otherwise.
+    withdraw: fn(tx, String, String) -> Result(Nil, Fault),
   )
 }
 
@@ -140,25 +143,55 @@ pub opaque type Wired(tx) {
 ///   handled like any other failure.
 ///
 /// A trigger whose expected key ended, superseded or otherwise, is another
-/// matter. `work` takes the key's try with `decisions.attempt` and records
-/// the output with `decisions.settle` (or calls `isolated.recommend`, which
-/// does both); when either answers `Ended(cause)`, the trigger is done:
-/// return `Ok(Nil)`. `decisions.recommend_once` is for a key nothing
-/// expects; on an expected key it is refused `KeyExpected` and the trigger
-/// is set aside. A verb that meets `EndedBefore`, such as `recommend_once`
-/// on a superseded key nobody expected, returns `DeskRefused(refusal)` from
-/// `work`, and the trigger is dropped with the refusal as its reason.
+/// matter. `work` takes the key's try and settles it with
+/// `decisions_otp/worker.work` (or `isolated.recommend`, which takes the
+/// same path); when either finds the key ended, the trigger is done
+/// (`worker.handled` returns `Ok(Nil)`). `decisions.recommend_once` is for
+/// a key nothing expects; on an expected key it is refused `KeyExpected`
+/// and the trigger is set aside. A verb that meets `EndedBefore`, such as
+/// `recommend_once` on a superseded key nobody expected, returns
+/// `DeskRefused(refusal)` from `work`, and the trigger is dropped with the
+/// refusal as its reason.
+///
+/// A trigger set aside (its attempts used up, or a refusal that sets it
+/// aside at once) has its key's open expectation withdrawn by the point
+/// whose key it is, in the transaction that sets it aside, with the reason
+/// `"set aside: "` and the job's reason: the expectation ends now, with
+/// its notice, instead of lapsing at its deadline with no trace of why. A
+/// key nothing expects is set aside as it is.
 pub fn point(
   desk: Desk(o, k, tx),
   settled settled: fn(tx, Record(o)) -> Result(Nil, HandlerFailure),
 ) -> Wired(tx) {
   let #(name, wake) = decisions.waker(desk)
-  Wired(name:, wake:, settled: fn(tx, id) {
-    use record <- result.try(
-      decisions.read_record(desk, tx, key: id) |> result.map_error(refused),
-    )
-    settled(tx, record) |> result.map_error(from_handler)
-  })
+  Wired(
+    name:,
+    wake:,
+    settled: fn(tx, id) {
+      use record <- result.try(
+        decisions.read_record(desk, tx, key: id) |> result.map_error(refused),
+      )
+      settled(tx, record) |> result.map_error(from_handler)
+    },
+    withdraw: fn(tx, key, reason) {
+      case decisions.read_record(desk, tx, key:) {
+        Ok(decisions.NotBegun(pending))
+          if pending.point == name && pending.expected && pending.ended == None
+        ->
+          case decisions.withdraw_expectation(desk, tx, key:, reason:) {
+            Ok(_) -> Ok(Nil)
+            Error(decisions.StoreFailed(_) as refusal) ->
+              Error(refused(refusal))
+            // The record cannot be withdrawn; the job still goes aside.
+            Error(_) -> Ok(Nil)
+          }
+        Error(decisions.StoreFailed(_) as refusal) -> Error(refused(refusal))
+        // Begun, ended, another point's, expected by nothing, unreadable,
+        // or no record at all.
+        _ -> Ok(Nil)
+      }
+    },
+  )
 }
 
 /// Admit a trigger for `desk`'s point, in the caller's transaction (the
@@ -860,8 +893,16 @@ fn fail(config: Config(tx), job: Job, fault: Fault, started: Int) -> Bool {
         WakeJob(wake:) ->
           set_aside_with(config, job, reason, fn(tx) {
             config.backlog.set_aside_occurrence(tx, wake.occurrence, reason)
+            |> result.map_error(store_fault)
           })
-        NoticeJob(_) | TriggerJob(_) -> set_aside_now(config, job, reason)
+        NoticeJob(_) -> set_aside_now(config, job, reason)
+        TriggerJob(_) ->
+          set_aside_with(config, job, reason, withdraw_set_aside(
+            config,
+            _,
+            job,
+            reason,
+          ))
       }
     Fault(handling: decisions.Drop, reason:) ->
       drop(config, job, reason, started)
@@ -880,10 +921,13 @@ fn count(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
         backlog.failed(tx, job, reason) |> result.map_error(store_fault),
       )
       case attempts >= config.attempts {
-        True ->
-          backlog.set_aside(tx, job, reason)
-          |> result.map_error(store_fault)
+        True -> {
+          use Nil <- result.try(
+            backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
+          )
+          withdraw_set_aside(config, tx, job, reason)
           |> result.replace(Counted(attempts))
+        }
         False -> Ok(Counted(attempts))
       }
     })
@@ -939,7 +983,7 @@ fn set_aside_with(
   config: Config(tx),
   job: Job,
   reason: String,
-  also: fn(tx) -> Result(Nil, store.StoreError),
+  also: fn(tx) -> Result(Nil, Fault),
 ) -> Bool {
   let backlog = config.backlog
   let started = monotonic_us()
@@ -948,9 +992,7 @@ fn set_aside_with(
       use Nil <- result.try(
         backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
       )
-      also(tx)
-      |> result.map_error(store_fault)
-      |> result.replace(Counted(0))
+      also(tx) |> result.replace(Counted(0))
     })
   case done {
     Ok(_) -> {
@@ -958,6 +1000,24 @@ fn set_aside_with(
       True
     }
     Error(_) -> False
+  }
+}
+
+/// A trigger set aside ends its key's open expectation: withdrawn, in the
+/// transaction that sets it aside, by the point whose key it is, with the
+/// reason `"set aside: "` and the job's reason. Other jobs end nothing.
+fn withdraw_set_aside(
+  config: Config(tx),
+  tx: tx,
+  job: Job,
+  reason: String,
+) -> Result(Nil, Fault) {
+  case job {
+    TriggerJob(submitted:) ->
+      list.try_each(config.points, fn(wired) {
+        wired.withdraw(tx, submitted.key, "set aside: " <> reason)
+      })
+    WakeJob(_) | NoticeJob(_) -> Ok(Nil)
   }
 }
 

@@ -438,3 +438,85 @@ pub fn the_runtime_works_a_submitted_trigger_test() {
   lab.stop_runtime(tree)
   assert store.backlog(s).aside() == Ok([])
 }
+
+fn aside_count(s: Store) -> Int {
+  case store.backlog(s).aside() {
+    Ok(aside) -> list.length(aside)
+    Error(_) -> -1
+  }
+}
+
+fn run_lane(
+  s: Store,
+  desk: decisions.Desk(String, decisions.Ordinary, Tx),
+  work: fn(backlog.Submitted) -> Result(Nil, decisions.HandlerFailure),
+  until: fn() -> Bool,
+) -> Bool {
+  let tree =
+    lab.start_runtime(
+      runtime.Config(
+        ..runtime.config(
+          store.backlog(s),
+          points: [runtime.point(desk, settled: runtime.nothing_follows)],
+          work:,
+        ),
+        poll: duration.milliseconds(5),
+        attempts: 2,
+      ),
+    )
+  let done = lab.wait_until(until, within: 10_000)
+  lab.stop_runtime(tree)
+  done
+}
+
+/// A trigger whose tries keep failing is set aside after `attempts`, and
+/// its expectation is withdrawn in the same transaction: it ends now, with
+/// its notice, and keeps every try that ran.
+pub fn a_trigger_set_aside_ends_its_expectation_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("worker.aside", None), lab.proceeding())
+  let _ = submit(s, desk, "l-2")
+  assert run_lane(s, desk, lane(s, desk, fn(_) { down() }), fn() {
+    aside_count(s) == 1
+  })
+  let assert Ok(decisions.NotBegun(pending)) =
+    store.transaction(s, decisions.read_record(desk, _, key: "l-2"))
+  let assert Some(ending.Withdrawn(reason)) = pending.ended
+  assert string.starts_with(reason, "set aside: ")
+  assert list.length(pending.attempts) == 2
+  assert notices_of(s, "l-2") == 1
+}
+
+/// A refusal that sets the trigger aside at once withdraws its
+/// expectation too.
+pub fn a_trigger_set_aside_at_once_ends_its_expectation_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("worker.aside-now", None), lab.proceeding())
+  let _ = submit(s, desk, "l-3")
+  let work = fn(_) {
+    Error(decisions.DeskRefused(decisions.KeyTaken("another point")))
+  }
+  assert run_lane(s, desk, work, fn() { aside_count(s) == 1 })
+  let assert Ok(decisions.NotBegun(pending)) =
+    store.transaction(s, decisions.read_record(desk, _, key: "l-3"))
+  let assert Some(ending.Withdrawn(reason)) = pending.ended
+  assert string.starts_with(reason, "set aside: ")
+  assert notices_of(s, "l-3") == 1
+}
+
+/// A trigger whose key nothing expects, such as one decisions 0.5
+/// submitted, is set aside after `attempts` like any other; there is no
+/// expectation to withdraw, and the record keeps what it held.
+pub fn a_trigger_whose_key_nothing_expects_is_set_aside_test() {
+  let s = lab.start()
+  let desk = lab.desk(lab.point("worker.aside-legacy", None), lab.proceeding())
+  legacy_failed(s, desk, "l-4")
+  let assert Ok(Nil) =
+    store.transaction(s, store.backlog(s).submit(_, "l-4", "l-4"))
+  let before = store.entries(s, "l-4")
+  assert run_lane(s, desk, lane(s, desk, fn(_) { sound() }), fn() {
+    aside_count(s) == 1
+  })
+  assert store.entries(s, "l-4") == before
+  assert notices_of(s, "l-4") == 0
+}
