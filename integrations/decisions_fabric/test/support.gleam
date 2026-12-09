@@ -4,9 +4,12 @@
 
 import admit_example
 import decisions
+import decisions/ending
 import decisions/memory
 import decisions/model as decisions_model
+import decisions/policy as decisions_policy
 import decisions/vocabulary
+import decisions/wire
 import decisions_fabric
 import fabric
 import fabric/agent.{type Agent}
@@ -310,60 +313,101 @@ pub fn finished(agent: Agent(Nil, String)) -> Snapshot(String) {
 
 // -- Reading a run ------------------------------------------------------------
 
-/// What `decisions_fabric.outcome` came to, as a test reads it: the
-/// recommendation `proposing` was handed, or the failure.
-pub type Admitted(o) {
-  Recommended(vocabulary.Recommendation(o))
+/// What `decisions_fabric.outcome` came to, as the record keeps it once
+/// settled: the recommendation of the occurrence it began, or the failed
+/// attempt it wrote.
+pub type Admitted {
+  Recommended(vocabulary.Recommendation(String))
   Failing(decisions_model.Failure)
+}
+
+/// A point with no signals, whose output is the run's answer.
+fn answering() -> decisions.Desk(String, decisions.Ordinary, memory.Tx) {
+  let assert Ok(policy) =
+    decisions_policy.new(
+      version: 1,
+      rules: [],
+      otherwise: decisions_policy.AnyoneHolding("tellers"),
+    )
+  decisions.desk(
+    decisions.point("support.answer", wire.codec(codec.string())),
+    drives: fn(_) {
+      decisions.Gated(
+        name: "tell",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(_, _) { Ok(Nil) },
+      )
+    },
+    under: fn(_) { Ok(policy) },
+    over: memory.port(),
+  )
 }
 
 /// What `decisions_fabric.outcome` says for `received`, keeping its
 /// evidence in a store of its own.
 pub fn admitted(
   received: decisions_fabric.Received(answer),
-  output: fn(run.Outcome(answer)) -> Result(o, decisions_model.Cause),
-) -> Admitted(o) {
+  output: fn(run.Outcome(answer)) -> Result(String, decisions_model.Cause),
+) -> Admitted {
   let assert Ok(admitted) =
     outcome_in(memory.new(), received, output, keeping: memory.evidence())
   admitted
 }
 
-/// `decisions_fabric.outcome` in a transaction of `store`, keeping the
-/// evidence with `evidence`.
+/// `decisions_fabric.outcome` as the try of a fresh key in a transaction
+/// of `store`, keeping the evidence with `evidence`: the outcome is
+/// settled, and what it came to is read back from the record.
 pub fn outcome_in(
   store: memory.Memory,
   received: decisions_fabric.Received(answer),
-  output: fn(run.Outcome(answer)) -> Result(o, decisions_model.Cause),
+  output: fn(run.Outcome(answer)) -> Result(String, decisions_model.Cause),
   keeping evidence: decisions_model.Evidence(memory.Tx),
-) -> Result(Admitted(o), decisions_fabric.EvidenceFailed) {
-  let handed = process.new_subject()
-  use outcome <- result.map(
-    memory.transaction(store, fn(tx) {
-      decisions_fabric.outcome(
-        received,
-        output:,
-        by: vocabulary.Agent(kind: "teller", version: "1"),
-        signals: fn(_) { [] },
-        proposing: fn(recommendation) {
-          process.send(handed, recommendation)
-          decisions.proposal(
-            context: admit_example.context,
-            recommending: recommendation,
-          )
-        },
-        keeping: evidence,
-        in: tx,
-      )
-    }),
-  )
-  case outcome {
-    decisions.Recommend(_) -> {
-      let assert Ok(recommendation) = process.receive(handed, 0)
-      Recommended(recommendation)
+) -> Result(Admitted, decisions_fabric.EvidenceFailed) {
+  let desk = answering()
+  let assert Ok(tries) = decisions.tries(3)
+  let expectation =
+    decisions.expectation(
+      trigger: vocabulary.Trigger("run", "support"),
+      about: vocabulary.Subject("account", "acme"),
+      recommend_by: decisions.Within(duration.hours(1)),
+      tries:,
+    )
+  memory.transaction(store, fn(tx) {
+    let key = decisions.new_key(desk, tx)
+    let assert Ok(decisions.Open(attempt)) =
+      decisions.expect(desk, tx, key:, expectation:)
+    use outcome <- result.map(decisions_fabric.outcome(
+      received,
+      output:,
+      by: vocabulary.Agent(kind: "teller", version: "1"),
+      signals: fn(_) { [] },
+      proposing: fn(recommendation) {
+        decisions.proposal(
+          context: admit_example.context,
+          recommending: recommendation,
+        )
+      },
+      keeping: evidence,
+      in: tx,
+    ))
+    let assert Ok(standing) =
+      decisions.settle(desk, tx, attempt:, with: outcome)
+    case standing {
+      decisions.Recommended(occurrence) ->
+        Recommended(occurrence.recommendation)
+      decisions.Open(_) -> {
+        let assert Ok(decisions.NotBegun(pending)) =
+          decisions.read_record(desk, tx, key:)
+        let assert Ok(last) = list.last(pending.attempts)
+        Failing(last.failure)
+      }
+      decisions.Ended(ending.GaveUp(failure)) -> Failing(failure)
+      decisions.Ended(ending.Abandoned(reason)) ->
+        panic as { "the outcome abandoned the key: " <> reason }
+      decisions.Ended(cause) ->
+        panic as { "a fresh key ended " <> string.inspect(cause) }
     }
-    decisions.Failed(failure) -> Failing(failure)
-    other -> panic as { "outcome is never " <> string.inspect(other) }
-  }
+  })
 }
 
 /// The reads the finished run's model received, or the run's failure.
@@ -372,7 +416,7 @@ pub fn reads(
   tools: List(decisions_fabric.Read),
 ) -> Result(List(vocabulary.Ref), decisions_model.Failure) {
   let assert Ok(received) = decisions_fabric.received(snapshot, reads: tools)
-  case admitted(received, fn(_) { Ok(Nil) }) {
+  case admitted(received, fn(_) { Ok("") }) {
     Recommended(recommendation) -> Ok(vocabulary.received(recommendation.reads))
     Failing(failure) -> Error(failure)
   }
