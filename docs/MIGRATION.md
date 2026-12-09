@@ -296,10 +296,37 @@ model.repeat_may_differ(failure.cause)
   skip leaves the try unsettled. `in:` is now a transaction over the opaque
   `isolated.Step`; `store.transaction(s, _)` and
   `decisions_postgres.refusing(db, _)` are passed as before.
+- `decisions_otp/worker` is new: `worker.work(desk, in:, source:, key:,
+try:)` is one delivery of an expected key, taking its try, running the
+  application's `try` outside any transaction and settling what it came to,
+  the path `isolated.recommend` takes (ADR-0097). The try answers
+  `Ran(outcome)`, `NotStarted(reason)` (nothing written; delivered again)
+  or `Stop(reason)` (the expectation is withdrawn with the reason).
+  `worker.handled` turns the result into what `Config.work` returns. A
+  `work` that called `attempt` and `settle` by hand calls it instead.
+- `runtime.submit(backlog, tx, desk, key:, expecting:, payload:)` admits a
+  trigger: it expects the key with the caller's `Expectation`, whose
+  `recommend_by` is the trigger's deadline, and submits the job in the same
+  transaction, once per key. Replace `Backlog.submit` with it: a trigger
+  whose key nothing expects is refused `NotExpected` by the worker, counted
+  (`Backoff`) on every delivery and set aside after `attempts`.
+- A trigger job 0.5 submitted has no expectation, so the worker meets
+  `NotExpected` until it is set aside. Before 0.6 workers start, admit each
+  such trigger again with `runtime.submit`: its key is expected, a key that
+  holds 0.5's failed attempts keeps them and its next try follows them, and
+  no second job is queued for a key already expected.
+- A trigger set aside withdraws its key's open expectation in the same
+  transaction, with the reason `"set aside: "` and the job's reason: the
+  record ends now, `Withdrawn`, with its notice, where it used to lapse at
+  its deadline. A follower sees that ending.
+- `store.expectations(store, point:, limit:, after:)` lists a point's
+  records that have not begun, with the fields and order of
+  `decisions_postgres/queue.expectations`.
 - The shared stress suite has thirty scenarios: S21a to S21d race
   `attempt`, `settle` and `withdraw_expectation`, and S21e races one job
   through `isolated.recommend`. An adapter that runs the suite by index adds
-  five.
+  five. B1 and B7 now admit with `runtime.submit` and work with
+  `worker.work`.
 
 ```gleam
 // Before
@@ -308,6 +335,25 @@ Ok(isolated.Lapsed(deadline)) -> done()
 
 // After
 Ok(isolated.Ended(_cause)) -> done()
+```
+
+```gleam
+// Before
+store.transaction(s, fn(tx) { jobs.submit(tx, key, payload) })
+runtime.config(jobs, points:, work: fn(submitted) {
+  decisions.recommend_once(desk, tx, key: submitted.key, proposal: classify(submitted))
+  ..
+})
+
+// After
+store.transaction(s, runtime.submit(jobs, _, desk, key:, payload:,
+  expecting: decisions.expectation(trigger:, about:,
+    recommend_by: decisions.Within(duration.hours(1)))))
+runtime.config(jobs, points:, work: fn(submitted) {
+  worker.work(desk, in: store.transaction(s, _), source: "app",
+    key: submitted.key, try: fn(_attempt) { worker.Ran(classify(submitted)) })
+  |> worker.handled
+})
 ```
 
 ## decisions_postgres

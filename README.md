@@ -2119,12 +2119,12 @@ and who judged at a delegate point is tagged as a person or as the point.
 `decisions_otp/runtime` is a supervisor you add to your tree. It delivers what
 the record says is owed and keeps nothing a kill could lose:
 
-| Process     | Owns                                                | Killed: what is lost                                                                          |
-| ----------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Sweeper     | Delivering due wake-ups                             | Nothing: a wake-up leaves the backlog in the transaction that acts on it                      |
-| Dispatcher  | Delivering each settlement to its point's follower  | Nothing: a notice is marked delivered in the follower's transaction                           |
-| Workers     | Turning one trigger at a time into a recommendation | Nothing: the claim dies with the worker and `recommend_once` makes a second delivery harmless |
-| Store owner | Every row of the in-memory store                    | Everything: a restarted store is empty, so the runtime restarts with it                       |
+| Process     | Owns                                                | Killed: what is lost                                                                  |
+| ----------- | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Sweeper     | Delivering due wake-ups                             | Nothing: a wake-up leaves the backlog in the transaction that acts on it              |
+| Dispatcher  | Delivering each settlement to its point's follower  | Nothing: a notice is marked delivered in the follower's transaction                   |
+| Workers     | Turning one trigger at a time into a recommendation | Nothing: the claim dies with the worker and `settle` makes a second delivery harmless |
+| Store owner | Every row of the in-memory store                    | Everything: a restarted store is empty, so the runtime restarts with it               |
 
 The store goes first under a `RestForOne` supervisor and the runtime after it,
 configured at every start from the store's current handle:
@@ -2214,7 +2214,10 @@ After 20 counted failures the job is set aside. A crashed runtime transaction
 is delivered again uncounted; a handler that raises is counted. The store's
 commits are seen whole by every reader, and `restart` keeps every
 acknowledged commit. A `Control`
-pauses and resumes delivery. `decisions_otp/isolated` runs a model in a process
+pauses and resumes delivery. `runtime.submit` admits a trigger with its
+expectation in one transaction, and `decisions_otp/worker.work` is one
+delivery of it: take the try, run it outside any transaction, settle it; a
+trigger set aside withdraws its key's expectation. `decisions_otp/isolated` runs a model in a process
 of its own with a deadline it cannot ignore, records a failed attempt, and with
 `recommend_when` checks a precondition inside the recommending transaction. The
 in-memory store loses everything when its owner stops; use it for tests and
