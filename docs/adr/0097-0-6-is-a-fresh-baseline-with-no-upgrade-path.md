@@ -7,7 +7,7 @@ Recorded on 2026-12-09. Supersedes [ADR-0096](0096-postgres-fences-the-previous-
 ## Decision
 
 - **The libraries carry no code for upgrading from an earlier release.** Each consumer moves itself: it drains its queues, lets open records settle or expire, stops the old nodes, keeps the old data for history, and starts 0.6 on a fresh store.
-- **decisions_postgres ships one baseline migration**, version 1, which creates the final tables and functions whole: the head's `ended`, `attempts`, `last_failure` and `first_trigger`, `attempts` not null, a pending head's `due` not null, every entry kind in the kinds check, the expectations index on `(point, due, id)`, and the load and append under their plain names, `decisions_load` and `decisions_append`. There is no fence, no backfill and no bound for old records.
+- **decisions_postgres ships one baseline migration**, version 1, which creates the 0.6 schema whole on an empty one: the head holds every field of `store.Head`, the kinds and statuses the schema accepts are exactly the core's, the record's rules are constraints that SQL bypassing the core cannot break, and the functions keep their plain names. There is no fence, no backfill and no bound for old records.
 - **The core reads only what 0.6 writes.** An `expected` entry always holds `recommend_by`, and `decide_by` when the expectation gives one, each in its own member; `valid_until` is not read. A record that has not begun begins with its expectation, so `Pending.recommend_by` and `attempt_due` are a `Timestamp`, and a pending head always has a due time. Reads decode strictly, as every 0.6 store writes them.
 
 ## Why
@@ -18,6 +18,7 @@ Recorded on 2026-12-09. Supersedes [ADR-0096](0096-postgres-fences-the-previous-
 ## Verification
 
 - **The shipped SQL is the statements `migrate` runs, and the baseline holds every status and entry kind**: `integrations/decisions_postgres/test/decisions_postgres/migrations_test.gleam`.
+- **The baseline refuses a pending head without a due time, and a head with negative attempts**: `integrations/decisions_postgres/test/decisions_postgres/constraints_test.gleam`.
 - **An `expected` entry without `recommend_by`, or with `valid_until` in its place, does not decode**: `test/stored_expectation_test.gleam`.
 - **A pending head keeps its due time**: the conformance suite (`decisions/conformance`), run against both stores.
 
