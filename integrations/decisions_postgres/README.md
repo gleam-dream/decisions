@@ -238,9 +238,12 @@ grind.with_worker(config, trigger.worker(triggers, desk:, try: fn(submitted) {
 
 The worker runs `decisions.work` for each job, with its transactions on
 Grind's pool. A key recommended or ended ends the job succeeded. A try that
-failed, or raised, is a counted attempt, retried with Grind's backoff; on the
-last (`with_attempts`, 20 unless set) the key is abandoned with
-`Abandon("set aside: " <> reason)` and the job ends failed, so the
+failed is delivered again without counting, one second after the first
+failure and doubled after each, at most 64, until the expectation's tries
+give the key up. A try that raised is a counted attempt, retried with
+Grind's backoff; on the last (`with_attempts`, 20 unless set) the key is
+abandoned with `decisions.abandon` (`"set aside: " <> reason`) and the job
+ends failed, so the
 expectation ends now, with its notice. A refusal is acted on by
 `decisions.handling`, as the other workers do; `SetAside` abandons the key
 too. A delivery whose lease keeps expiring is replayed 10 times, and then
