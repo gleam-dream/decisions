@@ -314,7 +314,8 @@ decisions.proposal(context:, recommending:)
 ### Every record is expected
 
 Every record begins with its expectation, so `occurrence.was_expected` is
-removed, and `learning.coverage` counts every record in `expected`.
+removed, and `learning.Coverage.expected`, which counted every record,
+is `records`.
 
 ### A hand-over's key is not expected
 

@@ -507,7 +507,7 @@ pub fn the_lapsed_record_is_counted_in_coverage_test() {
   let assert Ok(record) = read(w)
   assert learning.coverage([record])
     == learning.Coverage(
-      expected: 1,
+      records: 1,
       recommended_in_time: 0,
       superseded_before: 0,
       lapsed_before: 1,

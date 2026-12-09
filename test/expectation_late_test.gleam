@@ -486,7 +486,7 @@ pub fn coverage_counts_the_give_up_whatever_came_after_test() {
   let assert Ok(before) = read(w)
   assert learning.coverage([before])
     == learning.Coverage(
-      expected: 1,
+      records: 1,
       recommended_in_time: 0,
       superseded_before: 0,
       lapsed_before: 0,

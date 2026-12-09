@@ -350,7 +350,7 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
   }
   assert learning.coverage([read("owner:req-4"), read("owner:req-5")])
     == learning.Coverage(
-      expected: 2,
+      records: 2,
       recommended_in_time: 1,
       superseded_before: 0,
       lapsed_before: 0,
