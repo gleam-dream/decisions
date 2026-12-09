@@ -411,7 +411,7 @@ fn expect_for_a_day(
   decisions.expect(
     desk,
     tx,
-    key:,
+    key: to_key(key),
     expectation: decisions.expectation(
       trigger:,
       about: subject,
@@ -433,7 +433,7 @@ fn expect_by(
   decisions.expect(
     desk,
     tx,
-    key:,
+    key: to_key(key),
     expectation: decisions.expectation(
       trigger: Trigger("stress", key),
       about: subject,
@@ -452,7 +452,7 @@ fn fail_next(
   key key: String,
   failure failure: model.Failure,
 ) -> Result(decisions.Standing(o), Refusal) {
-  case decisions.attempt(desk, tx, key:) {
+  case decisions.attempt(desk, tx, key: to_key(key)) {
     Ok(decisions.Open(try)) ->
       decisions.settle(desk, tx, attempt: try, with: decisions.Failed(failure))
     other -> other
@@ -523,7 +523,7 @@ fn desk(
         target.add(
           tx,
           table,
-          decisions.key(released) <> "=" <> decisions.output(released),
+          decisions.release_key(released) <> "=" <> decisions.output(released),
         )
         |> result.map_error(vocabulary.Refuse)
       })
@@ -573,8 +573,6 @@ fn recommend(
 ) -> Result(occurrence.Occurrence(String), Refusal) {
   let proposal =
     decisions.proposal(
-      trigger: Trigger(kind: "stress", id: key),
-      about:,
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
       recommending: Recommendation(
         output:,
@@ -585,10 +583,21 @@ fn recommend(
       ),
     )
   // An expected key is recommended by settling its try; any other key
-  // with `recommend_once`.
-  case decisions.attempt(desk, tx, key:) {
+  // with `recommend_once`, which expects it too.
+  case decisions.attempt(desk, tx, key: to_key(key)) {
     Error(decisions.NotExpected) ->
-      decisions.recommend_once(desk, tx, key:, proposal:)
+      decisions.recommend_once(
+        desk,
+        tx,
+        key: to_key(key),
+        expectation: decisions.expectation(
+          trigger: Trigger(kind: "stress", id: key),
+          about:,
+          recommend_by: decisions.Within(duration.hours(24)),
+        ),
+        proposal:,
+      )
+      |> result.try(recommended)
     Ok(decisions.Open(try)) ->
       decisions.settle(
         desk,
@@ -609,7 +618,7 @@ fn take_try(
   tx: tx,
   key: String,
 ) -> Result(decisions.Attempt, Refusal) {
-  case decisions.attempt(desk, tx, key:) {
+  case decisions.attempt(desk, tx, key: to_key(key)) {
     Ok(decisions.Open(try)) -> Ok(try)
     Ok(_) -> Error(decisions.NotAwaiting)
     Error(refusal) -> Error(refusal)
@@ -622,7 +631,6 @@ fn recommend_held(
   tx: tx,
   try: decisions.Attempt,
   key: String,
-  about about: Subject,
   output output: String,
 ) -> Result(occurrence.Occurrence(String), Refusal) {
   decisions.settle(
@@ -630,8 +638,6 @@ fn recommend_held(
     tx,
     attempt: try,
     with: decisions.Recommend(decisions.proposal(
-      trigger: Trigger(kind: "stress", id: key),
-      about:,
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
       recommending: Recommendation(
         output:,
@@ -643,6 +649,12 @@ fn recommend_held(
     )),
   )
   |> result.try(recommended)
+}
+
+/// A key the scenarios made: never empty, short and without U+0000.
+fn to_key(text: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(text) as "a scenario's key is a key"
+  key
 }
 
 /// The occurrence a standing holds, or the ending that refuses it.
@@ -2371,7 +2383,7 @@ fn b2(target: Target(tx), _load: Load) -> Result(Nil, String) {
           name: table,
           guard: fn(_, _) { Ok([]) },
           execute: fn(tx, released) {
-            let _ = target.add(tx, table, decisions.key(released))
+            let _ = target.add(tx, table, decisions.release_key(released))
             kill_here(at: InsideVerdictAfterToolWrote)
           },
         )
@@ -2601,7 +2613,6 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
       _,
       late_first_try,
       late_first,
-      about: ana,
       output: "tarde",
     ))
     |> result.map_error(said),
@@ -2686,14 +2697,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     "the late failure wrote: " <> string.inspect(after),
   ))
   use recorded <- result.try(
-    within(again, recommend_held(
-      replies,
-      _,
-      late_try,
-      late,
-      about: ana,
-      output: "tarde",
-    ))
+    within(again, recommend_held(replies, _, late_try, late, output: "tarde"))
     |> result.map_error(said),
   )
   use Nil <- result.try(expect(
@@ -2808,25 +2812,11 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
     |> result.map_error(said),
   )
   use _ <- result.try(
-    within(target, recommend_held(
-      desk,
-      _,
-      woken_try,
-      woken,
-      about: about(woken),
-      output: "tarde",
-    ))
+    within(target, recommend_held(desk, _, woken_try, woken, output: "tarde"))
     |> result.map_error(said),
   )
   use _ <- result.try(
-    within(target, recommend_held(
-      desk,
-      _,
-      late_try,
-      late,
-      about: about(late),
-      output: "tarde",
-    ))
+    within(target, recommend_held(desk, _, late_try, late, output: "tarde"))
     |> result.map_error(said),
   )
   let follow = fn(tx, record: decisions.Record(String)) {
@@ -2984,7 +2974,7 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
       in: within_attempted(target, _),
       request: isolated.Request(
         source: "stress",
-        key: submitted.key,
+        key: to_key(submitted.key),
         trigger: Trigger("stress", submitted.key),
         about: ana,
         context: Manifest(refs: [], renderer: "stress-1"),
@@ -3365,7 +3355,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let request =
     isolated.Request(
       source: "stress",
-      key:,
+      key: to_key(key),
       trigger: Trigger("stress", key),
       about: ana,
       context: Manifest(refs: [], renderer: "stress-1"),
@@ -3487,8 +3477,6 @@ fn ex_expectation(
 
 fn ex_proposal(key: String, output: String) -> decisions.Proposal(String) {
   decisions.proposal(
-    trigger: Trigger(kind: "stress", id: key),
-    about: ana,
     context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
     recommending: Recommendation(
       output:,
@@ -3515,7 +3503,7 @@ fn ex_expect(
   within(target, decisions.expect(
     desk,
     _,
-    key:,
+    key: to_key(key),
     expectation: ex_expectation(key, by),
   ))
   |> result.map_error(said)
@@ -3526,7 +3514,7 @@ fn ex_attempt(
   desk: Desk(String, Ordinary, tx),
   key: String,
 ) -> Result(decisions.Standing(String), Said) {
-  within(target, decisions.attempt(desk, _, key:))
+  within(target, decisions.attempt(desk, _, key: to_key(key)))
 }
 
 fn ex_settle(
@@ -3544,7 +3532,12 @@ fn ex_withdraw(
   key: String,
   reason: String,
 ) -> Result(decisions.Standing(String), Said) {
-  within(target, decisions.withdraw_expectation(desk, _, key:, reason:))
+  within(target, decisions.withdraw_expectation(
+    desk,
+    _,
+    key: to_key(key),
+    reason:,
+  ))
 }
 
 fn ex_open(
@@ -3636,7 +3629,7 @@ fn ex_audit(
   )
   use record <- result.try(
     transaction(target, fn(tx) {
-      decisions.read_record(desk, tx, key:)
+      decisions.read_record(desk, tx, key: to_key(key))
       |> result.map_error(fn(refusal) {
         key <> " does not fold: " <> decisions.describe(refusal)
       })
@@ -4561,7 +4554,7 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
                 in: within_attempted(target, _),
                 request: isolated.Request(
                   source: "stress",
-                  key:,
+                  key: to_key(key),
                   trigger: Trigger(kind: "stress", id: key),
                   about: ana,
                   context: Manifest(

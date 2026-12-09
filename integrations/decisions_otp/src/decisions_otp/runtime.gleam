@@ -52,7 +52,7 @@
 //// | --- | --- | --- |
 //// | `Redeliver` | `DeskRefused(StoreFailed(Contended(..)))` or `StoreFailed(Unavailable(..))`; a failed backlog call or commit, or a commit whose outcome is unknown | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0 |
 //// | `Backoff` | `ApplicationFailed(reason)` or a handler that raises; `DeskRefused` of `StoreFailed(Conflict(..))`, `NoPolicy`, `ConsultFailed` (such as a policy step that consults a point the desk has no handler for), `ToolUnsure` or `NotExpected` (a try before its expectation committed) | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
-//// | `SetAside` | `DeskRefused` of `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` or `KeyExpected` | sets the job aside at once |
+//// | `SetAside` | `DeskRefused` of `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable` or `KeyTaken` | sets the job aside at once |
 //// | `Drop` | `DeskRefused(UnknownOccurrence)`, `NotAwaiting` and every other refusal | removes the job as done; reported by `[decisions, job, dropped]` |
 ////
 //// A job set aside leaves its queue and stays readable
@@ -140,19 +140,26 @@ pub opaque type Wired(tx) {
 /// matter. `work` takes the key's try with `decisions.attempt` and records
 /// the output with `decisions.settle` (or calls `isolated.recommend`, which
 /// does both); when either answers `Ended(cause)`, the trigger is done:
-/// return `Ok(Nil)`. `decisions.recommend_once` is for a key nothing
-/// expects; on an expected key it is refused `KeyExpected` and the trigger
-/// is set aside. A verb that meets `EndedBefore`, such as `recommend_once`
-/// on a superseded key nobody expected, returns `DeskRefused(refusal)` from
-/// `work`, and the trigger is dropped with the refusal as its reason.
+/// return `Ok(Nil)`. `decisions.recommend_once` writes a key's
+/// expectation and recommendation together, or settles the try of a key
+/// already expected. A verb that meets `EndedBefore`, such as
+/// `recommend_once` on a superseded key, returns `DeskRefused(refusal)`
+/// from `work`, and the trigger is dropped with the refusal as its reason.
 pub fn point(
   desk: Desk(o, k, tx),
   settled settled: fn(tx, Record(o)) -> Result(Nil, HandlerFailure),
 ) -> Wired(tx) {
   let #(name, wake) = decisions.waker(desk)
   Wired(name:, wake:, settled: fn(tx, id) {
+    use key <- result.try(
+      decisions.key(id)
+      |> result.replace_error(Fault(
+        decisions.SetAside,
+        "the store holds an id that is not a key: " <> id,
+      )),
+    )
     use record <- result.try(
-      decisions.read_record(desk, tx, key: id) |> result.map_error(refused),
+      decisions.read_record(desk, tx, key:) |> result.map_error(refused),
     )
     settled(tx, record) |> result.map_error(from_handler)
   })

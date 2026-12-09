@@ -33,7 +33,7 @@ import support/lab
 fn request(key: String) -> isolated.Request {
   isolated.Request(
     source: "owner_round",
-    key:,
+    key: lab.key_of(key),
     trigger: Trigger("lab", key),
     about: Subject("person", key),
     context: Manifest(refs: [], renderer: "lab-1"),
@@ -296,7 +296,8 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
   assert late.status == occurrence.Expired(ending.DeadlinePassed)
   // Past the deadline the try is never taken, so no model runs: only the
   // expiry the lost wake-up would have written; no failure.
-  let before = store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
+  let before =
+    store.transaction(s, decisions.read_record(desk, _, key: lab.key_of("od-1")))
   let ran = process.new_subject()
   let watched =
     model.new(fn(_, _) {
@@ -312,7 +313,11 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
     )
   assert process.receive(ran, 0) == Error(Nil)
   let assert Ok(decisions.NotBegun(was)) = before
-  assert store.transaction(s, decisions.read_record(desk, _, key: "od-1"))
+  assert store.transaction(s, decisions.read_record(
+      desk,
+      _,
+      key: lab.key_of("od-1"),
+    ))
     == Ok(decisions.NotBegun(
       occurrence.Pending(..was, ended: Some(ending.DeadlinePassed)),
     ))

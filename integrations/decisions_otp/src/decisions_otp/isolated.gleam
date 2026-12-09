@@ -242,8 +242,8 @@ pub type Request {
     /// Who sends the request, as the `[decisions, model, failed]` event
     /// says (`source`), such as the runtime's `Config.name`.
     source: String,
-    /// The occurrence's id, at most one per key.
-    key: String,
+    /// The occurrence's key, at most one occurrence per key.
+    key: decisions.Key,
     trigger: Trigger,
     about: Subject,
     context: Manifest,
@@ -391,8 +391,6 @@ pub fn recommend_when(
       let outcome = case model.run(chosen, request.context, request.sources) {
         Ok(recommendation) ->
           decisions.Recommend(decisions.proposal(
-            trigger: request.trigger,
-            about: request.about,
             context: request.context,
             recommending: recommendation,
           ))
@@ -470,7 +468,7 @@ fn report(
   failure: Failure,
   started: Int,
 ) -> Nil {
-  let key = request.key
+  let key = decisions.key_to_string(request.key)
   let kind: Option(telemetry.ModelFailure) = case failure.cause {
     model.Deadline(_) -> Some(telemetry.ModelDeadline)
     model.Raised(_) -> Some(telemetry.ModelRaised)

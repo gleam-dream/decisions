@@ -340,7 +340,7 @@ pub fn a_precondition_that_fails_recommends_nothing_test() {
   let request = fn(key) {
     isolated.Request(
       source: "item8",
-      key:,
+      key: lab.key_of(key),
       trigger: Trigger("lab", key),
       about: lab.ana,
       context: Manifest(refs: [], renderer: "lab-1"),
@@ -555,7 +555,7 @@ pub fn a_wake_up_meeting_an_unsure_tool_is_backed_off_and_releases_test() {
             case calls(counter, "send") <= 2 {
               True -> Error(vocabulary.Unsure("the provider did not answer"))
               False -> {
-                store.add(tx, "review.unsure", decisions.key(released))
+                store.add(tx, "review.unsure", decisions.release_key(released))
                 Ok(Nil)
               }
             }

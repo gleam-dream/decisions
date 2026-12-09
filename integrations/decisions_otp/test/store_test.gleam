@@ -155,10 +155,13 @@ pub fn the_asker_does_not_see_their_own_card_test() {
       decisions.recommend_once(
         desk,
         tx,
-        key: "refund-1",
-        proposal: decisions.proposal(
+        key: lab.key_of("refund-1"),
+        expectation: decisions.expectation(
           trigger: Trigger("lab", "refund-1"),
           about: lab.ana,
+          recommend_by: decisions.Within(duration.hours(24)),
+        ),
+        proposal: decisions.proposal(
           context: Manifest(refs: [], renderer: "lab-1"),
           recommending: Recommendation(
             output: "80.00",

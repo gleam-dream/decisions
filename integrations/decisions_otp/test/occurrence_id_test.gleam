@@ -9,6 +9,7 @@ import gleam/option.{None}
 import gleam/order
 import gleam/otp/static_supervisor as supervisor
 import gleam/string
+import gleam/time/duration
 import support/lab
 
 pub fn ids_are_not_reused_after_a_supervised_restart_test() {
@@ -46,20 +47,30 @@ pub fn ids_are_not_reused_after_a_supervised_restart_test() {
 }
 
 fn recommend(desk, tx) {
-  decisions.recommend(
-    desk,
-    tx,
-    decisions.proposal(
-      trigger: vocabulary.Trigger("lab", "ids"),
-      about: lab.ana,
-      context: vocabulary.Manifest(refs: [], renderer: "lab-1"),
-      recommending: vocabulary.Recommendation(
-        output: "pay",
-        by: Rules("rules", "1"),
-        explanation: vocabulary.RuleFired("lab"),
-        signals: [],
-        reads: vocabulary.no_reads,
+  case
+    decisions.recommend_once(
+      desk,
+      tx,
+      key: decisions.new_key(desk, tx),
+      expectation: decisions.expectation(
+        trigger: vocabulary.Trigger("lab", "ids"),
+        about: lab.ana,
+        recommend_by: decisions.Within(duration.hours(24)),
       ),
-    ),
-  )
+      proposal: decisions.proposal(
+        context: vocabulary.Manifest(refs: [], renderer: "lab-1"),
+        recommending: vocabulary.Recommendation(
+          output: "pay",
+          by: Rules("rules", "1"),
+          explanation: vocabulary.RuleFired("lab"),
+          signals: [],
+          reads: vocabulary.no_reads,
+        ),
+      ),
+    )
+  {
+    Ok(decisions.Recommended(known)) -> Ok(known)
+    Ok(_) -> Error(decisions.NotExpected)
+    Error(refusal) -> Error(refusal)
+  }
 }

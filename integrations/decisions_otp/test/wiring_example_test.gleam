@@ -8,6 +8,7 @@ import decisions/vocabulary.{
 import decisions_otp/runtime
 import decisions_otp/store
 import gleam/erlang/process
+import gleam/time/duration
 import support/lab
 import wiring_example
 
@@ -28,10 +29,13 @@ pub fn the_wiring_example_follows_a_refund_test() {
     store.transaction(s, decisions.recommend_once(
       desk,
       _,
-      key: "refund-1",
-      proposal: decisions.proposal(
+      key: lab.key_of("refund-1"),
+      expectation: decisions.expectation(
         trigger: Trigger("message", "m-1"),
         about: lab.ana,
+        recommend_by: decisions.Within(duration.hours(24)),
+      ),
+      proposal: decisions.proposal(
         context: Manifest(refs: [Ref("message", "m-1", "1")], renderer: "r-1"),
         recommending: Recommendation(
           output: "80.00",

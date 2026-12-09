@@ -73,7 +73,7 @@ fn desk(
         name:,
         guard: fn(_, _) { Ok([]) },
         execute: fn(tx, released) {
-          target.add(tx, name, decisions.key(released))
+          target.add(tx, name, decisions.release_key(released))
           |> result.map_error(vocabulary.Refuse)
         },
       )
@@ -125,10 +125,13 @@ fn recommend(
   decisions.recommend_once(
     desk,
     tx,
-    key:,
-    proposal: decisions.proposal(
+    key: to_key(key),
+    expectation: decisions.expectation(
       trigger: Trigger(kind: "scale", id: key),
       about: ana,
+      recommend_by: decisions.Within(duration.hours(24)),
+    ),
+    proposal: decisions.proposal(
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "scale-1"),
       recommending: Recommendation(
         output: "ok",
@@ -139,6 +142,7 @@ fn recommend(
       ),
     ),
   )
+  |> result.try(recommended)
 }
 
 fn keys(prefix: String, count: Int) -> List(String) {
@@ -388,10 +392,13 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
           decisions.recommend_once(
             desk,
             tx,
-            key: "wt-" <> int.to_string(n),
-            proposal: decisions.proposal(
+            key: to_key("wt-" <> int.to_string(n)),
+            expectation: decisions.expectation(
               trigger: Trigger(kind: "scale", id: int.to_string(n)),
-              about:,
+              about: about,
+              recommend_by: decisions.Within(duration.hours(24)),
+            ),
+            proposal: decisions.proposal(
               context: Manifest(refs: [], renderer: "scale-1"),
               recommending: Recommendation(
                 output: "ok",
@@ -682,4 +689,21 @@ fn well_formed(
 ) -> Policy {
   let assert Ok(made) = policy.new(version:, rules:, otherwise:)
   made
+}
+
+/// A key the scenarios made: never empty, short and without U+0000.
+fn to_key(text: String) -> decisions.Key {
+  let assert Ok(key) = decisions.key(text) as "a scenario's key is a key"
+  key
+}
+
+/// The occurrence a standing holds, or the ending that refuses it.
+fn recommended(
+  standing: decisions.Standing(String),
+) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
+  case standing {
+    decisions.Recommended(known) -> Ok(known)
+    decisions.Ended(cause) -> Error(decisions.EndedBefore(cause))
+    decisions.Open(_) -> Error(decisions.NotExpected)
+  }
 }

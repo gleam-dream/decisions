@@ -20,6 +20,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import support/lab
 
 fn named(name: String) -> vocabulary.Item {
@@ -120,10 +121,13 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
     store.transaction(s, decisions.recommend_once(
       orders(),
       _,
-      key: "order-1",
-      proposal: decisions.proposal(
+      key: lab.key_of("order-1"),
+      expectation: decisions.expectation(
         trigger: Trigger("message", "m1"),
         about: Subject("person", "ana"),
+        recommend_by: decisions.Within(duration.hours(24)),
+      ),
+      proposal: decisions.proposal(
         context: Manifest(refs: [], renderer: "order-1"),
         recommending: Recommendation(
           output: order([
@@ -168,6 +172,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
   assert final == order([#("reply", "reply thanks")])
   assert list.map(known.entries, fn(e) { entry.kind(e.event) })
     == [
+      "expected",
       "recommended",
       "policy_applied",
       "returned",

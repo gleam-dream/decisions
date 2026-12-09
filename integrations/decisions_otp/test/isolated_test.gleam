@@ -310,7 +310,7 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
       in: store.transaction(s, _),
       request: isolated.Request(
         source: "isolated_test",
-        key: "m-reads",
+        key: lab.key_of("m-reads"),
         trigger: Trigger("lab", "m-reads"),
         about: lab.ana,
         context: context(),
@@ -341,7 +341,7 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
   let request =
     isolated.Request(
       source: "isolated_test",
-      key: "m-1",
+      key: lab.key_of("m-1"),
       trigger: Trigger("lab", "m-1"),
       about: lab.ana,
       context: context(),
@@ -609,7 +609,7 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
   let request =
     isolated.Request(
       source: "isolated_test",
-      key:,
+      key: lab.key_of(key),
       trigger: Trigger("lab", key),
       about: lab.ana,
       context: context(),
@@ -640,7 +640,7 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
     == 1
   // The failure kept is the models' own, not a broken barrier's.
   let assert Ok(decisions.NotBegun(pending)) =
-    store.transaction(s, decisions.read_record(desk, _, key:))
+    store.transaction(s, decisions.read_record(desk, _, key: lab.key_of(key)))
   let assert [failed] = pending.attempts
   assert failed.failure.cause == model.ProviderFailed("llm", "timed out")
 }
@@ -667,7 +667,7 @@ pub fn a_job_delivered_again_after_its_failure_records_the_next_attempt_test() {
   let request =
     isolated.Request(
       source: "isolated_test",
-      key:,
+      key: lab.key_of(key),
       trigger: Trigger("lab", key),
       about: lab.ana,
       context: context(),
