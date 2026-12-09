@@ -19,7 +19,7 @@ alone, after Fabric no longer retains the run.
 ```toml
 [dependencies]
 decisions = ">= 0.5.0 and < 0.6.0"
-fabric = ">= 0.8.0 and < 0.9.0"
+fabric = ">= 0.8.1 and < 0.9.0"
 decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.2.0", path = "integrations/decisions_fabric" }
 ```
 
@@ -31,7 +31,7 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
 | `argument(definition, input)`                                                 | The argument the record names a read of `definition` asked `input` by: Fabric's `tool.read_key_of`. The `Ref.id` to find one read by, without building the key yourself.                                                                                                                                                                                                                                                                                                                           |
 | `answered(definition, by: sources)`                                           | The same tool bound with `tool.read` to answer from `decisions` `Sources`: it asks `sources.read` with the argument `read` names, and decodes the content with the output codec. A candidate agent built with it replays an exported example from `model.recorded`.                                                                                                                                                                                                                                |
 | `received(snapshot, reads:)`                                                  | The reads the finished run's model received, each once in the order first received, named `model.reference(tool, argument, result)`, with how the run ended. A run that has not finished is refused (`NotFinished`), and so is a list naming one tool twice (`ListedTwice`).                                                                                                                                                                                                                       |
-| `recommendation(received, output:, by:, signals:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to record: `Recommend` the output `output` decodes from how the run ended, with the signals `signals` computes from the reads received (each `#(Ref, content)`, in the order first received), the reads, and `RunAnswer(run)` or `RunAction(run, action)`; or `RecordFailure` with the cause the application chose, or for a contradicted run. An `Error` is `EvidenceFailed(read, reason)`. Safe to deliver again. |
+| `outcome(received, output:, by:, signals:, proposing:, attempt:, attempts:, keeping: evidence, in: tx)` | Keeps every read's content as evidence through `model.capture`, then says what to settle `attempt` with, a `decisions.Outcome`: `Recommend` the proposal `proposing` builds around the recommendation (the output `output` decodes from how the run ended, the signals `signals` computes from the reads received, each `#(Ref, content)` in the order first received, the reads, and `RunAnswer(run)` or `RunAction(run, action)`); or, with the cause the application chose or for a contradicted run, `Failed` before the last of `attempts` and `GaveUp` on it. An `Error` is `EvidenceFailed(read, reason)`. Safe to deliver again. |
 | `replayed(received, by: sources, output:)`                                    | A candidate run replayed over `sources` as a `decisions` model returns it: every question a listed tool's body was asked is asked of `sources` again, and a read the record does not hold fails with `NotRecorded`, so `learning.replay` lists the example as unanswered; otherwise the output `output` decodes.                                                                                                                                                                                   |
 
 What counts as a read:
@@ -74,19 +74,19 @@ result, so a run that only 0.8 nodes touched holds one content per read. A
 tool bound with `tool.bind`, a run a Fabric 0.7 node touched, or a
 reconciliation followed by a fresh result can still give one read two
 contents; the run's failure is then `model.Contradicted`, which
-`recommendation` returns and the application records as a failed attempt.
+`outcome` returns as a failed try.
 
 ## Admitting a run, and replaying a candidate
 
 `test/admit_example.gleam` is the job that admits a finished run, compiled and
 tested; the root README quotes it (region `fabric-admit`). In one
 transaction the job expects the run's key, takes its one try,
-`recommendation` keeps the evidence and says what to record, and the job
+`outcome` keeps the evidence and says what to settle it with, and the job
 settles the try: it recommends, or gives up with the failed attempt, once.
 The key is expected in the admitting transaction, so its deadline is
 counted from then and the run's output is never refused as late. With the evidence kept, the export needs no
 `Archive.reads`: the record's reads resolve through the evidence. When the evidence
-store fails, `recommendation` returns `EvidenceFailed(read, reason)`; rolling back what was kept
+store fails, `outcome` returns `EvidenceFailed(read, reason)`; rolling back what was kept
 before it is the job's transaction's to do, and evidence left behind is
 harmless, since it never changes and is named by its digest.
 
@@ -102,12 +102,15 @@ content with the tool's output codec.
 
 ## Adopting it
 
-**Causes to retry on.** A `RecordFailure` carries `Contradicted(read,
-argument)`, which the package gives, or the cause your `output` returns;
-`replayed` also passes on what its `Sources` fail with (`NotRecorded` from
-`model.recorded`). Nothing else. `Contradicted` is not retryable, and a run
-that ended gives the same failure every time it is read, so treat every
-`RecordFailure` as final for that run.
+**Causes to retry on.** A failure `outcome` returns carries
+`Contradicted(read, argument)`, which the package gives, or the cause your
+`output` returns; `replayed` also passes on what its `Sources` fail with
+(`NotRecorded` from `model.recorded`). Nothing else. `Contradicted` is not
+retryable, and a run that ended gives the same failure every time it is
+read, so a failure is final for that run: the key's next try is a fresh
+run. `attempts` is the key's budget of runs: `outcome` answers `Failed`
+before the last and `GaveUp` on it; pass `attempts: 1` when the run is the
+key's only try.
 
 **Records from before.** If your records named a read by your own argument,
 such as a bare id, they differ from the canonical JSON this package names it

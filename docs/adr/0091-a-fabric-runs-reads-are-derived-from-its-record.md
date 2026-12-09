@@ -4,6 +4,8 @@
 
 Recorded on 2026-12-05. Supersedes, for Fabric only, [ADR-0004](0004-fabric-llm-wire-and-relay-stay-recipes.md#adr-0004)'s rule that no package depends on Fabric; llm_wire and Relay stay recipes. Keeps [ADR-0009](0009-record-the-reads-a-model-received-observed-by-default.md#adr-0009)'s rule that the record holds the reads a model received, and builds on [ADR-0082](0082-a-run-reads-a-snapshot.md#adr-0082), [ADR-0089](0089-the-library-names-a-read.md#adr-0089) and [ADR-0090](0090-reads-and-examples-hold-their-invariants-by-type.md#adr-0090).
 
+Superseded in part by [ADR-0098](0098-a-fabric-run-is-settled-as-the-try-s-outcome.md#adr-0098): `Admission` and `recommendation` are replaced by `outcome`, which returns the try's `decisions.Outcome`.
+
 ## Decision
 
 - **A seeded transcript is no read.** Tool results an application seeds into a run's starting transcript (`fabric.start_with_input`) are messages, not actions, so they are never reads. What a run starts from belongs in the recommendation's context, the `Manifest`, as for any model.

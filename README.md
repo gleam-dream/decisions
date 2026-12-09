@@ -2358,10 +2358,14 @@ content per read; a record that still gives one read two contents (a
 `tool.bind` tool, a run a Fabric 0.7 node touched, a reconciliation followed
 by a fresh result) is `model.Contradicted`.
 
-The job that admits a finished run asks `decisions_fabric.recommendation`
-what to record, and computes its signals from the same reads, each with its
-content, finding one by its tool and `decisions_fabric.argument`. In the same step, and in the transaction that recommends or
-records the failure, it keeps every read's content as evidence, so the card
+The job that admits a finished run asks `decisions_fabric.outcome` what to
+settle the key's try with, a `decisions.Outcome`, and computes its signals
+from the same reads, each with its content, finding one by its tool and
+`decisions_fabric.argument`. A run that answered is `Recommend` of the
+proposal the job builds around the recommendation; one that did not is
+`Failed`, or `GaveUp` on the last of the job's attempts. In the same step,
+and in the transaction that settles the try, it keeps every read's content
+as evidence, so the card
 and the export resolve the record after Fabric drops the run; the
 recommendation names the run in its explanation (`RunAnswer`, or `RunAction`
 for a handed-over call):
@@ -2410,12 +2414,25 @@ pub fn admit(
     )
     use standing <- result.try(case standing {
       decisions.Open(attempt) -> {
-        use admission <- result.try(
-          decisions_fabric.recommendation(
+        use outcome <- result.try(
+          decisions_fabric.outcome(
             received,
             output: answer,
             by: teller,
             signals:,
+            proposing: fn(recommendation) {
+              decisions.proposal(
+                trigger:,
+                about:,
+                context:,
+                recommending: recommendation,
+              )
+            },
+            // The run is the key's only try: a failure gives up. (The run
+            // did not answer, or read one question twice with two
+            // contents.)
+            attempt:,
+            attempts: 1,
             keeping: evidence,
             in: tx,
           )
@@ -2423,18 +2440,6 @@ pub fn admit(
             failed.reason
           }),
         )
-        let outcome = case admission {
-          decisions_fabric.Recommend(recommendation) ->
-            decisions.Recommend(decisions.proposal(
-              trigger:,
-              about:,
-              context:,
-              recommending: recommendation,
-            ))
-          // The run did not answer, or read one question twice with two
-          // contents.
-          decisions_fabric.RecordFailure(failure) -> decisions.GaveUp(failure)
-        }
         decisions.settle(desk(), tx, attempt:, with: outcome)
         |> result.map_error(decisions.describe)
       }

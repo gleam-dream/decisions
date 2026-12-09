@@ -384,10 +384,34 @@ you migrate if you may need to go back.
 
 ## decisions_fabric
 
-- `Admission`'s `RecordFailure(failure)` is settled as a try: expect the
-  run's key and settle its try with `decisions.Failed(failure)`, or with
-  `decisions.GaveUp(failure)` when the run is the key's only try. The
-  admitting example in the README does the latter.
+- `recommendation` is `outcome`, and it returns the try's
+  `decisions.Outcome` instead of `Admission`, which is removed with its
+  `Recommend` and `RecordFailure`. It takes three arguments more:
+  `proposing`, which builds the proposal around the recommendation;
+  `attempt`, the try it settles; and `attempts`, the key's budget of runs. A
+  failure is `Failed` before the last attempt and `GaveUp` on it. Pass the
+  outcome to `decisions.settle` (ADR-0098).
+
+```gleam
+// Before
+case decisions_fabric.recommendation(received, output:, by:, signals:,
+  keeping: evidence, in: tx) {
+  Ok(decisions_fabric.Recommend(recommendation)) ->
+    decisions.settle(desk, tx, attempt:, with: decisions.Recommend(
+      decisions.proposal(trigger:, about:, context:,
+        recommending: recommendation)))
+  Ok(decisions_fabric.RecordFailure(failure)) ->
+    decisions.settle(desk, tx, attempt:, with: decisions.GaveUp(failure))
+  Error(failed) -> Error(failed)
+}
+
+// After
+use outcome <- result.try(decisions_fabric.outcome(received, output:, by:,
+  signals:, proposing: decisions.proposal(trigger:, about:, context:,
+    recommending: _), attempt:, attempts: 1, keeping: evidence, in: tx))
+decisions.settle(desk, tx, attempt:, with: outcome)
+```
+
 - It requires `fabric >= 0.8.1 and < 0.9.0`: a read's argument is Fabric's
   `tool.read_key`, and a reconciliation is read with `tool.reconciled`. What
   counts as a read and how it is named do not change, so records written
