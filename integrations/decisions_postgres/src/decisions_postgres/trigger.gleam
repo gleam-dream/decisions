@@ -249,7 +249,9 @@ fn deliver(
 /// How long a trigger waits after `failures` failed tries: one second,
 /// doubled after each, at most 64.
 fn again_after(failures: Int) -> duration.Duration {
-  duration.seconds(int.min(64, power_of_two(int.max(0, failures - 1))))
+  // 2^6 is the cap: clamp the exponent, not the power, so a key with many
+  // tries never builds a large number.
+  duration.seconds(power_of_two(int.clamp(failures - 1, min: 0, max: 6)))
 }
 
 fn power_of_two(n: Int) -> Int {
