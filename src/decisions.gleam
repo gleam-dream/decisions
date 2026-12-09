@@ -2279,9 +2279,11 @@ pub fn settle(
 /// a delivery should retry while the expectation may not have committed.
 ///
 /// `Open(next)` is an answer, not a failure: the try failed and another
-/// may follow, so a job queue retries the delivery, with its own backoff.
-/// When the queue gives up on the job, settle `Abandon` with its reason,
-/// so the key ends with one notice.
+/// may follow, so a job queue delivers it again after a backoff, without
+/// counting it against the job's own attempts: the expectation's tries
+/// end the key, `GaveUp` with the last failure. When the queue gives up on
+/// the job for another reason, `abandon` the key with that reason, so it
+/// ends with one notice.
 pub fn work(
   desk: Desk(o, k, tx),
   in run: fn(fn(tx) -> Result(Standing(o), Refusal)) ->
@@ -2295,6 +2297,54 @@ pub fn work(
       run(settle(desk, _, attempt: taken, with: outcome))
     }
     other -> other
+  }
+}
+
+/// End the open expectation under `key` with `reason` (ADR 0101): its try
+/// is taken (`attempt`) and settled `Abandon(reason)`, in the caller's
+/// transaction, so the key ends `Abandoned(reason)` with one notice. A key
+/// that is not open answers its standing and writes nothing; a key nothing
+/// expects is refused `NotExpected`. A runtime calls it when it gives up on
+/// a key's job, so the expectation does not lapse without a trace.
+pub fn abandon(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: Key,
+  reason reason: String,
+) -> Result(Standing(o), Refusal) {
+  case attempt(desk, tx, key:) {
+    Ok(Open(taken)) -> settle(desk, tx, attempt: taken, with: Abandon(reason))
+    other -> other
+  }
+}
+
+/// Admit a trigger under `key`, in the transaction that learnt of it
+/// (ADR 0101): `expect` the key, and run `enqueue`, in the same
+/// transaction, only when the key was not expected before and is open
+/// now, so a job queue holds at most one job per key and every job has an
+/// expectation. Answers where the key stands. A refusal of `expect` or of
+/// `enqueue` fails the transaction, and nothing is admitted.
+///
+/// Safe to repeat: a key already expected, recommended or ended runs no
+/// `enqueue`, and `expect` still applies an earlier deadline.
+pub fn admit(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key key: Key,
+  expectation expectation: Expectation,
+  enqueue enqueue: fn() -> Result(Nil, Refusal),
+) -> Result(Standing(o), Refusal) {
+  // `attempt` locks the key, whether it exists or not, and refuses a key
+  // nothing expects without writing.
+  use new <- result.try(case attempt(desk, tx, key:) {
+    Error(NotExpected) -> Ok(True)
+    Error(refusal) -> Error(refusal)
+    Ok(_) -> Ok(False)
+  })
+  use standing <- result.try(expect(desk, tx, key:, expectation:))
+  case new, standing {
+    True, Open(_) -> enqueue() |> result.replace(standing)
+    _, _ -> Ok(standing)
   }
 }
 
