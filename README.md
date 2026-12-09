@@ -101,7 +101,7 @@ pgo = ">= 0.20.0 and < 0.21.0"
 
 # Fabric: a Fabric agent run as the recommender.
 decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.3.0", path = "integrations/decisions_fabric" }
-fabric = ">= 0.8.0 and < 0.9.0"
+fabric = ">= 0.8.1 and < 0.9.0"
 ```
 
 Commit `manifest.toml` to keep the resolved commit of each tag. Below 1.0 a
