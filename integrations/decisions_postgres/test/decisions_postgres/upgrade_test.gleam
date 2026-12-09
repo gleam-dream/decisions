@@ -134,6 +134,35 @@ pub fn backfill_fills_every_head_written_before_version_5_test() {
     == Ok(0)
 }
 
+/// A head written before migration 5 whose record holds an exact number
+/// past a float's range (`1e400`) is filled like any other: the backfill
+/// never reads the output's numbers as floats.
+pub fn backfill_fills_a_head_whose_output_is_an_exact_number_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run_in_own_schema(name, store)
+  let spec = kit.spec("backfill_huge")
+  let desk = kit.number_desk(env.store, spec)
+  let key = kit.tag("huge")
+  let assert Ok(_) =
+    kit.tx(env, decisions.recommend_once(
+      desk,
+      _,
+      key:,
+      proposal: kit.proposal_of(
+        kit.huge(),
+        trigger: Trigger("test", kit.tag("trigger")),
+        about: kit.ana,
+      ),
+    ))
+  let whole = heads(env, [key])
+  let written = triggers(env, [key])
+  forget_the_new_columns(env)
+  assert decisions_postgres.backfill_heads(env.store, env.pool, batch: 10)
+    == Ok(1)
+  assert heads(env, [key]) == whole
+  assert triggers(env, [key]) == written
+}
+
 fn record(
   env: kit.Env,
   desk: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),

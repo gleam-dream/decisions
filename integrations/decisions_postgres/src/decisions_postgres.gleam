@@ -139,6 +139,7 @@ import grind/abandoned.{type Abandoned}
 import grind/admin
 import grind/job
 import grind/worker
+import json/blueprint/codec
 import json/blueprint/value
 import pog
 import sinal
@@ -935,8 +936,9 @@ fn backfill_one(
     load(store, tx, id) |> result.map_error(decisions.StoreFailed),
   )
   // Only the head's three columns are read off the fold, and none of them
-  // holds the output: any JSON stands for it.
-  let any = wire.plain(fn(_) { json.null() }, decode.dynamic)
+  // holds the output: any JSON stands for it, kept as an exact value, so a
+  // number a float cannot hold (`1e400`) still decodes.
+  let any = wire.codec(codec.value())
   use entries <- result.try(
     list.try_map(stored, entry.from_stored(_, any))
     |> result.map_error(unreadable),
