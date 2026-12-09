@@ -69,7 +69,7 @@ pub fn work_on_a_settled_key_runs_nothing_test() {
   // An ended key answers its ending, and the try does not run either.
   let w = world.new()
   let _ = open(w, 3)
-  let assert Ok(Ended(_)) = expecting.withdraw(w, "moot")
+  let assert Ok(Ended(_)) = expecting.abandon(w, "moot")
   let counter = new_counter()
   assert work(w, counter, failed()) == Ok(Ended(ending.Abandoned("moot")))
   assert runs(counter) == 0

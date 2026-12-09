@@ -25,8 +25,8 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import support/expecting.{
-  attempt, deliver, failed, gave_up, invariants, kinds, newer_attempt, notices,
-  open15, open15_with, opened, proposal_saying, settle, supersede, withdraw,
+  abandon, attempt, deliver, failed, gave_up, invariants, kinds, newer_attempt,
+  notices, open15, open15_with, opened, proposal_saying, settle, supersede,
 }
 import support/proposing
 import support/world
@@ -89,7 +89,7 @@ fn cell(state: KeyState, outcome: Outcome, number: Number) -> Nil {
       Nil
     }
     KAbandoned -> {
-      let assert Ok(Ended(_)) = withdraw(w, "moot")
+      let assert Ok(Ended(_)) = abandon(w, "moot")
       Nil
     }
     KGaveUp -> {

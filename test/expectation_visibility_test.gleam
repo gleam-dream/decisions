@@ -69,7 +69,7 @@ pub fn every_ending_is_on_the_head_test() {
       key: proposing.key_of("withdrawn"),
       reason: "no longer needed",
     ))
-  // A try held before the withdrawal, whose model answers after it.
+  // A try held before the abandon, whose model answers after it.
   let assert decisions.Open(late_try) =
     run(memory, decisions.attempt(desk, _, key: proposing.key_of("late")))
   let _ =
@@ -110,7 +110,7 @@ pub fn every_ending_is_on_the_head_test() {
         )),
       ),
     ))
-  // A recommendation after the withdrawal is kept and starts expired.
+  // A recommendation after the abandon is kept and starts expired.
   let assert decisions.Ended(_) =
     run(memory, decisions.attempt(desk, _, key: proposing.key_of("late")))
   let _ =

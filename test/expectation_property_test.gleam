@@ -205,7 +205,7 @@ fn gen_op(rng: Rng, keys: List(String), held: Int) -> #(Op, Rng) {
         _ -> #(Settle(index, Rec), rng)
       }
     }
-    // Where a withdrawal without a try stood: a crashed try leaves a
+    // Where an abandon without a try stood: a crashed try leaves a
     // newer one held, which an abandon may settle late.
     r if r < 69 -> #(CrashedAfterFailure(key), rng)
     r if r < 72 -> #(WakeNow(key), rng)
