@@ -403,9 +403,11 @@ pub fn expectations(
   |> rows(db)
 }
 
-/// A column holding a record's id, which only a key was written as.
+/// A column holding a record's id, read once as a key: only a key was
+/// written there, so text that is not one is a corrupt record, and the
+/// read fails with it.
 fn key_column() -> decode.Decoder(Key) {
-  decode.string |> decode.map(key.stored)
+  key.decoder()
 }
 
 /// A column of JSON text, decoded with `inner`; `zero` stands in for a

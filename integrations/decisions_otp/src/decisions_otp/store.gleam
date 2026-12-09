@@ -424,7 +424,7 @@ fn changes(store: Store, open: Open) -> List(Change) {
         }
         Ok(Change(
           point: head.point,
-          occurrence:,
+          occurrence: stored_key(occurrence),
           status: port_types.status_name(head.status),
           queues: list.unique(list.append(before, head.awaiting)),
           reviews: reviewed || head.review_pending,
@@ -635,11 +635,17 @@ fn take(store: Store, open: Open, lock: Lock) -> Result(Nil, StoreError) {
 /// The storage port. Every function runs in the caller's transaction.
 pub fn port() -> Port(Tx) {
   Port(
-    load: load,
-    append: append,
+    load: fn(tx, id) { load(tx, keys.to_string(id)) },
+    append: fn(tx, id, head, fresh) {
+      append(tx, keys.to_string(id), head, fresh)
+    },
     waiting: waiting,
-    schedule: schedule,
-    settled: settled,
+    schedule: fn(tx, point, occurrence, at) {
+      schedule(tx, point, keys.to_string(occurrence), at)
+    },
+    settled: fn(tx, point, occurrence) {
+      settled(tx, point, keys.to_string(occurrence))
+    },
     atomically: atomically,
     now: fn(tx: Tx) { Ok(now(tx.store)) },
     new_id: fn(_) { new_id() },
@@ -776,6 +782,16 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
   }
 }
 
+/// An id the store holds, as a key. The port is given only keys, so text
+/// that is not one is a corrupt record, and a read of it fails loudly, as
+/// every failed read of the store does.
+fn stored_key(id: String) -> keys.Key {
+  case keys.from_store(id) {
+    Ok(found) -> found
+    Error(reason) -> panic as { "decisions_otp/store: " <> reason }
+  }
+}
+
 /// The soonest due first, those with no due time last, then by arrival,
 /// then by id.
 fn queue_order(id: String, head: Head) -> #(Int, Int, String) {
@@ -874,7 +890,13 @@ pub fn inspection() -> Inspection(Tx) {
     },
     head: fn(tx, id) {
       use store, open <- within(tx)
-      case rows.read(store.tables.rows, open.buffer, HeadKey(id, 0)) {
+      case
+        rows.read(
+          store.tables.rows,
+          open.buffer,
+          HeadKey(keys.to_string(id), 0),
+        )
+      {
         Ok(HeadRow(head:, ..)) -> Ok(Some(head))
         _ -> Ok(None)
       }
@@ -930,7 +952,7 @@ pub fn head(store: Store, id: keys.Key) -> Option(Head) {
 /// Every committed record's head, by id.
 pub fn heads(store: Store) -> List(#(keys.Key, Head)) {
   reading(store, heads_in)
-  |> list.map(fn(pair) { #(keys.stored(pair.0), pair.1) })
+  |> list.map(fn(pair) { #(stored_key(pair.0), pair.1) })
 }
 
 /// The occurrences waiting for a holder of `set`: the soonest due first,
@@ -943,7 +965,7 @@ pub fn queue(store: Store, set: String) -> List(keys.Key) {
 /// The first `limit` of `queue(store, set)`; every one when `limit` is 0.
 pub fn queue_page(store: Store, set: String, limit: Int) -> List(keys.Key) {
   reading(store, fn(store, open) { indexed(store, open, set, limit) })
-  |> list.map(fn(entry) { keys.stored(entry.1) })
+  |> list.map(fn(entry) { stored_key(entry.1) })
 }
 
 fn indexed(
@@ -1002,7 +1024,7 @@ pub fn queue_page_for(
         |> take_allowed(store, open, validator, limit, [])
     }
   })
-  |> list.map(keys.stored)
+  |> list.map(stored_key)
 }
 
 /// One held set's queue, read a chunk at a time.
@@ -1155,7 +1177,7 @@ pub fn review_queue(store: Store) -> List(keys.Key) {
       }
     })
   })
-  |> list.map(keys.stored)
+  |> list.map(stored_key)
 }
 
 /// `review_queue` of one point, by id, at most `limit` (every one when
@@ -1178,7 +1200,7 @@ pub fn review_queue_of(
       }
     })
   })
-  |> list.map(keys.stored)
+  |> list.map(stored_key)
 }
 
 /// One page of occurrence ids, and where the next page starts.
@@ -1260,7 +1282,7 @@ fn paged(
   let shown = list.take(found, limit)
   let ids =
     list.filter_map(shown, fn(pair) { id_of(pair.0) })
-    |> list.map(keys.stored)
+    |> list.map(stored_key)
   case list.length(found) > limit, list.last(shown) {
     True, Ok(#(last, _)) -> Page(ids:, next: Some(Cursor(last)))
     _, _ -> Page(ids:, next: None)

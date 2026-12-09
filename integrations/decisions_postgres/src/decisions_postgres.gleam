@@ -346,18 +346,18 @@ fn in_transaction(
 /// - `new_id` is a UUID version 7 made on this node.
 pub fn port(store: Store) -> Port(Tx) {
   Port(
-    load: fn(tx: Tx, id) { load(store, tx.connection, id) },
+    load: fn(tx: Tx, id) { load(store, tx.connection, key.to_string(id)) },
     append: fn(tx: Tx, id, head, entries) {
-      append(tx.connection, id, head, entries)
+      append(tx.connection, key.to_string(id), head, entries)
     },
     waiting: fn(tx: Tx, point, subject) {
       waiting(tx.connection, point, subject)
     },
     schedule: fn(tx: Tx, point, occurrence, times) {
-      schedule(store, tx.connection, point, occurrence, times)
+      schedule(store, tx.connection, point, key.to_string(occurrence), times)
     },
     settled: fn(tx: Tx, point, occurrence) {
-      settled(store, tx.connection, point, occurrence)
+      settled(store, tx.connection, point, key.to_string(occurrence))
     },
     atomically: fn(tx: Tx, body) {
       atomically(tx.connection, fn(connection) { body(Tx(connection)) })
@@ -721,7 +721,7 @@ pub fn inspection() -> Inspection(Tx) {
       |> pog.returning(decode.at([0], decode.string))
       |> sql.run(tx.connection)
     },
-    head: fn(tx: Tx, id) { head_in(tx.connection, id) },
+    head: fn(tx: Tx, id) { head_in(tx.connection, key.to_string(id)) },
     wakes: fn(tx: Tx) {
       pog.query(
         "SELECT point, occurrence_id, decisions_ms(at) FROM decisions_wakes
@@ -1162,7 +1162,7 @@ pub type WakeJob {
 
 /// One point's wake handler, as `decisions.waker(desk)` returns it.
 pub type Waker =
-  #(String, fn(Tx, String) -> Result(Option(Timestamp), Refusal))
+  #(String, fn(Tx, Key) -> Result(Option(Timestamp), Refusal))
 
 /// The Grind worker that delivers wake-ups. Register it with
 /// `grind.with_worker` on every node that should deliver them, with the
@@ -1362,13 +1362,18 @@ fn deliver_one(
   input: WakeJob,
   last_attempt: Bool,
 ) -> WakeResult {
-  case list.key_find(wakers, input.point) {
-    Error(Nil) -> {
+  case list.key_find(wakers, input.point), key.from_store(input.occurrence) {
+    Error(Nil), _ -> {
       let reason = "no desk serves the point " <> input.point
       set_aside_wake(store, db, input, reason)
       WakeAside(reason)
     }
-    Ok(waker) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> {
+      set_aside_wake(store, db, input, reason)
+      WakeAside(reason)
+    }
+    Ok(waker), Ok(occurrence) -> {
       let outcome =
         pog.transaction(db, fn(tx) {
           use pending <- result.try(
@@ -1384,7 +1389,7 @@ fn deliver_one(
           case pending {
             [] -> Ok(NothingPending)
             [at, ..] ->
-              case sql.rescue(fn() { waker(Tx(tx), input.occurrence) }) {
+              case sql.rescue(fn() { waker(Tx(tx), occurrence) }) {
                 Error(raised) -> Error(WakeRaised(raised))
                 Ok(Ok(None)) -> {
                   use _ <- result.try(
@@ -2358,13 +2363,18 @@ fn notice_one(
   input: NoticeJob,
   last_attempt: Bool,
 ) -> NoticeResult {
-  case list.key_find(followers, input.point) {
-    Error(Nil) -> {
+  case list.key_find(followers, input.point), key.from_store(input.occurrence) {
+    Error(Nil), _ -> {
       let reason = "nothing follows the point " <> input.point
       set_aside_notice(store, db, input, reason)
       NoticeAside(reason)
     }
-    Ok(follow) -> {
+    // A corrupt row: its id is not a key.
+    _, Error(reason) -> {
+      set_aside_notice(store, db, input, reason)
+      NoticeAside(reason)
+    }
+    Ok(follow), Ok(occurrence) -> {
       let outcome =
         pog.transaction(db, fn(tx) {
           use pending <- result.try(
@@ -2376,7 +2386,7 @@ fn notice_one(
             NoticeLocked -> {
               // A follower that raises is an application failure.
               let followed = case
-                sql.rescue(fn() { follow(Tx(tx), key.stored(input.occurrence)) })
+                sql.rescue(fn() { follow(Tx(tx), occurrence) })
               {
                 Ok(followed) -> followed
                 Error(raised) ->

@@ -51,11 +51,12 @@ pub fn ids_are_not_reused_after_a_supervised_restart_test() {
 }
 
 fn recommend(desk, tx) {
+  let assert Ok(key) = decisions.new_key(desk, tx)
   case
     decisions.recommend_once(
       desk,
       tx,
-      key: decisions.new_key(desk, tx),
+      key:,
       expectation: decisions.expectation(
         trigger: vocabulary.Trigger("lab", "ids"),
         about: lab.ana,

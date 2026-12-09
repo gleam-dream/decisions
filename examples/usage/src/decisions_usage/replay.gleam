@@ -96,11 +96,12 @@ pub fn run() -> #(Replay, Replay) {
     let assert Ok(recommendation) = model.run(whole_fee("1"), context, sources)
     let assert Ok(decided) =
       memory.transaction(store, fn(tx: Tx) {
+        use key <- result.try(decisions.new_key(first_point.desk(), tx))
         use waiting <- result.try(
           decisions.recommend_once(
             first_point.desk(),
             tx,
-            key: decisions.new_key(first_point.desk(), tx),
+            key:,
             expectation: decisions.expectation(
               trigger: Trigger("line", fee),
               about: clinic.clinica_x,

@@ -25,7 +25,7 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
   let assert Ok(Nil) =
     memory.transaction(memory, fn(tx) {
       let port = memory.port()
-      let assert Ok(existing) = port.load(tx, key)
+      let assert Ok(existing) = port.load(tx, proposing.key_of(key))
       let assert Ok(now) = port.now(tx)
       let assert Ok(prior) =
         list.try_map(existing, entry.from_stored(_, wire.text()))
@@ -46,8 +46,8 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
         )
         Error(_) -> panic as "the events do not fold"
       }
-      let assert Ok(Nil) = port.append(tx, key, head, stored)
-      port.schedule(tx, point, key, wakes)
+      let assert Ok(Nil) = port.append(tx, proposing.key_of(key), head, stored)
+      port.schedule(tx, point, proposing.key_of(key), wakes)
     })
   Nil
 }

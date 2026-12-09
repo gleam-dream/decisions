@@ -366,7 +366,7 @@ fn drop_topic(state: State, subject: Subject(Change)) -> State {
 }
 
 fn change_decoder() -> decode.Decoder(Change) {
-  use occurrence <- decode.field("id", decode.string |> decode.map(key.stored))
+  use occurrence <- decode.field("id", key.decoder())
   use point <- decode.field("point", decode.string)
   use status <- decode.field("status", decode.string)
   use seq <- decode.field("seq", decode.int)

@@ -3,7 +3,11 @@
 //// one namespace across every point of a store. `decisions.key` builds
 //// one from text; an occurrence, a hand-over and a release give theirs.
 
+import gleam/dynamic/decode.{type Decoder}
+import gleam/int
+import gleam/result
 import gleam/string
+import json/blueprint/codec as blueprint
 
 /// The id of a record.
 pub opaque type Key {
@@ -41,10 +45,54 @@ pub fn to_string(key: Key) -> String {
   key.text
 }
 
-/// The key a store gave back or made (`new_id`, `waiting`, a queue's
-/// page): a store holds only keys the desk wrote, so it is not checked
-/// again.
-@internal
-pub fn stored(text: String) -> Key {
-  Key(text)
+/// Why a text is not a key, as one line.
+pub fn describe(error: KeyError) -> String {
+  case error {
+    EmptyKey -> "the key is empty"
+    KeyTooLong(bytes:) ->
+      "the key is "
+      <> int.to_string(bytes)
+      <> " bytes, over "
+      <> int.to_string(max_bytes)
+    KeyHoldsNul -> "the key holds U+0000"
+  }
 }
+
+/// The key a store gave back or made (`new_id`, `waiting`, a queue's
+/// page, a row), read once with `new`. A store holds only keys the desk
+/// wrote, so text that is not a key is a corrupt record; the error says
+/// which text and why.
+@internal
+pub fn from_store(text: String) -> Result(Key, String) {
+  new(text)
+  |> result.map_error(fn(error) {
+    "the store holds "
+    <> string.inspect(text)
+    <> " where a key belongs: "
+    <> describe(error)
+  })
+}
+
+/// Decodes a key written as text, refusing text that is not one.
+@internal
+pub fn decoder() -> Decoder(Key) {
+  use text <- decode.then(decode.string)
+  case new(text) {
+    Ok(key) -> decode.success(key)
+    Error(error) -> decode.failure(placeholder, describe(error))
+  }
+}
+
+/// A key as JSON text, refusing text that is not one.
+@internal
+pub fn codec() -> blueprint.Codec(Key) {
+  blueprint.try_map(
+    blueprint.string(),
+    decode: fn(text) { new(text) |> result.map_error(describe) },
+    encode: fn(key) { Ok(to_string(key)) },
+    placeholder:,
+  )
+}
+
+/// What a failed decode stands on; never a key anyone sees.
+const placeholder = Key("-")

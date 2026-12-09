@@ -155,10 +155,11 @@ pub fn main() -> Nil {
   let assert [vocabulary.Abstention(reason: "rate 1", ..)] = vocabulary.abstained(cascaded.explanation)
   let assert Ok(decisions.OnceRecommended(waiting)) =
     memory.transaction(store, fn(tx) {
+      use key <- result.try(decisions.new_key(desk, tx))
       decisions.recommend_once(
         desk,
         tx,
-        key: decisions.new_key(desk, tx),
+        key:,
         expectation: decisions.expectation(trigger: vocabulary.Trigger("message", "m1"), about: vocabulary.Subject("person", "ana"), recommend_by: decisions.Within(duration.hours(1))),
         proposal: decisions.proposal(context:, recommending: recommendation),
       )
@@ -212,10 +213,11 @@ pub fn main() -> Nil {
     )
   let assert Ok(decisions.OnceRecommended(planned)) =
     memory.transaction(store, fn(tx) {
+      use key <- result.try(decisions.new_key(plan_desk, tx))
       decisions.recommend_once(
         plan_desk,
         tx,
-        key: decisions.new_key(plan_desk, tx),
+        key:,
         expectation: decisions.expectation(trigger: vocabulary.Trigger("build", "b1"), about: vocabulary.Subject("service", "api"), recommend_by: decisions.Within(duration.hours(1))),
         proposal: decisions.proposal(context:, recommending: vocabulary.Recommendation(proposed, vocabulary.Rules("planner", "1"), vocabulary.RuleFired("plan"), [], vocabulary.no_reads)),
       )

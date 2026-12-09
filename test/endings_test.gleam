@@ -344,7 +344,7 @@ pub fn a_delegate_ended_before_it_began_returns_to_its_bundle_test() {
         at: replies.t0(),
         event: entry.Recommended(
           ..recommended,
-          parent: Some(vocabulary.ParentBundle("bundle-1")),
+          parent: Some(vocabulary.ParentBundle(proposing.key_of("bundle-1"))),
         ),
       ),
     ]

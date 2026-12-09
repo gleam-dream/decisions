@@ -164,7 +164,7 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, failed, [
+      port.append(_, kit.key_of(id), failed, [
         Stored(
           1,
           at,
@@ -184,7 +184,7 @@ pub fn a_failure_holding_a_nul_is_kept_on_the_head_test() {
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, gave_up, [Stored(3, at, "expired", "{}")]),
+      port.append(_, kit.key_of(id), gave_up, [Stored(3, at, "expired", "{}")]),
     )
   assert decisions_postgres.head(env.pool, kit.key_of(id)) == Ok(Some(gave_up))
 }

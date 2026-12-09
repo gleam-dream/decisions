@@ -12,6 +12,7 @@ import decisions/occurrence.{type Occurrence}
 import decisions/vocabulary.{
   type Manifest, type Parent, type Recommendation, type Subject, type Trigger,
 }
+import gleam/result
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 
@@ -77,7 +78,8 @@ pub fn recommend(
   tx: tx,
   proposed: Proposed(o),
 ) -> Result(Occurrence(o), Refusal) {
-  once(desk, tx, decisions.new_key(desk, tx), proposed)
+  use key <- result.try(decisions.new_key(desk, tx))
+  once(desk, tx, key, proposed)
 }
 
 /// `decisions.recommend_once` under `key`.

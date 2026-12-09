@@ -103,7 +103,7 @@ pub fn a_reader_never_sees_a_commit_in_part_test() {
     store.transaction(s, fn(tx) {
       port.append(
         tx,
-        "occ-x",
+        lab.key_of("occ-x"),
         head("p", port_types.Awaiting, ["s"], Some(1000)),
         [
           entry(1, "recommended"),
@@ -115,10 +115,10 @@ pub fn a_reader_never_sees_a_commit_in_part_test() {
     list.each(lab.numbers(2, 3001), fn(seq) {
       let assert Ok(Nil) =
         store.transaction(s, fn(tx) {
-          let assert Ok(_) = port.load(tx, "occ-x")
+          let assert Ok(_) = port.load(tx, lab.key_of("occ-x"))
           port.append(
             tx,
-            "occ-x",
+            lab.key_of("occ-x"),
             head("p", port_types.Awaiting, ["s"], Some(1000 + seq)),
             [entry(seq, "noted")],
           )
@@ -165,9 +165,14 @@ pub fn a_page_reader_does_not_skip_a_late_commit_test() {
       let assert Ok(Nil) =
         store.transaction(s, fn(tx) {
           let assert Ok(Nil) =
-            port.append(tx, "a", head("q", port_types.Released, [], None), [
-              entry(1, "recommended"),
-            ])
+            port.append(
+              tx,
+              lab.key_of("a"),
+              head("q", port_types.Released, [], None),
+              [
+                entry(1, "recommended"),
+              ],
+            )
           process.send(holding, Nil)
           let assert Ok(Nil) = process.receive(gate, 5000)
           Ok(Nil)
@@ -179,9 +184,14 @@ pub fn a_page_reader_does_not_skip_a_late_commit_test() {
   store.advance(s, duration.seconds(1))
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) {
-      port.append(tx, "b", head("q", port_types.Released, [], None), [
-        entry(1, "recommended"),
-      ])
+      port.append(
+        tx,
+        lab.key_of("b"),
+        head("q", port_types.Released, [], None),
+        [
+          entry(1, "recommended"),
+        ],
+      )
     })
   let page = store.settled_since(s, "q", since:, after: None, limit: 10)
   let points = store.occurrences_of(s, "q", after: None, limit: 10)
@@ -257,12 +267,12 @@ pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
   let assert Ok(Nil) =
     store.transaction(
       s,
-      port.schedule(_, "stuck", "s-1", [wire.from_milliseconds(1)]),
+      port.schedule(_, "stuck", lab.key_of("s-1"), [wire.from_milliseconds(1)]),
     )
   let assert Ok(Nil) =
     store.transaction(
       s,
-      port.schedule(_, "stuck", "s-2", [wire.from_milliseconds(2)]),
+      port.schedule(_, "stuck", lab.key_of("s-2"), [wire.from_milliseconds(2)]),
     )
   store.advance(s, duration.minutes(2))
   let tree =
@@ -354,7 +364,10 @@ pub fn a_wake_up_backing_off_is_not_taken_test() {
   let jobs = store.backlog(s)
   let wake = port_types.Wake("p", "o-1", wire.from_milliseconds(1))
   let assert Ok(Nil) =
-    store.transaction(s, store.port().schedule(_, "p", "o-1", [wake.at]))
+    store.transaction(
+      s,
+      store.port().schedule(_, "p", lab.key_of("o-1"), [wake.at]),
+    )
   let assert Ok(1) =
     store.transaction(s, fn(tx) { jobs.failed(tx, backlog.WakeJob(wake), "x") })
   assert store.transaction(s, fn(tx) { jobs.take_wake(tx, wake) }) == Ok(False)

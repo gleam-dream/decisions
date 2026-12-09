@@ -258,7 +258,12 @@ pub fn each_check_catches_its_broken_adapter_test() {
         store.Port(..p, load: fn(tx, id) {
           case p.load(tx, id) {
             Ok([]) ->
-              case string.starts_with(id, decisions.subject_lock_prefix) {
+              case
+                string.starts_with(
+                  decisions.key_to_string(id),
+                  decisions.subject_lock_prefix,
+                )
+              {
                 True -> {
                   let assert Ok(Nil) =
                     p.append(

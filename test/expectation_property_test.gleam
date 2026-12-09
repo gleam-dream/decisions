@@ -874,7 +874,7 @@ fn deliver_due(state: State) -> State {
     let key = wake.occurrence
     let now = now_for(state, key)
     let #(_, waker) = decisions.waker(desk())
-    case world.in_tx(state.w, waker(_, key)) {
+    case world.in_tx(state.w, waker(_, proposing.key_of(key))) {
       Ok(None) -> {
         let model = m(state, key)
         case lapsed(model, now) {

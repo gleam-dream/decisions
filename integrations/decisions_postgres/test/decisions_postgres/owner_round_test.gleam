@@ -126,7 +126,7 @@ pub fn expect_commits_with_the_application_row_and_job_test() {
   let kept = kit.tag("kept")
   let assert Ok(Nil) = receive(kept, True)
   let assert Ok(Some(head)) =
-    kit.within(env, decisions_postgres.inspection().head(_, kept))
+    kit.within(env, decisions_postgres.inspection().head(_, kit.key_of(kept)))
   assert head.status == store.Pending
   assert kit.effects_of(env.db, kept) == 1
   assert list.length(kit.jobs(env, "test.trigger")) == 1
@@ -140,12 +140,12 @@ pub fn expect_commits_with_the_application_row_and_job_test() {
       about:,
     ))
   let assert Ok([_]) =
-    kit.within(env, decisions_postgres.port(store).load(_, kept))
+    kit.within(env, decisions_postgres.port(store).load(_, kit.key_of(kept)))
   // Rolled back: no record, no row, no job.
   let dropped = kit.tag("dropped")
   let assert Error(_) = receive(dropped, False)
   let assert Ok(None) =
-    kit.within(env, decisions_postgres.inspection().head(_, dropped))
+    kit.within(env, decisions_postgres.inspection().head(_, kit.key_of(dropped)))
   assert kit.effects_of(env.db, dropped) == 0
   assert list.length(kit.jobs(env, "test.trigger")) == 1
 }
@@ -178,7 +178,7 @@ pub fn an_expected_key_superseded_is_refused_at_its_try_test() {
     kit.tx(env, decisions.happened(desk, _, "closed", about:))
   assert superseded.not_begun == [kit.key_of(key)]
   let port = decisions_postgres.port(store)
-  let assert Ok(before) = kit.within(env, port.load(_, key))
+  let assert Ok(before) = kit.within(env, port.load(_, kit.key_of(key)))
   let assert Error(decisions_postgres.Refused(decisions.EndedBefore(ending.Superseded(
     _,
   )))) =
@@ -188,7 +188,7 @@ pub fn an_expected_key_superseded_is_refused_at_its_try_test() {
       key:,
       proposal: kit.bare(kit.proposal(spec.name, about)),
     ))
-  let assert Ok(after) = kit.within(env, port.load(_, key))
+  let assert Ok(after) = kit.within(env, port.load(_, kit.key_of(key)))
   assert after == before
   assert kit.effects_of(env.db, key) == 0
   // It settled: one settlement notice, and the invariants hold.
@@ -317,7 +317,7 @@ pub fn refusing_keeps_refusals_and_store_classifications_test() {
   process.spawn_unlinked(fn() {
     let _ =
       decisions_postgres.transaction(env.pool, fn(tx) {
-        let _ = port.load(tx, decisions.key_to_string(made.id))
+        let _ = port.load(tx, made.id)
         let release = process.new_subject()
         process.send(holder, release)
         let _ = process.receive(release, 10_000)

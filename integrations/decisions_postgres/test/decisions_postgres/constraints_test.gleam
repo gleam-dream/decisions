@@ -35,7 +35,7 @@ fn first(env: kit.Env) -> String {
   let assert Ok(Nil) =
     kit.within(
       env,
-      port.append(_, id, head, [
+      port.append(_, kit.key_of(id), head, [
         Stored(
           1,
           wire.from_milliseconds(1_800_000_000_000),
@@ -105,7 +105,7 @@ fn append_head(env: kit.Env, id: String, head: store.Head) -> String {
   case
     kit.own(
       env,
-      port.append(_, id, head, [
+      port.append(_, kit.key_of(id), head, [
         Stored(1, at, "expected", "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}"),
       ]),
     )
@@ -180,7 +180,9 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
   let port = decisions_postgres.port(env.store)
   assert kit.own(
       env,
-      port.append(_, untriggered, pending, [Stored(1, at, "expected", "{}")]),
+      port.append(_, kit.key_of(untriggered), pending, [
+        Stored(1, at, "expected", "{}"),
+      ]),
     )
     == Error(
       decisions_postgres.OwnFailed(store.Conflict(

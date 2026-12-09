@@ -125,7 +125,7 @@ pub fn put(tx: Tx, key: String, value: String) -> Nil {
 /// The storage port over a `Memory`, inside a `transaction`.
 pub fn port() -> Port(Tx) {
   Port(
-    load: fn(tx: Tx, id) { Ok(stored_entries(tx.memory, id)) },
+    load: fn(tx: Tx, id) { Ok(stored_entries(tx.memory, key.to_string(id))) },
     append:,
     waiting: fn(tx: Tx, point, subject) {
       Ok(waiting(tx.memory, point, subject))
@@ -135,7 +135,9 @@ pub fn port() -> Port(Tx) {
       write_list(
         tx.memory,
         "notices",
-        list.append(notices(tx.memory), [Notice(point:, occurrence:)]),
+        list.append(notices(tx.memory), [
+          Notice(point:, occurrence: key.to_string(occurrence)),
+        ]),
         notice_to_json,
       )
       Ok(Nil)
@@ -167,7 +169,7 @@ pub fn inspection() -> Inspection(Tx) {
         |> list.map(fn(pair) { pair.0 }),
       )
     },
-    head: fn(tx: Tx, id) { Ok(head(tx.memory, id)) },
+    head: fn(tx: Tx, id) { Ok(head(tx.memory, key.to_string(id))) },
     wakes: fn(tx: Tx) { Ok(wakes(tx.memory)) },
     notices: fn(tx: Tx) { Ok(notices(tx.memory)) },
   )
@@ -225,7 +227,16 @@ fn stored_entries(memory: Memory, id: String) -> List(Stored) {
 /// Every record's head, in the order the records were first written.
 pub fn heads(memory: Memory) -> List(#(Key, Head)) {
   stored_heads(memory)
-  |> list.map(fn(pair) { #(key.stored(pair.0), pair.1) })
+  |> list.map(fn(pair) { #(stored_key(pair.0), pair.1) })
+}
+
+/// An id the memory holds, as a key. The port is given only keys, so text
+/// that is not one is a corrupt record, and a read of it fails loudly.
+fn stored_key(id: String) -> Key {
+  case key.from_store(id) {
+    Ok(found) -> found
+    Error(reason) -> panic as { "decisions/memory: " <> reason }
+  }
 }
 
 fn stored_heads(memory: Memory) -> List(#(String, Head)) {
@@ -346,10 +357,11 @@ pub fn tamper(memory: Memory, id: Key, seq: Int, text: String) -> Nil {
 
 fn append(
   tx: Tx,
-  id: String,
+  id: Key,
   head: Head,
   fresh: List(Stored),
 ) -> Result(Nil, StoreError) {
+  let id = key.to_string(id)
   let memory = tx.memory
   let held = stored_entries(memory, id)
   let last = list.length(held)
@@ -402,9 +414,10 @@ fn waiting(memory: Memory, point: String, subject: Subject) -> List(String) {
 fn schedule(
   tx: Tx,
   point: String,
-  occurrence: String,
+  occurrence: Key,
   at: List(Timestamp),
 ) -> Result(Nil, StoreError) {
+  let occurrence = key.to_string(occurrence)
   let others =
     list.filter(wakes(tx.memory), fn(wake) {
       wake.point != point || wake.occurrence != occurrence

@@ -111,13 +111,14 @@ pub fn invariants_hold(world: World, audits: List(testing.Audit(Tx))) -> Nil {
 pub fn deliver_due(
   world: World,
   wakers: List(
-    #(String, fn(Tx, String) -> Result(option.Option(Timestamp), Refusal)),
+    #(String, fn(Tx, Key) -> Result(option.Option(Timestamp), Refusal)),
   ),
 ) -> Int {
   let due = memory.take_due(world.db)
   list.each(due, fn(wake) {
     let assert Ok(waker) = list.key_find(wakers, wake.point)
-    case in_tx(world, waker(_, wake.occurrence)) {
+    let assert Ok(id) = key.new(wake.occurrence) as "a wake-up's id is a key"
+    case in_tx(world, waker(_, id)) {
       Ok(None) -> Nil
       Ok(Some(until)) -> memory.snooze(world.db, wake, until)
       Error(refusal) ->

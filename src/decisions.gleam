@@ -874,13 +874,17 @@ fn delegate_key(bundle: Key, item: String, n: Int) -> Key {
     keys.to_string(bundle) <> "/" <> escaped <> "/" <> int.to_string(n)
   case keys.new(readable) {
     Ok(key) -> key
-    Error(_) ->
-      keys.stored(
-        "hand-over:"
-        <> crypto.hash(crypto.Sha256, bit_array.from_string(readable))
-        |> bit_array.base16_encode
-        |> string.lowercase,
-      )
+    Error(_) -> {
+      // 74 bytes of ASCII: always a key.
+      let assert Ok(key) =
+        keys.new(
+          "hand-over:"
+          <> crypto.hash(crypto.Sha256, bit_array.from_string(readable))
+          |> bit_array.base16_encode
+          |> string.lowercase,
+        )
+      key
+    }
   }
 }
 
@@ -1007,7 +1011,7 @@ pub fn take(
   ))
   let trigger =
     vocabulary.Trigger(kind: hand_over_kind, id: keys.to_string(hand_over.key))
-  let parent = vocabulary.ParentBundle(keys.to_string(hand_over.bundle))
+  let parent = vocabulary.ParentBundle(hand_over.bundle)
   let key = hand_over.key
   use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
@@ -1077,7 +1081,7 @@ pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
       }
       let sent = fn(outcome) {
         Some(Return(
-          bundle: keys.stored(bundle),
+          bundle:,
           key: current.id,
           from: current.point,
           by:,
@@ -1362,7 +1366,7 @@ pub type Refusal {
   /// occurrence, which only `take` recommends. `expect`, `attempt`,
   /// `settle` and `withdraw_expectation` refuse a delegate occurrence's key
   /// the same way: it belongs to its hand-over.
-  ReservedParent(bundle: String)
+  ReservedParent(bundle: Key)
   /// `recommend_once` or `settle` was given reads
   /// that give one read two contents: on the recommendation, across it and
   /// the reads of the cascade stages that abstained before it, or on the
@@ -1618,7 +1622,8 @@ pub fn describe(refusal: Refusal) -> String {
     ContradictoryReads(two:) ->
       "the reads give " <> two.name <> "(" <> two.argument <> ") two contents"
     ReservedParent(bundle:) ->
-      "only a hand-over hangs an occurrence from the bundle " <> bundle
+      "only a hand-over hangs an occurrence from the bundle "
+      <> keys.to_string(bundle)
     EndedBefore(cause:) ->
       "ended before it was recommended: " <> ending.describe(cause)
     NotExpected -> "nothing is expected under this key"
@@ -1654,9 +1659,15 @@ pub fn key(text: String) -> Result(Key, KeyError) {
 }
 
 /// A fresh key from the store (`new_id`), for a recommendation no trigger
-/// names twice.
-pub fn new_key(desk: Desk(o, k, tx), tx: tx) -> Key {
-  keys.stored(desk.port.new_id(tx))
+/// names twice. An id that is not a key is a corrupt store: `Unreadable`.
+pub fn new_key(desk: Desk(o, k, tx), tx: tx) -> Result(Key, Refusal) {
+  stored_key(desk.port.new_id(tx))
+}
+
+/// An id a store gave back, read once as a key: one that is not a key is
+/// a corrupt record, `Unreadable`.
+fn stored_key(id: String) -> Result(Key, Refusal) {
+  keys.from_store(id) |> result.map_error(Unreadable)
 }
 
 /// The key as text, as a store keeps it.
@@ -1841,17 +1852,16 @@ fn write_pending(
       {
         use Nil <- result.try(desk.port.append(
           tx,
-          keys.to_string(key),
+          key,
           occurrence.pending_head(pending),
           stored,
         ))
         use Nil <- result.try(case option.unwrap(was, []) == wakes {
           True -> Ok(Nil)
-          False ->
-            desk.port.schedule(tx, desk.point.name, keys.to_string(key), wakes)
+          False -> desk.port.schedule(tx, desk.point.name, key, wakes)
         })
         case ends {
-          True -> desk.port.settled(tx, desk.point.name, keys.to_string(key))
+          True -> desk.port.settled(tx, desk.point.name, key)
           False -> Ok(Nil)
         }
       }
@@ -3941,8 +3951,9 @@ pub fn happened(
         desk.port.waiting(tx, desk.point.name, subject)
         |> result.map_error(StoreFailed),
       )
+      use ids <- result.try(list.try_map(ids, stored_key))
       use done <- result.map(
-        list.try_fold(list.map(ids, keys.stored), none, fn(done, id) {
+        list.try_fold(ids, none, fn(done, id) {
           case supersede(desk, tx, id, event) {
             Error(StoreFailed(error)) -> Error(StoreFailed(error))
             Error(refusal) ->
@@ -3986,13 +3997,18 @@ pub const subject_lock_prefix = "decisions.subject-lock:"
 /// record would merely make `happened` about that subject wait for its
 /// transactions too. Matching 64 hex digits of a SHA-256 takes a choice,
 /// not an accident; the reserved prefix rules out the choice.
-pub fn subject_lock(point point: String, subject subject: Subject) -> String {
+pub fn subject_lock(point point: String, subject subject: Subject) -> Key {
   let part = fn(text) { int.to_string(string.byte_size(text)) <> ":" <> text }
   let body = part(point) <> part(subject.kind) <> part(subject.id)
-  subject_lock_prefix
-  <> crypto.hash(crypto.Sha256, bit_array.from_string(body))
-  |> bit_array.base16_encode
-  |> string.lowercase
+  // 87 bytes of ASCII: always a key.
+  let assert Ok(lock) =
+    keys.new(
+      subject_lock_prefix
+      <> crypto.hash(crypto.Sha256, bit_array.from_string(body))
+      |> bit_array.base16_encode
+      |> string.lowercase,
+    )
+  lock
 }
 
 type Superseding(o) {
@@ -4240,8 +4256,7 @@ pub fn recall(
       // occurrence of the application's, when the bundle settled before
       // its hand-over was ever taken.
       let its_delegate =
-        draft.occurrence.parent
-        == Some(vocabulary.ParentBundle(keys.to_string(recall.bundle)))
+        draft.occurrence.parent == Some(vocabulary.ParentBundle(recall.bundle))
       case its_delegate && is_supersedable(draft.occurrence.status) {
         True ->
           add(draft, entry.Expired(ending.Recalled))
@@ -4446,12 +4461,14 @@ fn first_decisive(
 /// The desk's `wake` with its output type erased, so one job handler can
 /// serve every point by name: `#(point name, handler)`. The handler
 /// returns `None` when the job is done, and `Some(until)` when it arrived
-/// early and must be delivered again at `until`.
+/// early and must be delivered again at `until`. A store hands its wake-up
+/// rows' ids as text; the adapter reads each as a key once, and a row
+/// whose id is not one is a corrupt record.
 pub fn waker(
   desk: Desk(o, k, tx),
-) -> #(String, fn(tx, String) -> Result(Option(Timestamp), Refusal)) {
+) -> #(String, fn(tx, Key) -> Result(Option(Timestamp), Refusal)) {
   #(desk.point.name, fn(tx, id) {
-    wake(desk, tx, keys.stored(id))
+    wake(desk, tx, id)
     |> result.map(fn(woken) {
       case woken {
         NotDue(until:) -> Some(until)
@@ -4555,7 +4572,7 @@ fn fetch(
   id: Key,
 ) -> Result(#(List(Entry(o)), Timestamp), Refusal) {
   use stored <- result.try(
-    desk.port.load(tx, keys.to_string(id)) |> result.map_error(StoreFailed),
+    desk.port.load(tx, id) |> result.map_error(StoreFailed),
   )
   use Nil <- result.try(case stored {
     [first, ..] ->
@@ -4694,21 +4711,14 @@ fn save(
   {
     use Nil <- result.try(case stored {
       [] -> Ok(Nil)
-      _ ->
-        port.append(
-          tx,
-          keys.to_string(current.id),
-          occurrence.head(current),
-          stored,
-        )
+      _ -> port.append(tx, current.id, occurrence.head(current), stored)
     })
     use Nil <- result.try(case wakes == draft.wakes {
       True -> Ok(Nil)
-      False ->
-        port.schedule(tx, desk.point.name, keys.to_string(current.id), wakes)
+      False -> port.schedule(tx, desk.point.name, current.id, wakes)
     })
     case settled && !draft.settled {
-      True -> port.settled(tx, desk.point.name, keys.to_string(current.id))
+      True -> port.settled(tx, desk.point.name, current.id)
       False -> Ok(Nil)
     }
   }
