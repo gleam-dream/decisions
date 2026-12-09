@@ -1,6 +1,6 @@
-// Control for call_recommend, a_key_as_text and build_a_key: a key made
-// from text or taken fresh, and a record begun with `recommend_once`, its
-// expectation beside the proposal.
+// Control for a_key_as_text and build_a_key: a key made from text or
+// taken fresh, and a record begun with `recommend_once`, its expectation
+// beside the proposal.
 import decisions
 import decisions_usage/first_point
 import gleam/result
