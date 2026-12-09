@@ -271,7 +271,8 @@ and the inspection's `head`: call `key.to_string` at the boundary. The
 rows it hands back keep the id as text (`waiting`, `new_id`, the
 inspection's `occurrences`, `Wake`, `Notice`); the core reads each once
 with `decisions/key.from_store`, and one that is not a key is a corrupt
-record. `decisions/key.stored` is gone. `decisions.Supersession` gains
+record. `decisions/key.stored` is gone. `decisions.ToRelease.key`, the
+release's idempotency key, is `release_key`, as on `Released`. `decisions.Supersession` gains
 `corrupt: List(String)`: the ids `waiting` returned that are not keys, as
 the store holds them; `happened` reports them and supersedes the others.
 

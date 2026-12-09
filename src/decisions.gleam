@@ -623,10 +623,19 @@ pub type Guard(tx) =
   fn(tx, Subject) -> Result(List(Ref), Stop)
 
 /// What the release check sees: the output about to be released, who it
-/// is about, the context it was recommended from, and the release's key.
-/// It is a plain value; no executor accepts it.
+/// is about, the context it was recommended from, and the release's
+/// idempotency key. It is a plain value; no executor accepts it.
 pub type ToRelease(output) {
-  ToRelease(output: output, subject: Subject, context: Manifest, key: String)
+  ToRelease(
+    output: output,
+    subject: Subject,
+    context: Manifest,
+    /// A stable key for the outside effect: the idempotency key a
+    /// provider is sent and the cause a command log cites. An uncertain
+    /// outcome is settled by looking the effect up by this key. (A
+    /// record's key is `Key`.)
+    release_key: String,
+  )
 }
 
 /// A final output being released. Only the desk constructs one, for one
@@ -5246,7 +5255,7 @@ fn release(
               output: final,
               subject: current.subject,
               context: current.context,
-              key:,
+              release_key: key,
             ),
           ))
           // Built for this release attempt only, after the guard and the
