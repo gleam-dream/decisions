@@ -21,12 +21,13 @@ The core is released to Hex: pushing a signed `v<version>` tag on the version
 bump's merge commit runs `.github/workflows/release.yml`, which stages the
 release on hex.pm for a maintainer's approval (staged publishing is on). The
 integrations are released as Git tags of this
-repository, not on Hex. The released ones are `decisions_otp-v0.6.0`,
-`decisions_postgres-v0.7.0` and `decisions_fabric-v0.3.0`, which require
-core 0.6, and before them `decisions_otp-v0.5.0`,
+repository, not on Hex. The released ones are `decisions_otp-v0.7.0`,
+`decisions_postgres-v0.8.0` and `decisions_fabric-v0.4.0`, which require
+core 0.7; before them `decisions_otp-v0.6.0`, `decisions_postgres-v0.7.0`
+and `decisions_fabric-v0.3.0` for core 0.6, and `decisions_otp-v0.5.0`,
 `decisions_postgres-v0.6.0` and `decisions_fabric-v0.2.0` for core 0.5.
 Each integration requires the published core by its Hex range
-(`decisions = ">= 0.6.0 and < 0.7.0"`), and its tests run against that
+(`decisions = ">= 0.7.0 and < 0.8.0"`), and its tests run against that
 release. When a change to an integration needs an unreleased core, the
 integration depends on the working-tree core (`decisions = { path = "../.." }`)
 until the core is published, and its release commit puts the Hex range back.

@@ -12,10 +12,9 @@ content, kept as evidence, and a recommendation whose explanation names the
 run. The recommendation then replays exactly, from the decisions record
 alone, after Fabric no longer retains the run.
 
-> **Breaking:** decisions_fabric 0.3.0 requires decisions 0.6.
-> `recommendation` is replaced by `outcome`, which answers the try's
-> `decisions.Outcome`. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#decisions_fabric).
+> **Breaking:** decisions_fabric 0.4.0 requires decisions 0.7. Its own API
+> is unchanged from 0.3.0. See the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
 
 ## Install
 
@@ -23,9 +22,9 @@ alone, after Fabric no longer retains the run.
 
 ```toml
 [dependencies]
-decisions = ">= 0.6.0 and < 0.7.0"
+decisions = ">= 0.7.0 and < 0.8.0"
 fabric = ">= 0.8.1 and < 0.9.0"
-decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.3.0", path = "integrations/decisions_fabric" }
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.4.0", path = "integrations/decisions_fabric" }
 ```
 
 ## The module
