@@ -142,13 +142,18 @@ may reach it twice (two deliveries holding one try number); a `Made` never
 does. An event that must not be lost belongs in the point's settlement
 follower.
 
-Three settings join `Triggers`, each defaulting to 0.6's behaviour:
+Four settings join `Triggers`, each defaulting to 0.6's behaviour:
 `with_backoff(triggers, fn(failures) -> Duration)` for the wait after a
-failed try (`trigger.default_backoff`: one second, doubled after each
-failure, at most 64), `with_redeliver_after(triggers, duration)` for the
-wait after a contended store's refusal (2 seconds), and
-`with_lease_replays(triggers, n)` for the replays of a delivery whose
-lease expired (10).
+failed try, uncounted (`trigger.default_backoff`: one second, doubled
+after each failure, at most 64); `with_attempt_backoff(triggers,
+fn(attempt) -> Duration)` for the wait before a counted attempt is
+retried (Grind's default retry delay); `with_redeliver_after(triggers,
+duration)` for the wait after a contended store's refusal (2 seconds);
+and `with_lease_replays(triggers, n)` for the replays of a delivery whose
+lease expired (10). A worker that piped `worker.with_retry_policy` onto
+`trigger.worker` sets `with_attempt_backoff` instead.
+
+`trigger.describe_refusal(refusal)` puts a `SubmitRefusal` in words.
 
 # Migrating to decisions 0.6
 

@@ -179,14 +179,12 @@ pub fn a_failed_try_is_delivered_again_until_the_tries_give_up_test() {
     grind.with_worker(
       config,
       trigger.worker(
-        triggers,
+        triggers
+          |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) }),
         desk:,
         try: fn(_) { fn(_) { decisions.Failed(down) } },
         observe: trigger.unobserved,
-      )
-        |> worker.with_retry_policy(fn(_, _) {
-          worker.RetryAfter(duration.milliseconds(50))
-        }),
+      ),
     )
   }
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
@@ -396,14 +394,12 @@ pub fn a_failed_abandon_at_the_snooze_limit_is_counted_test() {
     grind.with_worker(
       config,
       trigger.worker(
-        triggers,
+        triggers
+          |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) }),
         desk:,
         try: fn(_) { fn(_) { decisions.Failed(down) } },
         observe: trigger.unobserved,
-      )
-        |> worker.with_retry_policy(fn(_, _) {
-          worker.RetryAfter(duration.milliseconds(50))
-        }),
+      ),
     )
   }
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
@@ -545,14 +541,12 @@ fn failing_worker(triggers, desk) {
     grind.with_worker(
       config,
       trigger.worker(
-        triggers,
+        triggers
+          |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) }),
         desk:,
         try: fn(_) { fn(_) { decisions.Failed(down) } },
         observe: trigger.unobserved,
-      )
-        |> worker.with_retry_policy(fn(_, _) {
-          worker.RetryAfter(duration.milliseconds(50))
-        }),
+      ),
     )
   }
 }
@@ -646,14 +640,12 @@ pub fn a_try_that_keeps_raising_abandons_the_key_test() {
     grind.with_worker(
       config,
       trigger.worker(
-        triggers,
+        triggers
+          |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) }),
         desk:,
         try: fn(_) { fn(_) { panic as "the model client crashed" } },
         observe: trigger.unobserved,
-      )
-        |> worker.with_retry_policy(fn(_, _) {
-          worker.RetryAfter(duration.milliseconds(50))
-        }),
+      ),
     )
   }
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
@@ -1303,4 +1295,59 @@ pub fn the_observer_sees_the_key_before_the_snooze_limit_abandons_it_test() {
     ..,
   )) = standing(env, desk, "k-obs-first")
   kit.check(env, [desk])
+}
+
+/// `with_attempt_backoff` sets the wait before a counted attempt is
+/// retried, handed the attempt that failed: a try that raises on each of
+/// three attempts is retried after 1 and 2, and the last abandons the key.
+pub fn with_attempt_backoff_sets_the_wait_between_counted_attempts_test() {
+  let #(name, store) = kit.store()
+  let spec =
+    kit.Spec(..kit.spec("trigger_attempt_backoff"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let asked = process.new_subject()
+  let triggers =
+    trigger.new(grind.named(name))
+    |> trigger.with_attempts(3)
+    |> trigger.with_attempt_backoff(fn(attempt) {
+      process.send(asked, attempt)
+      duration.milliseconds(-5)
+    })
+  let configure = fn(config) {
+    grind.with_worker(
+      config,
+      trigger.worker(
+        triggers,
+        desk:,
+        try: fn(_) { fn(_) { panic as "the model is down" } },
+        observe: trigger.unobserved,
+      ),
+    )
+  }
+  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-attempt-backoff")
+  let assert [#("business_failed", 3)] =
+    kit.finished_jobs(env, trigger.worker_id(desk))
+  assert process.receive(asked, 0) == Ok(1)
+  assert process.receive(asked, 0) == Ok(2)
+  assert process.receive(asked, 0) == Error(Nil)
+  let assert decisions.NotBegun(occurrence.Pending(
+    ended: Some(ending.Abandoned(_)),
+    ..,
+  )) = standing(env, desk, "k-attempt-backoff")
+  kit.check(env, [desk])
+}
+
+/// `describe_refusal` puts each refusal in words.
+pub fn describe_refusal_says_each_refusal_test() {
+  assert trigger.describe_refusal(trigger.Refused(decisions.NotExpected))
+    == decisions.describe(decisions.NotExpected)
+  assert trigger.describe_refusal(trigger.JobRefused("an id already used"))
+    == "Grind refused the trigger's job: an id already used"
+  assert trigger.describe_refusal(trigger.TriesAboveSnoozeLimit(
+      tries: 5,
+      limit: 2,
+    ))
+    == "the expectation allows 5 tries, more than one above the triggers' snooze limit of 2"
 }

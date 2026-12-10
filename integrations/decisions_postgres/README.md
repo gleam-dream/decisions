@@ -285,8 +285,10 @@ Grind's pool. A key recommended or ended ends the job succeeded. A try that
 failed is delivered again without counting, after `with_backoff`'s wait
 for the failures so far (`trigger.default_backoff` unless set: one second
 after the first failure and doubled after each, at most 64), until the
-expectation's tries give the key up. A try that raised is a counted attempt, retried with
-Grind's backoff; on the last (`with_attempts`, 20 unless set) the key is
+expectation's tries give the key up. A try that raised is a counted attempt, retried
+after `with_attempt_backoff`'s wait for the attempt that failed (Grind's
+default retry delay unless set; set it here, not with
+`worker.with_retry_policy`); on the last (`with_attempts`, 20 unless set) the key is
 abandoned with `decisions.abandon` (`"set aside: " <> reason`) and the job
 ends failed, so the
 expectation ends now, with its notice. A refusal is acted on by
@@ -314,7 +316,8 @@ Grind's own transaction.
 `submit`'s refusal is its own type, so a transaction that also writes the
 application's rows runs it in `transaction_with`: a desk refusal is the
 library's (`Desk`), the snooze-limit and job refusals the application's
-(`Own`), and either rolls everything back.
+(`Own`), and either rolls everything back. `trigger.describe_refusal`
+puts any of them in words.
 
 ```gleam
 decisions_postgres.transaction_with(pool, fn(tx) {

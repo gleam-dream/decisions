@@ -36,6 +36,7 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/time/duration.{type Duration}
 import grind
@@ -56,6 +57,7 @@ pub opaque type Triggers {
     attempts: Int,
     snooze_limit: Int,
     backoff: fn(Int) -> Duration,
+    attempt_backoff: Option(fn(Int) -> Duration),
     redeliver_after: Duration,
     lease_replays: Int,
   )
@@ -73,6 +75,7 @@ pub fn new(jobs: grind.Grind) -> Triggers {
     attempts: 20,
     snooze_limit: 1000,
     backoff: default_backoff,
+    attempt_backoff: None,
     redeliver_after: duration.seconds(2),
     lease_replays: 10,
   )
@@ -90,6 +93,25 @@ pub fn with_backoff(
   backoff: fn(Int) -> Duration,
 ) -> Triggers {
   Triggers(..triggers, backoff:)
+}
+
+/// How long a counted attempt waits before it is retried, given the
+/// attempt that just failed (from 1): a try that raised, a refusal
+/// `decisions.handling` says `Backoff` for, an abandon the store refused.
+/// Unless set, Grind's default: 15 seconds after the first, doubled after
+/// each, at most a day, plus up to 10% jitter (`worker.default_backoff`).
+/// `worker` applies it as the Grind worker's retry policy; it is not
+/// consulted after the last attempt (`with_attempts`). A negative duration
+/// is no wait, and Grind caps a wait at its own limit.
+///
+/// Two waits, then: `with_backoff` before a failed try is delivered
+/// again, uncounted, and `with_attempt_backoff` before a counted attempt
+/// is retried.
+pub fn with_attempt_backoff(
+  triggers: Triggers,
+  backoff: fn(Int) -> Duration,
+) -> Triggers {
+  Triggers(..triggers, attempt_backoff: Some(backoff))
 }
 
 /// One second after the first failed try, doubled after each, at most 64.
@@ -160,6 +182,19 @@ pub type SubmitRefusal {
   /// or belongs to another database or schema than the triggers' Grind).
   /// Grind's reason. Nothing was written; roll the transaction back.
   JobRefused(reason: String)
+}
+
+/// `refusal` in words, for a log or an error message.
+pub fn describe_refusal(refusal: SubmitRefusal) -> String {
+  case refusal {
+    Refused(refusal) -> decisions.describe(refusal)
+    TriesAboveSnoozeLimit(tries:, limit:) ->
+      "the expectation allows "
+      <> int.to_string(tries)
+      <> " tries, more than one above the triggers' snooze limit of "
+      <> int.to_string(limit)
+    JobRefused(reason) -> "Grind refused the trigger's job: " <> reason
+  }
 }
 
 /// The Grind job `submit` admits for a trigger: its payload, and, when
@@ -341,8 +376,8 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 ///   after each, at most 64, unless set), and not counted; the
 ///   expectation's tries end the key, given up with the last failure, and
 ///   the delivery after that succeeds.
-/// - The try raised: the attempt is counted and retried with Grind's
-///   backoff (the registered worker's retry policy).
+/// - The try raised: the attempt is counted and retried after
+///   `with_attempt_backoff`'s wait (Grind's default unless set).
 /// - A refusal is acted on by `decisions.handling`: `Redeliver` snoozes
 ///   the job for `with_redeliver_after` (2 seconds unless set) without
 ///   counting; `Backoff` counts; `Drop`
@@ -375,6 +410,25 @@ pub fn worker(
     deliver(triggers, desk, try, observe, context, submitted)
   })
   |> decisions_postgres.with_settlement(fn(tx, job) { settle(desk, tx, job) })
+  |> retrying(triggers.attempt_backoff)
+}
+
+/// Grind's default retry policy, unless `with_attempt_backoff` set one.
+fn retrying(
+  worker: worker.Worker(Submitted, String, String),
+  backoff: Option(fn(Int) -> Duration),
+) -> worker.Worker(Submitted, String, String) {
+  case backoff {
+    None -> worker
+    Some(backoff) ->
+      worker.with_retry_policy(worker, fn(_error, attempt) {
+        let wait = backoff(attempt)
+        worker.RetryAfter(case duration.compare(wait, duration.seconds(0)) {
+          order.Lt -> duration.seconds(0)
+          _ -> wait
+        })
+      })
+  }
 }
 
 /// For `worker`'s `observe`, when the application observes nothing.
