@@ -162,13 +162,15 @@ pub fn with_attempts(triggers: Triggers, attempts: Int) -> Triggers {
 /// set, at least 1. Each is a Grind snooze, which uses no attempt. It
 /// bounds how long one job keeps a key's work going: `submit` refuses an
 /// expectation with more than one try above the limit, so failed tries
-/// alone never reach it.
+/// alone may reach it but never abandon a key: the last try's failure ends
+/// the key given up, without a snooze.
 ///
 /// Failed tries and a contended store share the limit. With 100 tries and
 /// a limit of 100, 98 failed tries and 2 redeliveries for a busy store
-/// reach it: try 99 fails, and the key is abandoned with "delivered again
-/// 100 times without an outcome" instead of running try 100 and being given
-/// up. Leave the limit headroom above the tries for the contention you
+/// reach it. Try 99 still runs: if it succeeds, the key is recommended; if
+/// it fails, the job would be snoozed again, so the key is abandoned with
+/// "delivered again 100 times without an outcome" instead of running try
+/// 100 and being given up. Leave the limit headroom above the tries for the contention you
 /// expect; the default of 1 000 leaves most expectations plenty.
 pub fn with_snooze_limit(triggers: Triggers, limit: Int) -> Triggers {
   Triggers(..triggers, snooze_limit: int.max(1, limit))
