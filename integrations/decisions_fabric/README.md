@@ -12,9 +12,12 @@ content, kept as evidence, and a recommendation whose explanation names the
 run. The recommendation then replays exactly, from the decisions record
 alone, after Fabric no longer retains the run.
 
-> **Breaking:** decisions_fabric 0.4.0 requires decisions 0.7. Its own API
-> is unchanged from 0.3.0. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
+> **Breaking:** decisions_fabric 0.5.0 requires Fabric 0.9. Its own API is
+> unchanged from 0.4.0. Fabric 0.9 sends a string tool output to the model as
+> its text, while the evidence keeps the read's JSON, as before: decode a read's
+> content with the tool's output codec to compare it with what the model saw.
+> See Fabric's
+> [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#a-string-tool-output-reaches-the-model-as-text).
 
 ## Install
 
@@ -23,8 +26,8 @@ alone, after Fabric no longer retains the run.
 ```toml
 [dependencies]
 decisions = ">= 0.7.0 and < 0.8.0"
-fabric = ">= 0.8.1 and < 0.9.0"
-decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.4.0", path = "integrations/decisions_fabric" }
+fabric = ">= 0.9.0 and < 0.10.0"
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.5.0", path = "integrations/decisions_fabric" }
 ```
 
 ## The module
