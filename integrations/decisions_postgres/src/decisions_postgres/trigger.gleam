@@ -124,8 +124,10 @@ pub fn default_backoff(failures: Int) -> Duration {
 /// How long a trigger waits before it is delivered again after a refusal
 /// `decisions.handling` says `Redeliver` for (a contended or unavailable
 /// store); 2 seconds unless set. It is a Grind snooze, counted against
-/// `with_snooze_limit`, never against the job's attempts. It has its own
-/// setting because contention passes on its own, unlike a failing model.
+/// `with_snooze_limit`, never against the job's attempts, so a store that
+/// stays contended spends the snoozes the expectation's failed tries
+/// would use too. It has its own setting because contention passes on its
+/// own, unlike a failing model.
 pub fn with_redeliver_after(triggers: Triggers, wait: Duration) -> Triggers {
   Triggers(..triggers, redeliver_after: wait)
 }
@@ -158,8 +160,18 @@ pub fn with_attempts(triggers: Triggers, attempts: Int) -> Triggers {
 /// outcome (a failed try with tries left, a store that stays contended or
 /// unavailable) before it is set aside and its key abandoned; 1 000 unless
 /// set, at least 1. Each is a Grind snooze, which uses no attempt. It
-/// bounds how long one job keeps a key's work going, not the key's tries:
-/// `submit` refuses an expectation with more than one try above the limit.
+/// bounds how long one job keeps a key's work going: `submit` refuses an
+/// expectation with more than one try above the limit, so failed tries
+/// alone may reach it but never abandon a key: the last try's failure ends
+/// the key given up, without a snooze.
+///
+/// Failed tries and a contended store share the limit. With 100 tries and
+/// a limit of 100, 98 failed tries and 2 redeliveries for a busy store
+/// reach it. Try 99 still runs: if it succeeds, the key is recommended; if
+/// it fails, the job would be snoozed again, so the key is abandoned with
+/// "delivered again 100 times without an outcome" instead of running try
+/// 100 and being given up. Leave the limit headroom above the tries for the contention you
+/// expect; the default of 1 000 leaves most expectations plenty.
 pub fn with_snooze_limit(triggers: Triggers, limit: Int) -> Triggers {
   Triggers(..triggers, snooze_limit: int.max(1, limit))
 }
@@ -247,7 +259,10 @@ pub fn worker_id(desk: Desk(o, k, Tx)) -> String {
 /// commits once the caller's transaction rolls back: its failed tries
 /// would reach the limit, and the key would end abandoned instead of given
 /// up. The last try's failure ends the key without a delivery again, so
-/// one try above the limit is admitted. A key already expected answers
+/// one try above the limit is admitted. Redeliveries for a contended
+/// store count toward the same limit, so a key admitted this close to it
+/// can still be abandoned before its last try (`with_snooze_limit`). A key
+/// already expected answers
 /// where it stands, as below, even after the limit was lowered.
 ///
 /// Safe to repeat: a key already expected, recommended or ended gets no

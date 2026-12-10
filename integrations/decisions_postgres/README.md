@@ -307,9 +307,13 @@ refuses an expectation whose tries exceed that limit by more than one (the
 last try's failure ends the key without a snooze),
 `TriesAboveSnoozeLimit(tries:, limit:)`, for a key newly expected (a repeat
 answers where the key stands), and nothing commits once the transaction
-rolls back, so failed tries alone never reach the limit. Redeliveries for
-a contended or unavailable store share it, and can bring a key to it
-before its tries give up. `submit` answers a desk refusal as
+rolls back, so failed tries alone never abandon a key: they may reach the
+limit, but the last try's failure ends the key given up without a snooze.
+Redeliveries for a contended or unavailable store share the limit, and can
+bring a key to it before its tries give up. The next delivery still runs
+its try; if that try fails with tries left, the job would be snoozed again,
+so the key ends abandoned, not given up, and its remaining tries never run. Leave the limit headroom above the tries for the
+contention you expect. `submit` answers a desk refusal as
 `Refused(refusal)`. A delivery whose lease keeps expiring is replayed `with_lease_replays`
 times (10 unless set), and then Grind's settlement abandons the key in
 Grind's own transaction.
