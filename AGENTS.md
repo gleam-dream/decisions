@@ -22,8 +22,9 @@ bump's merge commit runs `.github/workflows/release.yml`, which stages the
 release on hex.pm for a maintainer's approval (staged publishing is on). The
 integrations are released as Git tags of this
 repository, not on Hex. The released ones are `decisions_otp-v0.7.0`,
-`decisions_postgres-v0.8.0` and `decisions_fabric-v0.4.0`, which require
-core 0.7; before them `decisions_otp-v0.6.0`, `decisions_postgres-v0.7.0`
+`decisions_postgres-v0.8.0` and `decisions_fabric-v0.5.0`, which require
+core 0.7 (`decisions_fabric-v0.5.0` also Fabric 0.9, and `decisions_fabric-v0.4.0`
+Fabric 0.8); before them `decisions_otp-v0.6.0`, `decisions_postgres-v0.7.0`
 and `decisions_fabric-v0.3.0` for core 0.6, and `decisions_otp-v0.5.0`,
 `decisions_postgres-v0.6.0` and `decisions_fabric-v0.2.0` for core 0.5.
 Each integration requires the published core by its Hex range

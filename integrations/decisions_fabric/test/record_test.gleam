@@ -86,7 +86,10 @@ pub fn evidence_is_kept_once_and_outlives_the_run_test() {
     vocabulary.received(first.recommendation.reads)
   let assert Ok(acme_content) = resolve(acme_read)
   let assert Ok(beta_content) = resolve(beta_read)
-  assert first.recommendation.output == acme_content <> "|" <> beta_content
+  // The evidence keeps each read's JSON; the model received a string's text.
+  let assert Ok(acme_text) = codec.decode_json(codec.string(), acme_content)
+  let assert Ok(beta_text) = codec.decode_json(codec.string(), beta_content)
+  assert first.recommendation.output == acme_text <> "|" <> beta_text
   assert acme_read.revision == model.digest(acme_content)
 }
 
