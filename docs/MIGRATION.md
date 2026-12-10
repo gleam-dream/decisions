@@ -2,7 +2,9 @@
 
 decisions 0.7.0 is a breaking release, and the integrations that ship with
 it are too. `decisions.work` says whether the delivery ran the key's try
-(ADR-0102). The integrations expose the core's types, so each accepts only
+(ADR-0102), and `decisions_postgres/trigger` lets the application name its
+Grind job and observe each delivery (ADR-0102). The integrations expose the
+core's types, so each accepts only
 core 0.7. The stored record is unchanged: 0.7 reads what 0.6 wrote, and
 `decisions_postgres` adds no migration.
 
@@ -81,6 +83,54 @@ let work = fn(submitted: backlog.Submitted) {
   runtime.handled(worked)
 }
 ```
+
+### decisions_postgres: the trigger's job and its observer
+
+`trigger.submit` takes the job to admit, `job:`, in place of `payload:`.
+`trigger.job(payload)` builds it; `trigger.with_job_id(job, id)` gives the
+Grind job the application's id and `trigger.with_correlation(job,
+correlation)` its correlation, which the worker's context carries
+(`worker.correlation`). A job Grind refuses as given (an empty id, an id
+already used for another job, a control character, a payload it cannot
+store) is refused with the new `SubmitRefusal` variant `JobRefused(reason)`,
+which 0.6 reported as `Refused(StoreFailed(Unavailable(..)))`; an
+exhaustive match over `SubmitRefusal` adds it.
+
+```gleam
+// Before
+trigger.submit(triggers, tx, desk, key:, expectation:, payload:)
+
+// After
+trigger.submit(triggers, tx, desk, key:, expectation:, job: trigger.job(payload))
+// or, naming the job and carrying the request's correlation:
+trigger.submit(triggers, tx, desk, key:, expectation:, job: trigger.job(payload)
+  |> trigger.with_job_id("refund:" <> order_id)
+  |> trigger.with_correlation(correlation))
+```
+
+`trigger.worker` takes `observe:`, handed the job's Grind context, its
+`Submitted` and `work`'s answer after each delivery `work` answered, so an
+application emits its own events for the try its delivery ran.
+`trigger.unobserved` observes nothing.
+
+```gleam
+// Before
+trigger.worker(triggers, desk:, try:)
+
+// After
+trigger.worker(triggers, desk:, try:, observe: trigger.unobserved)
+// or
+trigger.worker(triggers, desk:, try:, observe: fn(context, _submitted, worked) {
+  case worked {
+    decisions.Tried(standing: decisions.Recommended(occurrence), ..) ->
+      emit_recommended(occurrence, worker.correlation(context))
+    _ -> Nil
+  }
+})
+```
+
+An observer that raises fails the delivery as a raising try does: a
+counted attempt, and the next delivery finds the key as the try left it.
 
 # Migrating to decisions 0.6
 

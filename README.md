@@ -2441,8 +2441,8 @@ and returns the listener's process to monitor, and the listener reconnects when
 its connection drops. A client that must not miss a change also polls
 `queue.positions`. `decisions_postgres/trigger` admits a trigger with
 `submit`, which expects the key and admits its Grind job once, and works it
-with a Grind worker that runs `decisions.work`; a job given up abandons its
-key. See the [package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_postgres/README.md)
+with a Grind worker that runs `decisions.work` and hands the application
+each delivery's answer to observe; a job given up abandons its key. See the [package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_postgres/README.md)
 for the schema.
 
 ## A Fabric agent as the recommender

@@ -7,19 +7,24 @@
 //// aside abandons its key, with the reason, so the expectation ends now,
 //// with its notice, instead of lapsing silently at `recommend_by`.
 ////
+//// The application may name the Grind job and carry its correlation
+//// (`job`, `with_job_id`, `with_correlation`), and observe what each
+//// delivery's `work` answered (`worker`'s `observe`), to emit its own events
+//// for the try its delivery ran (ADR 0102).
+////
 //// ```gleam
 //// // Where the trigger arrives, in the transaction that learnt of it:
-//// trigger.submit(triggers, tx, desk, key:, expectation:, payload:)
+//// trigger.submit(triggers, tx, desk, key:, expectation:, job: trigger.job(payload))
 ////
 //// // On every node that works the point's triggers:
 //// grind.with_worker(config, trigger.worker(triggers, desk:, try: fn(submitted) {
 ////   isolated.try(..)  // or any fn(Attempt) -> Outcome(o)
-//// }))
+//// }, observe: trigger.unobserved))
 //// ```
 
 import decisions.{
   type Attempt, type Desk, type Expectation, type Key, type Outcome,
-  type Refusal, type Standing,
+  type Refusal, type Standing, type Worked,
 }
 import decisions/ending
 import decisions/store
@@ -30,12 +35,14 @@ import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/time/duration
 import grind
 import grind/abandoned.{type Abandoned}
-import grind/job
+import grind/job as grind_job
 import grind/worker
+import sinal/correlation.{type Correlation}
 
 /// Where triggers' jobs are admitted, how many counted attempts each
 /// gets and how many times each may be delivered again without an
@@ -96,6 +103,39 @@ pub type SubmitRefusal {
   /// abandon the key before its tries gave up. Refused for a key newly
   /// expected only; roll the transaction back, and nothing commits.
   TriesAboveSnoozeLimit(tries: Int, limit: Int)
+  /// Grind refused the job as given, which no retry changes: an empty job
+  /// id (`with_job_id`), an id already used for a different job, a control
+  /// character in the id or the correlation, or a payload Grind cannot
+  /// store. Grind's reason. Nothing was written; roll the transaction
+  /// back.
+  JobRefused(reason: String)
+}
+
+/// The Grind job `submit` admits for a trigger: its payload, and, when
+/// given, its id and correlation. Build it with `job`.
+pub opaque type Job {
+  Job(payload: String, id: Option(String), correlation: Option(Correlation))
+}
+
+/// A trigger's job carrying `payload`, which the worker hands the try as
+/// `Submitted.payload`. Grind generates its id receipt and its
+/// correlation unless `with_job_id` and `with_correlation` give them.
+pub fn job(payload: String) -> Job {
+  Job(payload:, id: None, correlation: None)
+}
+
+/// The Grind job's id (Grind's `job.with_id`), so the application can find
+/// the job again or reconcile a submit whose reply was lost. An id already
+/// used for a different job, or an empty one, is refused `JobRefused`.
+pub fn with_job_id(job: Job, id: String) -> Job {
+  Job(..job, id: Some(id))
+}
+
+/// The correlation the Grind job carries into its worker's context
+/// (`worker.correlation`) and every event Grind emits about it, so the
+/// application's own events about the trigger and its try share it.
+pub fn with_correlation(job: Job, correlation: Correlation) -> Job {
+  Job(..job, correlation: Some(correlation))
 }
 
 /// A trigger's job: the key the trigger is expected under, and the
@@ -111,8 +151,9 @@ pub fn worker_id(desk: Desk(o, k, Tx)) -> String {
 
 /// Admit a trigger for `desk`'s point, in the caller's transaction (the
 /// one that learnt of it), with `decisions.admit`: expect a recommendation
-/// under `key`, and admit the trigger's job with `payload` when the key is
-/// newly expected. Answers where the key stands.
+/// under `key`, and admit the trigger's `job` (`job(payload)`, with its id
+/// and correlation when given) when the key is newly expected. Answers
+/// where the key stands.
 ///
 /// An expectation whose tries exceed the snooze limit
 /// (`with_snooze_limit`) by more than one is refused
@@ -126,16 +167,18 @@ pub fn worker_id(desk: Desk(o, k, Tx)) -> String {
 /// Safe to repeat: a key already expected, recommended or ended gets no
 /// second job, and `expect` still applies an earlier deadline. A refusal
 /// of `expect` (`ExpectedOtherwise`, `KeyTaken`, ...) admits nothing. A job
-/// that cannot be admitted is refused `StoreFailed(Unavailable)`, so the
-/// expectation is not written either. A desk refusal comes back as
-/// `Refused(refusal)`: return it from the transaction to roll it back.
+/// Grind refuses as given is refused `JobRefused(reason)`; one that cannot
+/// be admitted for another reason (the database, Grind not running) is
+/// refused `Refused(StoreFailed(Unavailable))`. Either way the expectation
+/// is not written either. A desk refusal comes back as `Refused(refusal)`:
+/// return it from the transaction to roll it back.
 pub fn submit(
   triggers: Triggers,
   tx: Tx,
   desk: Desk(o, k, Tx),
   key key: Key,
   expectation expectation: Expectation,
-  payload payload: String,
+  job job: Job,
 ) -> Result(Standing(o), SubmitRefusal) {
   let tries = tries.count(decisions.expectation_tries(expectation))
   let limit = triggers.snooze_limit
@@ -147,18 +190,16 @@ pub fn submit(
       tries > limit + 1,
       Error(TriesAboveSnoozeLimit(tries:, limit:)),
     )
-    job.new(definition(triggers, desk, never_runs), Submitted(key:, payload:))
-    |> job.with_queue(triggers.queue)
+    grind_job.new(
+      definition(triggers, desk, never_runs),
+      Submitted(key:, payload: job.payload),
+    )
+    |> grind_job.with_queue(triggers.queue)
+    |> with_some(job.id, grind_job.with_id)
+    |> with_some(job.correlation, grind_job.with_correlation)
     |> grind.submit_in(triggers.jobs, decisions_postgres.connection(tx), _)
     |> result.replace(Nil)
-    |> result.map_error(fn(error) {
-      Refused(
-        decisions.StoreFailed(store.Unavailable(
-          "the trigger's job was not admitted: "
-          <> grind.describe_submit_error(error),
-        )),
-      )
-    })
+    |> result.map_error(not_admitted)
   })
   |> result.map_error(fn(error) {
     case error {
@@ -168,10 +209,52 @@ pub fn submit(
   })
 }
 
+fn with_some(
+  job: grind_job.Job(i, o, e),
+  value: Option(a),
+  set: fn(grind_job.Job(i, o, e), a) -> grind_job.Job(i, o, e),
+) -> grind_job.Job(i, o, e) {
+  case value {
+    Some(value) -> set(job, value)
+    None -> job
+  }
+}
+
+/// A job Grind refuses as given is the application's to fix; any other
+/// error is the store's, and may pass.
+fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
+  let reason = grind.describe_submit_error(error)
+  case error {
+    grind.EmptyJobId
+    | grind.IdConflict
+    | grind.InvalidInput(_)
+    | grind.PayloadTooLarge(..) -> JobRefused(reason)
+    _ ->
+      Refused(
+        decisions.StoreFailed(store.Unavailable(
+          "the trigger's job was not admitted: " <> reason,
+        )),
+      )
+  }
+}
+
 /// The Grind worker that works `desk`'s triggers. Register it with
 /// `grind.with_worker` on every node that should work them, with the
 /// `Triggers` that `submit` admits with. For each job, `try(submitted)`
 /// is the try `decisions.work` makes; it runs outside any transaction.
+///
+/// `observe` is handed what `work` answered for each delivery it answered,
+/// with the job's Grind context (its correlation, id and attempt) and the
+/// `Submitted`, after `work`'s transactions committed and before the job's
+/// response: `Tried(standing:, outcome:)` when this delivery ran the try,
+/// `Untried(standing:)` when the key was no longer open. The application
+/// emits its own events there, such as one for the recommendation its try
+/// made, with the occurrence's status and policy version, from `Tried`
+/// only. A delivery `work` refused is not observed. `unobserved` observes
+/// nothing. An observer that raises fails the delivery as a raising try
+/// does, a counted attempt; the next delivery finds the key as the try left
+/// it, `Untried` unless it is still open, so an event the observer did not
+/// emit is not offered again.
 ///
 /// - The key is recommended, or has ended (a try that abandoned it, a
 ///   newer event that superseded it, its `recommend_by` passed): the job
@@ -208,11 +291,21 @@ pub fn worker(
   triggers: Triggers,
   desk desk: Desk(o, k, Tx),
   try try: fn(Submitted) -> fn(Attempt) -> Outcome(o),
+  observe observe: fn(worker.Context, Submitted, Worked(o)) -> Nil,
 ) -> worker.Worker(Submitted, String, String) {
   definition(triggers, desk, fn(context, submitted) {
-    deliver(triggers, desk, try, context, submitted)
+    deliver(triggers, desk, try, observe, context, submitted)
   })
   |> decisions_postgres.with_settlement(fn(tx, job) { settle(desk, tx, job) })
+}
+
+/// For `worker`'s `observe`, when the application observes nothing.
+pub fn unobserved(
+  _context: worker.Context,
+  _submitted: Submitted,
+  _worked: Worked(o),
+) -> Nil {
+  Nil
 }
 
 fn definition(
@@ -273,6 +366,7 @@ fn deliver(
   triggers: Triggers,
   desk: Desk(o, k, Tx),
   try: fn(Submitted) -> fn(Attempt) -> Outcome(o),
+  observe: fn(worker.Context, Submitted, Worked(o)) -> Nil,
   context: worker.Context,
   submitted: Submitted,
 ) -> worker.Response(String, String) {
@@ -321,6 +415,29 @@ fn deliver(
         try: try(submitted),
       )
     })
+  // The observer runs after `work`'s transactions committed; one that
+  // raises is a counted attempt, as a raising try is.
+  let observed = case worked {
+    Ok(Ok(answer)) -> sql.rescue(fn() { observe(context, submitted, answer) })
+    _ -> Ok(Nil)
+  }
+  case observed {
+    Error(raised) -> {
+      let reason = "the observer raised: " <> raised
+      counted(desk, pool, submitted, reason:, failed: reason, last:)
+    }
+    Ok(Nil) -> respond(desk, pool, submitted, worked, again, last)
+  }
+}
+
+fn respond(
+  desk: Desk(o, k, Tx),
+  pool: decisions_postgres.Pool,
+  submitted: Submitted,
+  worked: Result(Result(Worked(o), Refusal), String),
+  again: fn(duration.Duration, String) -> worker.Response(String, String),
+  last: Bool,
+) -> worker.Response(String, String) {
   case result.map(worked, result.map(_, fn(worked) { worked.standing })) {
     Ok(Ok(decisions.Recommended(_))) -> worker.Succeeded("recommended")
     Ok(Ok(decisions.Ended(cause))) ->

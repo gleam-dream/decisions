@@ -227,14 +227,44 @@ trigger worked has an expectation and every expectation has its end:
 let triggers = trigger.new(grind.named(name)) // trigger.with_attempts(n)
 
 // Where the trigger arrives, in the transaction that learnt of it: expect
-// the key and admit its job, once.
-trigger.submit(triggers, tx, desk, key:, expectation:, payload:)
+// the key and admit its job, once. The job's id and correlation are
+// optional.
+trigger.submit(triggers, tx, desk, key:, expectation:, job: trigger.job(payload)
+  |> trigger.with_job_id("refund:" <> order_id)
+  |> trigger.with_correlation(correlation))
 
 // On every node that works the point's triggers, before Grind starts:
 grind.with_worker(config, trigger.worker(triggers, desk:, try: fn(submitted) {
   fn(attempt) { decisions.Recommend(..) } // or Failed, GaveUp, Abandon
-}))
+}, observe: trigger.unobserved))
 ```
+
+`trigger.job(payload)` is the job `submit` admits; `with_job_id` gives it
+Grind's job id (`job.with_id`), so the application can find the job again
+or reconcile a submit whose reply was lost, and `with_correlation` the
+correlation the job carries into its worker's context and Grind's events.
+A job Grind refuses as given (an empty id, an id already used for another
+job, a control character, a payload it cannot store) is refused
+`JobRefused(reason)`, and nothing commits.
+
+`observe` is handed what `decisions.work` answered for each delivery, with
+the job's Grind context and its `Submitted`, after `work`'s transactions
+committed. An application emits its own events there, only for the try its
+delivery ran:
+
+```gleam
+trigger.worker(triggers, desk:, try:, observe: fn(context, submitted, worked) {
+  case worked {
+    decisions.Tried(standing: decisions.Recommended(occurrence), ..) ->
+      emit_recommended(occurrence, worker.correlation(context))
+    _ -> Nil
+  }
+})
+```
+
+A delivery `work` refused is not observed. An observer that raises fails
+the delivery as a raising try does, a counted attempt; the next delivery
+finds the key as the try left it.
 
 The worker runs `decisions.work` for each job, with its transactions on
 Grind's pool. A key recommended or ended ends the job succeeded. A try that
@@ -266,17 +296,18 @@ and then Grind's settlement abandons the key in Grind's own transaction.
 
 `submit`'s refusal is its own type, so a transaction that also writes the
 application's rows runs it in `transaction_with`: a desk refusal is the
-library's (`Desk`), the snooze-limit refusal the application's (`Own`), and
-either rolls everything back.
+library's (`Desk`), the snooze-limit and job refusals the application's
+(`Own`), and either rolls everything back.
 
 ```gleam
 decisions_postgres.transaction_with(pool, fn(tx) {
   use standing <- result.try(
-    trigger.submit(triggers, tx, desk, key:, expectation:, payload:)
+    trigger.submit(triggers, tx, desk, key:, expectation:, job: trigger.job(payload))
     |> result.map_error(fn(refusal) {
       case refusal {
         trigger.Refused(refusal) -> decisions_postgres.Desk(refusal)
-        trigger.TriesAboveSnoozeLimit(..) -> decisions_postgres.Own(refusal)
+        trigger.TriesAboveSnoozeLimit(..) | trigger.JobRefused(..) ->
+          decisions_postgres.Own(refusal)
       }
     }),
   )
