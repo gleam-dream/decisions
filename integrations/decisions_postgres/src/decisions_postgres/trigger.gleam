@@ -438,7 +438,7 @@ fn respond(
   again: fn(duration.Duration, String) -> worker.Response(String, String),
   last: Bool,
 ) -> worker.Response(String, String) {
-  case result.map(worked, result.map(_, fn(worked) { worked.standing })) {
+  case result.map(worked, result.map(_, decisions.worked_standing)) {
     Ok(Ok(decisions.Recommended(_))) -> worker.Succeeded("recommended")
     Ok(Ok(decisions.Ended(cause))) ->
       worker.Succeeded("ended: " <> ending.describe(cause))

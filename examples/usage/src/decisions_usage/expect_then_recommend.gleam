@@ -74,10 +74,12 @@ pub type Classified {
 
 /// The classifier's job: `work` takes the key's try in one transaction,
 /// runs the classifier outside any transaction, and settles the try with
-/// what it answered in another. It answers `Tried(standing:, outcome:)`
-/// when this delivery ran the classifier, and `Untried(standing:)` when
-/// the key was no longer open: a key whose expectation ended answers
-/// `Untried(Ended(cause))`, and the classifier never runs. A failure with
+/// what it answered in another. It answers `Made(attempt:, occurrence:)`
+/// when this delivery's refund recommendation was written,
+/// `Tried(attempt:, outcome:, standing:)` for any other classification it
+/// ran, and `Untried(standing:)` when the key was no longer open: a key
+/// whose expectation ended answers `Untried(Ended(cause))`, and the
+/// classifier never runs. A failure with
 /// tries left leaves the key `Open` for the next delivery; the failure of
 /// the last ends it `GaveUp(failure)`. A line with nothing left to refund
 /// is abandoned: the key ends `Abandoned(reason)` and no failure is

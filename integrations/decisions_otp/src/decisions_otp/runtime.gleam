@@ -240,13 +240,13 @@ pub type Delivered {
 /// counting, so the expectation's tries bound the tries the runtime makes;
 /// a refusal is `DeskRefused`, handled as `decisions.handling` says. A
 /// worker that acts on its own try (an event for the recommendation it
-/// made) matches `Tried` before handing the answer here.
+/// made) matches `Made` before handing the answer here.
 pub fn handled(
   worked: Result(Worked(o), Refusal),
 ) -> Result(Delivered, HandlerFailure) {
   case worked {
     Ok(worked) ->
-      case worked.standing {
+      case decisions.worked_standing(worked) {
         decisions.Recommended(_) | decisions.Ended(_) -> Ok(Done)
         decisions.Open(next) -> {
           let number = decisions.attempt_number(next)

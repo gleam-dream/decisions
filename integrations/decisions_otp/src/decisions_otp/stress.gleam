@@ -3551,7 +3551,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
   // The caller is alive, and a sound model recommends under the same key
   // with both failed attempts kept at the start of the record.
   use Nil <- result.try(case run(sound, 1000) {
-    Ok(decisions.Tried(standing: decisions.Recommended(known), ..)) ->
+    Ok(decisions.Made(occurrence: known, ..)) ->
       expect(
         list.length(known.attempts) == 2,
         int.to_string(list.length(known.attempts)) <> " attempts on the record",
@@ -4760,8 +4760,18 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
               expect(
                 audited.failed == rounds
                   && audited.fate == RecommendedOnTime
+                  // One delivery wrote the recommendation; the others,
+                  // holding the same try, found it.
+                  && list.count(answers, fn(answer) {
+                  case answer {
+                    decisions.Made(..) -> True
+                    _ -> False
+                  }
+                })
+                  == 1
                   && list.all(answers, fn(answer) {
                   case answer {
+                    decisions.Made(..) -> True
                     decisions.Tried(standing: decisions.Recommended(_), ..) ->
                       True
                     _ -> False

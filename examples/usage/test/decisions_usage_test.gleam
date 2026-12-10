@@ -123,20 +123,15 @@ pub fn a_classifier_down_for_good_gives_the_key_up_test() {
 }
 
 pub fn a_line_with_nothing_to_refund_abandons_its_key_test() {
-  assert expect_then_recommend.run_refunded()
-    == [
-      Ok(decisions.Tried(
-        standing: decisions.Ended(ending.Abandoned(
-          "the fee was already refunded",
-        )),
-        outcome: decisions.Abandon("the fee was already refunded"),
-      )),
-      Ok(
-        decisions.Untried(
-          decisions.Ended(ending.Abandoned("the fee was already refunded")),
-        ),
-      ),
-    ]
+  let reason = "the fee was already refunded"
+  let assert [
+    Ok(decisions.Tried(attempt:, standing:, outcome:)),
+    Ok(decisions.Untried(again)),
+  ] = expect_then_recommend.run_refunded()
+  assert decisions.attempt_number(attempt) == 1
+  assert standing == decisions.Ended(ending.Abandoned(reason))
+  assert outcome == decisions.Abandon(reason)
+  assert again == decisions.Ended(ending.Abandoned(reason))
 }
 
 pub fn a_draft_expires_when_its_own_window_closes_test() {

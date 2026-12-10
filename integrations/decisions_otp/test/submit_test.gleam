@@ -179,6 +179,7 @@ pub fn handled_says_what_work_answered_test() {
         ))
       },
     )
+  let assert Ok(decisions.Made(..)) = recommended
   assert runtime.handled(recommended) == Ok(runtime.Done)
   let abandoned =
     decisions.work(
@@ -197,11 +198,11 @@ pub fn handled_says_what_work_answered_test() {
       key: lab.key_of("k-5"),
       try: fn(_) { decisions.Abandon("the input is gone") },
     )
-  assert ended
-    == Ok(decisions.Tried(
-      standing: decisions.Ended(ending.Abandoned("the input is gone")),
-      outcome: decisions.Abandon("the input is gone"),
-    ))
+  let assert Ok(decisions.Tried(
+    standing: decisions.Ended(ending.Abandoned("the input is gone")),
+    outcome: decisions.Abandon("the input is gone"),
+    ..,
+  )) = ended
   assert runtime.handled(ended) == Ok(runtime.Done)
 }
 

@@ -16,7 +16,7 @@
 ////
 //// let assert Ok(heap) = isolated.heap_limit(megabytes: 256)
 //// let guarded = isolated.model(classifier, within: duration.seconds(5), heap:)
-//// let assert Ok(decisions.Tried(standing: decisions.Recommended(occurrence), ..)) =
+//// let assert Ok(decisions.Made(occurrence:, ..)) =
 ////   decisions.work(desk, in: store.transaction(s, _), key:, try: isolated.try(
 ////     source: "inbox",
 ////     context:,

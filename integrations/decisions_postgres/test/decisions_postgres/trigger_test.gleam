@@ -826,7 +826,7 @@ pub fn the_settlement_of_a_recommended_key_confirms_success_test() {
   use env <- kit.run_configured(name, store, kit.options(), configure)
   let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-8")
   let assert [job] = job_ids(env, trigger.worker_id(desk))
-  let assert Ok(decisions.Tried(standing: decisions.Recommended(_), ..)) =
+  let assert Ok(decisions.Made(..)) =
     decisions.work(
       desk,
       in: decisions_postgres.refusing(env.pool, _),
@@ -897,7 +897,7 @@ fn expire_until_uncertain(env: kit.Env, job: Int, left: Int) -> Nil {
 
 /// The worker hands the observer what each delivery's `work` answered,
 /// with the job's context and its `Submitted`: the failed try, then the
-/// try that recommended, both `Tried` with their own outcome. The job
+/// try that wrote the recommendation, `Made`. The job
 /// carries the correlation it was submitted with into the context.
 pub fn the_observer_is_handed_each_tried_delivery_test() {
   let #(name, store) = kit.store()
@@ -949,16 +949,14 @@ pub fn the_observer_is_handed_each_tried_delivery_test() {
   let assert Ok(#(
     first_id,
     "observed",
-    decisions.Tried(standing: decisions.Open(_), outcome: decisions.Failed(_)),
-  )) = process.receive(observed, 0)
-  let assert Ok(#(
-    second_id,
-    "observed",
     decisions.Tried(
-      standing: decisions.Recommended(made),
-      outcome: decisions.Recommend(_),
+      standing: decisions.Open(_),
+      outcome: decisions.Failed(_),
+      ..,
     ),
   )) = process.receive(observed, 0)
+  let assert Ok(#(second_id, "observed", decisions.Made(occurrence: made, ..))) =
+    process.receive(observed, 0)
   assert first_id == id
   assert second_id == id
   assert process.receive(observed, 0) == Error(Nil)
@@ -992,8 +990,8 @@ pub fn an_observer_that_raises_is_a_counted_attempt_test() {
         observe: fn(_, _, worked) {
           process.send(observed, worked)
           case worked {
-            decisions.Tried(..) -> panic as "the event sink is down"
-            decisions.Untried(..) -> Nil
+            decisions.Made(..) -> panic as "the event sink is down"
+            _ -> Nil
           }
         },
       )
@@ -1005,8 +1003,7 @@ pub fn an_observer_that_raises_is_a_counted_attempt_test() {
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
   let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-obs-r")
   assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("succeeded", 2)]
-  let assert Ok(decisions.Tried(standing: decisions.Recommended(_), ..)) =
-    process.receive(observed, 0)
+  let assert Ok(decisions.Made(..)) = process.receive(observed, 0)
   let assert Ok(decisions.Untried(decisions.Recommended(_))) =
     process.receive(observed, 0)
   assert get(runs, 1) == 1

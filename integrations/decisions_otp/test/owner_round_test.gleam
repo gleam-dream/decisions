@@ -66,16 +66,17 @@ pub fn a_try_that_abandons_ends_its_key_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.skip", None), lab.asking("finance"))
   expect(s, desk, "k-1")
-  assert decisions.work(
+  let assert Ok(decisions.Tried(
+    standing: decisions.Ended(ending.Abandoned("a later trigger arrived")),
+    outcome: decisions.Abandon("a later trigger arrived"),
+    ..,
+  )) =
+    decisions.work(
       desk,
       in: store.transaction(s, _),
       key: lab.key_of("k-1"),
       try: fn(_) { decisions.Abandon("a later trigger arrived") },
     )
-    == Ok(decisions.Tried(
-      standing: decisions.Ended(ending.Abandoned("a later trigger arrived")),
-      outcome: decisions.Abandon("a later trigger arrived"),
-    ))
   assert list.map(store.entries(s, lab.key_of("k-1")), fn(stored) {
       stored.kind
     })
@@ -262,6 +263,7 @@ pub fn a_key_superseded_while_its_model_runs_records_nothing_test() {
   let assert Ok(decisions.Tried(
     standing: decisions.Ended(ending.Superseded("superseded")),
     outcome: decisions.Recommend(_),
+    ..,
   )) = work(s, desk, "sw-1", superseding)
   assert list.map(store.entries(s, lab.key_of("sw-1")), fn(stored) {
       stored.kind

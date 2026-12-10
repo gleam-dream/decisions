@@ -1527,12 +1527,15 @@ failure of the last of the expectation's tries ends it as `GaveUp` does.
 `decisions.work(desk, in:, key:, try:)` is those three steps, the one
 delivery every runtime makes: `attempt` in one transaction of `in`, your
 try outside any transaction, `settle` with what it answered in another.
-It answers whether this delivery ran the try and where the key stands:
-`Tried(standing:, outcome:)` when it took the open try, ran it and settled
-`outcome`, and `Untried(standing:)` when the key was already recommended
-or ended and the try did not run. An event about what a try came to, such
-as the recommendation it made, belongs to the delivery that answers
-`Tried`. The record
+It answers what this delivery did: `Made(attempt:, occurrence:)` when its
+settlement wrote the key's live recommendation, which at most one delivery
+of a key answers; `Tried(attempt:, outcome:, standing:)` for any other try
+it ran and settled, which the record may not keep (a failure, a give-up,
+an abandon, a recommendation that began expired, or a try that found the
+key already settled); and `Untried(standing:)` when the key was already
+recommended or ended and the try did not run. `worked_standing` reads
+where the key stands from any of them. An event for a recommendation
+belongs to `Made`. The record
 keeps at most one failed attempt per try number, so two deliveries of a job
 that hold the same number record their failure once, and at most one
 recommendation per key: the first stands whatever its number, even beside
@@ -1645,10 +1648,12 @@ pub type Classified {
 
 /// The classifier's job: `work` takes the key's try in one transaction,
 /// runs the classifier outside any transaction, and settles the try with
-/// what it answered in another. It answers `Tried(standing:, outcome:)`
-/// when this delivery ran the classifier, and `Untried(standing:)` when
-/// the key was no longer open: a key whose expectation ended answers
-/// `Untried(Ended(cause))`, and the classifier never runs. A failure with
+/// what it answered in another. It answers `Made(attempt:, occurrence:)`
+/// when this delivery's refund recommendation was written,
+/// `Tried(attempt:, outcome:, standing:)` for any other classification it
+/// ran, and `Untried(standing:)` when the key was no longer open: a key
+/// whose expectation ended answers `Untried(Ended(cause))`, and the
+/// classifier never runs. A failure with
 /// tries left leaves the key `Open` for the next delivery; the failure of
 /// the last ends it `GaveUp(failure)`. A line with nothing left to refund
 /// is abandoned: the key ends `Abandoned(reason)` and no failure is
