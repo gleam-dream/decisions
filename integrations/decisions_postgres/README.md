@@ -309,7 +309,9 @@ last try's failure ends the key without a snooze),
 answers where the key stands), and nothing commits once the transaction
 rolls back, so failed tries alone never reach the limit. Redeliveries for
 a contended or unavailable store share it, and can bring a key to it
-before its tries give up. `submit` answers a desk refusal as
+before its tries give up: the key then ends abandoned, not given up, and
+its last tries never run. Leave the limit headroom above the tries for the
+contention you expect. `submit` answers a desk refusal as
 `Refused(refusal)`. A delivery whose lease keeps expiring is replayed `with_lease_replays`
 times (10 unless set), and then Grind's settlement abandons the key in
 Grind's own transaction.
