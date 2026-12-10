@@ -37,7 +37,7 @@ import gleam/int
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/time/duration
+import gleam/time/duration.{type Duration}
 import grind
 import grind/abandoned.{type Abandoned}
 import grind/job as grind_job
@@ -45,23 +45,71 @@ import grind/worker
 import sinal/correlation.{type Correlation}
 
 /// Where triggers' jobs are admitted, how many counted attempts each
-/// gets and how many times each may be delivered again without an
-/// outcome. Build it with `new`; `grind.named` gives a handle that is
-/// valid before the runtime starts.
+/// gets, how many times each may be delivered again without an outcome
+/// and how long it waits before it is, and how often a delivery whose
+/// lease expired is replayed. Build it with `new`; `grind.named` gives a
+/// handle that is valid before the runtime starts.
 pub opaque type Triggers {
-  Triggers(jobs: grind.Grind, queue: String, attempts: Int, snooze_limit: Int)
+  Triggers(
+    jobs: grind.Grind,
+    queue: String,
+    attempts: Int,
+    snooze_limit: Int,
+    backoff: fn(Int) -> Duration,
+    redeliver_after: Duration,
+    lease_replays: Int,
+  )
 }
 
 /// Triggers admitted through `jobs`, in the queue
-/// `decisions_postgres.default_queue`, with 20 counted attempts each and
-/// a snooze limit of 1 000.
+/// `decisions_postgres.default_queue`, with 20 counted attempts each, a
+/// snooze limit of 1 000, a failed try delivered again after
+/// `default_backoff`, a contended store's refusal after 2 seconds, and 10
+/// replays after a lease expires.
 pub fn new(jobs: grind.Grind) -> Triggers {
   Triggers(
     jobs:,
     queue: decisions_postgres.default_queue,
     attempts: 20,
     snooze_limit: 1000,
+    backoff: default_backoff,
+    redeliver_after: duration.seconds(2),
+    lease_replays: 10,
   )
+}
+
+/// How long a trigger whose try failed waits before it is delivered
+/// again, given how many tries have failed: `default_backoff` unless set.
+/// The wait is a Grind snooze, counted against `with_snooze_limit`, never
+/// against the job's attempts. A negative duration is no wait.
+pub fn with_backoff(
+  triggers: Triggers,
+  backoff: fn(Int) -> Duration,
+) -> Triggers {
+  Triggers(..triggers, backoff:)
+}
+
+/// One second after the first failed try, doubled after each, at most 64.
+pub fn default_backoff(failures: Int) -> Duration {
+  // 2^6 is the cap: clamp the exponent, not the power, so a key with many
+  // tries never builds a large number.
+  duration.seconds(power_of_two(int.clamp(failures - 1, min: 0, max: 6)))
+}
+
+/// How long a trigger waits before it is delivered again after a refusal
+/// `decisions.handling` says `Redeliver` for (a contended or unavailable
+/// store); 2 seconds unless set. It is a Grind snooze, counted against
+/// `with_snooze_limit`, never against the job's attempts. It has its own
+/// setting because contention passes on its own, unlike a failing model.
+pub fn with_redeliver_after(triggers: Triggers, wait: Duration) -> Triggers {
+  Triggers(..triggers, redeliver_after: wait)
+}
+
+/// How many times a delivery whose lease expired (its node died, or the
+/// try hung past Grind's lease) is replayed before Grind's settlement
+/// abandons the key; 10 unless set, at least 1. A replay uses no attempt.
+pub fn with_lease_replays(triggers: Triggers, replays: Int) -> Triggers {
+  Triggers(..triggers, lease_replays: int.max(1, replays))
 }
 
 /// Run the trigger jobs in `queue`; the workers built from these
@@ -103,11 +151,12 @@ pub type SubmitRefusal {
   /// abandon the key before its tries gave up. Refused for a key newly
   /// expected only; roll the transaction back, and nothing commits.
   TriesAboveSnoozeLimit(tries: Int, limit: Int)
-  /// Grind refused the job as given, which no retry changes: an empty job
-  /// id (`with_job_id`), an id already used for a different job, a control
-  /// character in the id or the correlation, or a payload Grind cannot
-  /// store. Grind's reason. Nothing was written; roll the transaction
-  /// back.
+  /// Grind refused the job, and no retry changes it: as given (an empty
+  /// job id (`with_job_id`), an id already used for a different job, a
+  /// control character in the id or the correlation, a payload Grind cannot
+  /// store), or as configured (`tx` is not a `READ COMMITTED` transaction,
+  /// or belongs to another database or schema than the triggers' Grind).
+  /// Grind's reason. Nothing was written; roll the transaction back.
   JobRefused(reason: String)
 }
 
@@ -220,21 +269,36 @@ fn with_some(
   }
 }
 
-/// A job Grind refuses as given is the application's to fix; any other
-/// error is the store's, and may pass.
+/// A job Grind refuses as given, or a submit Grind's configuration
+/// refuses, is the application's to fix and no retry changes it; the
+/// others may pass, and are the store's.
 fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
   let reason = grind.describe_submit_error(error)
+  let unavailable = fn() {
+    Refused(
+      decisions.StoreFailed(store.Unavailable(
+        "the trigger's job was not admitted: " <> reason,
+      )),
+    )
+  }
   case error {
+    // The job as given.
     grind.EmptyJobId
     | grind.IdConflict
     | grind.InvalidInput(_)
-    | grind.PayloadTooLarge(..) -> JobRefused(reason)
-    _ ->
-      Refused(
-        decisions.StoreFailed(store.Unavailable(
-          "the trigger's job was not admitted: " <> reason,
-        )),
-      )
+    | grind.PayloadTooLarge(..)
+    | // The configuration: the transaction or the runtime it was given.
+      grind.NotInTransaction
+    | grind.TransactionIsolationUnsupported(_)
+    | grind.WrongDatabase
+    | // Only `submit_many` answers these; refused as the job it names is.
+      grind.BatchRefused(..) -> JobRefused(reason)
+    // Transient: a retry may pass.
+    grind.UniquenessContended
+    | grind.NotCommitted(_)
+    | grind.CommitUnknown(_)
+    | grind.BatchCommitUnknown(_)
+    | grind.SubmitNotRunning -> unavailable()
   }
 }
 
@@ -246,28 +310,39 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 /// `observe` is handed what `work` answered for each delivery it answered,
 /// with the job's Grind context (its correlation, id and attempt) and the
 /// `Submitted`, after `work`'s transactions committed and before the job's
-/// response: `Tried(standing:, outcome:)` when this delivery ran the try,
-/// `Untried(standing:)` when the key was no longer open. The application
-/// emits its own events there, such as one for the recommendation its try
-/// made, with the occurrence's status and policy version, from `Tried`
-/// only. A delivery `work` refused is not observed. `unobserved` observes
-/// nothing. An observer that raises fails the delivery as a raising try
-/// does, a counted attempt; the next delivery finds the key as the try left
-/// it, `Untried` unless it is still open, so an event the observer did not
-/// emit is not offered again.
+/// response: `Made(attempt:, occurrence:)` when this delivery's try wrote
+/// the key's live recommendation, `Tried(attempt:, outcome:, standing:)`
+/// for any other try it ran, `Untried(standing:)` when the key was no
+/// longer open. The application emits its own events there, such as one
+/// for the recommendation its try made, with the occurrence's status and
+/// policy version, from `Made` only. A delivery `work` refused is not
+/// observed. `unobserved` observes nothing.
+///
+/// The observer is best-effort, and never changes the job: one that raises
+/// is caught, its raise is reported in the job's reason, and the job
+/// responds as the record says. A delivery's answer usually reaches it
+/// once. It may reach it not at all: the observer raised, the node died
+/// between the settlement's commit and the observer, or the settlement's
+/// reply was lost (the next delivery finds the key settled, `Untried`). A
+/// `Tried` may reach it twice, when two deliveries held one try number (a
+/// lease that expired while its try still ran); a `Made` never does, since
+/// one settlement writes a key's recommendation. An event that must not be
+/// lost belongs in the point's settlement follower, which every notice
+/// reaches in the transaction that marks it delivered.
 ///
 /// - The key is recommended, or has ended (a try that abandoned it, a
 ///   newer event that superseded it, its `recommend_by` passed): the job
 ///   succeeds. A job delivered again after that finds the key where it
 ///   left it, and does nothing.
-/// - The try failed (its failure is on the record): the job is snoozed,
-///   one second after the first failure, doubled after each, at most 64,
-///   and not counted; the expectation's tries end the key, given up with
+/// - The try failed (its failure is on the record): the job is snoozed for
+///   `with_backoff`'s wait (one second after the first failure, doubled
+///   after each, at most 64, unless set), and not counted; the expectation's tries end the key, given up with
 ///   the last failure, and the delivery after that succeeds.
 /// - The try raised: the attempt is counted and retried with Grind's
 ///   backoff (the registered worker's retry policy).
 /// - A refusal is acted on by `decisions.handling`: `Redeliver` snoozes
-///   the job for 2 seconds without counting; `Backoff` counts; `Drop`
+///   the job for `with_redeliver_after` (2 seconds unless set) without
+///   counting; `Backoff` counts; `Drop`
 ///   ends it succeeded; `SetAside` sets it aside at once.
 /// - A job snoozed `with_snooze_limit` times that would be snoozed again
 ///   is set aside instead: the key is abandoned, with the reason and the
@@ -283,7 +358,7 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 ///   ends failed: the expectation ends now, with its notice.
 ///
 /// An attempt whose lease expires (its node died, or the try hung) is
-/// replayed up to 10 times. When those replays are used up, Grind holds
+/// replayed `with_lease_replays` times (10 unless set). When those replays are used up, Grind holds
 /// the job uncertain and its settlement abandons the key in Grind's own
 /// transaction, so the abandon and Grind's decision commit together, and
 /// the job ends failed. A key no longer open is left as it is.
@@ -333,7 +408,9 @@ fn definition(
   )
   |> worker.with_queue(triggers.queue)
   |> worker.with_error_codec(text_codec())
-  |> worker.with_abandonment(worker.ReplayAfterLeaseExpiry(10))
+  |> worker.with_abandonment(worker.ReplayAfterLeaseExpiry(
+    triggers.lease_replays,
+  ))
   |> worker.with_max_attempts(triggers.attempts)
   // One snooze more than the limit, so the handler abandons the key at
   // the limit before Grind would end the job with the key still open.
@@ -415,27 +492,44 @@ fn deliver(
         try: try(submitted),
       )
     })
-  // The observer runs after `work`'s transactions committed; one that
-  // raises is a counted attempt, as a raising try is.
-  let observed = case worked {
-    Ok(Ok(answer)) -> sql.rescue(fn() { observe(context, submitted, answer) })
-    _ -> Ok(Nil)
+  // The observer runs after `work`'s transactions committed. It is
+  // best-effort: a raise is caught and reported in the job's reason, and
+  // the response follows the record alone.
+  let response = respond(triggers, desk, pool, submitted, worked, again, last)
+  case worked {
+    Ok(Ok(answer)) ->
+      case sql.rescue(fn() { observe(context, submitted, answer) }) {
+        Ok(Nil) -> response
+        Error(raised) -> noting(response, "the observer raised: " <> raised)
+      }
+    _ -> response
   }
-  case observed {
-    Error(raised) -> {
-      let reason = "the observer raised: " <> raised
-      counted(desk, pool, submitted, reason:, failed: reason, last:)
-    }
-    Ok(Nil) -> respond(desk, pool, submitted, worked, again, last)
+}
+
+/// `response` with `note` added to its reason.
+fn noting(
+  response: worker.Response(String, String),
+  note: String,
+) -> worker.Response(String, String) {
+  let add = fn(reason) { reason <> "; " <> note }
+  case response {
+    worker.Succeeded(output) -> worker.Succeeded(add(output))
+    worker.Failed(error) -> worker.Failed(add(error))
+    worker.Snoozed(after:, reason:) ->
+      worker.Snoozed(after:, reason: add(reason))
+    worker.Discarded(reason) -> worker.Discarded(add(reason))
+    worker.Cancelled(reason) -> worker.Cancelled(add(reason))
+    worker.Uncertain(evidence) -> worker.Uncertain(add(evidence))
   }
 }
 
 fn respond(
+  triggers: Triggers,
   desk: Desk(o, k, Tx),
   pool: decisions_postgres.Pool,
   submitted: Submitted,
   worked: Result(Result(Worked(o), Refusal), String),
-  again: fn(duration.Duration, String) -> worker.Response(String, String),
+  again: fn(Duration, String) -> worker.Response(String, String),
   last: Bool,
 ) -> worker.Response(String, String) {
   case result.map(worked, result.map(_, decisions.worked_standing)) {
@@ -447,7 +541,7 @@ fn respond(
     Ok(Ok(decisions.Open(next))) -> {
       let number = decisions.attempt_number(next)
       again(
-        again_after(number - 1),
+        triggers.backoff(number - 1),
         "the try failed; try " <> int.to_string(number) <> " is open",
       )
     }
@@ -458,7 +552,7 @@ fn respond(
     Ok(Error(refusal)) -> {
       let reason = decisions.describe(refusal)
       case decisions.handling(decisions.DeskRefused(refusal)) {
-        decisions.Redeliver -> again(duration.seconds(2), reason)
+        decisions.Redeliver -> again(triggers.redeliver_after, reason)
         decisions.Backoff ->
           counted(desk, pool, submitted, reason:, failed: reason, last:)
         decisions.Drop -> worker.Succeeded("done: " <> reason)
@@ -469,14 +563,6 @@ fn respond(
       }
     }
   }
-}
-
-/// How long a trigger waits after `failures` failed tries: one second,
-/// doubled after each, at most 64.
-fn again_after(failures: Int) -> duration.Duration {
-  // 2^6 is the cap: clamp the exponent, not the power, so a key with many
-  // tries never builds a large number.
-  duration.seconds(power_of_two(int.clamp(failures - 1, min: 0, max: 6)))
 }
 
 fn power_of_two(n: Int) -> Int {

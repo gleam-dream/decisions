@@ -243,40 +243,56 @@ grind.with_worker(config, trigger.worker(triggers, desk:, try: fn(submitted) {
 Grind's job id (`job.with_id`), so the application can find the job again
 or reconcile a submit whose reply was lost, and `with_correlation` the
 correlation the job carries into its worker's context and Grind's events.
-A job Grind refuses as given (an empty id, an id already used for another
-job, a control character, a payload it cannot store) is refused
-`JobRefused(reason)`, and nothing commits.
+A submit Grind refuses for good, as given (an empty id, an id already used
+for another job, a control character, a payload it cannot store) or as
+configured (a connection that is not a `READ COMMITTED` transaction of the
+triggers' database), is refused `JobRefused(reason)`, and nothing commits.
 
 `observe` is handed what `decisions.work` answered for each delivery, with
 the job's Grind context and its `Submitted`, after `work`'s transactions
-committed. An application emits its own events there, only for the try its
-delivery ran:
+committed: `Made(attempt:, occurrence:)` when this delivery wrote the key's
+live recommendation, `Tried(attempt:, outcome:, standing:)` for any other
+try it ran, `Untried(standing:)` when it ran none. An application emits its
+own events there:
 
 ```gleam
 trigger.worker(triggers, desk:, try:, observe: fn(context, submitted, worked) {
   case worked {
-    decisions.Tried(standing: decisions.Recommended(occurrence), ..) ->
+    decisions.Made(occurrence:, ..) ->
       emit_recommended(occurrence, worker.correlation(context))
+    decisions.Tried(attempt:, outcome: decisions.Failed(failure), ..) ->
+      emit_attempt_failed(decisions.attempt_number(attempt), failure)
     _ -> Nil
   }
 })
 ```
 
-A delivery `work` refused is not observed. An observer that raises fails
-the delivery as a raising try does, a counted attempt; the next delivery
-finds the key as the try left it.
+The observer is best-effort and never changes the job. One that raises is
+caught, its raise is added to the job's reason, and the job responds as
+the record says. A delivery `work` refused is not observed. An answer
+usually reaches the observer once; it may reach it not at all (the
+observer raised, the node died between the settlement's commit and the
+observer, the settlement's reply was lost and the next delivery finds the
+key settled, `Untried`), and a `Tried` may reach it twice, when two
+deliveries held one try number (a lease that expired while its try still
+ran). A `Made` never reaches it twice: one settlement writes a key's
+recommendation. An event that must not be lost belongs in the point's
+settlement follower, which every notice reaches in the transaction that
+marks it delivered.
 
 The worker runs `decisions.work` for each job, with its transactions on
 Grind's pool. A key recommended or ended ends the job succeeded. A try that
-failed is delivered again without counting, one second after the first
-failure and doubled after each, at most 64, until the expectation's tries
-give the key up. A try that raised is a counted attempt, retried with
+failed is delivered again without counting, after `with_backoff`'s wait
+for the failures so far (`trigger.default_backoff` unless set: one second
+after the first failure and doubled after each, at most 64), until the
+expectation's tries give the key up. A try that raised is a counted attempt, retried with
 Grind's backoff; on the last (`with_attempts`, 20 unless set) the key is
 abandoned with `decisions.abandon` (`"set aside: " <> reason`) and the job
 ends failed, so the
 expectation ends now, with its notice. A refusal is acted on by
-`decisions.handling`, as the other workers do; `SetAside` abandons the key
-too. A job delivered again without an outcome `with_snooze_limit` times
+`decisions.handling`, as the other workers do: `Redeliver` waits
+`with_redeliver_after` (2 seconds unless set) without counting; `SetAside`
+abandons the key too. A job delivered again without an outcome `with_snooze_limit` times
 (1 000 unless set) abandons the key the same way, its reason naming the
 last delivery's own (`"delivered again 1000 times without an outcome; the
 last: " <> reason`), and is discarded, so it
@@ -291,8 +307,9 @@ answers where the key stands), and nothing commits once the transaction
 rolls back, so failed tries alone never reach the limit. Redeliveries for
 a contended or unavailable store share it, and can bring a key to it
 before its tries give up. `submit` answers a desk refusal as
-`Refused(refusal)`. A delivery whose lease keeps expiring is replayed 10 times,
-and then Grind's settlement abandons the key in Grind's own transaction.
+`Refused(refusal)`. A delivery whose lease keeps expiring is replayed `with_lease_replays`
+times (10 unless set), and then Grind's settlement abandons the key in
+Grind's own transaction.
 
 `submit`'s refusal is its own type, so a transaction that also writes the
 application's rows runs it in `transaction_with`: a desk refusal is the
