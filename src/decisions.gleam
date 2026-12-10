@@ -16,6 +16,7 @@
 //// import decisions/memory
 //// import decisions/policy.{AnyoneHolding}
 //// import decisions/vocabulary.{Approve}
+//// import gleam/result
 ////
 //// let point = decisions.point("billing.fee_refund", refund_codec())
 //// let desk =
@@ -28,12 +29,14 @@
 ////     },
 ////     over: memory.port(),
 ////   )
+//// let store = memory.new()
 ////
 //// // A request: its expectation and recommendation are recorded under
-//// // one key, and wait for finance.
-//// let assert Ok(decisions.Recommended(waiting)) =
+//// // one fresh key, and wait for finance.
+//// let assert Ok(decisions.OnceRecommended(waiting)) =
 ////   memory.transaction(store, fn(tx) {
-////     decisions.recommend_once(desk, tx, key: decisions.new_key(desk, tx), expectation:, proposal:)
+////     use key <- result.try(decisions.new_key(desk, tx))
+////     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
 ////   })
 ////
 //// // Another request: Bia opens the card and approves. The refund is
@@ -2253,6 +2256,19 @@ pub fn settle(
   attempt attempt: Attempt,
   with outcome: Outcome(o),
 ) -> Result(Standing(o), Refusal) {
+  settled(desk, tx, attempt, outcome) |> result.map(fn(settled) { settled.0 })
+}
+
+/// `settle`, and whether this settlement wrote a live recommendation: the
+/// rule table's `Recommend` row on an open key, whose occurrence did not
+/// begin expired. `work` answers `Made` from it.
+fn settled(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  attempt: Attempt,
+  outcome: Outcome(o),
+) -> Result(#(Standing(o), Bool), Refusal) {
+  let unwritten = fn(standing) { #(standing, False) }
   use Nil <- result.try(check(
     attempt.point == desk.point.name,
     UnknownOccurrence,
@@ -2268,7 +2284,7 @@ pub fn settle(
     Ok(found) ->
       mine(desk, found)
       |> result.try(fn(found) {
-        not_handed_over(found) |> result.replace(Recommended(found))
+        not_handed_over(found) |> result.replace(unwritten(Recommended(found)))
       })
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
@@ -2284,10 +2300,10 @@ pub fn settle(
       }
       let write = fn(events) {
         write_pending(desk, tx, key, entries, Some(pending), events, now)
-        |> result.map(standing_of(key, _))
+        |> result.map(fn(pending) { unwritten(standing_of(key, pending)) })
       }
       case outcome, pending.ended, occurrence.pending_has_lapsed(pending, now) {
-        _, Some(ending.Superseded(_) as cause), _ -> Ok(Ended(cause))
+        _, Some(ending.Superseded(_) as cause), _ -> Ok(unwritten(Ended(cause)))
         Recommend(proposal), _, _ ->
           begin(
             desk,
@@ -2297,15 +2313,24 @@ pub fn settle(
             ExpectedKey(prior: entries, pending:),
             now,
           )
-          |> result.map(Recommended)
-        _, Some(cause), _ -> Ok(Ended(cause))
-        _, None, True -> lapse(desk, tx, key, entries, pending, now)
+          |> result.map(fn(made) {
+            // Written here; live unless it began expired (after a lapse,
+            // an abandon or a give-up, or past its own deadline).
+            let live = case made.status {
+              occurrence.Expired(_) -> False
+              _ -> True
+            }
+            #(Recommended(made), live)
+          })
+        _, Some(cause), _ -> Ok(unwritten(Ended(cause)))
+        _, None, True ->
+          lapse(desk, tx, key, entries, pending, now) |> result.map(unwritten)
         Failed(failure), None, False ->
           case fresh, budget.is_last(pending.tries, attempt.number) {
             True, True ->
               write([failed(failure), entry.Expired(ending.GaveUp(failure))])
             True, False -> write([failed(failure)])
-            False, _ -> Ok(standing_of(key, pending))
+            False, _ -> Ok(unwritten(standing_of(key, pending)))
           }
         GaveUp(failure), None, False ->
           case fresh {
@@ -2322,12 +2347,27 @@ pub fn settle(
 
 /// One delivery of an expected key (ADR 0101): take the key's try in one
 /// transaction (`attempt`), run `try` outside any transaction, and settle
-/// what it answered in another (`settle`), and answer where the key
-/// stands. `in` runs a body in a transaction of the store's; the two
-/// bodies never share one, so the model call holds no lock. A key that is
-/// not open (recommended, ended, superseded) answers its standing and
-/// `try` does not run; a key nothing expects is refused `NotExpected`, and
-/// a delivery should retry while the expectation may not have committed.
+/// what it answered in another (`settle`), and answer what this delivery
+/// did (ADR 0102). `in` runs a body in a transaction of the store's; the
+/// two bodies never share one, so the model call holds no lock.
+///
+/// - `Made(attempt:, occurrence:)`: this delivery's settlement wrote the
+///   key's recommendation, and the occurrence it began is live. The
+///   record writes one recommendation per key, so at most one delivery of
+///   a key answers `Made`: an application emits its "recommended" event
+///   from it.
+/// - `Tried(attempt:, outcome:, standing:)`: this delivery ran its try and
+///   settled `outcome`; the record may not keep it. A failure, a give-up
+///   or an abandon; a recommendation that began expired (the key lapsed,
+///   was abandoned or given up while the try ran); or any outcome of a try
+///   that found the key already recommended or ended when it settled
+///   (another delivery holding the same number, a newer event). `standing`
+///   is where the key stands after it: `Open(next)` after a failed try
+///   with tries left.
+/// - `Untried(standing:)`: the key was not open (recommended, ended,
+///   superseded), and `try` did not run.
+/// - A key nothing expects is refused `NotExpected`, and a delivery should
+///   retry while the expectation may not have committed.
 ///
 /// `Open(next)` is an answer, not a failure: the try failed and another
 /// may follow, so a job queue delivers it again after a backoff, without
@@ -2343,17 +2383,53 @@ pub fn settle(
 /// and `settle`.
 pub fn work(
   desk: Desk(o, k, tx),
-  in run: fn(fn(tx) -> Result(Standing(o), Refusal)) ->
-    Result(Standing(o), Refusal),
+  in run: fn(fn(tx) -> Result(Worked(o), Refusal)) -> Result(Worked(o), Refusal),
   key key: Key,
   try try: fn(Attempt) -> Outcome(o),
-) -> Result(Standing(o), Refusal) {
-  case run(attempt(desk, _, key:)) {
-    Ok(Open(taken)) -> {
+) -> Result(Worked(o), Refusal) {
+  // The first body only carries the key's standing out of its
+  // transaction; an open key's try is in it.
+  use taken <- result.try(
+    run(fn(tx) { attempt(desk, tx, key:) |> result.map(Untried) }),
+  )
+  case taken {
+    Untried(Open(taken)) -> {
       let outcome = try(taken)
-      run(settle(desk, _, attempt: taken, with: outcome))
+      run(fn(tx) {
+        use #(standing, live) <- result.map(settled(desk, tx, taken, outcome))
+        case standing, live {
+          Recommended(made), True -> Made(attempt: taken, occurrence: made)
+          _, _ -> Tried(attempt: taken, outcome:, standing:)
+        }
+      })
     }
-    other -> other
+    other -> Ok(other)
+  }
+}
+
+/// What one delivery through `work` came to (ADR 0102). A variant that ran
+/// a try carries its `Attempt`, so a caller knows which try it was
+/// (`attempt_number`); `worked_standing` gives where the key stands after
+/// any of them.
+pub type Worked(output) {
+  /// This delivery's settlement wrote the key's recommendation, and
+  /// `occurrence` began live. At most one delivery of a key answers it.
+  Made(attempt: Attempt, occurrence: Occurrence(output))
+  /// This delivery ran its try and settled `outcome`; the record may not
+  /// keep it. The key stands at `standing`. Two deliveries holding one try
+  /// number at once can both answer `Tried` (ADR 0094).
+  Tried(attempt: Attempt, outcome: Outcome(output), standing: Standing(output))
+  /// The key was not open, recommended or ended: no try ran, and this is
+  /// where the key stands.
+  Untried(standing: Standing(output))
+}
+
+/// Where the key stands after a delivery: the occurrence `Made` began, or
+/// the standing `Tried` and `Untried` carry.
+pub fn worked_standing(worked: Worked(o)) -> Standing(o) {
+  case worked {
+    Made(occurrence:, ..) -> Recommended(occurrence)
+    Tried(standing:, ..) | Untried(standing:) -> standing
   }
 }
 

@@ -85,7 +85,7 @@
 
 import decisions.{
   type Desk, type Expectation, type HandlerFailure, type Key, type Record,
-  type Refusal, type Standing,
+  type Refusal, type Standing, type Worked,
 }
 import decisions/key
 import decisions/store.{type Wake, Wake}
@@ -233,23 +233,31 @@ pub type Delivered {
   Again(failures: Int, reason: String)
 }
 
-/// What `decisions.work` answered, as `Config.work` returns it: a key
-/// recommended or ended is `Done`; a try that failed and left the next
-/// open is `Again`, delivered again without counting, so the
-/// expectation's tries bound the tries the runtime makes; a refusal is
-/// `DeskRefused`, handled as `decisions.handling` says.
+/// What `decisions.work` answered, as `Config.work` returns it, so a
+/// worker is `decisions.work(..) |> runtime.handled`: a key recommended or
+/// ended, by this delivery's try or before it, is `Done`; a try that
+/// failed and left the next open is `Again`, delivered again without
+/// counting, so the expectation's tries bound the tries the runtime makes;
+/// a refusal is `DeskRefused`, handled as `decisions.handling` says. A
+/// worker that acts on its own try (an event for the recommendation it
+/// made) matches `Made` before handing the answer here.
 pub fn handled(
-  worked: Result(Standing(o), Refusal),
+  worked: Result(Worked(o), Refusal),
 ) -> Result(Delivered, HandlerFailure) {
   case worked {
-    Ok(decisions.Recommended(_)) | Ok(decisions.Ended(_)) -> Ok(Done)
-    Ok(decisions.Open(next)) -> {
-      let number = decisions.attempt_number(next)
-      Ok(Again(
-        failures: number - 1,
-        reason: "the try failed; try " <> int.to_string(number) <> " is open",
-      ))
-    }
+    Ok(worked) ->
+      case decisions.worked_standing(worked) {
+        decisions.Recommended(_) | decisions.Ended(_) -> Ok(Done)
+        decisions.Open(next) -> {
+          let number = decisions.attempt_number(next)
+          Ok(Again(
+            failures: number - 1,
+            reason: "the try failed; try "
+              <> int.to_string(number)
+              <> " is open",
+          ))
+        }
+      }
     Error(refusal) -> Error(decisions.DeskRefused(refusal))
   }
 }

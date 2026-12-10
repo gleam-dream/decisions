@@ -1526,8 +1526,16 @@ try with `decisions.settle(attempt:, with:)`: `Recommend(proposal)`,
 failure of the last of the expectation's tries ends it as `GaveUp` does.
 `decisions.work(desk, in:, key:, try:)` is those three steps, the one
 delivery every runtime makes: `attempt` in one transaction of `in`, your
-try outside any transaction, `settle` with what it answered in another,
-and where the key stands as the answer. The record
+try outside any transaction, `settle` with what it answered in another.
+It answers what this delivery did: `Made(attempt:, occurrence:)` when its
+settlement wrote the key's live recommendation, which at most one delivery
+of a key answers; `Tried(attempt:, outcome:, standing:)` for any other try
+it ran and settled, which the record may not keep (a failure, a give-up,
+an abandon, a recommendation that began expired, or a try that found the
+key already settled); and `Untried(standing:)` when the key was already
+recommended or ended and the try did not run. `worked_standing` reads
+where the key stands from any of them. An event for a recommendation
+belongs to `Made`. The record
 keeps at most one failed attempt per try number, so two deliveries of a job
 that hold the same number record their failure once, and at most one
 recommendation per key: the first stands whatever its number, even beside
@@ -1536,13 +1544,13 @@ after a failure committed holds the next number, and its failure is
 recorded as the next attempt. An expectation ends
 exactly one way, and never implicitly:
 
-| How it ended | By                                                                         | Then                                                                                                        |
-| ------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Recommended  | `settle` with `Recommend`                                                  | The occurrence begins as usual                                                                              |
-| Lapsed       | its `recommend_by` passing by the store clock                              | `Ended(DeadlinePassed)`; a recommendation after it is kept, starts expired and runs nothing                 |
-| Superseded   | `happened` with a declared event about the subject                         | `Ended(Superseded(event))`, and a try taken after it never runs                                             |
-| Abandoned    | `settle` with `Abandon(reason)`, from a fresh or a stale try               | `Ended(Abandoned(reason))`; a recommendation after it is kept, starts expired and runs nothing              |
-| Given up     | `settle` with `GaveUp(failure)`, or with `Failed(failure)` on the last try | `Ended(GaveUp(failure))`, with the failure; a recommendation after it is kept, starts expired, runs nothing |
+| How it ended | By                                                                         | Then                                                                                                                    |
+| ------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Recommended  | `settle` with `Recommend`                                                  | The occurrence begins as usual                                                                                          |
+| Lapsed       | its `recommend_by` passing by the store clock                              | `Ended(DeadlinePassed)`; a try taken before it that recommends is kept, starts expired and runs nothing                 |
+| Superseded   | `happened` with a declared event about the subject                         | `Ended(Superseded(event))`: a try taken after it never runs, and one taken before it that recommends is not recorded    |
+| Abandoned    | `settle` with `Abandon(reason)`, from a fresh or a stale try               | `Ended(Abandoned(reason))`; a try taken before it that recommends is kept, starts expired and runs nothing              |
+| Given up     | `settle` with `GaveUp(failure)`, or with `Failed(failure)` on the last try | `Ended(GaveUp(failure))`, with the failure; a try taken before it that recommends is kept, starts expired, runs nothing |
 
 A key has one door. `recommend_once` with the key's expectation and a
 proposal writes both in one append on a key that holds nothing, and such a
@@ -1640,17 +1648,21 @@ pub type Classified {
 
 /// The classifier's job: `work` takes the key's try in one transaction,
 /// runs the classifier outside any transaction, and settles the try with
-/// what it answered in another. A key whose expectation ended answers
-/// `Ended(cause)`, and the classifier never runs. A failure with tries
-/// left answers `Open` for the next delivery; the failure of the last
-/// answers `Ended(GaveUp(failure))`. A line with nothing left to refund
+/// what it answered in another. It answers `Made(attempt:, occurrence:)`
+/// when this delivery's refund recommendation was written,
+/// `Tried(attempt:, outcome:, standing:)` for any other classification it
+/// ran, and `Untried(standing:)` when the key was no longer open: a key
+/// whose expectation ended answers `Untried(Ended(cause))`, and the
+/// classifier never runs. A failure with
+/// tries left leaves the key `Open` for the next delivery; the failure of
+/// the last ends it `GaveUp(failure)`. A line with nothing left to refund
 /// is abandoned: the key ends `Abandoned(reason)` and no failure is
 /// written.
 pub fn classify(
   store: Memory,
   fee: String,
   classifier: fn(String) -> Classified,
-) -> Result(decisions.Standing(Refund), decisions.Refusal) {
+) -> Result(decisions.Worked(Refund), decisions.Refusal) {
   decisions.work(
     desk(),
     in: memory.transaction(store, _),
@@ -2434,8 +2446,8 @@ and returns the listener's process to monitor, and the listener reconnects when
 its connection drops. A client that must not miss a change also polls
 `queue.positions`. `decisions_postgres/trigger` admits a trigger with
 `submit`, which expects the key and admits its Grind job once, and works it
-with a Grind worker that runs `decisions.work`; a job given up abandons its
-key. See the [package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_postgres/README.md)
+with a Grind worker that runs `decisions.work` and hands the application
+each delivery's answer to observe; a job given up abandons its key. See the [package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_postgres/README.md)
 for the schema.
 
 ## A Fabric agent as the recommender
