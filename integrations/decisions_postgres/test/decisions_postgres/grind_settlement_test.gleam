@@ -2,10 +2,14 @@
 //// the decision record in Grind's own settlement transaction: the report
 //// and Grind's decision commit together, or neither does.
 ////
-//// The job is abandoned as `abandoned_test` does it: claimed for a node
-//// that never runs it, with its lease already expired, and moved by
-//// Grind's own `quarantine_expired`. Settlements run through
-//// `admin.settle_due`.
+//// This is a contract with Grind, so Grind itself runs the settlement
+//// (`admin.settle_due`) on a job it holds uncertain: a settlement function
+//// called with `grind/testing.abandoned` and a transaction of the test's
+//// own would not show whose transaction the report joins. The job is
+//// abandoned through Grind's public path, with no SQL into its tables: the
+//// worker's handler crashes under the default `HoldUncertain`, and
+//// `testing.drain` runs it. `lease_expiry_test` covers abandonment by
+//// lease expiry.
 
 import decisions
 import decisions/occurrence
@@ -15,52 +19,23 @@ import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/time/duration
 import grind
 import grind/abandoned
 import grind/admin
 import grind/job
+import grind/testing
 import grind/worker
 import kit
-import pog
 
 const reason = "the pay attempt was abandoned"
 
-fn abandon(env: kit.Env, job: Int) -> Nil {
-  let schema = "\"" <> env.schema <> "\""
-  let assert Ok(pog.Returned(count: 1, ..)) =
-    pog.query("UPDATE " <> schema <> ".grind_jobs
-       SET state = 'executing',
-           attempt_id = nextval('" <> schema <> ".grind_attempts_id_seq'),
-           attempt_epoch = attempt_epoch + 1,
-           attempt_owner = 'a node that died',
-           lease_expires_at = clock_timestamp() - interval '1 millisecond',
-           attempt_count = attempt_count + 1,
-           delivery_count = delivery_count + 1
-       WHERE id = $1 AND state IN ('queued', 'scheduled', 'retryable')")
-    |> pog.parameter(pog.int(job))
-    |> pog.execute(env.db)
-  let assert Ok(_) = admin.quarantine_expired(env.jobs, limit: 100)
-  Nil
-}
+/// The occurrence whose provider cannot be asked yet: its settlement
+/// reports and then fails.
+const unreachable = "grind_settlement-unreachable"
 
-fn settle(env: kit.Env) -> Nil {
-  let assert Ok(_) =
-    admin.settle_due(
-      env.jobs,
-      queue: decisions_postgres.default_queue,
-      limit: 100,
-    )
-  Nil
-}
-
-fn job_state(env: kit.Env, job: Int) -> String {
-  kit.scalar(
-    env.db,
-    "SELECT state FROM \"" <> env.schema <> "\".grind_jobs WHERE id = $1",
-    [pog.int(job)],
-    decode.string,
-  )
-}
+/// The occurrence whose settlement reports and confirms the failure.
+const reachable = "grind_settlement-reachable"
 
 fn pay_worker(
   settle: fn(decisions_postgres.Tx, abandoned.Abandoned(String)) ->
@@ -68,16 +43,13 @@ fn pay_worker(
 ) -> worker.Worker(String, String, String) {
   let text = worker.codec(worker.infallible(json.string), decode.string)
   worker.responding("test.pay", input: text, output: text, handle: fn(_, _) {
-    worker.Succeeded("paid")
+    panic as "the pay attempt died mid-way"
   })
   |> worker.with_error_codec(text)
   |> worker.with_queue(decisions_postgres.default_queue)
-  |> worker.with_abandonment(worker.ReplayAfterLeaseExpiry(max_replays: 1))
   |> decisions_postgres.with_settlement(settle)
 }
 
-/// The first settlement try reports and then fails, so Grind rolls its
-/// decision back; the second reports and confirms the failure.
 pub fn a_settlement_reports_in_grinds_transaction_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("grind_settlement"), policy: kit.proceed())
@@ -86,54 +58,71 @@ pub fn a_settlement_reports_in_grinds_transaction_test() {
     grind.with_worker(
       config,
       pay_worker(fn(tx, job) {
+        let key = abandoned.input(job)
         use _ <- result.try(
           decisions.report(
             desk,
             tx,
-            occurrence: kit.key_of(abandoned.input(job)),
+            occurrence: kit.key_of(key),
             effect: Uncertain(reason),
           )
           |> result.map_error(decisions.describe),
         )
-        case abandoned.try_number(job) {
-          1 -> Error("the provider cannot be asked yet")
-          _ -> Ok(worker.ConfirmFailure(reason))
+        case key == unreachable {
+          True -> Error("the provider cannot be asked yet")
+          False -> Ok(worker.ConfirmFailure(reason))
         }
       }),
     )
   }
   use env <- kit.run_configured(name, store, kit.options(), configure)
-  let assert Ok(released) =
-    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  let assert Ok(grind.Inserted(handle)) =
-    grind.submit(
-      env.jobs,
-      job.new(
-        pay_worker(fn(_, _) { Error("unused") }),
-        decisions.key_to_string(released.id),
-      ),
-    )
-  let job = job.id(handle)
-  // One replay, then the next abandonment holds the job uncertain.
-  abandon(env, job)
-  abandon(env, job)
-  assert job_state(env, job) == "uncertain"
-  let reported = fn() {
-    let assert Ok(known) =
-      kit.tx(env, decisions.read(desk, _, occurrence: released.id))
+  let pay = fn(key) {
+    let assert Ok(released) =
+      kit.tx(env, kit.recommend_once(
+        desk,
+        _,
+        key:,
+        proposal: kit.proposal(spec.name, kit.ana),
+      ))
+    let assert Ok(grind.Inserted(handle)) =
+      grind.submit(
+        env.jobs,
+        job.new(
+          pay_worker(fn(_, _) { Error("unused") }),
+          decisions.key_to_string(released.id),
+        ),
+      )
+    #(released.id, handle)
+  }
+  let reported = fn(id) {
+    let assert Ok(known) = kit.tx(env, decisions.read(desk, _, occurrence: id))
     occurrence.effect(known)
   }
-  settle(env)
-  // Grind kept no decision, so neither does the record.
-  assert job_state(env, job) == "uncertain"
-  assert reported() == None
-  // Grind waits a lease before the next try; make it due now.
+  let #(unreachable_id, unreachable_job) = pay(unreachable)
+  let #(reachable_id, reachable_job) = pay(reachable)
+  // Both attempts crash, and Grind holds both jobs uncertain.
+  let assert Ok(2) =
+    testing.drain(
+      env.jobs,
+      queue: decisions_postgres.default_queue,
+      limit: 10,
+      within: duration.seconds(10),
+    )
+  let assert Ok(grind.Uncertain(_)) = grind.outcome(env.jobs, unreachable_job)
+  let assert Ok(grind.Uncertain(_)) = grind.outcome(env.jobs, reachable_job)
   let assert Ok(_) =
-    pog.query("UPDATE \"" <> env.schema <> "\".grind_jobs
-       SET settle_at = clock_timestamp() WHERE id = $1")
-    |> pog.parameter(pog.int(job))
-    |> pog.execute(env.db)
-  settle(env)
-  assert job_state(env, job) == "business_failed"
-  assert reported() == Some(Uncertain(reason))
+    admin.settle_due(
+      env.jobs,
+      queue: decisions_postgres.default_queue,
+      limit: 100,
+    )
+  // The settlement that failed kept no decision, so neither does the
+  // record, though it reported first.
+  let assert Ok(grind.Uncertain(_)) = grind.outcome(env.jobs, unreachable_job)
+  assert reported(unreachable_id) == None
+  // The one that confirmed the failure committed its report with it.
+  let assert Ok(grind.Failed(failure: grind.Business(failure), ..)) =
+    grind.outcome(env.jobs, reachable_job)
+  assert failure == reason
+  assert reported(reachable_id) == Some(Uncertain(reason))
 }
