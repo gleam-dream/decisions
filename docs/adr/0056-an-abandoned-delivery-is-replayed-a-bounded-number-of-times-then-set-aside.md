@@ -40,4 +40,5 @@ Amends [ADR-0045](0045-a-pending-row-always-has-a-job.md#adr-0045): `sweep` no l
 
 ## Evidence
 
-- `integrations/decisions_postgres/test/decisions_postgres/abandoned_test.gleam` abandons jobs through Grind's own `quarantine_expired`, settles them through `admin.settle_due`, and holds each branch of the rule for the wake-up worker, the bound for both workers, and the sweep's three uncertain cases.
+- `integrations/decisions_postgres/test/decisions_postgres/abandoned_test.gleam` hands abandoned jobs built with `grind/testing.abandoned` to both workers' settlements and holds each branch of the rule.
+- `integrations/decisions_postgres/test/decisions_postgres/lease_expiry_test.gleam` abandons jobs through Grind's own `quarantine_expired`, settles them through `admin.settle_due`, and holds the bound for both workers, the cancelled wake-up that `sweep` replaces, and the sweep's three uncertain cases.

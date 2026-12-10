@@ -2032,8 +2032,10 @@ fn abandoned_delivery(
 
 /// The wake-up worker's settlement (`worker.with_settlement`), run by Grind
 /// in a transaction of its own when a delivery is abandoned for good. It
-/// does database work only.
-fn settle_wake(
+/// does database work only. Public only for the package's tests, which call
+/// it with an abandoned job built by `grind/testing.abandoned`.
+@internal
+pub fn settle_wake(
   tx: pog.Connection,
   job: Abandoned(WakeJob),
 ) -> Result(worker.Settlement(String, String), String) {
@@ -2050,8 +2052,10 @@ fn settle_wake(
   )
 }
 
-/// The settlement worker's settlement, as `settle_wake`.
-fn settle_notice(
+/// The settlement worker's settlement, as `settle_wake`. Public only for
+/// the package's tests.
+@internal
+pub fn settle_notice(
   tx: pog.Connection,
   job: Abandoned(NoticeJob),
 ) -> Result(worker.Settlement(String, String), String) {
