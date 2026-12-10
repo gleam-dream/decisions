@@ -81,7 +81,10 @@ pub fn new(jobs: grind.Grind) -> Triggers {
 /// How long a trigger whose try failed waits before it is delivered
 /// again, given how many tries have failed: `default_backoff` unless set.
 /// The wait is a Grind snooze, counted against `with_snooze_limit`, never
-/// against the job's attempts. A negative duration is no wait.
+/// against the job's attempts. A negative duration is no wait. It runs in
+/// the job's handler after the failure committed: a `backoff` that raises
+/// crashes the handler, which Grind treats as a node that died, replaying
+/// the delivery after its lease expires (`with_lease_replays`).
 pub fn with_backoff(
   triggers: Triggers,
   backoff: fn(Int) -> Duration,
@@ -121,9 +124,8 @@ pub fn with_queue(triggers: Triggers, queue: String) -> Triggers {
 /// How many counted attempts a trigger's job gets before it is set aside
 /// and its key abandoned; 20 unless set, at least 1. A try that raises,
 /// and a refusal `decisions.handling` says `Backoff` for, each count one.
-/// A try that fails is not counted: it is delivered again after a backoff
-/// (one second, doubled after each failure, at most 64), and the
-/// expectation's tries end the key, given up with the last failure. Grind
+/// A try that fails is not counted: it is delivered again after
+/// `with_backoff`'s wait, and the expectation's tries end the key, given up with the last failure. Grind
 /// records a job's attempt limit when the job is admitted, so set it on
 /// the triggers that `submit` admits with.
 pub fn with_attempts(triggers: Triggers, attempts: Int) -> Triggers {
@@ -336,8 +338,9 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 ///   left it, and does nothing.
 /// - The try failed (its failure is on the record): the job is snoozed for
 ///   `with_backoff`'s wait (one second after the first failure, doubled
-///   after each, at most 64, unless set), and not counted; the expectation's tries end the key, given up with
-///   the last failure, and the delivery after that succeeds.
+///   after each, at most 64, unless set), and not counted; the
+///   expectation's tries end the key, given up with the last failure, and
+///   the delivery after that succeeds.
 /// - The try raised: the attempt is counted and retried with Grind's
 ///   backoff (the registered worker's retry policy).
 /// - A refusal is acted on by `decisions.handling`: `Redeliver` snoozes
@@ -492,17 +495,18 @@ fn deliver(
         try: try(submitted),
       )
     })
-  // The observer runs after `work`'s transactions committed. It is
-  // best-effort: a raise is caught and reported in the job's reason, and
-  // the response follows the record alone.
+  // The observer runs after `work`'s transactions committed and before
+  // the response, whose abandons (the snooze limit, the last attempt) it
+  // must not see. It is best-effort: a raise is caught and reported in the
+  // job's reason, and the response follows the record alone.
+  let observed = case worked {
+    Ok(Ok(answer)) -> sql.rescue(fn() { observe(context, submitted, answer) })
+    _ -> Ok(Nil)
+  }
   let response = respond(triggers, desk, pool, submitted, worked, again, last)
-  case worked {
-    Ok(Ok(answer)) ->
-      case sql.rescue(fn() { observe(context, submitted, answer) }) {
-        Ok(Nil) -> response
-        Error(raised) -> noting(response, "the observer raised: " <> raised)
-      }
-    _ -> response
+  case observed {
+    Ok(Nil) -> response
+    Error(raised) -> noting(response, "the observer raised: " <> raised)
   }
 }
 

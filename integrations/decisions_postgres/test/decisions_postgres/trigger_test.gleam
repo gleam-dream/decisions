@@ -13,6 +13,7 @@ import decisions/store
 import decisions/testing
 import decisions/vocabulary.{Trigger}
 import decisions_postgres
+import decisions_postgres/internal/sql
 import decisions_postgres/trigger
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -868,8 +869,6 @@ fn job_state(env: kit.Env, job: Int) -> String {
   )
 }
 
-/// Claim the job for a node that never runs it, with its lease already
-/// expired, and let Grind move it, until Grind holds it uncertain.
 /// How many lease expiries it takes to hold `job` uncertain.
 fn expiries_until_uncertain(env: kit.Env, job: Int, done: Int) -> Int {
   case job_state(env, job), done {
@@ -882,6 +881,8 @@ fn expiries_until_uncertain(env: kit.Env, job: Int, done: Int) -> Int {
   }
 }
 
+/// Claim the job for a node that never runs it, with its lease already
+/// expired, and let Grind move it, until Grind holds it uncertain.
 fn expire_until_uncertain(env: kit.Env, job: Int, left: Int) -> Nil {
   case job_state(env, job), left {
     "uncertain", _ -> Nil
@@ -1250,4 +1251,56 @@ fn job_outputs(env: kit.Env, worker_id: String) -> List(String) {
   list.filter_map(returned.rows, fn(text) {
     json.parse(text, decode.string) |> result.replace_error(Nil)
   })
+}
+
+/// The observer runs before the job's response: a failed try at the
+/// snooze limit is observed `Tried` with the key still open on the
+/// record, and only then abandoned. One contended settlement spends the
+/// limit; the failed try after it reaches it.
+pub fn the_observer_sees_the_key_before_the_snooze_limit_abandons_it_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_obs_first"), policy: kit.proceed())
+  let #(port, _) = contended(store, failing_tries: 1, failing_abandons: 0)
+  let desk = kit.desk_over(port, spec)
+  let triggers =
+    trigger.new(grind.named(name))
+    |> trigger.with_snooze_limit(1)
+    |> trigger.with_redeliver_after(duration.milliseconds(10))
+  let down = model.failure(model.Raised("down"))
+  let seen = process.new_subject()
+  let configure = fn(config) {
+    grind.with_worker(
+      config,
+      trigger.worker(
+        triggers,
+        desk:,
+        try: fn(_) { fn(_) { decisions.Failed(down) } },
+        observe: fn(context, submitted: trigger.Submitted, worked) {
+          let pool = sql.pool_of(worker.connection(context))
+          let assert Ok(record) =
+            decisions_postgres.refusing(pool, decisions.read_record(
+              desk,
+              _,
+              key: submitted.key,
+            ))
+          process.send(seen, #(worked, record))
+        },
+      ),
+    )
+  }
+  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  let assert Ok(decisions.Open(_)) =
+    submit_two_tries(env, triggers, desk, "k-obs-first")
+  let assert [#("discarded", _)] =
+    kit.finished_jobs(env, trigger.worker_id(desk))
+  let assert Ok(#(
+    decisions.Tried(standing: decisions.Open(_), ..),
+    decisions.NotBegun(occurrence.Pending(ended: None, ..)),
+  )) = process.receive(seen, 0)
+  assert process.receive(seen, 0) == Error(Nil)
+  let assert decisions.NotBegun(occurrence.Pending(
+    ended: Some(ending.Abandoned(_)),
+    ..,
+  )) = standing(env, desk, "k-obs-first")
+  kit.check(env, [desk])
 }
