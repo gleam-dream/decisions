@@ -8,7 +8,7 @@
 
 packages = [
   { name = "cowlib", version = "2.21.0", build_tools = ["make", "rebar3"], requirements = [], otp_app = "cowlib", source = "hex", outer_checksum = "0960248773762A5319B3C17285028BC76F54F58EF0F9451367401BDF67B46274" },
-  { name = "decisions", version = "0.6.0", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_json", "gleam_stdlib", "gleam_time", "json_blueprint"], otp_app = "decisions", source = "hex", outer_checksum = "B71CB86BAE9F8BDFC359D46667A2012BF16C532C46A7CDA1CCFAF2BFF73DB542" },
+  { name = "decisions", version = "0.7.0", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_json", "gleam_stdlib", "gleam_time", "json_blueprint"], otp_app = "decisions", source = "hex", outer_checksum = "1C7EB6EE9002770BF511B012F353BE6C9BC2CB1AF0A5CF999BC0D7567E38D352" },
   { name = "fabric", version = "0.8.1", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "http_gun", "json_blueprint", "llm_wire", "sinal"], otp_app = "fabric", source = "hex", outer_checksum = "A8E9667A5BF2F0FAF39579158ED35C614A4B50DEB4D8ED4FE622D99C40CC47E5" },
   { name = "file_streams", version = "1.7.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "file_streams", source = "hex", outer_checksum = "62757932B5FAC14FC9D0EE69BC4694DC6EA9F0FE6E198F695711C4FCAC1F7A26" },
   { name = "filepath", version = "1.1.2", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "filepath", source = "hex", outer_checksum = "B06A9AF0BF10E51401D64B98E4B627F1D2E48C154967DA7AF4D0914780A6D40A" },
@@ -32,7 +32,7 @@ packages = [
 ]
 
 [requirements]
-decisions = { version = ">= 0.6.0 and < 0.7.0" }
+decisions = { version = ">= 0.7.0 and < 0.8.0" }
 fabric = { version = ">= 0.8.1 and < 0.9.0" }
 gleam_erlang = { version = ">= 1.0.0 and < 2.0.0" }
 gleam_stdlib = { version = ">= 0.70.0 and < 2.0.0" }
