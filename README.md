@@ -3,11 +3,13 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions 0.6 states how an expectation ends, gives it two
-> deadlines and settles each try by one rule table. It reads no record an
-> earlier release wrote: drain the 0.5 queues and start 0.6 on a fresh
-> store. decisions_otp and decisions_postgres accept only core 0.6. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-06).
+> **Breaking:** in decisions 0.7, `work` answers whether its delivery made
+> the recommendation (`Made`), ran another try (`Tried`) or found the key
+> not open (`Untried`), and the PostgreSQL trigger takes a named job, an
+> observer and its waits. The stored record is unchanged from 0.6, which
+> reads no record an earlier release wrote. The integrations accept only
+> core 0.7. See the
+> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
 
 Decisions keeps the record of a **decision point** in Gleam: a place in your
 system where a model recommends an output, a policy either proceeds or asks a
@@ -87,7 +89,7 @@ Hex later.
 
 ```toml
 [dependencies]
-decisions = ">= 0.6.0 and < 0.7.0"
+decisions = ">= 0.7.0 and < 0.8.0"
 
 # Processes: the in-memory store, the supervised runtime, isolated model calls.
 decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.6.0", path = "integrations/decisions_otp" }
