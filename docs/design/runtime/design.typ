@@ -81,7 +81,7 @@
   #md-table(3, (
     [*Concern*], [*`decisions_otp`*], [*`decisions_postgres`*],
     [Classification], [`decisions.handling`, 20 attempts by default], [`decisions.handling`, 20 attempts by default],
-    [`Redeliver`], [Delivered again two looks later (about two `poll`s), not counted; the jobs behind it go on], [Snoozed for 2 seconds, which uses no attempt; set aside after `with_snooze_limit` snoozes (1 000 unless set)],
+    [`Redeliver`], [Delivered again two looks later (about two `poll`s), not counted; the jobs behind it go on], [Snoozed for 2 seconds (a trigger's `with_redeliver_after` unless set, #adr(102)), which uses no attempt; set aside after `with_snooze_limit` snoozes (1 000 unless set)],
     [`Backoff`], [Waits `store.Config.retry_backoff`, doubled after each failure, at most 64 times], [Retried after Grind's backoff (15 seconds doubling, unless the registered worker sets a retry policy)],
     [Live notifications], [Topics for one occurrence, one point, one decision set's queue and one point's review queue; a subscriber that falls behind is sent `Missed(count)`], [Everything, one point, or one occurrence; no `Missed`; `subscribe` is acknowledged and returns the listener's process to monitor],
     [Setting aside], [Acts on a job of the backlog (a wake-up, a notice or a trigger), and on the occurrence of a wake-up whose record cannot be acted on (#adr(70))], [`set_aside` acts on an occurrence; the workers set aside a wake-up row or a notice row, and the wake-up worker the occurrence of a record that cannot be acted on],

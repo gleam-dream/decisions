@@ -1,28 +1,35 @@
 # Migrating to decisions 0.7
 
 decisions 0.7.0 is a breaking release, and the integrations that ship with
-it are too. `decisions.work` says whether the delivery ran the key's try
-(ADR-0102), and `decisions_postgres/trigger` lets the application name its
-Grind job and observe each delivery (ADR-0102). The integrations expose the
-core's types, so each accepts only
-core 0.7. The stored record is unchanged: 0.7 reads what 0.6 wrote, and
-`decisions_postgres` adds no migration.
+it are too. `decisions.work` says what the delivery did: whether it wrote
+the key's recommendation, ran another try, or ran none (ADR-0102), and
+`decisions_postgres/trigger` lets the application name its Grind job,
+observe each delivery and set its waits (ADR-0102). The integrations
+expose the core's types, so each accepts only core 0.7. The stored record
+is unchanged: 0.7 reads what 0.6 wrote, and `decisions_postgres` adds no
+migration.
 
-### decisions: `work` says whether it tried
+### decisions: `work` says what the delivery did
 
 `decisions.work(desk, in:, key:, try:)` answers `Result(Worked(o), Refusal)`
 in place of `Result(Standing(o), Refusal)`:
 
-- `Tried(standing:, outcome:)`: the key was open, and this delivery took
-  its try, ran `try` and settled `outcome`, which left the key at
+- `Made(attempt:, occurrence:)`: this delivery's settlement wrote the key's
+  recommendation, and `occurrence` began live. The record writes one
+  recommendation per key, so at most one delivery of a key answers it.
+- `Tried(attempt:, outcome:, standing:)`: this delivery ran its try and
+  settled `outcome`; the record may not keep it. A failure, a give-up or an
+  abandon; a recommendation that began expired because the key lapsed, was
+  abandoned or given up while the try ran; or a try that found the key
+  already recommended or ended when it settled. The key stands at
   `standing`.
 - `Untried(standing:)`: the key was already recommended or ended, and `try`
   did not run.
 
-`standing` is in both, so `worked.standing` is the answer 0.6 gave. An
-event about what the try came to, such as the recommendation it made,
-belongs to `Tried`: an `Untried` delivery found a recommendation an earlier
-delivery made.
+`attempt` is the try that ran (`decisions.attempt_number`).
+`decisions.worked_standing(worked)` is the answer 0.6 gave. An event for a
+recommendation belongs to `Made`; an event for a failed try, with its
+number, to `Tried`.
 
 ```gleam
 // Before
@@ -35,17 +42,13 @@ case decisions.work(desk, in:, key:, try:) {
 
 // After
 case decisions.work(desk, in:, key:, try:) {
-  Ok(decisions.Tried(
-    standing: decisions.Recommended(occurrence),
-    outcome: decisions.Recommend(_),
-  )) -> {
-    // This delivery's try made the recommendation (or found the one a
-    // second holder of the same try made first): say so once, here.
-    emit_recommended(occurrence)
+  Ok(decisions.Made(attempt:, occurrence:)) -> {
+    // This delivery wrote the recommendation: say so here.
+    emit_recommended(occurrence, decisions.attempt_number(attempt))
     done(occurrence)
   }
   Ok(worked) ->
-    case worked.standing {
+    case decisions.worked_standing(worked) {
       decisions.Recommended(occurrence) -> done(occurrence)
       decisions.Ended(cause) -> ended(cause)
       decisions.Open(next) -> again(next)
@@ -67,7 +70,7 @@ let work = fn(submitted: backlog.Submitted) {
 }
 ```
 
-A worker that emits its own events matches `Tried` before handing the
+A worker that emits its own events matches `Made` before handing the
 answer on:
 
 ```gleam
@@ -76,25 +79,26 @@ let work = fn(submitted: backlog.Submitted) {
     decisions.work(desk, in: store.transaction(s, _), key: submitted.key,
       try: isolated.try(source:, context:, sources:, model:))
   case worked {
-    Ok(decisions.Tried(standing: decisions.Recommended(occurrence), ..)) ->
-      emit_recommended(occurrence)
+    Ok(decisions.Made(occurrence:, ..)) -> emit_recommended(occurrence)
     _ -> Nil
   }
   runtime.handled(worked)
 }
 ```
 
-### decisions_postgres: the trigger's job and its observer
+### decisions_postgres: the trigger's job, its observer and its waits
 
 `trigger.submit` takes the job to admit, `job:`, in place of `payload:`.
 `trigger.job(payload)` builds it; `trigger.with_job_id(job, id)` gives the
 Grind job the application's id and `trigger.with_correlation(job,
 correlation)` its correlation, which the worker's context carries
-(`worker.correlation`). A job Grind refuses as given (an empty id, an id
-already used for another job, a control character, a payload it cannot
-store) is refused with the new `SubmitRefusal` variant `JobRefused(reason)`,
-which 0.6 reported as `Refused(StoreFailed(Unavailable(..)))`; an
-exhaustive match over `SubmitRefusal` adds it.
+(`worker.correlation`). A submit Grind refuses for good, as given (an empty
+id, an id already used for another job, a control character, a payload it
+cannot store) or as configured (a transaction that is not one, or is not
+`READ COMMITTED`, or of another database), is refused with the new
+`SubmitRefusal` variant `JobRefused(reason)`, which 0.6 reported as
+`Refused(StoreFailed(Unavailable(..)))`; an exhaustive match over
+`SubmitRefusal` adds it.
 
 ```gleam
 // Before
@@ -122,15 +126,29 @@ trigger.worker(triggers, desk:, try:, observe: trigger.unobserved)
 // or
 trigger.worker(triggers, desk:, try:, observe: fn(context, _submitted, worked) {
   case worked {
-    decisions.Tried(standing: decisions.Recommended(occurrence), ..) ->
+    decisions.Made(occurrence:, ..) ->
       emit_recommended(occurrence, worker.correlation(context))
     _ -> Nil
   }
 })
 ```
 
-An observer that raises fails the delivery as a raising try does: a
-counted attempt, and the next delivery finds the key as the try left it.
+The observer is best-effort and never changes the job: one that raises is
+caught, its raise is added to the job's reason, and the job responds as
+the record says. An answer usually reaches it once, but may reach it not
+at all (the observer raised, the node died between the settlement's
+commit and the observer, the settlement's reply was lost), and a `Tried`
+may reach it twice (two deliveries holding one try number); a `Made` never
+does. An event that must not be lost belongs in the point's settlement
+follower.
+
+Three settings join `Triggers`, each defaulting to 0.6's behaviour:
+`with_backoff(triggers, fn(failures) -> Duration)` for the wait after a
+failed try (`trigger.default_backoff`: one second, doubled after each
+failure, at most 64), `with_redeliver_after(triggers, duration)` for the
+wait after a contended store's refusal (2 seconds), and
+`with_lease_replays(triggers, n)` for the replays of a delivery whose
+lease expired (10).
 
 # Migrating to decisions 0.6
 
