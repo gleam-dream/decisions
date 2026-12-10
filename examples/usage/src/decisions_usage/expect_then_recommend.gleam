@@ -74,17 +74,19 @@ pub type Classified {
 
 /// The classifier's job: `work` takes the key's try in one transaction,
 /// runs the classifier outside any transaction, and settles the try with
-/// what it answered in another. A key whose expectation ended answers
-/// `Ended(cause)`, and the classifier never runs. A failure with tries
-/// left answers `Open` for the next delivery; the failure of the last
-/// answers `Ended(GaveUp(failure))`. A line with nothing left to refund
+/// what it answered in another. It answers `Tried(standing:, outcome:)`
+/// when this delivery ran the classifier, and `Untried(standing:)` when
+/// the key was no longer open: a key whose expectation ended answers
+/// `Untried(Ended(cause))`, and the classifier never runs. A failure with
+/// tries left leaves the key `Open` for the next delivery; the failure of
+/// the last ends it `GaveUp(failure)`. A line with nothing left to refund
 /// is abandoned: the key ends `Abandoned(reason)` and no failure is
 /// written.
 pub fn classify(
   store: Memory,
   fee: String,
   classifier: fn(String) -> Classified,
-) -> Result(decisions.Standing(Refund), decisions.Refusal) {
+) -> Result(decisions.Worked(Refund), decisions.Refusal) {
   decisions.work(
     desk(),
     in: memory.transaction(store, _),
@@ -115,7 +117,7 @@ pub fn classify(
 /// the classifier's job finding the key ended before it runs.
 pub fn run() -> #(
   Result(List(decisions.Key), decisions.Refusal),
-  Result(decisions.Standing(Refund), decisions.Refusal),
+  Result(decisions.Worked(Refund), decisions.Refusal),
 ) {
   let store = memory.new()
   let assert Ok(Nil) = receive(store, "fee-7")
@@ -125,7 +127,7 @@ pub fn run() -> #(
 
 /// A classifier down for good: the line is expected with three tries, and
 /// the third failure gives the key up. Each delivery's answer, in order.
-pub fn run_down() -> List(Result(decisions.Standing(Refund), decisions.Refusal)) {
+pub fn run_down() -> List(Result(decisions.Worked(Refund), decisions.Refusal)) {
   let store = memory.new()
   let assert Ok(Nil) = receive(store, "fee-8")
   let down = fn(_) {
@@ -142,7 +144,7 @@ pub fn run_down() -> List(Result(decisions.Standing(Refund), decisions.Refusal))
 /// A line refunded another way before the classifier ran: the job
 /// abandons the key, and a delivery again finds it ended.
 pub fn run_refunded() -> List(
-  Result(decisions.Standing(Refund), decisions.Refusal),
+  Result(decisions.Worked(Refund), decisions.Refusal),
 ) {
   let store = memory.new()
   let assert Ok(Nil) = receive(store, "fee-9")

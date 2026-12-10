@@ -321,7 +321,7 @@ fn deliver(
         try: try(submitted),
       )
     })
-  case worked {
+  case result.map(worked, result.map(_, fn(worked) { worked.standing })) {
     Ok(Ok(decisions.Recommended(_))) -> worker.Succeeded("recommended")
     Ok(Ok(decisions.Ended(cause))) ->
       worker.Succeeded("ended: " <> ending.describe(cause))

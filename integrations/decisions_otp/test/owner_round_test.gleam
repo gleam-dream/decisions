@@ -72,7 +72,10 @@ pub fn a_try_that_abandons_ends_its_key_test() {
       key: lab.key_of("k-1"),
       try: fn(_) { decisions.Abandon("a later trigger arrived") },
     )
-    == Ok(decisions.Ended(ending.Abandoned("a later trigger arrived")))
+    == Ok(decisions.Tried(
+      standing: decisions.Ended(ending.Abandoned("a later trigger arrived")),
+      outcome: decisions.Abandon("a later trigger arrived"),
+    ))
   assert list.map(store.entries(s, lab.key_of("k-1")), fn(stored) {
       stored.kind
     })
@@ -200,7 +203,7 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
       trigger: Trigger("lab", "ev-1"),
       about: Subject("person", "ev-1"),
     ))
-  let assert Ok(decisions.Open(_)) =
+  let assert Ok(decisions.Tried(standing: decisions.Open(_), ..)) =
     work(
       s,
       desk,
@@ -228,8 +231,9 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
     ))
   let assert Ok(_) =
     store.transaction(s, decisions.happened(desk, _, "superseded", about:))
-  let assert Ok(decisions.Ended(ending.Superseded("superseded"))) =
-    work(s, desk, "ex-1", sound())
+  let assert Ok(decisions.Untried(decisions.Ended(ending.Superseded(
+    "superseded",
+  )))) = work(s, desk, "ex-1", sound())
   assert store.queue(s, "finance") == []
 }
 
@@ -255,8 +259,10 @@ pub fn a_key_superseded_while_its_model_runs_records_nothing_test() {
         store.transaction(s, decisions.happened(desk, _, "superseded", about:))
       Ok(answer())
     })
-  let assert Ok(decisions.Ended(ending.Superseded("superseded"))) =
-    work(s, desk, "sw-1", superseding)
+  let assert Ok(decisions.Tried(
+    standing: decisions.Ended(ending.Superseded("superseded")),
+    outcome: decisions.Recommend(_),
+  )) = work(s, desk, "sw-1", superseding)
   assert list.map(store.entries(s, lab.key_of("sw-1")), fn(stored) {
       stored.kind
     })
@@ -289,7 +295,7 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
   })
   // A model whose try was taken before the deadline and that answers after
   // it: its recommendation is kept, already expired.
-  let assert Ok(decisions.Recommended(late)) =
+  let assert Ok(decisions.Tried(standing: decisions.Recommended(late), ..)) =
     work(
       s,
       desk,
@@ -310,7 +316,7 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
       process.send(ran, Nil)
       Error(model.failure(model.Raised("down")))
     })
-  let assert Ok(decisions.Ended(ending.DeadlinePassed)) =
+  let assert Ok(decisions.Untried(decisions.Ended(ending.DeadlinePassed))) =
     work(s, desk, "od-1", watched)
   assert process.receive(ran, 0) == Error(Nil)
   let assert Ok(decisions.NotBegun(was)) = before
@@ -347,7 +353,7 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
     ))
   // The try is taken before the deadline; the wake-up expires the record
   // while the model runs, and the model answers after it.
-  let assert Ok(decisions.Recommended(late)) =
+  let assert Ok(decisions.Tried(standing: decisions.Recommended(late), ..)) =
     work(
       s,
       desk,
@@ -449,7 +455,8 @@ pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
   lab.stop_runtime(tree)
   let _ = sinal.detach(attachment)
   let _ = sinal.detach(worked_attachment)
-  assert attempted == Ok(decisions.Ended(ending.Superseded("superseded")))
+  assert attempted
+    == Ok(decisions.Untried(decisions.Ended(ending.Superseded("superseded"))))
   assert process.receive(dropped, 0) == Error(Nil)
   assert store.backlog(s).aside() == Ok([])
   // With no worker left, nothing holds a claim: no trigger remains.

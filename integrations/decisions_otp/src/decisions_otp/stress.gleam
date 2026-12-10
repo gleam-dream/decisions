@@ -3514,7 +3514,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
     })
   }
   use Nil <- result.try(case run(raises, 1000) {
-    Ok(decisions.Open(next)) ->
+    Ok(decisions.Tried(standing: decisions.Open(next), ..)) ->
       case decisions.attempt_number(next), last_failure() {
         2, Ok(model.Raised(_)) -> Ok(Nil)
         number, cause ->
@@ -3531,7 +3531,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let hung = run(hangs, 50)
   let took = monotonic_ms() - started
   use Nil <- result.try(case hung {
-    Ok(decisions.Open(next)) ->
+    Ok(decisions.Tried(standing: decisions.Open(next), ..)) ->
       case decisions.attempt_number(next), last_failure() {
         3, Ok(model.Deadline(_)) -> Ok(Nil)
         number, cause ->
@@ -3551,7 +3551,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
   // The caller is alive, and a sound model recommends under the same key
   // with both failed attempts kept at the start of the record.
   use Nil <- result.try(case run(sound, 1000) {
-    Ok(decisions.Recommended(known)) ->
+    Ok(decisions.Tried(standing: decisions.Recommended(known), ..)) ->
       expect(
         list.length(known.attempts) == 2,
         int.to_string(list.length(known.attempts)) <> " attempts on the record",
@@ -4743,8 +4743,10 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
                 audited.failed == round
                   && audited.fate == StillOpen
                   && list.all(answers, fn(answer) {
+                  // Every model started before any settled: each
+                  // delivery took the round's try.
                   case answer {
-                    decisions.Open(_) -> True
+                    decisions.Tried(standing: decisions.Open(_), ..) -> True
                     _ -> False
                   }
                 }),
@@ -4760,7 +4762,8 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
                   && audited.fate == RecommendedOnTime
                   && list.all(answers, fn(answer) {
                   case answer {
-                    decisions.Recommended(_) -> True
+                    decisions.Tried(standing: decisions.Recommended(_), ..) ->
+                      True
                     _ -> False
                   }
                 }),

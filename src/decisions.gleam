@@ -2322,12 +2322,22 @@ pub fn settle(
 
 /// One delivery of an expected key (ADR 0101): take the key's try in one
 /// transaction (`attempt`), run `try` outside any transaction, and settle
-/// what it answered in another (`settle`), and answer where the key
-/// stands. `in` runs a body in a transaction of the store's; the two
-/// bodies never share one, so the model call holds no lock. A key that is
-/// not open (recommended, ended, superseded) answers its standing and
-/// `try` does not run; a key nothing expects is refused `NotExpected`, and
-/// a delivery should retry while the expectation may not have committed.
+/// what it answered in another (`settle`), and answer whether this
+/// delivery ran the try and where the key stands (ADR 0102). `in` runs a
+/// body in a transaction of the store's; the two bodies never share one,
+/// so the model call holds no lock.
+///
+/// - The key was open: this delivery took its try, ran `try` and settled
+///   what it answered, `Tried(standing:, outcome:)`. `outcome` is this
+///   delivery's own, so an application can say what its try came to (a
+///   recommendation event, say) from the delivery that ran it, and from
+///   no other. `standing` is where the settlement left the key:
+///   `Recommended` of the occurrence, `Ended`, or `Open(next)` after a
+///   failed try with tries left.
+/// - The key was not open (recommended, ended, superseded):
+///   `Untried(standing:)`, and `try` did not run.
+/// - A key nothing expects is refused `NotExpected`, and a delivery should
+///   retry while the expectation may not have committed.
 ///
 /// `Open(next)` is an answer, not a failure: the try failed and another
 /// may follow, so a job queue delivers it again after a backoff, without
@@ -2347,14 +2357,32 @@ pub fn work(
     Result(Standing(o), Refusal),
   key key: Key,
   try try: fn(Attempt) -> Outcome(o),
-) -> Result(Standing(o), Refusal) {
-  case run(attempt(desk, _, key:)) {
-    Ok(Open(taken)) -> {
+) -> Result(Worked(o), Refusal) {
+  use standing <- result.try(run(attempt(desk, _, key:)))
+  case standing {
+    Open(taken) -> {
       let outcome = try(taken)
       run(settle(desk, _, attempt: taken, with: outcome))
+      |> result.map(fn(standing) { Tried(standing:, outcome:) })
     }
-    other -> other
+    Recommended(_) | Ended(_) -> Ok(Untried(standing:))
   }
+}
+
+/// What one delivery through `work` came to (ADR 0102): whether it ran the
+/// key's try, and where the key stands after it. `standing` is where the
+/// key stands either way.
+pub type Worked(output) {
+  /// The key was open: this delivery took its try, ran it and settled
+  /// `outcome`, which left the key at `standing`. A runtime delivers a key
+  /// to one worker at a time, so one delivery tries a given number; two
+  /// deliveries that hold one number at once (a lease that expired while
+  /// its try still ran) both answer `Tried`, and the record keeps the first
+  /// recommendation, which both standings name (ADR 0094).
+  Tried(standing: Standing(output), outcome: Outcome(output))
+  /// The key was not open, recommended or ended: the try did not run, and
+  /// this is where the key stands.
+  Untried(standing: Standing(output))
 }
 
 /// End the open expectation under `key` with `reason` (ADR 0101): its try

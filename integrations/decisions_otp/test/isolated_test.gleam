@@ -321,7 +321,7 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
       trigger: Trigger("lab", "m-reads"),
       about: lab.ana,
     ))
-  let assert Ok(decisions.Open(next)) =
+  let assert Ok(decisions.Tried(standing: decisions.Open(next), ..)) =
     work(
       s,
       desk,
@@ -362,7 +362,7 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
       trigger: Trigger("lab", "m-1"),
       about: lab.ana,
     ))
-  let assert Ok(decisions.Open(_)) =
+  let assert Ok(decisions.Tried(standing: decisions.Open(_), ..)) =
     work(
       s,
       desk,
@@ -657,9 +657,11 @@ pub fn a_job_delivered_again_after_its_failure_records_the_next_attempt_test() {
   let deliver = fn() {
     work(s, desk, key, model.recorded(context: [], reads: []), fails)
   }
-  let assert Ok(decisions.Open(second)) = deliver()
+  let assert Ok(decisions.Tried(standing: decisions.Open(second), ..)) =
+    deliver()
   assert decisions.attempt_number(second) == 2
-  let assert Ok(decisions.Open(third)) = deliver()
+  let assert Ok(decisions.Tried(standing: decisions.Open(third), ..)) =
+    deliver()
   assert decisions.attempt_number(third) == 3
   assert list.count(store.entries(s, lab.key_of(key)), fn(stored) {
       stored.kind == "attempt_failed"
@@ -688,8 +690,10 @@ pub fn the_failure_of_the_last_try_ends_the_key_given_up_test() {
     ))
   let failure = model.failure(model.ProviderFailed("llm", "timed out"))
   let fails = model.new(fn(_, _) { Error(failure) })
-  let assert Ok(decisions.Ended(ending.GaveUp(gave_up))) =
-    work(s, desk, key, model.recorded(context: [], reads: []), fails)
+  let assert Ok(decisions.Tried(
+    standing: decisions.Ended(ending.GaveUp(gave_up)),
+    ..,
+  )) = work(s, desk, key, model.recorded(context: [], reads: []), fails)
   assert gave_up.cause == failure.cause
   assert list.map(store.entries(s, lab.key_of(key)), fn(stored) { stored.kind })
     == ["expected", "attempt_failed", "expired"]

@@ -1,3 +1,87 @@
+# Migrating to decisions 0.7
+
+decisions 0.7.0 is a breaking release, and the integrations that ship with
+it are too. `decisions.work` says whether the delivery ran the key's try
+(ADR-0102). The integrations expose the core's types, so each accepts only
+core 0.7. The stored record is unchanged: 0.7 reads what 0.6 wrote, and
+`decisions_postgres` adds no migration.
+
+### decisions: `work` says whether it tried
+
+`decisions.work(desk, in:, key:, try:)` answers `Result(Worked(o), Refusal)`
+in place of `Result(Standing(o), Refusal)`:
+
+- `Tried(standing:, outcome:)`: the key was open, and this delivery took
+  its try, ran `try` and settled `outcome`, which left the key at
+  `standing`.
+- `Untried(standing:)`: the key was already recommended or ended, and `try`
+  did not run.
+
+`standing` is in both, so `worked.standing` is the answer 0.6 gave. An
+event about what the try came to, such as the recommendation it made,
+belongs to `Tried`: an `Untried` delivery found a recommendation an earlier
+delivery made.
+
+```gleam
+// Before
+case decisions.work(desk, in:, key:, try:) {
+  Ok(decisions.Recommended(occurrence)) -> done(occurrence)
+  Ok(decisions.Ended(cause)) -> ended(cause)
+  Ok(decisions.Open(next)) -> again(next)
+  Error(refusal) -> refused(refusal)
+}
+
+// After
+case decisions.work(desk, in:, key:, try:) {
+  Ok(decisions.Tried(
+    standing: decisions.Recommended(occurrence),
+    outcome: decisions.Recommend(_),
+  )) -> {
+    // This delivery's try made the recommendation (or found the one a
+    // second holder of the same try made first): say so once, here.
+    emit_recommended(occurrence)
+    done(occurrence)
+  }
+  Ok(worked) ->
+    case worked.standing {
+      decisions.Recommended(occurrence) -> done(occurrence)
+      decisions.Ended(cause) -> ended(cause)
+      decisions.Open(next) -> again(next)
+    }
+  Error(refusal) -> refused(refusal)
+}
+```
+
+### decisions_otp: `runtime.handled` takes the answer whole
+
+`runtime.handled` takes `Result(Worked(o), Refusal)`, so a worker is still
+one pipeline, and reads only the standing, as before:
+
+```gleam
+let work = fn(submitted: backlog.Submitted) {
+  decisions.work(desk, in: store.transaction(s, _), key: submitted.key,
+    try: isolated.try(source:, context:, sources:, model:))
+  |> runtime.handled
+}
+```
+
+A worker that emits its own events matches `Tried` before handing the
+answer on:
+
+```gleam
+let work = fn(submitted: backlog.Submitted) {
+  let worked =
+    decisions.work(desk, in: store.transaction(s, _), key: submitted.key,
+      try: isolated.try(source:, context:, sources:, model:))
+  case worked {
+    Ok(decisions.Tried(standing: decisions.Recommended(occurrence), ..)) ->
+      emit_recommended(occurrence)
+    _ -> Nil
+  }
+  runtime.handled(worked)
+}
+```
+
 # Migrating to decisions 0.6
 
 decisions 0.6.0 is a breaking release, and the integrations that ship with

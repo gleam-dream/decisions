@@ -197,7 +197,11 @@ pub fn handled_says_what_work_answered_test() {
       key: lab.key_of("k-5"),
       try: fn(_) { decisions.Abandon("the input is gone") },
     )
-  assert ended == Ok(decisions.Ended(ending.Abandoned("the input is gone")))
+  assert ended
+    == Ok(decisions.Tried(
+      standing: decisions.Ended(ending.Abandoned("the input is gone")),
+      outcome: decisions.Abandon("the input is gone"),
+    ))
   assert runtime.handled(ended) == Ok(runtime.Done)
 }
 
@@ -331,14 +335,14 @@ pub fn expectations_lists_the_keys_still_expected_test() {
   expect_within("soon", 10)
   expect_within("middle", 20)
   expect_within("gone", 15)
-  let assert Ok(decisions.Open(_)) =
+  let assert Ok(decisions.Tried(standing: decisions.Open(_), ..)) =
     decisions.work(
       desk,
       in: store.transaction(s, _),
       key: lab.key_of("middle"),
       try: fn(_) { decisions.Failed(model.failure(model.Raised("down"))) },
     )
-  let assert Ok(decisions.Ended(_)) =
+  let assert Ok(decisions.Tried(standing: decisions.Ended(_), ..)) =
     decisions.work(
       desk,
       in: store.transaction(s, _),

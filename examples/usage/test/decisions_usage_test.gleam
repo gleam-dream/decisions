@@ -100,17 +100,21 @@ pub fn a_late_recommendation_for_a_superseded_line_is_dropped_test() {
   assert expect_then_recommend.run()
     == #(
       Ok([clinic.key("refund:fee-7")]),
-      Ok(decisions.Ended(ending.Superseded("statement_corrected"))),
+      Ok(
+        decisions.Untried(
+          decisions.Ended(ending.Superseded("statement_corrected")),
+        ),
+      ),
     )
 }
 
 pub fn a_classifier_down_for_good_gives_the_key_up_test() {
   let down = model.failure(model.ProviderFailed("classifier", "down"))
   let assert [
-    Ok(decisions.Open(second)),
-    Ok(decisions.Open(third)),
-    Ok(decisions.Ended(ending.GaveUp(last))),
-    Ok(decisions.Ended(ending.GaveUp(again))),
+    Ok(decisions.Tried(standing: decisions.Open(second), ..)),
+    Ok(decisions.Tried(standing: decisions.Open(third), ..)),
+    Ok(decisions.Tried(standing: decisions.Ended(ending.GaveUp(last)), ..)),
+    Ok(decisions.Untried(decisions.Ended(ending.GaveUp(again)))),
   ] = expect_then_recommend.run_down()
   assert decisions.attempt_number(second) == 2
   assert decisions.attempt_number(third) == 3
@@ -121,8 +125,17 @@ pub fn a_classifier_down_for_good_gives_the_key_up_test() {
 pub fn a_line_with_nothing_to_refund_abandons_its_key_test() {
   assert expect_then_recommend.run_refunded()
     == [
-      Ok(decisions.Ended(ending.Abandoned("the fee was already refunded"))),
-      Ok(decisions.Ended(ending.Abandoned("the fee was already refunded"))),
+      Ok(decisions.Tried(
+        standing: decisions.Ended(ending.Abandoned(
+          "the fee was already refunded",
+        )),
+        outcome: decisions.Abandon("the fee was already refunded"),
+      )),
+      Ok(
+        decisions.Untried(
+          decisions.Ended(ending.Abandoned("the fee was already refunded")),
+        ),
+      ),
     ]
 }
 

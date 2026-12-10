@@ -782,7 +782,7 @@ pub fn the_settlement_of_a_recommended_key_confirms_success_test() {
   use env <- kit.run_configured(name, store, kit.options(), configure)
   let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-8")
   let assert [job] = job_ids(env, trigger.worker_id(desk))
-  let assert Ok(decisions.Recommended(_)) =
+  let assert Ok(decisions.Tried(standing: decisions.Recommended(_), ..)) =
     decisions.work(
       desk,
       in: decisions_postgres.refusing(env.pool, _),
