@@ -201,10 +201,14 @@ ending.cause_decoder()
 `ending.ExpiryCause` gains `Abandoned(reason: String)` and
 `GaveUp(failure: model.Failure)`. An exhaustive match over it adds two
 branches. A give-up keeps on its ending the failure it gave up on, whatever
-else the record holds. A recommendation that comes after a lapse, an
-abandon or a give-up is kept, and the occurrence it begins is `Expired`
-with that cause: nothing runs, shows or releases (ADR-0092).
-`occurrence.ended_before(occurrence)` says which ending it followed.
+else the record holds. A try taken while the key was open and settled
+`Recommend` after the key lapsed, was abandoned or given up is kept, and
+the occurrence it begins is `Expired` with that cause: nothing runs, shows
+or releases (ADR-0092). `occurrence.ended_before(occurrence)` says which
+ending it followed. Nothing else recommends an ended key: `attempt` on it
+gives no try, `recommend_once` answers `OnceEnded(cause)` and writes
+nothing, and a try settled `Recommend` after a supersession is not
+recorded.
 
 ### `EndedBefore(cause)` replaces `SupersededBefore` and `DeadlinePassedBefore`
 
@@ -540,8 +544,10 @@ application's expectation included, is refused `KeyTaken(point)`.
 `Abandoned(reason)`, with one settlement notice, whether the try it
 settles is fresh or stale; on a key that is not open it writes nothing
 (ADR-0101). It keeps no failure: after a try that failed, settle it
-`GaveUp(failure)` instead, so the record says why. A recommendation that
-comes after is kept, starts expired and runs nothing. There is no
+`GaveUp(failure)` instead, so the record says why. A try taken before the
+abandon and settled `Recommend` after it is kept, starts expired and runs
+nothing; `recommend_once` on the abandoned key answers `OnceEnded` and
+writes nothing. There is no
 `withdraw_expectation`: a runtime that gives up on a key it holds no try
 of calls `decisions.abandon(desk, tx, key:, reason:)`, which is `attempt`
 and then `settle` with `Abandon(reason)`, and leaves a key that is not

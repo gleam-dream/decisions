@@ -16,6 +16,7 @@
 //// import decisions/memory
 //// import decisions/policy.{AnyoneHolding}
 //// import decisions/vocabulary.{Approve}
+//// import gleam/result
 ////
 //// let point = decisions.point("billing.fee_refund", refund_codec())
 //// let desk =
@@ -28,12 +29,14 @@
 ////     },
 ////     over: memory.port(),
 ////   )
+//// let store = memory.new()
 ////
 //// // A request: its expectation and recommendation are recorded under
-//// // one key, and wait for finance.
-//// let assert Ok(decisions.Recommended(waiting)) =
+//// // one fresh key, and wait for finance.
+//// let assert Ok(decisions.OnceRecommended(waiting)) =
 ////   memory.transaction(store, fn(tx) {
-////     decisions.recommend_once(desk, tx, key: decisions.new_key(desk, tx), expectation:, proposal:)
+////     use key <- result.try(decisions.new_key(desk, tx))
+////     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
 ////   })
 ////
 //// // Another request: Bia opens the card and approves. The refund is

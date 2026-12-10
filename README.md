@@ -1541,13 +1541,13 @@ after a failure committed holds the next number, and its failure is
 recorded as the next attempt. An expectation ends
 exactly one way, and never implicitly:
 
-| How it ended | By                                                                         | Then                                                                                                        |
-| ------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Recommended  | `settle` with `Recommend`                                                  | The occurrence begins as usual                                                                              |
-| Lapsed       | its `recommend_by` passing by the store clock                              | `Ended(DeadlinePassed)`; a recommendation after it is kept, starts expired and runs nothing                 |
-| Superseded   | `happened` with a declared event about the subject                         | `Ended(Superseded(event))`, and a try taken after it never runs                                             |
-| Abandoned    | `settle` with `Abandon(reason)`, from a fresh or a stale try               | `Ended(Abandoned(reason))`; a recommendation after it is kept, starts expired and runs nothing              |
-| Given up     | `settle` with `GaveUp(failure)`, or with `Failed(failure)` on the last try | `Ended(GaveUp(failure))`, with the failure; a recommendation after it is kept, starts expired, runs nothing |
+| How it ended | By                                                                         | Then                                                                                                                    |
+| ------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Recommended  | `settle` with `Recommend`                                                  | The occurrence begins as usual                                                                                          |
+| Lapsed       | its `recommend_by` passing by the store clock                              | `Ended(DeadlinePassed)`; a try taken before it that recommends is kept, starts expired and runs nothing                 |
+| Superseded   | `happened` with a declared event about the subject                         | `Ended(Superseded(event))`: a try taken after it never runs, and one taken before it that recommends is not recorded    |
+| Abandoned    | `settle` with `Abandon(reason)`, from a fresh or a stale try               | `Ended(Abandoned(reason))`; a try taken before it that recommends is kept, starts expired and runs nothing              |
+| Given up     | `settle` with `GaveUp(failure)`, or with `Failed(failure)` on the last try | `Ended(GaveUp(failure))`, with the failure; a try taken before it that recommends is kept, starts expired, runs nothing |
 
 A key has one door. `recommend_once` with the key's expectation and a
 proposal writes both in one append on a key that holds nothing, and such a
