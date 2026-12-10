@@ -4,8 +4,9 @@
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
 > **Breaking:** decisions_otp 0.7.0 requires decisions 0.7.
-> `runtime.handled` takes `decisions.work`'s answer, a `Worked`, in place
-> of a `Standing`. See the
+> `runtime.handled` takes `decisions.work`'s answer,
+> `Result(Worked(o), Refusal)`, in place of `Result(Standing(o), Refusal)`.
+> See the
 > [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
 
 The BEAM around [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): everything that needs
