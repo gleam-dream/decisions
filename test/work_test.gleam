@@ -11,6 +11,7 @@ import decisions/memory
 import decisions/occurrence
 import gleam/list
 import gleam/option.{Some}
+import gleam/time/duration
 import support/expecting.{
   expect, expectation_with, failed, failed_failure, gave_up, gave_up_failure,
   kinds, minutes, notices, opened, proposal_saying, settle,
@@ -278,4 +279,44 @@ pub fn worked_standing_reads_every_answer_test() {
   assert decisions.worked_standing(made) == Recommended(occurrence)
   let assert Ok(untried) = work(w, new_counter(), failed())
   assert decisions.worked_standing(untried) == Recommended(occurrence)
+}
+
+/// A recommendation past its own `valid_until` when it settles is written,
+/// but begins expired: inert, so the delivery answers `Tried`, not `Made`.
+pub fn a_recommendation_past_its_own_deadline_is_tried_test() {
+  let w = world.new()
+  let _ = open(w, 3)
+  world.at(w, duration.seconds(10))
+  let assert Ok(Tried(standing: Recommended(late), outcome: Recommend(_), ..)) =
+    work(
+      w,
+      new_counter(),
+      Recommend(
+        proposing.bare(proposing.valid_until(
+          proposal_saying("late"),
+          at: world.t0(),
+        )),
+      ),
+    )
+  assert late.status == occurrence.Expired(ending.DeadlinePassed)
+}
+
+/// A recommendation settled after the key's `recommend_by` passed, with
+/// the lapse not yet written, is not a live recommendation either: the
+/// delivery answers `Tried`, not `Made`.
+pub fn a_recommendation_past_recommend_by_is_tried_test() {
+  let w = world.new()
+  let _ = open(w, 3)
+  let assert Ok(Tried(standing: Recommended(late), outcome: Recommend(_), ..)) =
+    decisions.work(
+      expecting.desk(),
+      in: world.in_tx(w, _),
+      key: proposing.key_of(expecting.key),
+      try: fn(_) {
+        world.at(w, minutes(16))
+        Recommend(proposing.bare(proposal_saying("late")))
+      },
+    )
+  assert late.status == occurrence.Expired(ending.DeadlinePassed)
+  assert late.recommendation.output == "late"
 }
