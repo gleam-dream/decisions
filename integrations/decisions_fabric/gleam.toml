@@ -2,7 +2,7 @@
 # model received, kept as evidence, and the recommendation that names the
 # run. A separate package, so that neither core depends on the other.
 name = "decisions_fabric"
-version = "0.5.0"
+version = "0.6.0"
 target = "erlang"
 gleam = ">= 1.18.0"
 licenses = ["Apache-2.0"]
@@ -11,7 +11,7 @@ repository = { type = "github", user = "gleam-dream", repo = "decisions" }
 
 [dependencies]
 decisions = ">= 0.7.0 and < 0.8.0"
-fabric = ">= 0.9.0 and < 0.10.0"
+fabric = ">= 0.10.0 and < 0.11.0"
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
 json_blueprint = ">= 3.0.0 and < 4.0.0"
 
