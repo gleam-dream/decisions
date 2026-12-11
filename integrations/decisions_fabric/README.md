@@ -12,12 +12,13 @@ content, kept as evidence, and a recommendation whose explanation names the
 run. The recommendation then replays exactly, from the decisions record
 alone, after Fabric no longer retains the run.
 
-> **Breaking:** decisions_fabric 0.5.0 requires Fabric 0.9. Its own API is
-> unchanged from 0.4.0. Fabric 0.9 sends a string tool output to the model as
-> its text, while the evidence keeps the read's JSON, as before: decode a read's
-> content with the tool's output codec to compare it with what the model saw.
-> See Fabric's
-> [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#a-string-tool-output-reaches-the-model-as-text).
+> **Breaking:** decisions_fabric 0.6.0 requires Fabric 0.10. Its own API is
+> unchanged from 0.5.0, and so are the reads it takes from a run: they come
+> from the run's actions, so the status lines Fabric 0.10 keeps in the
+> transcript are never reads. Fabric 0.10 writes run records as version 12,
+> which a Fabric 0.9 node cannot read; while one still reads the store, keep
+> writing version 11. See Fabric's
+> [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#migrating-from-09-to-010).
 
 ## Install
 
@@ -26,8 +27,8 @@ alone, after Fabric no longer retains the run.
 ```toml
 [dependencies]
 decisions = ">= 0.7.0 and < 0.8.0"
-fabric = ">= 0.9.0 and < 0.10.0"
-decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.5.0", path = "integrations/decisions_fabric" }
+fabric = ">= 0.10.0 and < 0.11.0"
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.6.0", path = "integrations/decisions_fabric" }
 ```
 
 ## The module
