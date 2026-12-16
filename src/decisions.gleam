@@ -65,6 +65,9 @@
 ////   the point's kind (`Ordinary` or `Bundled`) decides which compile.
 //// - The world and the system: `happened`, `inform`, `wake` (or `waker`),
 ////   `report`, `assess`, `read`, `read_record`.
+//// - A runtime that owns its storage, its clock and its effects: `turn`,
+////   the same rules for one record as a pure function, with the effects
+////   it owes returned as data (`Owed`). The desk is one host of them.
 ////
 //// A record's life, by the status of its head: `pending` (expected, with
 //// perhaps failed attempts so far), then `recommended`, `awaiting` a person,
@@ -4989,6 +4992,466 @@ pub fn read(
   occurrence id: Key,
 ) -> Result(Occurrence(o), Refusal) {
   load(desk, tx, id) |> result.map(fn(draft) { draft.occurrence })
+}
+
+// -- A record's turn -----------------------------------------------------------------
+
+/// One input to a decision record's turn (`turn`): what a desk verb is
+/// given, for the verbs that act on one record of an ordinary point.
+///
+/// It may gain variants in a minor release; keep a `_` branch where a new
+/// one needs no decision of yours.
+pub type Input(output) {
+  /// `expect`: a recommendation about the expectation's subject is
+  /// expected under the key.
+  Expecting(expectation: Expectation)
+  /// `recommend_once`: the expectation and the recommendation together on
+  /// a key that holds nothing; on an expected key, the key is expected
+  /// again and its open try settled with the proposal.
+  Recommending(expectation: Expectation, proposal: Proposal(output))
+  /// `settle` of the key's next try: its number is one more than the
+  /// failed attempts on the record, so it is always the fresh try of the
+  /// rule table.
+  Settling(outcome: Outcome(output))
+  /// `open`: show the occurrence to the validator. A showing the record
+  /// already holds writes nothing; its ticket is `showing`'s.
+  Opening(by: Validator, latest: fn(Ref) -> String)
+  /// `expand`, on the showing `ticket` names.
+  Expanding(ticket: Ticket, by: Validator, read: String, result: Ref)
+  /// `note`, on the showing `ticket` names.
+  Noting(ticket: Ticket, by: Validator, note: String)
+  /// `decide`, on the showing `ticket` names, through the surface
+  /// `through` names (`""` for none).
+  Deciding(
+    ticket: Ticket,
+    by: Validator,
+    verdict: Verdict(output),
+    through: String,
+  )
+  /// `review` of a sampled release, on the showing `ticket` names.
+  Reviewing(
+    ticket: Ticket,
+    by: Validator,
+    verdict: Verdict(output),
+    through: String,
+  )
+  /// `withdraw` by the decider.
+  Withdrawing(by: String)
+  /// `withdraw_as`: the decider, or a holder of the point's `withdrawn_by`
+  /// set.
+  WithdrawingAs(by: Validator)
+  /// `inform`: the consulted point `from` answered with these facts.
+  Informing(from: String, facts: Facts)
+  /// `wake`: a wake-up the host scheduled (`Schedule`) is due, or the host
+  /// asks again.
+  Waking
+  /// What the gated tool said about the release owed (`Release`): the
+  /// tool's name and the evidence it relied on, or why it stopped.
+  ToolRan(tool: String, answer: Result(List(Ref), Stop))
+  /// `report`: what became of the release outside.
+  Reporting(effect: Effect)
+  /// `assess`: what proved true later about a settled occurrence.
+  Assessing(finding: Assessment(output))
+}
+
+/// What a turn leaves the host to do outside the record, in order. The
+/// desk does each of them itself, in the verb's transaction.
+///
+/// It may gain variants in a minor release; keep a `_` branch where a new
+/// one needs no decision of yours.
+pub type Owed(output) {
+  /// Hand the final output to the gated tool, at most once per
+  /// `release.release_key` (one per record), then give the turn
+  /// `ToolRan` with what it said. `by` accepted it; `parent` is what the
+  /// occurrence hangs from.
+  Release(release: ToRelease(output), by: Decider, parent: Option(Parent))
+  /// Replace the record's pending wake-ups with these instants: give the
+  /// turn `Waking` at each. An empty list cancels them.
+  Schedule(wake_ups: List(Timestamp))
+  /// The record settled with this turn: what follows a settled record can
+  /// start, once.
+  NoticeSettled
+  /// The policy consults another point: ask it, and give its answer to
+  /// the turn as `Informing`.
+  Consult(consultation: Consultation(output))
+}
+
+/// What a turn did: the entries it added to the record, in order (store
+/// them, or the state they fold to, as you like); the record they leave;
+/// and what is owed outside it.
+pub type Turned(output) {
+  Turned(
+    entries: List(Entry(output)),
+    record: Record(output),
+    effects: List(Owed(output)),
+  )
+}
+
+/// One verb on one record, as a pure function (ADR 0103): the rules the
+/// desk runs, with no port, no clock and no store of its own. The caller
+/// gives the point, the policy current now, the key and every entry its
+/// record holds (`[]` for a key that holds nothing), the time, and one
+/// input; the turn answers the entries to add and the effects owed, or
+/// the refusal the desk verb would give. It invents no id: the key is the
+/// caller's.
+///
+/// `at` is read as the desk reads its store's clock: in whole
+/// milliseconds, and never earlier than the record's last entry.
+///
+/// The host keeps the desk's guarantees itself. It appends a turn's
+/// entries after the ones it gave, and gives each key's turns one at a
+/// time, on the record as the last turn left it. It performs `Release`
+/// at most once per release key, before or after storing the entries, and
+/// gives the tool's answer back as `ToolRan`; until it does, the record
+/// stands `accepted` (or held past its hold), a wake-up owes the release
+/// again, and nothing else may be decided. A tool that refuses after a
+/// verdict ends the record `refused` here, where the desk rolls the
+/// verdict back: the desk runs the tool in the verdict's transaction.
+///
+/// Superseding (`happened`), bundles and refusals kept after a rollback
+/// (`record_refusal`) stay with the desk. An occurrence a bundle handed
+/// over is refused `ReservedParent`.
+pub fn turn(
+  point: Point(o, Ordinary),
+  under policy: Policy,
+  key key: Key,
+  record entries: List(Entry(o)),
+  at clock: Timestamp,
+  doing input: Input(o),
+) -> Result(Turned(o), Refusal) {
+  let now = not_before(entries, whole_milliseconds(clock))
+  let ground = Ground(point:, policy: fn() { Ok(policy) }, items: None)
+  use Nil <- result.try(case entries, input {
+    [first, ..], Expecting(..)
+    | [first, ..], Recommending(..)
+    | [first, ..], Settling(..)
+    ->
+      case point_of_event(first.event) {
+        Ok(other) if other != point.name -> Error(KeyTaken(point: other))
+        _ -> Ok(Nil)
+      }
+    _, _ -> Ok(Nil)
+  })
+  use change <- result.try(turning(ground, key, entries, now, input))
+  case change {
+    Unchanged -> {
+      use record <- result.map(record_of(key, entries))
+      Turned(entries: [], record:, effects: [])
+    }
+    Grew(after:, owed:) -> {
+      use record <- result.map(record_of(key, after))
+      Turned(
+        entries: list.drop(after, list.length(entries)),
+        record:,
+        effects: owed_by(point, key, entries, record, owed),
+      )
+    }
+  }
+}
+
+/// What a turn changed: nothing, or the record's entries now, with what
+/// the rules owe.
+type Change(o) {
+  Unchanged
+  Grew(after: List(Entry(o)), owed: List(Owing))
+}
+
+fn grew(draft: Draft(o)) -> Change(o) {
+  Grew(after: draft.occurrence.entries, owed: draft.owed)
+}
+
+fn grew_by(
+  entries: List(Entry(o)),
+  write: Option(PendingWrite(o)),
+) -> Change(o) {
+  case write {
+    Some(write) -> Grew(after: list.append(entries, write.added), owed: [])
+    None -> Unchanged
+  }
+}
+
+/// The point a record's first entry names.
+fn point_of_event(event: Event(o)) -> Result(String, Nil) {
+  case event {
+    entry.Expected(point:, ..)
+    | entry.AttemptFailed(point:, ..)
+    | entry.Recommended(point:, ..) -> Ok(point)
+    _ -> Error(Nil)
+  }
+}
+
+fn turning(
+  ground: Ground(o, Ordinary),
+  key: Key,
+  entries: List(Entry(o)),
+  now: Timestamp,
+  input: Input(o),
+) -> Result(Change(o), Refusal) {
+  let point = ground.point
+  // The verbs that act on an occurrence load it as the desk does.
+  let loaded = fn() {
+    use draft <- result.try(drafted(
+      point,
+      entries,
+      now,
+      occurrence.fold(key, entries),
+    ))
+    case draft.occurrence.parent {
+      Some(vocabulary.ParentBundle(id:)) -> Error(ReservedParent(bundle: id))
+      _ -> Ok(draft)
+    }
+  }
+  // A card on the showing a ticket names, as `resume` gives it back.
+  let card = fn(draft: Draft(o), ticket: Ticket, by: Validator, through) {
+    use Nil <- result.try(check(ticket.occurrence == key, UnknownOccurrence))
+    Ok(Card(
+      occurrence: draft.occurrence,
+      validator: by,
+      seen: ticket.seen,
+      allowed: point.verdicts,
+      surface: vocabulary.surface(name: through),
+    ))
+  }
+  case input {
+    Expecting(expectation:) -> {
+      use #(_, write) <- result.map(expect_loaded(
+        point,
+        key,
+        entries,
+        now,
+        expectation,
+      ))
+      grew_by(entries, write)
+    }
+    Recommending(expectation:, proposal:) -> {
+      use Nil <- result.try(own_proposal(proposal))
+      case entries {
+        [] ->
+          recommend_new(ground, key, expectation, proposal, now)
+          |> result.map(grew)
+        _ -> {
+          use #(standing, write) <- result.try(expect_loaded(
+            point,
+            key,
+            entries,
+            now,
+            expectation,
+          ))
+          case standing {
+            Open(_) -> {
+              let entries = case write {
+                Some(write) -> list.append(entries, write.added)
+                None -> entries
+              }
+              recommend_expected(ground, key, entries, proposal, now)
+              |> result.map(grew)
+            }
+            Recommended(_) | Ended(_) -> Ok(grew_by(entries, write))
+          }
+        }
+      }
+    }
+    Settling(outcome:) -> {
+      let attempt = case occurrence.fold(key, entries) {
+        Error(occurrence.NotYet(pending)) ->
+          Attempt(
+            point: point.name,
+            key:,
+            number: list.length(pending.attempts) + 1,
+            recommend_by: pending.recommend_by,
+          )
+        _ -> Attempt(point: point.name, key:, number: 1, recommend_by: now)
+      }
+      use Nil <- result.try(settle_checks(point, attempt, outcome))
+      use settling <- result.map(settle_loaded(
+        ground,
+        key,
+        entries,
+        now,
+        attempt,
+        outcome,
+      ))
+      case settling {
+        SettledAs(_) -> Unchanged
+        SettledPending(write) -> grew_by(entries, Some(write))
+        SettledBegun(draft) -> grew(draft)
+      }
+    }
+    Opening(by:, latest:) -> {
+      use draft <- result.try(loaded())
+      use shown <- result.map(opening(point, draft, by, latest))
+      case shown {
+        SameShowing(..) -> Unchanged
+        NewShowing(draft:, ..) -> grew(draft)
+      }
+    }
+    Expanding(ticket:, by:, read:, result: captured) -> {
+      use draft <- result.try(loaded())
+      use card <- result.try(card(draft, ticket, by, ""))
+      use Nil <- result.try(check(
+        was_shown(draft.occurrence, by, card.seen),
+        NeverShown,
+      ))
+      acting(draft, entry.Expanded(by: by.subject, read:, result: captured))
+      |> result.map(grew)
+    }
+    Noting(ticket:, by:, note:) -> {
+      use draft <- result.try(loaded())
+      use card <- result.try(card(draft, ticket, by, ""))
+      use Nil <- result.try(check(
+        was_shown(draft.occurrence, by, card.seen),
+        NeverShown,
+      ))
+      acting(draft, entry.Noted(by: by.subject, note:)) |> result.map(grew)
+    }
+    Deciding(ticket:, by:, verdict:, through:) -> {
+      use draft <- result.try(loaded())
+      use card <- result.try(card(draft, ticket, by, through))
+      use given <- result.map(
+        judge(ground, draft, card, verdict, fn(_) { Ok([]) }, [], []),
+      )
+      case given {
+        Stands(_) -> Unchanged
+        Judged(draft:, hold:) -> grew(given_draft(point, draft, hold))
+      }
+    }
+    Reviewing(ticket:, by:, verdict:, through:) -> {
+      use draft <- result.try(loaded())
+      use card <- result.try(card(draft, ticket, by, through))
+      reviewing(point, draft, card, verdict, fn(_) { Ok([]) })
+      |> result.map(grew)
+    }
+    Withdrawing(by:) -> {
+      use draft <- result.try(loaded())
+      withdrawing(draft, by, False) |> result.map(grew)
+    }
+    WithdrawingAs(by:) -> {
+      use draft <- result.try(loaded())
+      withdrawing(draft, by.subject, entitled(point, by)) |> result.map(grew)
+    }
+    Informing(from:, facts:) -> {
+      use draft <- result.try(loaded())
+      informing(ground, draft, from, facts) |> result.map(grew)
+    }
+    Waking -> {
+      use waking <- result.map(wake_loaded(ground, key, entries, now))
+      case waking {
+        Idle(_) -> Unchanged
+        Lapsing(write) -> grew_by(entries, Some(write))
+        Moved(draft) -> grew(draft)
+      }
+    }
+    ToolRan(tool:, answer:) -> {
+      use draft <- result.try(loaded())
+      let due = case draft.occurrence.status {
+        occurrence.Accepted(..) -> Ok(True)
+        occurrence.Held(until:, ..) ->
+          case timestamp.compare(now, until) {
+            order.Lt -> Error(NotAwaiting)
+            _ -> Ok(True)
+          }
+        // Its outcome is recorded already: the same answer again writes
+        // nothing.
+        occurrence.Released(..) | occurrence.Refused(..) -> Ok(False)
+        _ -> Error(NotAwaiting)
+      }
+      use due <- result.try(due)
+      case due {
+        True -> ran(point, draft, tool, answer, None) |> result.map(grew)
+        False -> Ok(Unchanged)
+      }
+    }
+    Reporting(effect:) -> {
+      use draft <- result.try(loaded())
+      reporting(draft, effect) |> result.map(grew)
+    }
+    Assessing(finding:) -> {
+      use draft <- result.try(loaded())
+      assessing(draft, finding) |> result.map(grew)
+    }
+  }
+}
+
+/// The record a list of entries folds to.
+fn record_of(key: Key, entries: List(Entry(o))) -> Result(Record(o), Refusal) {
+  case occurrence.fold(key, entries) {
+    Ok(found) -> Ok(Begun(found))
+    Error(occurrence.NotYet(pending)) -> Ok(NotBegun(pending))
+    Error(occurrence.NoEntries) -> Error(UnknownOccurrence)
+    Error(occurrence.NoRecommendation) -> Error(not_a_record())
+  }
+}
+
+/// The effects a turn owes: the release, the wake-ups when they changed,
+/// the settlement notice when the record settled now, and the
+/// consultation, in that order, as the desk performs them.
+fn owed_by(
+  point: Point(o, k),
+  key: Key,
+  before: List(Entry(o)),
+  after: Record(o),
+  owed: List(Owing),
+) -> List(Owed(o)) {
+  let #(was_wakes, was_settled) = case record_of(key, before) {
+    Ok(record) -> wakes_and_settled(record)
+    Error(_) -> #([], False)
+  }
+  let #(wakes, settled) = wakes_and_settled(after)
+  let release = case list.contains(owed, OwesRelease), after {
+    True, Begun(current) ->
+      case current.status {
+        occurrence.Accepted(final:, by:) | occurrence.Held(final:, by:, ..) -> [
+          Release(
+            release: ToRelease(
+              output: final,
+              subject: current.subject,
+              context: current.context,
+              release_key: release_key_of(current.id),
+            ),
+            by:,
+            parent: current.parent,
+          ),
+        ]
+        _ -> []
+      }
+    _, _ -> []
+  }
+  let consults = case after {
+    Begun(current) ->
+      list.filter_map(owed, fn(owing) {
+        case owing {
+          OwesConsult(point: consulted) ->
+            Ok(Consult(consultation(point, current, consulted)))
+          _ -> Error(Nil)
+        }
+      })
+    NotBegun(_) -> []
+  }
+  list.flatten([
+    release,
+    case wakes == was_wakes {
+      True -> []
+      False -> [Schedule(wakes)]
+    },
+    case settled && !was_settled {
+      True -> [NoticeSettled]
+      False -> []
+    },
+    consults,
+  ])
+}
+
+fn wakes_and_settled(record: Record(o)) -> #(List(Timestamp), Bool) {
+  case record {
+    Begun(current) -> #(
+      occurrence.wake_times(current),
+      occurrence.is_settled(current.status),
+    )
+    NotBegun(pending) -> #(
+      occurrence.pending_wake_times(pending),
+      pending.ended != None,
+    )
+  }
 }
 
 // -- Inside ----------------------------------------------------------------------------
