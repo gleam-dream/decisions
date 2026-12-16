@@ -2679,8 +2679,10 @@ record's entries, the time and one `Input`, and answers the entries to add and
 what is owed outside, an `Owed`: `Release` (perform it at most once per release
 key, then give back `ToolRan` with what the tool said), `Schedule` (the
 record's wake-ups), `NoticeSettled`, or `Consult`. It invents no id and stores
-nothing. Superseding across a subject, bundles and `record_refusal` stay with
-the desk. See
+nothing. The desk is a layer over the same function: it loads the record, runs
+the turn and performs what it owes in your transaction, running the tool before
+it appends, so a verdict the tool refuses rolls back there. Superseding across a
+subject, bundles and `record_refusal` stay with the desk. See
 [ADR 0103](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0103-a-records-rules-are-a-pure-turn-and-the-desk-is-one-host.md#adr-0103).
 
 <!-- prettier-ignore-start -->

@@ -1018,24 +1018,28 @@ pub fn take(
   tx: tx,
   hand_over: HandOver(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(check(
-    desk.point.name == hand_over.point,
-    HandOverFailed(
-      point: hand_over.point,
-      reason: "the hand-over was given to the desk of " <> desk.point.name,
-    ),
-  ))
+  run(desk, tx, hand_over.key, Taking(hand_over:), None)
+  |> result.try(begun)
+}
+
+/// The rules of `take`, on the entries loaded under the hand-over's key.
+fn taking(
+  ground: Ground(o, k),
+  key: Key,
+  entries: List(Entry(o)),
+  now: Timestamp,
+  hand_over: HandOver(o),
+) -> Result(Change(o), Refusal) {
+  let point = ground.point
   let trigger =
     vocabulary.Trigger(kind: hand_over_kind, id: keys.to_string(hand_over.key))
   let parent = vocabulary.ParentBundle(hand_over.bundle)
-  let key = hand_over.key
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
   case occurrence.fold(key, entries) {
     // The delegate's expectation and recommendation, in one append: due
     // now, and never late (ADR 0098).
     Error(occurrence.NoEntries) -> {
       use #(expected, _) <- result.try(expected_event(
-        desk.point,
+        point,
         expectation(
           trigger:,
           about: hand_over.subject,
@@ -1045,7 +1049,7 @@ pub fn take(
         now,
       ))
       begin(
-        ground(desk, tx),
+        ground,
         key,
         Proposal(
           ..proposal(
@@ -1057,16 +1061,16 @@ pub fn take(
         NewKey(expected:, decide_by: None),
         now,
       )
-      |> result.try(commit(desk, tx, _, None))
+      |> result.map(grew)
     }
     // An occurrence already under the key must be this hand-over's own.
     Ok(found) -> {
-      use taken <- result.try(mine(desk.point, found))
+      use taken <- result.try(mine(point, found))
       check(
         taken.trigger == trigger && taken.parent == Some(parent),
         KeyTaken(point: taken.point),
       )
-      |> result.replace(taken)
+      |> result.replace(Unchanged)
     }
     // A key the application expected is not the hand-over's.
     Error(occurrence.NotYet(pending)) -> Error(KeyTaken(point: pending.point))
@@ -1742,35 +1746,30 @@ pub fn recommend_once(
   expectation expectation: Expectation,
   proposal proposal: Proposal(o),
 ) -> Result(Once(o), Refusal) {
-  use Nil <- result.try(own_proposal(proposal))
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
-  case entries {
-    [] ->
-      recommend_new(ground(desk, tx), key, expectation, proposal, now)
-      |> result.try(commit(desk, tx, _, None))
-      |> result.map(OnceRecommended)
-    _ -> {
-      use #(standing, write) <- result.try(expect_loaded(
-        desk.point,
+  // A turn's `Recommending` in two steps, each appended on its own as the
+  // desk always did: the expectation, then the open try's settlement.
+  use ran <- result.try(run(
+    desk,
+    tx,
+    key,
+    RecommendingOnce(expectation:, proposal:),
+    None,
+  ))
+  case standing_in(key, ran.record) {
+    Recommended(found) -> Ok(OnceRecommended(found))
+    Ended(cause) -> Ok(OnceEnded(cause))
+    // Expecting it again wrote at most a nearer deadline: settle the open
+    // try on what is stored now.
+    Open(taken) ->
+      run(
+        desk,
+        tx,
         key,
-        entries,
-        now,
-        expectation,
-      ))
-      use standing <- result.try(written(desk, tx, standing, write))
-      case standing {
-        Recommended(found) -> Ok(OnceRecommended(found))
-        Ended(cause) -> Ok(OnceEnded(cause))
-        // Expecting it again wrote at most a nearer deadline: settle the
-        // open try on what is stored now.
-        Open(_) -> {
-          use #(entries, now) <- result.try(fetch(desk, tx, key))
-          recommend_expected(ground(desk, tx), key, entries, proposal, now)
-          |> result.try(commit(desk, tx, _, None))
-          |> result.map(OnceRecommended)
-        }
-      }
-    }
+        Trying(attempt: taken, outcome: Recommend(proposal)),
+        None,
+      )
+      |> result.try(begun)
+      |> result.map(OnceRecommended)
   }
 }
 
@@ -1795,25 +1794,6 @@ fn recommend_new(
     NewKey(expected:, decide_by: expectation.decide_by),
     now,
   )
-}
-
-/// `recommend_once` on a key whose expectation is open, once expected
-/// again: the recommendation follows what the record holds.
-fn recommend_expected(
-  ground: Ground(o, k),
-  key: Key,
-  entries: List(Entry(o)),
-  proposal: Proposal(o),
-  now: Timestamp,
-) -> Result(Draft(o), Refusal) {
-  case occurrence.fold(key, entries) {
-    Error(occurrence.NotYet(pending)) ->
-      begin(ground, key, proposal, ExpectedKey(prior: entries, pending:), now)
-    // Unreachable: `expect_loaded` answered `Open` under this lock, so the
-    // record is still not begun. Named so a broken store is refused
-    // rather than acted on.
-    _ -> Error(not_a_record())
-  }
 }
 
 /// What `recommend_once` answers: the key's one occurrence, or how its
@@ -1866,7 +1846,7 @@ fn still_open(
 }
 
 /// Entries to append to a record that has not begun, and the record they
-/// leave: what `write_pending` writes and a turn returns.
+/// leave.
 type PendingWrite(o) {
   PendingWrite(
     key: Key,
@@ -1905,48 +1885,6 @@ fn pending_write(
       Ok(PendingWrite(key:, added:, before:, pending:))
     _ -> Error(not_a_record())
   }
-}
-
-/// What a pending write changes in the store: the record's wake-up
-/// follows its deadline, and its settlement notice is admitted when it
-/// ends now.
-fn pending_changes(write: PendingWrite(o)) -> Changes(o) {
-  let was = option.map(write.before, occurrence.pending_wake_times)
-  let wakes = occurrence.pending_wake_times(write.pending)
-  Changes(
-    id: write.key,
-    head: occurrence.pending_head(write.pending),
-    fresh: write.added,
-    wakes: case option.unwrap(was, []) == wakes {
-      True -> None
-      False -> Some(wakes)
-    },
-    settles: write.pending.ended != None
-      && option.then(write.before, fn(b) { b.ended }) == None,
-  )
-}
-
-fn save_pending(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  write: PendingWrite(o),
-) -> Result(occurrence.Pending, Refusal) {
-  store_changes(desk, tx, pending_changes(write))
-  |> result.replace(write.pending)
-}
-
-/// Append entries to a record that has not begun (`pending_write`).
-fn write_pending(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  key: Key,
-  entries: List(Entry(o)),
-  before: Option(occurrence.Pending),
-  events: List(Event(o)),
-  now: Timestamp,
-) -> Result(occurrence.Pending, Refusal) {
-  use write <- result.try(pending_write(key, entries, before, events, now))
-  save_pending(desk, tx, write)
 }
 
 fn pending_entries(
@@ -2135,28 +2073,15 @@ pub fn expect(
   key key: Key,
   expectation expectation: Expectation,
 ) -> Result(Standing(o), Refusal) {
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
-  use #(standing, write) <- result.try(expect_loaded(
-    desk.point,
-    key,
-    entries,
-    now,
-    expectation,
-  ))
-  written(desk, tx, standing, write)
+  run(desk, tx, key, Doing(Expecting(expectation:)), None)
+  |> result.map(fn(ran) { standing_in(key, ran.record) })
 }
 
-/// The standing a pure step answered, once its pending write, if any, is
-/// saved.
-fn written(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  standing: Standing(o),
-  write: Option(PendingWrite(o)),
-) -> Result(Standing(o), Refusal) {
-  case write {
-    Some(write) -> save_pending(desk, tx, write) |> result.replace(standing)
-    None -> Ok(standing)
+/// Where the key stands, as its record holds it.
+fn standing_in(key: Key, record: Record(o)) -> Standing(o) {
+  case record {
+    Begun(found) -> Recommended(found)
+    NotBegun(pending) -> standing_of(key, pending)
   }
 }
 
@@ -2277,23 +2202,30 @@ pub fn attempt(
   tx: tx,
   key key: Key,
 ) -> Result(Standing(o), Refusal) {
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
+  run(desk, tx, key, Attempting, None)
+  |> result.map(fn(ran) { standing_in(key, ran.record) })
+}
+
+/// The rules of `attempt`, on the entries loaded under `key`.
+fn attempting(
+  point: Point(o, k),
+  key: Key,
+  entries: List(Entry(o)),
+  now: Timestamp,
+) -> Result(Change(o), Refusal) {
   case occurrence.fold(key, entries) {
     Ok(found) ->
-      mine(desk.point, found)
-      |> result.try(fn(found) {
-        not_handed_over(found) |> result.replace(Recommended(found))
-      })
+      mine(point, found)
+      |> result.try(not_handed_over)
+      |> result.replace(Unchanged)
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
     Error(occurrence.NotYet(pending)) ->
       case pending.ended, occurrence.pending_has_lapsed(pending, now) {
-        Some(cause), _ -> Ok(Ended(cause))
         None, True ->
           lapse(key, entries, pending, now)
-          |> result.try(save_pending(desk, tx, _))
-          |> result.map(standing_of(key, _))
-        None, False -> Ok(standing_of(key, pending))
+          |> result.map(fn(write) { grew_by(entries, Some(write)) })
+        _, _ -> Ok(Unchanged)
       }
   }
 }
@@ -2335,51 +2267,23 @@ fn settled(
   attempt: Attempt,
   outcome: Outcome(o),
 ) -> Result(#(Standing(o), Bool), Refusal) {
-  use Nil <- result.try(settle_checks(desk.point, attempt, outcome))
   let key = attempt.key
-  use #(entries, now) <- result.try(fetch(desk, tx, key))
-  use settling <- result.try(settle_loaded(
-    ground(desk, tx),
-    key,
-    entries,
-    now,
-    attempt,
-    outcome,
-  ))
-  case settling {
-    SettledAs(standing) -> Ok(#(standing, False))
-    SettledPending(write) ->
-      save_pending(desk, tx, write)
-      |> result.map(fn(pending) { #(standing_of(key, pending), False) })
-    SettledBegun(draft) -> {
-      use made <- result.map(commit(desk, tx, draft, None))
-      // Written here; live unless it began expired (after a lapse, an
-      // abandon or a give-up, or past its own deadline).
-      let live = case made.status {
+  use ran <- result.map(run(desk, tx, key, Trying(attempt:, outcome:), None))
+  // Written here, and live unless it began expired (after a lapse, an
+  // abandon or a give-up, or past its own deadline).
+  let live = case ran.moved, ran.record {
+    True, Begun(made) ->
+      case made.status {
         occurrence.Expired(_) -> False
         _ -> True
       }
-      #(Recommended(made), live)
-    }
+    _, _ -> False
   }
+  #(standing_in(key, ran.record), live)
 }
 
-/// What settling a try comes to before anything is written: a standing
-/// and nothing to write, a write to a record not begun, or the occurrence
-/// a recommendation begins.
-type Settling(o) {
-  SettledAs(standing: Standing(o))
-  SettledPending(write: PendingWrite(o))
-  SettledBegun(draft: Draft(o))
-}
-
-/// The checks a settlement passes before the record is read.
-fn settle_checks(
-  point: Point(o, k),
-  attempt: Attempt,
-  outcome: Outcome(o),
-) -> Result(Nil, Refusal) {
-  use Nil <- result.try(check(attempt.point == point.name, UnknownOccurrence))
+/// The checks a settlement's outcome passes before the record is read.
+fn outcome_checks(outcome: Outcome(o)) -> Result(Nil, Refusal) {
   case outcome {
     Recommend(proposal) -> own_proposal(proposal)
     Failed(failure) | GaveUp(failure) -> one_content_each([failure.reads])
@@ -2396,13 +2300,13 @@ fn settle_loaded(
   now: Timestamp,
   attempt: Attempt,
   outcome: Outcome(o),
-) -> Result(Settling(o), Refusal) {
+) -> Result(Change(o), Refusal) {
   let point = ground.point
   case occurrence.fold(key, entries) {
     Ok(found) ->
       mine(point, found)
       |> result.try(fn(found) {
-        not_handed_over(found) |> result.replace(SettledAs(Recommended(found)))
+        not_handed_over(found) |> result.replace(Unchanged)
       })
     Error(occurrence.NoEntries) -> Error(NotExpected)
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
@@ -2418,10 +2322,10 @@ fn settle_loaded(
       }
       let write = fn(events) {
         pending_write(key, entries, Some(pending), events, now)
-        |> result.map(SettledPending)
+        |> result.map(fn(write) { grew_by(entries, Some(write)) })
       }
       case outcome, pending.ended, occurrence.pending_has_lapsed(pending, now) {
-        _, Some(ending.Superseded(_) as cause), _ -> Ok(SettledAs(Ended(cause)))
+        _, Some(ending.Superseded(_)), _ -> Ok(Unchanged)
         Recommend(proposal), _, _ ->
           begin(
             ground,
@@ -2430,16 +2334,17 @@ fn settle_loaded(
             ExpectedKey(prior: entries, pending:),
             now,
           )
-          |> result.map(SettledBegun)
-        _, Some(cause), _ -> Ok(SettledAs(Ended(cause)))
+          |> result.map(grew)
+        _, Some(_), _ -> Ok(Unchanged)
         _, None, True ->
-          lapse(key, entries, pending, now) |> result.map(SettledPending)
+          lapse(key, entries, pending, now)
+          |> result.map(fn(write) { grew_by(entries, Some(write)) })
         Failed(failure), None, False ->
           case fresh, budget.is_last(pending.tries, attempt.number) {
             True, True ->
               write([failed(failure), entry.Expired(ending.GaveUp(failure))])
             True, False -> write([failed(failure)])
-            False, _ -> Ok(SettledAs(standing_of(key, pending)))
+            False, _ -> Ok(Unchanged)
           }
         GaveUp(failure), None, False ->
           case fresh {
@@ -2762,18 +2667,7 @@ fn begin(
     )
   case occurrence.fold(id, list.append(prior_written, [first])) {
     Ok(recommended) -> {
-      let draft =
-        Draft(
-          occurrence: recommended,
-          saved: list.length(prior),
-          now:,
-          // What the record not begun had pending, so saving replaces it.
-          wakes: option.map(pending, occurrence.pending_wake_times)
-            |> option.unwrap([]),
-          // A record that ended by its deadline already admitted its notice.
-          settled: option.then(pending, fn(pending) { pending.ended }) != None,
-          owed: [],
-        )
+      let draft = Draft(occurrence: recommended, now:, owed: [])
       case recommended.status, own_passed {
         // Expired before it began: kept on the record, and no policy runs.
         occurrence.Expired(_), _ -> Ok(draft)
@@ -2832,35 +2726,30 @@ pub fn open(
   by validator: Validator,
   latest latest: fn(Ref) -> String,
 ) -> Result(Card(o), Refusal) {
-  use draft <- result.try(load(desk, tx, id))
-  let allowed = desk.point.verdicts
-  use shown <- result.try(opening(desk.point, draft, validator, latest))
-  case shown {
-    SameShowing(seen:) ->
-      Ok(Card(
-        occurrence: draft.occurrence,
-        validator:,
-        seen:,
-        allowed:,
-        surface: None,
-      ))
-    NewShowing(draft:, seen:) ->
-      commit(desk, tx, draft, None)
-      |> result.map(Card(
-        occurrence: _,
-        validator:,
-        seen:,
-        allowed:,
-        surface: None,
-      ))
-  }
-}
-
-/// What opening a card comes to: the validator's showing again, which
-/// writes nothing, or a new showing to record.
-type Shown(o) {
-  SameShowing(seen: Int)
-  NewShowing(draft: Draft(o), seen: Int)
+  use ran <- result.try(run(
+    desk,
+    tx,
+    id,
+    Doing(Opening(by: validator, latest:)),
+    None,
+  ))
+  use shown <- result.map(begun(ran))
+  // The showing is the validator's last: the one recorded now, or the
+  // same showing `open` gave again.
+  let seen =
+    list.fold(shown.entries, 0, fn(seen, entry) {
+      case entry.event {
+        entry.Opened(by:, ..) if by == validator.subject -> entry.seq
+        _ -> seen
+      }
+    })
+  Card(
+    occurrence: shown,
+    validator:,
+    seen:,
+    allowed: desk.point.verdicts,
+    surface: None,
+  )
 }
 
 /// The rules of `open`, on the loaded record.
@@ -2869,19 +2758,17 @@ fn opening(
   draft: Draft(o),
   validator: Validator,
   latest: fn(Ref) -> String,
-) -> Result(Shown(o), Refusal) {
+) -> Result(Change(o), Refusal) {
   let current = draft.occurrence
   use Nil <- result.try(live(draft))
   use Nil <- result.try(may_look(point, current, validator))
   use Nil <- result.try(check(is_showing(current), nothing_to_do(current)))
   case showing(current, by: validator, latest:) {
     // The same showing, so the record does not grow with every view.
-    Some(Ticket(seen:, ..)) -> Ok(SameShowing(seen:))
+    Some(_) -> Ok(Unchanged)
     None -> {
       let drift = drifted(current, latest)
-      let draft =
-        add(draft, entry.Opened(by: validator.subject, drifted: drift))
-      Ok(NewShowing(draft:, seen: list.length(draft.occurrence.entries)))
+      Ok(grew(add(draft, entry.Opened(by: validator.subject, drifted: drift))))
     }
   }
 }
@@ -3064,7 +2951,7 @@ pub fn expand(
     desk,
     tx,
     card,
-    entry.Expanded(by: card.validator.subject, read:, result: captured),
+    Expanding(ticket: ticket(card), by: card.validator, read:, result: captured),
   )
 }
 
@@ -3075,19 +2962,24 @@ pub fn note(
   card: Card(o),
   note: String,
 ) -> Result(Card(o), Refusal) {
-  act(desk, tx, card, entry.Noted(by: card.validator.subject, note:))
+  act(desk, tx, card, Noting(ticket: ticket(card), by: card.validator, note:))
 }
 
+/// An input given on a card, which comes back with the record it left.
 fn act(
   desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
-  event: Event(o),
+  input: Input(o),
 ) -> Result(Card(o), Refusal) {
-  use draft <- result.try(load(desk, tx, card.occurrence.id))
-  use draft <- result.try(acting(draft, event))
-  commit(desk, tx, draft, None)
+  run(desk, tx, card.occurrence.id, Doing(input), None)
+  |> result.try(begun)
   |> result.map(fn(occurrence) { Card(..card, occurrence:) })
+}
+
+/// The text of the surface a card names, as a turn's input gives it.
+fn through_text(card: Card(o)) -> String {
+  option.map(card.surface, vocabulary.surface_name) |> option.unwrap("")
 }
 
 /// The rules of `expand` and `note`: an act on a card that changes nothing
@@ -3258,7 +3150,19 @@ pub fn decide(
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
-  decide_with(desk, tx, card, verdict, fn(_) { Ok([]) }, [], [])
+  run(
+    desk,
+    tx,
+    card.occurrence.id,
+    Doing(Deciding(
+      ticket: ticket(card),
+      by: card.validator,
+      verdict:,
+      through: through_text(card),
+    )),
+    Some(#(card, verdict)),
+  )
+  |> result.try(begun)
 }
 
 /// A judgment of the bundle a card showed, naming nothing yet, to build
@@ -3692,23 +3596,22 @@ fn decide_with(
   judged: List(entry.JudgedItem),
   to: List(#(String, String)),
 ) -> Result(Occurrence(o), Refusal) {
-  use draft <- result.try(load(desk, tx, card.occurrence.id))
-  use given <- result.try(judge(
-    ground(desk, tx),
-    draft,
-    card,
-    verdict,
-    item_reasons,
-    judged,
-    to,
-  ))
-  case given {
-    Stands(occurrence) -> Ok(occurrence)
-    Judged(draft:, hold:) ->
-      given_draft(desk.point, draft, hold)
-      |> owe(OwesHandOver(to:, unless_settled: False))
-      |> commit(desk, tx, _, Some(#(card, verdict)))
-  }
+  run(
+    desk,
+    tx,
+    card.occurrence.id,
+    Judging(
+      ticket: ticket(card),
+      by: card.validator,
+      surface: card.surface,
+      verdict:,
+      reasons: item_reasons,
+      judged:,
+      to:,
+    ),
+    Some(#(card, verdict)),
+  )
+  |> result.try(begun)
 }
 
 /// A judged verdict's draft: an accepted output is held or released;
@@ -4075,15 +3978,20 @@ pub fn record_refusal(
   tx: tx,
   rollback: Rollback,
 ) -> Result(Occurrence(o), Refusal) {
-  use Nil <- result.try(check(
-    rollback.point == desk.point.name,
-    UnknownOccurrence,
-  ))
-  use draft <- result.try(load(desk, tx, rollback.occurrence))
+  run(desk, tx, rollback.occurrence, RecordingRefusal(rollback:), None)
+  |> result.try(begun)
+}
+
+/// The rules of `record_refusal`, on the loaded record.
+fn recording_refusal(
+  point: Point(o, k),
+  draft: Draft(o),
+  rollback: Rollback,
+) -> Result(Change(o), Refusal) {
   use verdict <- result.try(
     value.parse(rollback.verdict, value.unlimited())
     |> result.replace_error("the refused verdict does not parse")
-    |> result.try(wire.decode_verdict(_, desk.point.output))
+    |> result.try(wire.decode_verdict(_, point.output))
     |> result.map_error(Unreadable),
   )
   let refused =
@@ -4104,8 +4012,8 @@ pub fn record_refusal(
       }
     })
   case recorded {
-    True -> Ok(draft.occurrence)
-    False -> add(draft, refused) |> commit(desk, tx, _, None)
+    True -> Ok(Unchanged)
+    False -> Ok(grew(add(draft, refused)))
   }
 }
 
@@ -4124,7 +4032,19 @@ pub fn review(
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
-  review_with(desk, tx, card, verdict, fn(_) { Ok([]) })
+  run(
+    desk,
+    tx,
+    card.occurrence.id,
+    Doing(Reviewing(
+      ticket: ticket(card),
+      by: card.validator,
+      verdict:,
+      through: through_text(card),
+    )),
+    None,
+  )
+  |> result.try(begun)
 }
 
 fn review_with(
@@ -4134,15 +4054,20 @@ fn review_with(
   verdict: Verdict(o),
   item_reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
 ) -> Result(Occurrence(o), Refusal) {
-  use draft <- result.try(load(desk, tx, card.occurrence.id))
-  use draft <- result.try(reviewing(
-    desk.point,
-    draft,
-    card,
-    verdict,
-    item_reasons,
-  ))
-  commit(desk, tx, draft, None)
+  run(
+    desk,
+    tx,
+    card.occurrence.id,
+    Revising(
+      ticket: ticket(card),
+      by: card.validator,
+      surface: card.surface,
+      verdict:,
+      reasons: item_reasons,
+    ),
+    None,
+  )
+  |> result.try(begun)
 }
 
 /// The rules of `review`, on the loaded record.
@@ -4200,7 +4125,7 @@ pub fn withdraw(
   occurrence id: Key,
   by who: String,
 ) -> Result(Occurrence(o), Refusal) {
-  withdraw_held(desk, tx, id, who, False)
+  run(desk, tx, id, Doing(Withdrawing(by: who)), None) |> result.try(begun)
 }
 
 /// `withdraw` by a validator: the decider, or a holder of the set the
@@ -4212,25 +4137,8 @@ pub fn withdraw_as(
   occurrence id: Key,
   by validator: Validator,
 ) -> Result(Occurrence(o), Refusal) {
-  withdraw_held(
-    desk,
-    tx,
-    id,
-    validator.subject,
-    entitled(desk.point, validator),
-  )
-}
-
-fn withdraw_held(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  id: Key,
-  who: String,
-  entitled: Bool,
-) -> Result(Occurrence(o), Refusal) {
-  use draft <- result.try(load(desk, tx, id))
-  use draft <- result.try(withdrawing(draft, who, entitled))
-  commit(desk, tx, draft, None)
+  run(desk, tx, id, Doing(WithdrawingAs(by: validator)), None)
+  |> result.try(begun)
 }
 
 /// Whether `validator` may withdraw as a holder of the point's
@@ -4382,14 +4290,14 @@ fn superseded(
   id: Key,
   event: String,
 ) -> Result(Supersession(o), Refusal) {
-  case supersede(desk, tx, id, event) {
+  case run(desk, tx, id, Superseding(event:), None) {
     Error(StoreFailed(error)) -> Error(StoreFailed(error))
     Error(refusal) ->
       Ok(Supersession(..done, unreadable: [#(id, refusal), ..done.unreadable]))
-    Ok(NothingSuperseded) -> Ok(done)
-    Ok(SupersededOccurrence(expired)) ->
+    Ok(Ran(moved: False, ..)) -> Ok(done)
+    Ok(Ran(record: Begun(expired), ..)) ->
       Ok(Supersession(..done, expired: [expired, ..done.expired]))
-    Ok(SupersededRecord) ->
+    Ok(Ran(record: NotBegun(_), ..)) ->
       Ok(Supersession(..done, not_begun: [id, ..done.not_begun]))
   }
 }
@@ -4429,21 +4337,17 @@ pub fn subject_lock(point point: String, subject subject: Subject) -> Key {
   lock
 }
 
-type Superseding(o) {
-  NothingSuperseded
-  SupersededOccurrence(Occurrence(o))
-  SupersededRecord
-}
-
-fn supersede(
-  desk: Desk(o, k, tx),
-  tx: tx,
+/// The rules of `happened` for one of the subject's waiting records, on
+/// the entries loaded under `id`: an undecided or held occurrence, or a
+/// record not begun, ends superseded (or by its own deadline, when that
+/// passed first).
+fn superseding(
+  point: Point(o, k),
   id: Key,
+  entries: List(Entry(o)),
+  now: Timestamp,
   event: String,
-) -> Result(Superseding(o), Refusal) {
-  use #(entries, now) <- result.try(
-    fetch(desk, tx, id) |> result.map_error(by_id),
-  )
+) -> Result(Change(o), Refusal) {
   let folded = occurrence.fold(id, entries)
   case folded {
     Error(occurrence.NotYet(occurrence.Pending(ended: None, ..) as pending)) -> {
@@ -4452,30 +4356,20 @@ fn supersede(
         True -> ending.DeadlinePassed
         False -> ending.Superseded(event:)
       }
-      write_pending(
-        desk,
-        tx,
-        id,
-        entries,
-        Some(pending),
-        [entry.Expired(cause)],
-        now,
-      )
-      |> result.replace(SupersededRecord)
+      pending_write(id, entries, Some(pending), [entry.Expired(cause)], now)
+      |> result.map(fn(write) { grew_by(entries, Some(write)) })
     }
-    Error(occurrence.NotYet(_)) -> Ok(NothingSuperseded)
+    Error(occurrence.NotYet(_)) -> Ok(Unchanged)
     _ -> {
-      use draft <- result.try(drafted(desk.point, entries, now, folded))
+      use draft <- result.try(drafted(point, now, folded))
       case is_supersedable(draft.occurrence.status) {
-        False -> Ok(NothingSuperseded)
+        False -> Ok(Unchanged)
         True -> {
           let cause = case occurrence.has_lapsed(draft.occurrence, draft.now) {
             True -> ending.DeadlinePassed
             False -> ending.Superseded(event:)
           }
-          add(draft, entry.Expired(cause))
-          |> commit(desk, tx, _, None)
-          |> result.map(SupersededOccurrence)
+          Ok(grew(add(draft, entry.Expired(cause))))
         }
       }
     }
@@ -4497,9 +4391,8 @@ pub fn inform(
   from from: String,
   facts facts: Facts,
 ) -> Result(Occurrence(o), Refusal) {
-  use draft <- result.try(load(desk, tx, id))
-  use draft <- result.try(informing(ground(desk, tx), draft, from, facts))
-  commit(desk, tx, draft, None)
+  run(desk, tx, id, Doing(Informing(from:, facts:)), None)
+  |> result.try(begun)
 }
 
 /// The rules of `inform`, on the loaded record.
@@ -4550,7 +4443,15 @@ pub fn returned(
   tx: tx,
   return sent: Return(o),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
-  use draft <- result.try(load(desk, tx, sent.bundle))
+  run(desk, tx, sent.bundle, Returning(apply: return_to(_, sent)), None)
+  |> result.try(begun)
+}
+
+/// The rules of `returned`, on the bundle's loaded record.
+fn return_to(
+  draft: Draft(Bundle(o)),
+  sent: Return(o),
+) -> Result(Draft(Bundle(o)), Refusal) {
   let current = draft.occurrence
   let standing = occurrence.standing(current).0
   // Only the hand-over now out may return: the item out with that point
@@ -4601,11 +4502,10 @@ pub fn returned(
   // A rejection that leaves nothing keeps the list as it stood: a bundle
   // is never empty, and the wake-up that answers the returns rejects it.
   let standing = result.unwrap(bundle.new(items), standing)
-  add(
+  Ok(add(
     draft,
     entry.Returned(from: sent.from, item:, by: sent.by, result:, standing:),
-  )
-  |> commit(desk, tx, _, None)
+  ))
 }
 
 /// The answer to a bundle's returns, at the wake-up `returned` made due
@@ -4671,23 +4571,23 @@ pub fn recall(
   tx: tx,
   recall: Recall,
 ) -> Result(Nil, Refusal) {
-  case load(desk, tx, recall.key) {
+  case run(desk, tx, recall.key, Recalling(recall:), None) {
     Error(UnknownOccurrence) | Error(NotRecommended(_)) -> Ok(Nil)
     Error(refusal) -> Error(refusal)
-    Ok(draft) -> {
-      // Only the recalling bundle's own delegate: the key may hold an
-      // occurrence of the application's, when the bundle settled before
-      // its hand-over was ever taken.
-      let its_delegate =
-        draft.occurrence.parent == Some(vocabulary.ParentBundle(recall.bundle))
-      case its_delegate && is_supersedable(draft.occurrence.status) {
-        True ->
-          add(draft, entry.Expired(ending.Recalled))
-          |> commit(desk, tx, _, None)
-          |> result.replace(Nil)
-        False -> Ok(Nil)
-      }
-    }
+    Ok(_) -> Ok(Nil)
+  }
+}
+
+/// The rules of `recall`, on the delegate's loaded record.
+fn recalling(draft: Draft(o), recall: Recall) -> Change(o) {
+  // Only the recalling bundle's own delegate: the key may hold an
+  // occurrence of the application's, when the bundle settled before its
+  // hand-over was ever taken.
+  let its_delegate =
+    draft.occurrence.parent == Some(vocabulary.ParentBundle(recall.bundle))
+  case its_delegate && is_supersedable(draft.occurrence.status) {
+    True -> grew(add(draft, entry.Expired(ending.Recalled)))
+    False -> Unchanged
   }
 }
 
@@ -4732,25 +4632,24 @@ pub fn wake(
   tx: tx,
   occurrence id: Key,
 ) -> Result(Woken(o), Refusal) {
-  use #(entries, now) <- result.try(
-    fetch(desk, tx, id) |> result.map_error(by_id),
-  )
-  use waking <- result.try(wake_loaded(ground(desk, tx), id, entries, now))
-  case waking {
-    Idle(woken) -> Ok(woken)
-    Lapsing(write) -> save_pending(desk, tx, write) |> result.map(LapsedBefore)
-    Moved(draft) -> commit(desk, tx, draft, None) |> result.map(Woken)
+  use ran <- result.map(run(desk, tx, id, Doing(Waking), None))
+  case ran.moved, ran.record {
+    True, Begun(moved) -> Woken(moved)
+    True, NotBegun(pending) -> LapsedBefore(pending)
+    // Nothing was due: the next time something is, always in the future.
+    False, record -> {
+      let wakes = case record {
+        Begun(current) -> occurrence.wake_times(current)
+        NotBegun(pending) -> occurrence.pending_wake_times(pending)
+      }
+      case
+        list.find(wakes, fn(at) { timestamp.compare(ran.now, at) == order.Lt })
+      {
+        Ok(at) -> NotDue(at)
+        Error(Nil) -> NothingDue
+      }
+    }
   }
-}
-
-/// What a wake-up comes to before anything is written.
-type Waking(o) {
-  /// Nothing to write: this is the answer.
-  Idle(woken: Woken(o))
-  /// A record not begun expires at its own deadline.
-  Lapsing(write: PendingWrite(o))
-  /// The occurrence moved.
-  Moved(draft: Draft(o))
 }
 
 /// The rules of `wake`, on the entries loaded under `id`, at `now`.
@@ -4759,12 +4658,12 @@ fn wake_loaded(
   id: Key,
   entries: List(Entry(o)),
   now: Timestamp,
-) -> Result(Waking(o), Refusal) {
+) -> Result(Change(o), Refusal) {
   case occurrence.fold(id, entries) {
     Error(occurrence.NotYet(pending)) if pending.point == ground.point.name ->
       wake_pending(id, entries, pending, now)
     folded -> {
-      use draft <- result.try(drafted(ground.point, entries, now, folded))
+      use draft <- result.try(drafted(ground.point, now, folded))
       wake_occurrence(ground, draft)
     }
   }
@@ -4776,45 +4675,41 @@ fn wake_pending(
   entries: List(Entry(o)),
   pending: occurrence.Pending,
   now: Timestamp,
-) -> Result(Waking(o), Refusal) {
-  case occurrence.pending_has_lapsed(pending, now), pending.ended {
-    True, _ -> lapse(id, entries, pending, now) |> result.map(Lapsing)
-    False, None -> Ok(Idle(NotDue(pending.recommend_by)))
-    False, Some(_) -> Ok(Idle(NothingDue))
+) -> Result(Change(o), Refusal) {
+  case occurrence.pending_has_lapsed(pending, now) {
+    True ->
+      lapse(id, entries, pending, now)
+      |> result.map(fn(write) { grew_by(entries, Some(write)) })
+    False -> Ok(Unchanged)
   }
 }
 
 fn wake_occurrence(
   ground: Ground(o, k),
   draft: Draft(o),
-) -> Result(Waking(o), Refusal) {
+) -> Result(Change(o), Refusal) {
   let now = draft.now
   let waiting = draft.occurrence
   let is_due = fn(at) { timestamp.compare(now, at) != order.Lt }
-  let next = fn() {
-    case list.find(occurrence.wake_times(waiting), fn(at) { !is_due(at) }) {
-      Ok(at) -> Ok(Idle(NotDue(at)))
-      Error(Nil) -> Ok(Idle(NothingDue))
-    }
-  }
   case waiting.status {
     occurrence.Held(until:, ..) ->
       case is_due(until) {
-        True -> Ok(Moved(release(draft)))
-        False -> Ok(Idle(NotDue(until)))
+        True -> Ok(grew(release(draft)))
+        False -> Ok(Unchanged)
       }
     // Accepted, and its release not recorded yet: a turn's host has not
-    // said what the tool did. The desk never stores this status.
-    occurrence.Accepted(..) -> Ok(Moved(release(draft)))
+    // said what the tool did. The desk, which performs a release before it
+    // appends, never stores this status.
+    occurrence.Accepted(..) -> Ok(grew(release(draft)))
     occurrence.Recommended(_)
     | occurrence.Awaiting(_)
     | occurrence.WaitingForReturns ->
       case occurrence.has_lapsed(waiting, now) {
-        True -> Ok(Moved(add(draft, entry.Expired(ending.DeadlinePassed))))
+        True -> Ok(grew(add(draft, entry.Expired(ending.DeadlinePassed))))
         False -> {
           use <- bool.lazy_guard(
             option.is_some(occurrence.returned_at(waiting)),
-            fn() { answer_returns(ground, draft) |> result.map(Moved) },
+            fn() { answer_returns(ground, draft) |> result.map(grew) },
           )
           let waited = waited_minutes(waiting, now)
           let #(passed, _) =
@@ -4843,14 +4738,14 @@ fn wake_occurrence(
                   eligible,
                 )
               Ok(
-                Moved(act_on(ground.point, draft, version, outcome, rest, None)),
+                grew(act_on(ground.point, draft, version, outcome, rest, None)),
               )
             }
-            _, _ -> next()
+            _, _ -> Ok(Unchanged)
           }
         }
       }
-    _ -> Ok(Idle(NothingDue))
+    _ -> Ok(Unchanged)
   }
 }
 
@@ -4918,9 +4813,7 @@ pub fn report(
   occurrence id: Key,
   effect effect: Effect,
 ) -> Result(Occurrence(o), Refusal) {
-  use draft <- result.try(load(desk, tx, id))
-  use draft <- result.try(reporting(draft, effect))
-  commit(desk, tx, draft, None)
+  run(desk, tx, id, Doing(Reporting(effect:)), None) |> result.try(begun)
 }
 
 /// The rules of `report`, on the loaded record.
@@ -4942,9 +4835,8 @@ pub fn assess(
   occurrence id: Key,
   finding assessment: Assessment(o),
 ) -> Result(Occurrence(o), Refusal) {
-  use draft <- result.try(load(desk, tx, id))
-  use draft <- result.try(assessing(draft, assessment))
-  commit(desk, tx, draft, None)
+  run(desk, tx, id, Doing(Assessing(finding: assessment)), None)
+  |> result.try(begun)
 }
 
 /// The rules of `assess`, on the loaded record.
@@ -5055,7 +4947,8 @@ pub type Input(output) {
 }
 
 /// What a turn leaves the host to do outside the record, in order. The
-/// desk does each of them itself, in the verb's transaction.
+/// desk performs each of them in the verb's transaction: the release
+/// before it appends the turn's entries, the others after.
 ///
 /// It may gain variants in a minor release; keep a `_` branch where a new
 /// one needs no decision of yours.
@@ -5087,26 +4980,30 @@ pub type Turned(output) {
   )
 }
 
-/// One verb on one record, as a pure function (ADR 0103): the rules the
-/// desk runs, with no port, no clock and no store of its own. The caller
-/// gives the point, the policy current now, the key and every entry its
-/// record holds (`[]` for a key that holds nothing), the time, and one
-/// input; the turn answers the entries to add and the effects owed, or
-/// the refusal the desk verb would give. It invents no id: the key is the
-/// caller's.
+/// One verb on one record, as a pure function (ADR 0103): the rules every
+/// desk verb on one record runs, with no port, no clock and no store of
+/// its own. The caller gives the point, the policy current now, the key
+/// and every entry its record holds (`[]` for a key that holds nothing),
+/// the time, and one input; the turn answers the entries to add and the
+/// effects owed, or the refusal the desk verb would give. It invents no
+/// id: the key is the caller's.
 ///
 /// `at` is read as the desk reads its store's clock: in whole
 /// milliseconds, and never earlier than the record's last entry.
 ///
-/// The host keeps the desk's guarantees itself. It appends a turn's
-/// entries after the ones it gave, and gives each key's turns one at a
-/// time, on the record as the last turn left it. It performs `Release`
-/// at most once per release key, before or after storing the entries, and
-/// gives the tool's answer back as `ToolRan`; until it does, the record
-/// stands `accepted` (or held past its hold), a wake-up owes the release
-/// again, and nothing else may be decided. A tool that refuses after a
-/// verdict ends the record `refused` here, where the desk rolls the
-/// verdict back: the desk runs the tool in the verdict's transaction.
+/// The desk is a host of this function: it loads the record, reads the
+/// clock, runs the turn, and performs what it owes in the caller's
+/// transaction. Another host keeps the desk's guarantees itself. It
+/// appends a turn's entries after the ones it gave, and gives each key's
+/// turns one at a time, on the record as the last turn left it. It
+/// performs `Release` at most once per release key and gives the tool's
+/// answer back as `ToolRan`; until it does, the record stands `accepted`
+/// (or held past its hold), a wake-up owes the release again, and nothing
+/// else may be decided. Whether a refusal after a verdict keeps the
+/// verdict is the host's choice of how to perform the release: stored
+/// first, the verdict stays and `ToolRan` ends the record `refused`; the
+/// desk performs the release before it stores anything, and rolls the
+/// verdict back instead.
 ///
 /// Superseding (`happened`), bundles and refusals kept after a rollback
 /// (`record_refusal`) stay with the desk. An occurrence a bundle handed
@@ -5132,21 +5029,22 @@ pub fn turn(
       }
     _, _ -> Ok(Nil)
   })
-  use change <- result.try(turning(ground, key, entries, now, input))
-  case change {
-    Unchanged -> {
-      use record <- result.map(record_of(key, entries))
-      Turned(entries: [], record:, effects: [])
-    }
-    Grew(after:, owed:) -> {
-      use record <- result.map(record_of(key, after))
-      Turned(
-        entries: list.drop(after, list.length(entries)),
-        record:,
-        effects: owed_by(point, key, entries, record, owed),
-      )
-    }
-  }
+  let act = Doing(input)
+  use Nil <- result.try(admitted(point, act))
+  // A delegate occurrence is the desk's own: its bundle hands it over,
+  // and its release is the return to the bundle.
+  use Nil <- result.try(case input, occurrence.fold(key, entries) {
+    Expecting(..), _ | Recommending(..), _ | Settling(..), _ | Waking, _ ->
+      Ok(Nil)
+    _, Ok(found) if found.point == point.name ->
+      case found.parent {
+        Some(vocabulary.ParentBundle(id:)) -> Error(ReservedParent(bundle: id))
+        _ -> Ok(Nil)
+      }
+    _, _ -> Ok(Nil)
+  })
+  use change <- result.try(stepping(ground, key, entries, now, act))
+  turned_of(point, key, entries, change)
 }
 
 /// What a turn changed: nothing, or the record's entries now, with what
@@ -5170,6 +5068,16 @@ fn grew_by(
   }
 }
 
+/// One change, then the next on the record it left.
+fn then(first: Change(o), next: Change(o)) -> Change(o) {
+  case first, next {
+    _, Unchanged -> first
+    Unchanged, _ -> next
+    Grew(owed: before, ..), Grew(after:, owed:) ->
+      Grew(after:, owed: list.append(before, owed))
+  }
+}
+
 /// The point a record's first entry names.
 fn point_of_event(event: Event(o)) -> Result(String, Nil) {
   case event {
@@ -5180,40 +5088,123 @@ fn point_of_event(event: Event(o)) -> Result(String, Nil) {
   }
 }
 
-fn turning(
-  ground: Ground(o, Ordinary),
+/// What the rules of one record are given: a turn's input, or an act only
+/// the desk gives, because it acts between records, comes from a desk of
+/// a bundle point, or names a try a turn has no use for.
+type Act(o) {
+  /// A turn's input, as `turn` takes it.
+  Doing(input: Input(o))
+  /// `recommend_once`'s first step: on a key that holds nothing, the
+  /// expectation and the recommendation together; on any other, the
+  /// expectation again (`Expecting`).
+  RecommendingOnce(expectation: Expectation, proposal: Proposal(o))
+  /// `attempt`: where the key's expectation stands; it writes only the
+  /// expiry of a record whose deadline passed.
+  Attempting
+  /// `settle` of this try, fresh or stale (ADR 0094).
+  Trying(attempt: Attempt, outcome: Outcome(o))
+  /// A verdict on a showing, with a bundle's item reasons, the items it
+  /// judged and the items it hands over.
+  Judging(
+    ticket: Ticket,
+    by: Validator,
+    surface: Option(Surface),
+    verdict: Verdict(o),
+    reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
+    judged: List(entry.JudgedItem),
+    to: List(#(String, String)),
+  )
+  /// A review on a showing, with a bundle's item reasons.
+  Revising(
+    ticket: Ticket,
+    by: Validator,
+    surface: Option(Surface),
+    verdict: Verdict(o),
+    reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
+  )
+  /// One of the subject's waiting records, as `happened` supersedes it.
+  Superseding(event: String)
+  /// A hand-over, recommended at its delegate point.
+  Taking(hand_over: HandOver(o))
+  /// A delegate's return, on its bundle's record.
+  Returning(apply: fn(Draft(o)) -> Result(Draft(o), Refusal))
+  /// A delegate occurrence its bundle no longer needs.
+  Recalling(recall: Recall)
+  /// A verdict whose release was refused, after its transaction rolled
+  /// back.
+  RecordingRefusal(rollback: Rollback)
+}
+
+/// The checks an act passes before its record is read.
+fn admitted(point: Point(o, k), act: Act(o)) -> Result(Nil, Refusal) {
+  case act {
+    Doing(Recommending(proposal:, ..)) | RecommendingOnce(proposal:, ..) ->
+      own_proposal(proposal)
+    Doing(Settling(outcome:)) -> outcome_checks(outcome)
+    Trying(attempt:, outcome:) -> {
+      use Nil <- result.try(check(
+        attempt.point == point.name,
+        UnknownOccurrence,
+      ))
+      outcome_checks(outcome)
+    }
+    Taking(hand_over:) ->
+      check(
+        point.name == hand_over.point,
+        HandOverFailed(
+          point: hand_over.point,
+          reason: "the hand-over was given to the desk of " <> point.name,
+        ),
+      )
+    RecordingRefusal(rollback:) ->
+      check(rollback.point == point.name, UnknownOccurrence)
+    _ -> Ok(Nil)
+  }
+}
+
+/// Whether an act names its record by key, as a trigger or a hand-over
+/// does, rather than by an occurrence's id: by id, another point's record
+/// is simply not this desk's.
+fn by_key(act: Act(o)) -> Bool {
+  case act {
+    Doing(Expecting(..))
+    | Doing(Recommending(..))
+    | Doing(Settling(..))
+    | RecommendingOnce(..)
+    | Attempting
+    | Trying(..)
+    | Taking(..) -> True
+    _ -> False
+  }
+}
+
+/// The rules of one record: one act, on the entries the record holds, at
+/// `now`. `turn` runs it on a turn's input, and the desk on every act of
+/// its verbs on one record.
+fn stepping(
+  ground: Ground(o, k),
   key: Key,
   entries: List(Entry(o)),
   now: Timestamp,
-  input: Input(o),
+  act: Act(o),
 ) -> Result(Change(o), Refusal) {
   let point = ground.point
-  // The verbs that act on an occurrence load it as the desk does.
-  let loaded = fn() {
-    use draft <- result.try(drafted(
-      point,
-      entries,
-      now,
-      occurrence.fold(key, entries),
-    ))
-    case draft.occurrence.parent {
-      Some(vocabulary.ParentBundle(id:)) -> Error(ReservedParent(bundle: id))
-      _ -> Ok(draft)
-    }
-  }
+  // The acts on an occurrence load it.
+  let loaded = fn() { drafted(point, now, occurrence.fold(key, entries)) }
   // A card on the showing a ticket names, as `resume` gives it back.
-  let card = fn(draft: Draft(o), ticket: Ticket, by: Validator, through) {
+  let card = fn(draft: Draft(o), ticket: Ticket, by: Validator, surface) {
     use Nil <- result.try(check(ticket.occurrence == key, UnknownOccurrence))
     Ok(Card(
       occurrence: draft.occurrence,
       validator: by,
       seen: ticket.seen,
       allowed: point.verdicts,
-      surface: vocabulary.surface(name: through),
+      surface:,
     ))
   }
-  case input {
-    Expecting(expectation:) -> {
+  let no_reasons = fn(_) { Ok([]) }
+  case act {
+    Doing(Expecting(expectation:)) -> {
       use #(_, write) <- result.map(expect_loaded(
         point,
         key,
@@ -5223,35 +5214,33 @@ fn turning(
       ))
       grew_by(entries, write)
     }
-    Recommending(expectation:, proposal:) -> {
-      use Nil <- result.try(own_proposal(proposal))
+    RecommendingOnce(expectation:, proposal:) ->
       case entries {
         [] ->
           recommend_new(ground, key, expectation, proposal, now)
           |> result.map(grew)
-        _ -> {
-          use #(standing, write) <- result.try(expect_loaded(
-            point,
-            key,
-            entries,
-            now,
-            expectation,
-          ))
-          case standing {
-            Open(_) -> {
-              let entries = case write {
-                Some(write) -> list.append(entries, write.added)
-                None -> entries
-              }
-              recommend_expected(ground, key, entries, proposal, now)
-              |> result.map(grew)
-            }
-            Recommended(_) | Ended(_) -> Ok(grew_by(entries, write))
-          }
+        _ -> stepping(ground, key, entries, now, Doing(Expecting(expectation:)))
+      }
+    // The expectation, then the open try settled with the proposal.
+    Doing(Recommending(expectation:, proposal:)) -> {
+      let once = RecommendingOnce(expectation:, proposal:)
+      use first <- result.try(stepping(ground, key, entries, now, once))
+      let after = case first {
+        Grew(after:, ..) -> after
+        Unchanged -> entries
+      }
+      case record_of(key, after) |> result.map(standing_in(key, _)) {
+        Ok(Open(taken)) -> {
+          let trying = Trying(attempt: taken, outcome: Recommend(proposal))
+          stepping(ground, key, after, now, trying)
+          |> result.map(then(first, _))
         }
+        _ -> Ok(first)
       }
     }
-    Settling(outcome:) -> {
+    Attempting -> attempting(point, key, entries, now)
+    // The key's fresh try: one more than the failed attempts on the record.
+    Doing(Settling(outcome:)) -> {
       let attempt = case occurrence.fold(key, entries) {
         Error(occurrence.NotYet(pending)) ->
           Attempt(
@@ -5262,32 +5251,18 @@ fn turning(
           )
         _ -> Attempt(point: point.name, key:, number: 1, recommend_by: now)
       }
-      use Nil <- result.try(settle_checks(point, attempt, outcome))
-      use settling <- result.map(settle_loaded(
-        ground,
-        key,
-        entries,
-        now,
-        attempt,
-        outcome,
-      ))
-      case settling {
-        SettledAs(_) -> Unchanged
-        SettledPending(write) -> grew_by(entries, Some(write))
-        SettledBegun(draft) -> grew(draft)
-      }
+      stepping(ground, key, entries, now, Trying(attempt:, outcome:))
     }
-    Opening(by:, latest:) -> {
-      use draft <- result.try(loaded())
-      use shown <- result.map(opening(point, draft, by, latest))
-      case shown {
-        SameShowing(..) -> Unchanged
-        NewShowing(draft:, ..) -> grew(draft)
-      }
+    Trying(attempt:, outcome:) -> {
+      settle_loaded(ground, key, entries, now, attempt, outcome)
     }
-    Expanding(ticket:, by:, read:, result: captured) -> {
+    Doing(Opening(by:, latest:)) -> {
       use draft <- result.try(loaded())
-      use card <- result.try(card(draft, ticket, by, ""))
+      opening(point, draft, by, latest)
+    }
+    Doing(Expanding(ticket:, by:, read:, result: captured)) -> {
+      use draft <- result.try(loaded())
+      use card <- result.try(card(draft, ticket, by, None))
       use Nil <- result.try(check(
         was_shown(draft.occurrence, by, card.seen),
         NeverShown,
@@ -5295,53 +5270,77 @@ fn turning(
       acting(draft, entry.Expanded(by: by.subject, read:, result: captured))
       |> result.map(grew)
     }
-    Noting(ticket:, by:, note:) -> {
+    Doing(Noting(ticket:, by:, note:)) -> {
       use draft <- result.try(loaded())
-      use card <- result.try(card(draft, ticket, by, ""))
+      use card <- result.try(card(draft, ticket, by, None))
       use Nil <- result.try(check(
         was_shown(draft.occurrence, by, card.seen),
         NeverShown,
       ))
       acting(draft, entry.Noted(by: by.subject, note:)) |> result.map(grew)
     }
-    Deciding(ticket:, by:, verdict:, through:) -> {
+    Doing(Deciding(ticket:, by:, verdict:, through:)) -> {
+      let surface = vocabulary.surface(name: through)
+      let judging =
+        Judging(
+          ticket:,
+          by:,
+          surface:,
+          verdict:,
+          reasons: no_reasons,
+          judged: [],
+          to: [],
+        )
+      stepping(ground, key, entries, now, judging)
+    }
+    Judging(ticket:, by:, surface:, verdict:, reasons:, judged:, to:) -> {
       use draft <- result.try(loaded())
-      use card <- result.try(card(draft, ticket, by, through))
-      use given <- result.map(
-        judge(ground, draft, card, verdict, fn(_) { Ok([]) }, [], []),
-      )
-      case given {
-        Stands(_) -> Unchanged
-        Judged(draft:, hold:) -> grew(given_draft(point, draft, hold))
+      use card <- result.try(card(draft, ticket, by, surface))
+      use given <- result.map(judge(
+        ground,
+        draft,
+        card,
+        verdict,
+        reasons,
+        judged,
+        to,
+      ))
+      case given, to {
+        Stands(_), _ -> Unchanged
+        Judged(draft:, hold:), [] -> grew(given_draft(point, draft, hold))
+        Judged(draft:, hold:), _ ->
+          given_draft(point, draft, hold)
+          |> owe(OwesHandOver(to:, unless_settled: False))
+          |> grew
       }
     }
-    Reviewing(ticket:, by:, verdict:, through:) -> {
-      use draft <- result.try(loaded())
-      use card <- result.try(card(draft, ticket, by, through))
-      reviewing(point, draft, card, verdict, fn(_) { Ok([]) })
-      |> result.map(grew)
+    Doing(Reviewing(ticket:, by:, verdict:, through:)) -> {
+      let surface = vocabulary.surface(name: through)
+      let revising =
+        Revising(ticket:, by:, surface:, verdict:, reasons: no_reasons)
+      stepping(ground, key, entries, now, revising)
     }
-    Withdrawing(by:) -> {
+    Revising(ticket:, by:, surface:, verdict:, reasons:) -> {
+      use draft <- result.try(loaded())
+      use card <- result.try(card(draft, ticket, by, surface))
+      reviewing(point, draft, card, verdict, reasons) |> result.map(grew)
+    }
+    Doing(Withdrawing(by:)) -> {
       use draft <- result.try(loaded())
       withdrawing(draft, by, False) |> result.map(grew)
     }
-    WithdrawingAs(by:) -> {
+    Doing(WithdrawingAs(by:)) -> {
       use draft <- result.try(loaded())
       withdrawing(draft, by.subject, entitled(point, by)) |> result.map(grew)
     }
-    Informing(from:, facts:) -> {
+    Doing(Informing(from:, facts:)) -> {
       use draft <- result.try(loaded())
       informing(ground, draft, from, facts) |> result.map(grew)
     }
-    Waking -> {
-      use waking <- result.map(wake_loaded(ground, key, entries, now))
-      case waking {
-        Idle(_) -> Unchanged
-        Lapsing(write) -> grew_by(entries, Some(write))
-        Moved(draft) -> grew(draft)
-      }
+    Doing(Waking) -> {
+      wake_loaded(ground, key, entries, now)
     }
-    ToolRan(tool:, answer:) -> {
+    Doing(ToolRan(tool:, answer:)) -> {
       use draft <- result.try(loaded())
       let due = case draft.occurrence.status {
         occurrence.Accepted(..) -> Ok(True)
@@ -5357,17 +5356,55 @@ fn turning(
       }
       use due <- result.try(due)
       case due {
-        True -> ran(point, draft, tool, answer, None) |> result.map(grew)
+        True -> ran(draft, tool, answer) |> result.map(grew)
         False -> Ok(Unchanged)
       }
     }
-    Reporting(effect:) -> {
+    Doing(Reporting(effect:)) -> {
       use draft <- result.try(loaded())
       reporting(draft, effect) |> result.map(grew)
     }
-    Assessing(finding:) -> {
+    Doing(Assessing(finding:)) -> {
       use draft <- result.try(loaded())
       assessing(draft, finding) |> result.map(grew)
+    }
+    Superseding(event:) -> superseding(point, key, entries, now, event)
+    Taking(hand_over:) -> taking(ground, key, entries, now, hand_over)
+    Returning(apply:) -> {
+      use draft <- result.try(loaded())
+      apply(draft) |> result.map(grew)
+    }
+    Recalling(recall:) -> {
+      use draft <- result.map(loaded())
+      recalling(draft, recall)
+    }
+    RecordingRefusal(rollback:) -> {
+      use draft <- result.try(loaded())
+      recording_refusal(point, draft, rollback)
+    }
+  }
+}
+
+/// The turn a change makes of the entries it was given: the entries it
+/// added, the record they leave and the effects owed outside it.
+fn turned_of(
+  point: Point(o, k),
+  key: Key,
+  entries: List(Entry(o)),
+  change: Change(o),
+) -> Result(Turned(o), Refusal) {
+  case change {
+    Unchanged -> {
+      use record <- result.map(record_of(key, entries))
+      Turned(entries: [], record:, effects: [])
+    }
+    Grew(after:, owed:) -> {
+      use record <- result.map(record_of(key, after))
+      Turned(
+        entries: list.drop(after, list.length(entries)),
+        record:,
+        effects: owed_by(point, key, entries, record, owed),
+      )
     }
   }
 }
@@ -5457,22 +5494,15 @@ fn wakes_and_settled(record: Record(o)) -> #(List(Timestamp), Bool) {
 // -- Inside ----------------------------------------------------------------------------
 
 /// An occurrence with entries not yet appended, the time the verb runs at,
-/// what the store held before (its pending wake-ups and whether it had
-/// settled), and what the rules left owed outside the record, in order.
+/// and what the rules left owed outside the record, in order.
 type Draft(o) {
-  Draft(
-    occurrence: Occurrence(o),
-    saved: Int,
-    now: Timestamp,
-    wakes: List(Timestamp),
-    settled: Bool,
-    owed: List(Owing),
-  )
+  Draft(occurrence: Occurrence(o), now: Timestamp, owed: List(Owing))
 }
 
 /// What the rules of one record leave to whoever runs them, beside the
-/// entries: the desk performs each in the verb's transaction, a turn
-/// returns each as an `Owed`.
+/// entries: a turn returns each but a hand-over as an `Owed`, which the
+/// desk performs in the verb's transaction; only a bundle point's rules
+/// hand over, and only its desk performs that.
 type Owing {
   /// The accepted output is to reach its gated tool.
   OwesRelease
@@ -5560,7 +5590,7 @@ fn load(desk: Desk(o, k, tx), tx: tx, id: Key) -> Result(Draft(o), Refusal) {
   use #(entries, now) <- result.try(
     fetch(desk, tx, id) |> result.map_error(by_id),
   )
-  drafted(desk.point, entries, now, occurrence.fold(id, entries))
+  drafted(desk.point, now, occurrence.fold(id, entries))
 }
 
 /// By id, another point's occurrence is simply not this desk's.
@@ -5575,21 +5605,13 @@ fn by_id(refusal: Refusal) -> Refusal {
 /// them for another reason does not read them through the port again.
 fn drafted(
   point: Point(o, k),
-  entries: List(Entry(o)),
   now: Timestamp,
   folded: Result(Occurrence(o), occurrence.NotBegun),
 ) -> Result(Draft(o), Refusal) {
   case folded {
     Ok(found) -> {
       use found <- result.map(mine(point, found))
-      Draft(
-        occurrence: found,
-        saved: list.length(entries),
-        now:,
-        wakes: occurrence.wake_times(found),
-        settled: occurrence.is_settled(found.status),
-        owed: [],
-      )
+      Draft(occurrence: found, now:, owed: [])
     }
     Error(occurrence.NoEntries) -> Error(UnknownOccurrence)
     Error(occurrence.NotYet(pending)) ->
@@ -5643,110 +5665,178 @@ fn encode(
   |> result.map_error(Unencodable)
 }
 
-/// What one write changes in the store: the entries to append under the
-/// record's new head, the wake-ups when they changed, and whether the
-/// record settled now, which admits its notice.
-type Changes(o) {
-  Changes(
-    id: Key,
-    head: store.Head,
-    fresh: List(Entry(o)),
-    wakes: Option(List(Timestamp)),
-    settles: Bool,
-  )
+// -- The desk as the host of a turn ----------------------------------------------
+
+/// What the desk did with one act on one record: the record as it stands
+/// after the effects (a consulted point or a delegate may write to it in
+/// the same transaction), whether the act changed anything, and the time
+/// it ran at.
+type Ran(o) {
+  Ran(record: Record(o), moved: Bool, now: Timestamp)
 }
 
-fn draft_changes(draft: Draft(o)) -> Changes(o) {
-  let current = draft.occurrence
-  let wakes = occurrence.wake_times(current)
-  Changes(
-    id: current.id,
-    head: occurrence.head(current),
-    fresh: list.drop(current.entries, draft.saved),
-    wakes: case wakes == draft.wakes {
-      True -> None
-      False -> Some(wakes)
-    },
-    settles: occurrence.is_settled(current.status) && !draft.settled,
-  )
-}
-
-/// Write the changes through the port.
-fn store_changes(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  changes: Changes(o),
-) -> Result(Nil, Refusal) {
-  use stored <- result.try(encode(changes.fresh, desk.point.output))
-  let port = desk.port
-  {
-    use Nil <- result.try(case stored {
-      [] -> Ok(Nil)
-      _ -> port.append(tx, changes.id, changes.head, stored)
-    })
-    use Nil <- result.try(case changes.wakes {
-      None -> Ok(Nil)
-      Some(wakes) -> port.schedule(tx, desk.point.name, changes.id, wakes)
-    })
-    case changes.settles {
-      True -> port.settled(tx, desk.point.name, changes.id)
-      False -> Ok(Nil)
-    }
+/// The occurrence a record holds: every act on an occurrence leaves one.
+fn begun(ran: Ran(o)) -> Result(Occurrence(o), Refusal) {
+  case ran.record {
+    Begun(found) -> Ok(found)
+    NotBegun(_) -> Error(not_a_record())
   }
-  |> result.map_error(StoreFailed)
 }
 
-/// Append what is new, replace the wake-ups when they changed, and admit
-/// the settlement notice when the occurrence settled now.
-fn save(
+/// The desk as the host of one record's turn: load and lock the record,
+/// read the clock, run the act (`stepping`, which `turn` runs too), and
+/// perform what it owes in the caller's transaction (`perform`).
+///
+/// How the desk performs a release is its own choice, the same for every
+/// verb: it runs the gated tool before it appends anything, gives the
+/// rules its answer (`ToolRan`), and appends the verdict and the release
+/// together, so it never stores `accepted`. A refusal of a verdict a
+/// validator gave (`on_refusal`) rolls the verdict back instead
+/// (`ToolRefused`): the desk fails the call before it writes.
+fn run(
   desk: Desk(o, k, tx),
   tx: tx,
-  draft: Draft(o),
-) -> Result(Occurrence(o), Refusal) {
-  let changes = draft_changes(draft)
-  use Nil <- result.try(store_changes(desk, tx, changes))
-  use Nil <- result.try(case changes.settles {
-    True -> settling(desk, tx, draft.occurrence)
-    False -> Ok(Nil)
-  })
-  Ok(draft.occurrence)
-}
-
-/// The desk as the interpreter of a draft: run the release the rules owe
-/// in this transaction (the guard, the release check and the tool, inside
-/// a savepoint), save, then ask the consulted point and hand items over,
-/// reading the record again after each, since either may write to it in
-/// this same transaction. `on_refusal` is the verdict that accepted the
-/// output and the card it was given on, when a validator is present: a
-/// refusal at release then fails the call so its transaction rolls back.
-fn commit(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  draft: Draft(o),
+  key: Key,
+  act: Act(o),
   on_refusal: Option(#(Card(o), Verdict(o))),
-) -> Result(Occurrence(o), Refusal) {
-  use draft <- result.try(case list.contains(draft.owed, OwesRelease) {
-    True -> perform_release(desk, tx, draft, on_refusal)
-    False -> Ok(draft)
+) -> Result(Ran(o), Refusal) {
+  use Nil <- result.try(admitted(desk.point, act))
+  use #(entries, now) <- result.try(case by_key(act) {
+    True -> fetch(desk, tx, key)
+    False -> fetch(desk, tx, key) |> result.map_error(by_id)
   })
-  use saved <- result.try(save(desk, tx, draft))
-  list.try_fold(draft.owed, saved, fn(saved, owing) {
-    case owing {
-      OwesRelease -> Ok(saved)
-      OwesConsult(point:) -> {
-        use Nil <- result.try(
-          desk.consult(tx, consultation(desk.point, saved, point))
-          |> result.map_error(ConsultFailed(point:, reason: _)),
-        )
-        read(desk, tx, saved.id)
-      }
-      OwesHandOver(to:, unless_settled:) ->
-        case unless_settled && occurrence.is_settled(saved.status) {
-          True -> Ok(saved)
-          False -> hand_each(desk, tx, saved, to)
+  let ground = ground(desk, tx)
+  use change <- result.try(stepping(ground, key, entries, now, act))
+  use turned <- result.try(turned_of(desk.point, key, entries, change))
+  use change <- result.try(
+    case
+      list.find_map(turned.effects, fn(owed) {
+        case owed {
+          Release(..) -> Ok(owed)
+          _ -> Error(Nil)
         }
+      })
+    {
+      Ok(Release(release:, by:, parent:)) -> {
+        use #(tool, answer) <- result.try(perform_release(
+          desk,
+          tx,
+          key,
+          release,
+          by,
+          parent,
+        ))
+        use Nil <- result.try(case answer, on_refusal {
+          Error(Refuse(reason:)), Some(#(card, verdict)) -> {
+            use rollback <- result.try(rollback(
+              desk.point,
+              card,
+              verdict,
+              reason,
+              None,
+            ))
+            Error(ToolRefused(reason:, rollback:))
+          }
+          _, _ -> Ok(Nil)
+        })
+        let #(after, owed) = case change {
+          Grew(after:, owed:) -> #(after, owed)
+          Unchanged -> #(entries, [])
+        }
+        let first =
+          Grew(after:, owed: list.filter(owed, fn(o) { o != OwesRelease }))
+        stepping(ground, key, after, now, Doing(ToolRan(tool:, answer:)))
+        |> result.map(then(first, _))
+      }
+      _ -> Ok(change)
+    },
+  )
+  use turned <- result.try(turned_of(desk.point, key, entries, change))
+  let hand_overs = case change {
+    Grew(owed:, ..) ->
+      list.filter_map(owed, fn(owing) {
+        case owing {
+          OwesHandOver(to:, unless_settled:) -> Ok(#(to, unless_settled))
+          _ -> Error(Nil)
+        }
+      })
+    Unchanged -> []
+  }
+  use record <- result.map(perform(desk, tx, key, turned, hand_overs))
+  Ran(record:, moved: change != Unchanged, now:)
+}
+
+/// Perform a turn in the caller's transaction: append its entries under
+/// the record's new head, then each effect in order (the release was
+/// performed before the append), then hand items over. A consultation and
+/// a hand-over read the record again, since either may write to it in this
+/// same transaction.
+fn perform(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key: Key,
+  turned: Turned(o),
+  hand_overs: List(#(List(#(String, String)), Bool)),
+) -> Result(Record(o), Refusal) {
+  let port = desk.port
+  let name = desk.point.name
+  use stored <- result.try(encode(turned.entries, desk.point.output))
+  use Nil <- result.try(case stored {
+    [] -> Ok(Nil)
+    _ ->
+      port.append(tx, key, head_of(turned.record), stored)
+      |> result.map_error(StoreFailed)
+  })
+  use record <- result.try(
+    list.try_fold(turned.effects, turned.record, fn(record, owed) {
+      case owed {
+        Release(..) -> Ok(record)
+        Schedule(wake_ups:) ->
+          port.schedule(tx, name, key, wake_ups)
+          |> result.map_error(StoreFailed)
+          |> result.replace(record)
+        NoticeSettled -> {
+          use Nil <- result.try(
+            port.settled(tx, name, key) |> result.map_error(StoreFailed),
+          )
+          case record {
+            Begun(current) -> settling(desk, tx, current)
+            NotBegun(_) -> Ok(Nil)
+          }
+          |> result.replace(record)
+        }
+        Consult(consultation:) -> {
+          use Nil <- result.try(
+            desk.consult(tx, consultation)
+            |> result.map_error(ConsultFailed(
+              point: consultation.point,
+              reason: _,
+            )),
+          )
+          read(desk, tx, key) |> result.map(Begun)
+        }
+      }
+    }),
+  )
+  list.try_fold(hand_overs, record, fn(record, hand_over) {
+    let #(to, unless_settled) = hand_over
+    case record {
+      Begun(current) ->
+        case unless_settled && occurrence.is_settled(current.status) {
+          True -> Ok(record)
+          False -> hand_each(desk, tx, current, to) |> result.map(Begun)
+        }
+      NotBegun(_) -> Ok(record)
     }
   })
+}
+
+/// The head a store keeps beside a record.
+fn head_of(record: Record(o)) -> store.Head {
+  case record {
+    Begun(current) -> occurrence.head(current)
+    NotBegun(pending) -> occurrence.pending_head(pending)
+  }
 }
 
 /// What a consulted point is asked about this occurrence: the
@@ -6226,79 +6316,58 @@ fn release_key_of(id: Key) -> String {
 
 /// What the gated tool said about the owed release, recorded: `Ok` with
 /// the evidence it relied on is the release; `Unsure` and `Contended`
-/// record nothing, so it is tried again; a `Refuse` with a validator
-/// present (`on_refusal`) refuses the verdict, whose transaction then
-/// rolls back, and with nobody waiting ends the occurrence `Refused`.
+/// record nothing, so it is tried again; a `Refuse` ends the occurrence
+/// `Refused`.
 fn ran(
-  point: Point(o, k),
   draft: Draft(o),
   tool: String,
   answer: Result(List(Ref), Stop),
-  on_refusal: Option(#(Card(o), Verdict(o))),
 ) -> Result(Draft(o), Refusal) {
   let draft =
     Draft(..draft, owed: list.filter(draft.owed, fn(o) { o != OwesRelease }))
   let key = release_key_of(draft.occurrence.id)
-  case answer, on_refusal {
-    Ok(relied), _ -> Ok(add(draft, entry.Released(key:, tool:, relied:)))
-    Error(Unsure(reason:)), _ -> Error(ToolUnsure(reason:))
-    Error(vocabulary.Contended(detail:)), _ ->
+  case answer {
+    Ok(relied) -> Ok(add(draft, entry.Released(key:, tool:, relied:)))
+    Error(Unsure(reason:)) -> Error(ToolUnsure(reason:))
+    Error(vocabulary.Contended(detail:)) ->
       Error(StoreFailed(store.Contended(detail:)))
-    Error(Refuse(reason:)), Some(#(card, verdict)) -> {
-      use rollback <- result.try(rollback(point, card, verdict, reason, None))
-      Error(ToolRefused(reason:, rollback:))
-    }
-    Error(Refuse(reason:)), None -> Ok(add(draft, entry.Refused(reason:)))
+    Error(Refuse(reason:)) -> Ok(add(draft, entry.Refused(reason:)))
   }
 }
 
-/// Check the guard against the current world, hand the executor the
+/// Perform an owed release (`Release`): check the guard against the
+/// current world, then the release check, and hand the executor the
 /// released output, all in the caller's transaction and inside a
-/// savepoint, and record what they said (`ran`).
+/// savepoint. It answers the tool's name and what it said.
 fn perform_release(
   desk: Desk(o, k, tx),
   tx: tx,
-  draft: Draft(o),
-  on_refusal: Option(#(Card(o), Verdict(o))),
-) -> Result(Draft(o), Refusal) {
-  let current = draft.occurrence
-  case current.status {
-    occurrence.Accepted(final:, by:) | occurrence.Held(final:, by:, ..) -> {
-      let tool = desk.tool(final)
-      let key = release_key_of(current.id)
-      use answer <- result.try(
-        desk.port.atomically(tx, fn(tx) {
-          use relied <- result.try(tool.guard(tx, current.subject))
-          use checked <- result.try(desk.check(
-            tx,
-            ToRelease(
-              output: final,
-              subject: current.subject,
-              context: current.context,
-              release_key: key,
-            ),
-          ))
-          // Built for this release attempt only, after the guard and the
-          // check allowed it, and handed to the executor alone.
-          let released =
-            Released(
-              occurrence: current.id,
-              key:,
-              subject: current.subject,
-              parent: current.parent,
-              by:,
-              output: final,
-              context: current.context,
-            )
-          tool.execute(tx, released)
-          |> result.replace(list.append(relied, checked))
-        })
-        |> result.map_error(StoreFailed),
+  key: Key,
+  release: ToRelease(o),
+  by: Decider,
+  parent: Option(Parent),
+) -> Result(#(String, Result(List(Ref), Stop)), Refusal) {
+  let tool = desk.tool(release.output)
+  desk.port.atomically(tx, fn(tx) {
+    use relied <- result.try(tool.guard(tx, release.subject))
+    use checked <- result.try(desk.check(tx, release))
+    // Built for this release attempt only, after the guard and the check
+    // allowed it, and handed to the executor alone.
+    let released =
+      Released(
+        occurrence: key,
+        key: release.release_key,
+        subject: release.subject,
+        parent:,
+        by:,
+        output: release.output,
+        context: release.context,
       )
-      ran(desk.point, draft, tool.name, answer, on_refusal)
-    }
-    _ -> Ok(draft)
-  }
+    tool.execute(tx, released)
+    |> result.replace(list.append(relied, checked))
+  })
+  |> result.map_error(StoreFailed)
+  |> result.map(fn(answer) { #(tool.name, answer) })
 }
 
 /// Admitted by the eligibility, and not already an approver of the output
