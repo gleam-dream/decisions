@@ -268,7 +268,7 @@
     ("held", "withdrawn", "decider or withdrawer, before the end"),
     ("held", "expired", "superseded"),
     ("released", "released", "review / effect report"),
-  ), caption: [Accepted lasts only inside a verb: the same transaction holds or releases the output. When a verdict completes the acceptance and the guard or the tool refuses, the verb fails with `ToolRefused` and its transaction rolls back, so the occurrence still awaits; no transition happens. An assessment can be appended to every settled status and changes none.])
+  ), caption: [In the desk accepted lasts only inside a verb: the same transaction holds or releases the output. A turn stops at accepted while the release it owes waits for the tool's answer (`ToolRan`). When a verdict completes the acceptance and the guard or the tool refuses, the verb fails with `ToolRefused` and its transaction rolls back, so the occurrence still awaits; no transition happens. An assessment can be appended to every settled status and changes none.])
   #subsection(title: "Transitions")[
     #md-table(4, (
       [*From*], [*Trigger and guard*], [*To*], [*Entries appended*],
@@ -501,6 +501,28 @@
       #then[The withdrawal is refused as not held and nothing is written.]
       #then[The next wake-up releases it or ends it refused.]
     ]
+  ]
+])
+
+#section(title: "The turn of a record", lead: "The rules of one record are a pure function of the record, the time and one input; the desk is one host of it.", body: [
+  #points(
+    [`turn(point, under: policy, key:, record: entries, at: now, doing: input)` applies one verb to one record of an ordinary point as a pure function, the #term("term-turn") (#adr(103)). It is given what the desk would read through its port: the point, the policy current now (the desk reads it through its policy function), the key, every entry the key's record holds (`[]` for a key that holds nothing), and the time (the desk reads its store clock). It reads `at` as the desk reads the clock: in whole milliseconds, and never earlier than the last entry. It answers `Turned(entries:, record:, effects:)`: the entries to add after the ones given, the `Record` they leave (`Begun(occurrence)` or `NotBegun(pending)`), and the #term("term-owed-effect")s in order; or the `Refusal` the desk verb would give. It invents no id and starts nothing.],
+    [*Inputs.* `Expecting(expectation)` is `expect`; `Recommending(expectation, proposal)` is `recommend_once`; `Settling(outcome)` is `settle` of the key's fresh try, numbered one more than the failed attempts on the record; `Opening(by, latest)` is `open`, and the ticket of the showing it records or finds is `showing`'s; `Expanding`, `Noting`, `Deciding(ticket, by, verdict, through)` and `Reviewing` act on the showing a ticket names, as `expand`, `note`, `decide` and `review` act on a card; `Withdrawing(by)` and `WithdrawingAs(by)` are `withdraw` and `withdraw_as`; `Informing(from, facts)` is `inform`; `Waking` is `wake`; `Reporting(effect)` and `Assessing(finding)` are `report` and `assess`. `ToolRan(tool, answer)` records what the gated tool said about an owed release.],
+    [*Effects.* `Release(release: ToRelease, by:, parent:)` owes the release of the accepted output under its #term("term-release-key"); `Schedule(wake_ups)` replaces the record's pending wake-ups when they changed (empty cancels them); `NoticeSettled` says the record settled with this turn; `Consult(consultation)` owes the consultation a policy asked for, whose answer comes back as `Informing`. They come in the order the desk performs them: the release, the wake-ups, the notice, the consultation.],
+    [*The desk is one host.* Every desk verb the turn covers loads and locks the record, reads the clock, runs the same rules the turn runs, then performs what they owe in the caller's transaction: the release inside the port's savepoint before the append, the append with its head, `schedule` and `settled` through the port, then the consultation and, on a bundle, the hand-overs. So a rule exists once, and the conformance suite and every desk test hold the turn's rules too.],
+    [*Release.* In the desk the tool runs inside the transaction that appends the unique `released` entry, so it runs at most once (#adr(7)). A turn instead stops at `accepted` (or held past its hold's end) and owes the release; the host keeps the guarantee: it performs `Release` at most once per release key, which is one per record and deterministic, so a provider or an outbox dedupes on it, then gives the tool's answer as `ToolRan`. `Ok(relied)` appends `released`; `Refuse(reason)` ends the record `refused`; `Unsure` and `Contended` write nothing and are refused `ToolUnsure` and `StoreFailed(Contended)`, so the host asks the tool again. The answer recorded again writes nothing. Until the answer comes, `Waking` owes the release again, a withdrawal is refused as not held, and nothing else can be decided. A refusal after a verdict ends the record `refused` in a turn, where the desk rolls the verdict back (`ToolRefused`): the turn's verdict was already kept.],
+    [*What stays with the desk.* `happened` ends records across a subject and needs the store's `waiting` read and the subject lock; bundles (`take`, `returned`, `recall`, the hand-over) and `record_refusal`, which takes a token only the desk makes, need more than one record or the desk's handlers. A turn refuses an occurrence a bundle handed over with `ReservedParent`.],
+  )
+  #behavior(title: "The desk and a turn keep the same record", area: "Turn", level: "boundary")[
+    #given[A desk over the memory store, and a host that keeps a list of entries and performs every owed release at once.]
+    #when[Both are given the same inputs at the same times: an expectation, a failed try and a recommendation the policy releases; or a recommendation, a showing, a corrected verdict held for a while, the wake-up at its end and an effect report.]
+    #then[The entries the desk stored and the entries the host kept are equal.]
+  ]
+  #behavior(title: "A turn owes a release instead of running the tool", area: "Turn", level: "boundary")[
+    #given[A record whose policy proceeds without a hold.]
+    #when[The recommendation is given to a turn.]
+    #then[The turn answers the record accepted and owes `Release` under the record's release key, and nothing is released.]
+    #then[`ToolRan` with the tool's evidence appends `released` and owes the settlement notice; the same answer again writes nothing.]
   ]
 ])
 
