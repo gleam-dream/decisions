@@ -2113,7 +2113,7 @@ copies your values:
 From core 0.1.1, a codec built with `wire.codec` holds only the json_blueprint
 codec it was given, and one built with `wire.plain` holds only its encoder and
 decoder. In 0.1.0, `wire.codec` also holds a rendered schema and two closures
-over the codec. The core requires `json_blueprint >= 3.0.0 and < 4.0.0`, whose
+over the codec. The core requires `json_blueprint >= 4.0.0 and < 5.0.0`, whose
 combinator codecs copy at about their own size; the integrations take the
 range through the core.
 
