@@ -3,8 +3,9 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_otp 0.7.0 requires decisions 0.7.
-> `runtime.handled` takes `decisions.work`'s answer,
+> **Breaking:** decisions_otp 0.8.0 requires decisions 0.8, which requires
+> json_blueprint 4. Its own API is unchanged from 0.7.0. From 0.6.0 or
+> earlier, `runtime.handled` takes `decisions.work`'s answer,
 > `Result(Worked(o), Refusal)`, in place of `Result(Standing(o), Refusal)`.
 > See the
 > [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
@@ -20,8 +21,8 @@ killed at any instant and its replacement carries on.
 
 ```toml
 [dependencies]
-decisions = ">= 0.7.0 and < 0.8.0"
-decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.7.0", path = "integrations/decisions_otp" }
+decisions = ">= 0.8.0 and < 0.9.0"
+decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.8.0", path = "integrations/decisions_otp" }
 ```
 
 | Module                    | What it gives                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |

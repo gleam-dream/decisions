@@ -3,10 +3,10 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_postgres 0.8.0 requires decisions 0.7.
-> `trigger.submit` takes `job:` in place of `payload:`, and
-> `trigger.worker` takes `observe:`. The schema is unchanged from 0.7.0, so
-> a 0.7.0 deployment upgrades in place. See the
+> **Breaking:** decisions_postgres 0.9.0 requires decisions 0.8 and
+> json_blueprint 4. Its own API and its schema are unchanged from 0.8.0, so
+> a 0.8.0 deployment upgrades in place. From 0.7.0, `trigger.submit` takes
+> `job:` in place of `payload:`, and `trigger.worker` takes `observe:`. See the
 > [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
 
 The PostgreSQL store for [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): the storage port over
@@ -24,8 +24,8 @@ The `pog` and `pgo` ranges must equal Grind's.
 
 ```toml
 [dependencies]
-decisions = ">= 0.7.0 and < 0.8.0"
-decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.8.0", path = "integrations/decisions_postgres" }
+decisions = ">= 0.8.0 and < 0.9.0"
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.9.0", path = "integrations/decisions_postgres" }
 grind = ">= 0.3.0 and < 0.4.0"
 pog = ">= 4.1.0 and < 4.2.0"
 pgo = ">= 0.20.0 and < 0.21.0"
