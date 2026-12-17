@@ -87,8 +87,9 @@ application code.
 `decisions` is published on Hex. The integrations are not: take them from
 this repository by Git tag, one tag per package and version
 (`decisions_otp-v0.8.0`, `decisions_postgres-v0.9.0`,
-`decisions_fabric-v0.6.0`). They may be published on
-Hex later.
+`decisions_fabric-v0.7.0`). They may be published on
+Hex later. `decisions_fabric` 0.6.0 was never tagged, so
+`decisions_fabric-v0.7.0` is the first tag after `decisions_fabric-v0.5.0`.
 
 ```toml
 [dependencies]
@@ -104,11 +105,9 @@ grind = ">= 0.3.0 and < 0.4.0"
 pog = ">= 4.1.0 and < 4.2.0"
 pgo = ">= 0.20.0 and < 0.21.0"
 
-# Fabric: a Fabric agent run as the recommender. decisions_fabric-v0.6.0
-# still requires decisions 0.7: with it, take decisions = ">= 0.7.0 and < 0.8.0",
-# decisions_otp-v0.7.0 and decisions_postgres-v0.8.0.
-decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.6.0", path = "integrations/decisions_fabric" }
-fabric = ">= 0.10.0 and < 0.11.0"
+# Fabric: a Fabric agent run as the recommender.
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.7.0", path = "integrations/decisions_fabric" }
+fabric = ">= 0.11.0 and < 0.12.0"
 ```
 
 Commit `manifest.toml` to keep the resolved commit of each tag. Below 1.0 a
