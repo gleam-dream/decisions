@@ -72,6 +72,9 @@ application code.
 - Judge several commands proposed together as one list in one atomic verdict, release
   the final list once, and measure what changed item by item.
 - Keep failed model attempts and refused releases on the record.
+- Call a record's rules as one pure function (`decisions.turn`) from a runtime
+  that owns its storage, its clock and its effects; the desk is one host of the
+  same rules.
 - Tally agreement, rejections and accuracy per recommender version, page
   through a point's occurrences for export, and replay a candidate model, or
   ask what a candidate policy would have said, with no network.
@@ -2666,6 +2669,96 @@ See the
 [package README](https://github.com/gleam-dream/decisions/blob/main/integrations/decisions_fabric/README.md)
 and [ADR-0091](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0091-a-fabric-runs-reads-are-derived-from-its-record.md#adr-0091).
 
+## Run a record's rules in your own runtime
+
+A runtime whose own rules are pure functions of its state, the time and an
+input cannot call a desk, which reads its clock and writes through a port in a
+transaction. `decisions.turn` gives it the same rules for one record of an
+ordinary point: it takes the point, the policy current now, the key, the
+record's entries, the time and one `Input`, and answers the entries to add and
+what is owed outside, an `Owed`: `Release` (perform it at most once per release
+key, then give back `ToolRan` with what the tool said), `Schedule` (the
+record's wake-ups), `NoticeSettled`, or `Consult`. It invents no id and stores
+nothing. The desk is a layer over the same function: it loads the record, runs
+the turn and performs what it owes in your transaction, running the tool before
+it appends, so a verdict the tool refuses rolls back there. Superseding across a
+subject, bundles and `record_refusal` stay with the desk. See
+[ADR 0103](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0103-a-records-rules-are-a-pure-turn-and-the-desk-is-one-host.md#adr-0103).
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: examples/usage/src/decisions_usage/host_owned.gleam#host-owned -->
+```gleam
+/// The host's own rule: one input to one record, at the time the host
+/// gives, and every effect it owes applied to its own state.
+pub fn step(
+  host: Host,
+  now: Timestamp,
+  key: decisions.Key,
+  input: Input(Refund),
+) -> Result(Host, decisions.Refusal) {
+  let name = decisions.key_to_string(key)
+  let record = dict.get(host.records, name) |> result.unwrap([])
+  use turned <- result.try(decisions.turn(
+    clinic.refund_point(),
+    under: always_ask(),
+    key:,
+    record:,
+    at: now,
+    doing: input,
+  ))
+  let host =
+    Host(
+      ..host,
+      records: dict.insert(
+        host.records,
+        name,
+        list.append(record, turned.entries),
+      ),
+    )
+  list.try_fold(turned.effects, host, fn(host, owed) {
+    perform(host, now, key, owed)
+  })
+}
+
+/// One owed effect. The refund is performed at most once per release key,
+/// and what the tool said goes back to the record as `ToolRan`.
+fn perform(
+  host: Host,
+  now: Timestamp,
+  key: decisions.Key,
+  owed: Owed(Refund),
+) -> Result(Host, decisions.Refusal) {
+  let name = decisions.key_to_string(key)
+  case owed {
+    Release(release:, ..) -> {
+      let refund: Refund = release.output
+      let host = case dict.has_key(host.refunded, release.release_key) {
+        True -> host
+        False ->
+          Host(
+            ..host,
+            refunded: dict.insert(
+              host.refunded,
+              release.release_key,
+              refund.cents,
+            ),
+          )
+      }
+      step(host, now, key, ToolRan(tool: "refund_fee", answer: Ok([])))
+    }
+    Schedule(wake_ups:) ->
+      Ok(Host(..host, wake_ups: dict.insert(host.wake_ups, name, wake_ups)))
+    NoticeSettled -> Ok(Host(..host, settled: [name, ..host.settled]))
+    // This point's policy consults nobody.
+    _ -> Ok(host)
+  }
+}
+
+```
+
+<!-- prettier-ignore-end -->
+
 ## What is guaranteed, and by what
 
 | Guarantee                                                            | Held by                                                                                                                 |
@@ -2686,6 +2779,7 @@ and [ADR-0091](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0091-
 | A tool that could not tell is not recorded as refusing               | `Unsure` rolls the savepoint back and fails the verb with `ToolUnsure`; the job is tried again, counted                 |
 | Only the executor receives a released output                         | The release check receives a `ToRelease` value no executor accepts; the compiler refuses the other way round            |
 | An approval counts only for the alternative that admits it           | Each verdict records the sets its validator held; eligibility is judged per alternative                                 |
+| Through `turn`, a release is performed at most once                  | The host: the turn owes one release per record under its release key, and the host performs it once per key             |
 
 `decisions/testing.check` checks the nine invariants behind this table over
 any store, and `decisions/conformance` runs twenty-three checks of the storage port

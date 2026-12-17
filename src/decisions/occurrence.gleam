@@ -75,7 +75,9 @@ pub type Status(output) {
   /// that asks the policy again (`returned_at`). Nobody is asked meanwhile
   /// (ADR 0078).
   WaitingForReturns
-  /// Accepted and not yet held or released. A verb never ends here.
+  /// Accepted and not yet held or released. A desk verb never ends here;
+  /// a turn (`decisions.turn`) ends here while the release it owes waits
+  /// for the tool's answer.
   Accepted(final: output, by: Decider)
   /// Accepted, and waiting until `until` before release.
   Held(final: output, until: Timestamp, by: Decider)

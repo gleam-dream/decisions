@@ -388,8 +388,8 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
   )
   use _schema <- blueprint.field(
     "output_schema",
-    blueprint.nullable(blueprint.value()),
-    get: fn(_: View(o)) { output_schema(output) },
+    blueprint.value(),
+    get: fn(_: View(o)) { option.unwrap(output_schema(output), value.Null) },
   )
   blueprint.success(View(
     occurrence:,

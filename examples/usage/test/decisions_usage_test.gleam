@@ -14,6 +14,7 @@ import decisions_usage/deadline_per_occurrence
 import decisions_usage/expect_then_recommend
 import decisions_usage/first_point
 import decisions_usage/four_eyes
+import decisions_usage/host_owned
 import decisions_usage/polling
 import decisions_usage/provider_effect
 import decisions_usage/replay
@@ -33,6 +34,10 @@ pub fn main() -> Nil {
 
 pub fn a_first_point_is_released_once_test() {
   assert first_point.run() == #("awaiting", "released", Ok(8000))
+}
+
+pub fn a_host_owns_storage_clock_and_effects_test() {
+  assert host_owned.run() == #("released", [8000], ["refund:m-ana-1"])
 }
 
 pub fn the_ladder_climbs_by_publishing_policies_test() {
