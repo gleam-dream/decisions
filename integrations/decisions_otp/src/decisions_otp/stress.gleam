@@ -17,7 +17,7 @@
 //// | held superseded | a held occurrence whose hold has ended, raced by its wake-up and a superseding event: each trial ends released (the wake-up came first) or superseded with nothing released, never both |
 //// | admissions | eight transactions about one subject, each `happened` then `expect` of its own key, all open before any commits: the subject lock orders them, so exactly one key is left pending, every other key was superseded before it began, and the lock's id holds nothing |
 //// | expect | a key expected with `decisions.expect`, raced by a slow model's recommendation and a superseding event: never a stale occurrence left waiting; the same sequence without `expect` leaves one, which is why the verb exists |
-//// | one key | concurrent `recommend_once` on one key: one occurrence, one effect |
+//// | one key | concurrent `recommend_once` on one key, for twenty keys: one occurrence and one effect each |
 //// | clauses | a load of an absent or present id waits for the transaction that holds it (seen positively: the load returns after the holder is let go); uncommitted writes, wake-ups and notices are invisible, and a commit appears to a racing reader all at once; a process killed inside a transaction or a savepoint leaves nothing and releases its lock; concurrent `happened` and `decide` do not deadlock; wake-ups and notices survive a store restart, and so does every commit acknowledged while four processes commit through the restart; `now` is the wall clock at the moment of the call, so a transaction that stays open sees time move; `schedule` leaves alone a wake-up a delivery already took |
 //// | B1 | a worker killed during the model, and after the commit before acknowledging: one occurrence per trigger |
 //// | B2 | a process killed inside the verdict after the tool wrote: no write, the occurrence still waits, a second verdict succeeds once |
@@ -1517,23 +1517,31 @@ fn admit(
 
 fn one_key(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let desk = desk(target, point(unique(target, "auto"), None), proceeding())
-  let key = unique(target, "trigger")
-  let results =
-    race(numbers(1, 32), fn(_) {
-      within(target, recommend(
-        desk,
-        _,
-        key,
-        about: ana,
-        output: "done",
-        by: Rules("rules", "1"),
-        score: 1.0,
-      ))
-      |> result.map_error(said)
-      |> result.try(made)
-      |> result.map(fn(found) { found.id })
-    })
-  use ids <- result.try(result.all(results))
+  let keys = list.map(numbers(1, 20), fn(_) { unique(target, "trigger") })
+  use Nil <- result.try(
+    list.try_each(keys, fn(key) {
+      let results =
+        race(numbers(1, 32), fn(_) {
+          within(target, recommend(
+            desk,
+            _,
+            key,
+            about: ana,
+            output: "done",
+            by: Rules("rules", "1"),
+            score: 1.0,
+          ))
+          |> result.map_error(said)
+          |> result.try(made)
+          |> result.map(fn(found) { found.id })
+        })
+      use ids <- result.try(result.all(results))
+      expect(
+        list.unique(ids) == [to_key(key)],
+        "the deliveries saw " <> string.inspect(list.unique(ids)),
+      )
+    }),
+  )
   use rows <- result.try(effects(target, desk))
   use found <- result.try(
     transaction(target, fn(tx) {
@@ -1545,15 +1553,19 @@ fn one_key(target: Target(tx), _load: Load) -> Result(Nil, String) {
     }),
   )
   use Nil <- result.try(expect(
-    list.unique(ids) == [to_key(key)],
-    "the deliveries saw " <> string.inspect(list.unique(ids)),
-  ))
-  use Nil <- result.try(expect(
-    found == [key],
+    list.sort(found, string.compare) == list.sort(keys, string.compare),
     "the store holds " <> string.inspect(found),
   ))
+  // One effect for each key, not two for one key and none for another.
+  use Nil <- result.try(
+    list.try_each(keys, fn(key) {
+      let sent =
+        list.count(rows, fn(row) { string.starts_with(row, decisions_key(key)) })
+      expect(sent == 1, key <> ": " <> int.to_string(sent) <> " effects")
+    }),
+  )
   use Nil <- result.try(expect(
-    list.length(rows) == 1,
+    list.length(rows) == list.length(keys),
     int.to_string(list.length(rows)) <> " effects",
   ))
   invariants(target, [desk])

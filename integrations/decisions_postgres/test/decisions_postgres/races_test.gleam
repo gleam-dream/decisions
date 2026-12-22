@@ -105,37 +105,6 @@ fn pool(options: kit.Options, size: Int) -> kit.Options {
   kit.Options(..options, pool_size: size)
 }
 
-/// B1 and the absence lock: eight processes deliver one trigger at once
-/// to a point that proceeds. One occurrence is made and released, the tool
-/// runs once, and every delivery gets that occurrence back, not an error.
-pub fn concurrent_recommend_once_makes_one_occurrence_test() {
-  let #(name, store) = kit.store()
-  let spec = kit.Spec(..kit.spec("b1"), policy: kit.proceed())
-  let desk = kit.desk(store, spec)
-  use env <- kit.run(name, store, kit.options() |> pool(20), [], [])
-  list.each(kit.int_range(20), fn(_) {
-    let key = kit.tag("key")
-    let proposal = kit.proposal(spec.name, kit.ana)
-    let results =
-      kit.race(8, 30_000, fn(_) {
-        kit.tx(env, kit.recommend_once(desk, _, key:, proposal:))
-      })
-    assert list.all(results, fn(result) {
-      case result {
-        Ok(found) ->
-          found.id == kit.key_of(key)
-          && case found.status {
-            occurrence.Released(..) -> True
-            _ -> False
-          }
-        Error(_) -> False
-      }
-    })
-    assert kit.effects_of(env.db, key) == 1
-  })
-  kit.check(env, [desk])
-}
-
 /// A3: a held act is withdrawn by its author at the instant its hold ends
 /// and its wake-up is delivered. Each trial ends withdrawn with no effect
 /// or released with one: never both, never neither.
@@ -206,44 +175,5 @@ pub fn withdraw_races_the_wake_up_test() {
       }
     })
   assert list.length(endings) == 100
-  kit.check(env, [desk])
-}
-
-/// Superseding against deciding: ten occurrences about one subject, ten
-/// validators each deciding one, and three processes reporting the event
-/// that supersedes them, at once. Nobody deadlocks: every result is a
-/// success or a typed refusal, never a store failure.
-pub fn supersede_against_decide_never_deadlocks_test() {
-  let #(name, store) = kit.store()
-  let spec = kit.Spec(..kit.spec("super"), superseded_by: ["closed"])
-  let desk = kit.desk(store, spec)
-  use env <- kit.run(name, store, kit.options() |> pool(40), [], [])
-  list.each(kit.int_range(10), fn(_) {
-    let subject = vocabulary.Subject("person", kit.tag("ana"))
-    let ids =
-      list.map(kit.int_range(10), fn(_) {
-        let assert Ok(waiting) =
-          kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, subject)))
-        waiting.id
-      })
-    let results =
-      kit.race(13, 60_000, fn(n) {
-        case list.drop(ids, n) {
-          [id, ..] if n < 10 ->
-            kit.tx(env, kit.open_and_decide(
-              desk,
-              _,
-              decisions.key_to_string(id),
-              kit.finance("v" <> int.to_string(n)),
-              Approve,
-            ))
-            |> result_kind
-          _ ->
-            kit.tx(env, decisions.happened(desk, _, "closed", about: subject))
-            |> result_kind
-        }
-      })
-    assert list.all(results, fn(kind) { kind != "store" })
-  })
   kit.check(env, [desk])
 }
