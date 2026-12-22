@@ -3,14 +3,6 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** in decisions 0.7, `work` answers whether its delivery made
-> the recommendation (`Made`), ran another try (`Tried`) or found the key
-> not open (`Untried`), and the PostgreSQL trigger takes a named job, an
-> observer and its waits. The stored record is unchanged from 0.6, which
-> reads no record an earlier release wrote. The integrations accept only
-> core 0.7. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
-
 Decisions keeps the record of a **decision point** in Gleam: a place in your
 system where a model recommends an output, a policy either proceeds or asks a
 person, the person approves, rejects or corrects it, and the final output
@@ -2802,17 +2794,6 @@ against any adapter.
   needs approvals from two sets at once; the last waits for the first point that
   needs it.
 
-## Numbers
-
-On an Apple M2 Max with 12 schedulers, recommending and releasing 10 000
-occurrences from 16 processes ran at 79 751/s against the in-memory OTP store
-and 7 152/s against PostgreSQL 16 with fsync off. A paged export of 10 000
-occurrences from the OTP store takes about 3.6 ms. In PostgreSQL the savepoint
-around the gated tool costs about 0.15 ms a call and the store-clock query
-about 0.07 ms. These are observational captures with scripted models; see
-[BENCHMARKS.md](https://github.com/gleam-dream/decisions/blob/main/docs/BENCHMARKS.md) for the method, every workload and the
-limits.
-
 ## Examples and references
 
 - The [usage examples](https://github.com/gleam-dream/decisions/blob/main/examples/usage/README.md) are a separate Gleam package
@@ -2828,4 +2809,6 @@ limits.
   OTP runtime with no database). They are in
   [gleam-dream/oversight](https://github.com/gleam-dream/oversight/tree/main/apps)
   under `apps/`, recorded in Oversight's design layer with its ADRs 0033 to 0039. Each pins this repository to one commit as Git+path dependencies.
+- [BENCHMARKS.md](https://github.com/gleam-dream/decisions/blob/main/docs/BENCHMARKS.md) holds the scale runs against both stores: method,
+  machine, numbers and limits.
 - See [AGENTS.md](https://github.com/gleam-dream/decisions/blob/main/AGENTS.md) for development and validation commands.

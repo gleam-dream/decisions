@@ -20,5 +20,4 @@ Recorded on 2026-11-16. Supersedes [ADR-0052](0052-a-gated-agent-call-is-handed-
 
 ## Evidence and history
 
-- Tracker issue 29 of `issues/first-applications-findings`.
 - `gleam-dream/oversight/apps/payout_desk` still continues the history (`src/payout_desk/jobs.gleam`); converting it is its own change in Oversight.

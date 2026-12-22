@@ -382,7 +382,7 @@ reviews:
       instructions: |
         Gate (gate).
         - Flag a check that passes or skips when its tool or part is missing;
-          it fails or reports unmeasured, as `--require-all` does in CI.
+          it fails or reports unmeasured, as scripts/test.sh does.
         - Flag a tool not supplied through the Nix flake, and a command that
           differs between local runs and CI.
         - Flag a new check that encodes a layout, naming or README
@@ -426,8 +426,7 @@ reviews:
           loosens a test, a conformance or stress scenario, a negative fixture
           or a step of scripts/test.sh, scripts/test-postgres.sh,
           scripts/check_negative.sh, scripts/check_javascript.sh or CI
-          (including dropping `--require-all`, removing a package from
-          scripts/test.sh, or adding `continue-on-error`), and the pull
+          (including removing a package from scripts/test.sh, or adding `continue-on-error`), and the pull
           request description does not name the behavior that no longer
           exists or the stronger check that replaces it. Pass otherwise.
       - name: Behavior change carries its design

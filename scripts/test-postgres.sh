@@ -7,22 +7,18 @@
 # never starts on a port where something already answers. It preloads
 # pg_stat_statements, so a test can count the statements an operation sends. The tests read the
 # cluster's URL from DECISIONS_TEST_DATABASE_URL, which only this script sets.
-# It fails when the package does not exist, because no test ran.
 #
 # Usage (from the dev shell, which provides PostgreSQL 16):
 #   nix develop --command bash scripts/test-postgres.sh [gleam test args]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-package=integrations/decisions_postgres
-if [[ ! -f "$package/gleam.toml" ]]; then
-  echo "FAIL: $package does not exist yet (no $package/gleam.toml); no test ran" >&2
+cd integrations/decisions_postgres
+# Without its own manifest, gleam would build the root package here instead.
+if [[ ! -f gleam.toml ]]; then
+  echo "FAIL: missing integrations/decisions_postgres/gleam.toml" >&2
   exit 1
 fi
-cd "$package"
-for name in $(env | sed -n 's/^\(PG[A-Za-z0-9_]*\)=.*/\1/p'); do
-  unset "$name"
-done
-unset DECISIONS_TEST_DATABASE_URL
+unset "${!PG@}"
 for tool in initdb pg_ctl pg_isready createdb postgres; do
   command -v "$tool" >/dev/null || {
     echo "$tool not found: run this in the dev shell (nix develop)" >&2

@@ -16,4 +16,3 @@
 ## Evidence and history
 
 - Final review of the core, 2026-11-15, finding R10 (a transient guard failure at a hold's wake-up ends the occurrence `Refused` for good). `src/decisions.gleam`, `Stop`, `ToolUnsure`, the release; the core's tests of `Unsure` at a verdict and at a hold's wake-up.
-- Open: `Unsure` at a hold's wake-up was not watched to fail with the fix removed; it is a tracker issue.

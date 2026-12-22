@@ -28,7 +28,7 @@
     (id: "mem", label: "Memory store", sub: "decisions/memory", kind: "database", tint: "teal"),
     (id: "otp", label: "OTP store", sub: "decisions_otp/store", kind: "database", tint: "teal"),
     (id: "pg", label: "PostgreSQL adapter", sub: "decisions_postgres", kind: "database", tint: "teal"),
-    (id: "suite", label: "Conformance suite", sub: "twenty-three checks", kind: "component", tint: "teal"),
+    (id: "suite", label: "Conformance suite", sub: "one-process checks", kind: "component", tint: "teal"),
   ), edges: (
     (from: "desk", to: "port", relation: "call", label: "load, append, schedule, settled, ..."),
     (from: "mem", to: "port", relation: "dependency", label: "implements"),
@@ -39,7 +39,7 @@
 ), body: [
   #entity(id: "head", title: "Head", description: [What a store keeps beside an occurrence's entries. The desk derives it with `occurrence.head` and writes it with every append.], kind: "value-object", owner: "decisions desk", lifecycle: "stateful", domain: "storage", tint: "teal")[
     #attribute(name: "Point and subject", type: "Name and subject", provenance: "derived")[What superseding filters on.]
-    #attribute(name: "Status", type: "Pending or one of the nine statuses", provenance: "derived")[Stored by `store.status_name`; `pending` while the record has not begun: it holds an expectation or only failed attempts.]
+    #attribute(name: "Status", type: "Pending or one of the occurrence statuses", provenance: "derived")[Stored by `store.status_name`; `pending` while the record has not begun: it holds an expectation or only failed attempts.]
     #attribute(name: "Awaiting", type: "Decision sets", provenance: "derived")[The queues the occurrence waits in; empty unless it awaits.]
     #attribute(name: "Due", type: "Optional time", provenance: "derived")[The effective deadline while it waits, the hold's end while it is held, the occurrence's own deadline while it has not begun (#adr(54)). The conformance suite checks that a pending head keeps it and that a record not begun can hold a wake-up.]
     #attribute(name: "Arrived", type: "Time", provenance: "derived")[The recommendation's time, or the first attempt's when there is none.]
@@ -75,21 +75,8 @@
   )
 ])
 
-#section(title: "Conformance and the invariant check", lead: "The contract is executable: twenty-three checks for one process, and a stress suite for the clauses that need several.", body: [
-  #answers(title: "Conformance suite", responsibility: [Show that an adapter meets each clause one process can observe.], interface: [`conformance.run(fresh)` with `fresh` returning an `Adapter(port:, inspect:, transaction:, cleanup:)`; `conformance.checks()` lists the twenty-four named checks; failures are `Unmet`: `SetupFailed(reason)` or `CheckFailed(check, saw)`.], interactions: [Each check gets a fresh adapter and reads and writes only inside transactions that `transaction` opens: the port has no value that stands for "no transaction" (#adr(63)). Three checks drive a real desk over the adapter: every invariant holds, a refused release leaves nothing, and an early wake-up says when to come back.], invariants: [The core's own tests break an in-memory adapter in each clause in turn and show that the check naming it fails.], failure: [Every failing check is reported with what it saw; the suite does not stop at the first.])
-  #md-table(2, (
-    [*Check*], [*Clause*],
-    [an absent id loads empty; an absent id takes its first entry once], [`load`],
-    [entries come back in order and unchanged; a repeated sequence number, a gap and a second release are refused; the head comes back as written; a recommendation comes back from the store as it was returned, its reads and those of a cascade stage that abstained included (#adr(90))], [`append`],
-    [a rolled-back transaction leaves nothing], [transactions],
-    [a savepoint rolls back alone; keeps what succeeded; rolls back alone when its body raises; leaves nothing inside a rolled-back transaction], [`atomically`],
-    [waiting filters by point, subject and status, in id order], [`waiting`],
-    [wake-ups are replaced and cancelled; a desk schedules its deadline and policy steps and cancels them], [`schedule`],
-    [settlement notices are admitted in order], [`settled`],
-    [new ids are unique], [`new_id`],
-    [a desk keeps every invariant; a refused release leaves nothing behind; an early wake-up says when to come back], [the whole contract under a desk],
-    [a subject lock stores nothing and orders two admissions], [`load` of an id used purely as a lock],
-  ))
+#section(title: "Conformance and the invariant check", lead: "The contract is executable: checks for one process, and a stress suite for the clauses that need several.", body: [
+  #answers(title: "Conformance suite", responsibility: [Show that an adapter meets each clause one process can observe.], interface: [`conformance.run(fresh)` with `fresh` returning an `Adapter(port:, inspect:, transaction:, cleanup:)`; `conformance.checks()` lists the named checks; failures are `Unmet`: `SetupFailed(reason)` or `CheckFailed(check, saw)`.], interactions: [Each check gets a fresh adapter and reads and writes only inside transactions that `transaction` opens: the port has no value that stands for "no transaction" (#adr(63)). Three checks drive a real desk over the adapter: every invariant holds, a refused release leaves nothing, and an early wake-up says when to come back.], invariants: [The core's own tests break an in-memory adapter in each clause in turn and show that the check naming it fails.], failure: [Every failing check is reported with what it saw; the suite does not stop at the first.])
   #points(
     [`decisions/testing.check(tx, inspection, audits)` reads every occurrence of the audited points through the inspection and their desks and reports each violation of I1 to I9, as the root design states them. `testing.audit(desk, effects:)` also counts the gated tool's effects for I1; `testing.audit_record(desk)` does not.],
     [The clauses that need several processes are proved by `decisions_otp/stress`, which a store runs by building a target (#ctx("runtime")). #adr(6) records why the contract is executable.],

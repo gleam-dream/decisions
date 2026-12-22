@@ -23,13 +23,7 @@ release on hex.pm for a maintainer's approval (staged publishing is on). The
 integrations are released as Git tags of this
 repository, not on Hex. The released ones are `decisions_otp-v0.8.0`,
 `decisions_postgres-v0.9.1` and `decisions_fabric-v0.7.0`, which require core
-0.8, the last with Fabric 0.11 (`decisions_fabric` 0.6.0 was never tagged, so
-`decisions_fabric-v0.7.0` is the first tag after `decisions_fabric-v0.5.0`,
-which requires core 0.7 and Fabric 0.9, and `decisions_fabric-v0.4.0` Fabric
-0.8); before them `decisions_otp-v0.7.0` and `decisions_postgres-v0.8.0` for
-core 0.7, `decisions_otp-v0.6.0`, `decisions_postgres-v0.7.0`
-and `decisions_fabric-v0.3.0` for core 0.6, and `decisions_otp-v0.5.0`,
-`decisions_postgres-v0.6.0` and `decisions_fabric-v0.2.0` for core 0.5.
+0.8, the last with Fabric 0.11.
 Each integration requires the published core by its Hex range
 (`decisions = ">= 0.8.0 and < 0.9.0"`), and its tests run against that release. When a change to an integration needs an unreleased core, the
 integration depends on the working-tree core (`decisions = { path = "../.." }`)
@@ -66,9 +60,8 @@ For the core edit loop, run `nix develop --command gleam test`.
 in this order: the root package, `examples/usage`, `integrations/decisions_otp`,
 `integrations/decisions_fabric`, `integrations/decisions_postgres` (through `scripts/test-postgres.sh`), then
 `scripts/check_negative.sh` and `scripts/check_javascript.sh`. It does not run
-formatting or design validation. It prints a `SKIP` line for a part that does
-not exist and says at the end which parts were not tested. CI runs it with
-`--require-all`, which fails the run when a part is missing.
+formatting or design validation. It runs every part and fails when one is
+missing.
 
 - `examples/usage` is a separate package (path dependency on `decisions`) that imports only public modules. Run `gleam test` inside it.
 - `integrations/decisions_otp` is a separate package so that the core never depends on `gleam_otp`. Run `gleam test` inside it.

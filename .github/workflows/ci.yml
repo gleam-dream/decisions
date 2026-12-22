@@ -28,4 +28,4 @@ jobs:
       - name: README snippets
         run: nix run --no-update-lock-file .#snips -- --check --commands deny README.md
       - name: Compile and test application behavior
-        run: nix develop --no-update-lock-file -c bash scripts/test.sh --require-all
+        run: nix develop --no-update-lock-file -c bash scripts/test.sh
