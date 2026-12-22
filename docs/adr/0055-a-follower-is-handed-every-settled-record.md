@@ -2,7 +2,7 @@
 
 <a id="adr-0055"></a>
 
-Recorded on 2026-11-18. Settles tracker issue 27 of `issues/first-applications-findings`. Amends the follower sentence of [ADR-0054](0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054)'s "What changes for consumers" for the OTP runtime.
+Recorded on 2026-11-18. Amends the follower sentence of [ADR-0054](0054-an-occurrence-may-carry-its-own-deadline.md#adr-0054)'s "What changes for consumers" for the OTP runtime.
 
 ## Decision
 
@@ -29,4 +29,4 @@ Recorded on 2026-11-18. Settles tracker issue 27 of `issues/first-applications-f
 
 ## Evidence and history
 
-- Tracker issue 27; the owner's ruling of 2026-11-18 to fix it before `decisions_otp` is first published.
+- The owner's ruling of 2026-11-18 to fix it before `decisions_otp` is first published.

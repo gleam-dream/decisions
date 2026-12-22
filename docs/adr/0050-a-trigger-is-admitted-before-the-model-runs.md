@@ -16,7 +16,7 @@ Recorded on 2026-11-16. Settles the open question of [ADR-0034](0034-the-superse
 ## Rationale and alternatives
 
 - The window was closed by an application recipe (a latest-trigger row per subject) and `recommend_when`'s precondition. Each application wrote the recipe again. Admitting the trigger before the model runs puts the expectation on the record itself, where `happened` already looks.
-- A per-subject marker kept by the port, tracker issue 15, was not needed: the subject lock is an ordinary `load` of an id that has no entries, which every adapter already locks.
+- A per-subject marker kept by the port was not needed: the subject lock is an ordinary `load` of an id that has no entries, which every adapter already locks.
 
 ## Evidence and history
 

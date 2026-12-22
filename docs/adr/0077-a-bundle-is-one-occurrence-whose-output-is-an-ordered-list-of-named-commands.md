@@ -18,7 +18,7 @@ Recorded on 2026-11-29. Supersedes [ADR-0058](0058-occurrences-proposed-together
 
 ## The owner's decisions
 
-The decisions as `issues/bundles/PRD.md` records them:
+The decisions, as settled with the owner:
 
 1. Is the bundle's follow-on the plan's own release? Settled 2026-11-29: yes; the bundle's release is the hand-off.
 2. Do an item's effects run when it is released, or only with the plan? Superseded by 9: nothing runs before the verdict.

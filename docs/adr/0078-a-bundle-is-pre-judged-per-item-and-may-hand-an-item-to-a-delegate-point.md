@@ -24,7 +24,7 @@ Recorded on 2026-11-30. Builds on [ADR-0077](0077-a-bundle-is-one-occurrence-who
 
 ## The owner's decisions
 
-Settled with the owner on 2026-11-29, 2026-11-30, 2026-12-01 and 2026-12-03, as `issues/bundle-policies/PRD.md` states them; the alternatives each rejected are under Alternatives below.
+Settled with the owner on 2026-11-29, 2026-11-30, 2026-12-01 and 2026-12-03; the alternatives each rejected are under Alternatives below.
 
 1. A handed-over item is judged at a delegate occurrence, after the consult pattern, not inside the bundle's record.
 2. The item policy is its own type sharing `Condition`, with `PreApprove`, `PreDeny`, `NeedsOperator`, `HandTo`.
