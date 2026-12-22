@@ -13,6 +13,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cd integrations/decisions_postgres
+# Without its own manifest, gleam would build the root package here instead.
+if [[ ! -f gleam.toml ]]; then
+  echo "FAIL: missing integrations/decisions_postgres/gleam.toml" >&2
+  exit 1
+fi
 unset "${!PG@}"
 for tool in initdb pg_ctl pg_isready createdb postgres; do
   command -v "$tool" >/dev/null || {
