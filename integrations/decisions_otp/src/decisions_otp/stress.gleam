@@ -32,6 +32,7 @@
 //// | S21c | wake-ups race late settles, attempts and abandons at `recommend_by`: one expiry, one notice, a late output after it inert |
 //// | S21d | one job delivered to eight workers looping attempt and settle: at most one failed attempt per number, one recommendation, a single ending; with the goal as its tries, the last failure gives up |
 //// | S21e | one job delivered to eight workers at once through `decisions.work` with `isolated.try`, every model started before any settles: one failed attempt per round, then one recommendation |
+//// | queue order | a decision set's queue is the soonest due first, a deadline in the year 2300 before none at all; an occurrence set aside leaves the queue and `waiting`, and neither a later append nor a restart brings it back |
 ////
 //// A database adapter's test runs them like this:
 ////
@@ -237,6 +238,10 @@ pub fn scenarios() -> List(Scenario(tx)) {
     Scenario(
       "S21e one job delivered to eight workers through isolated.try",
       s21_shipped_helper,
+    ),
+    Scenario(
+      "a queue keeps its order and leaves out what was set aside",
+      queue_order,
     ),
   ]
 }
@@ -4795,4 +4800,129 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
     }),
   )
   invariants(target, [desk])
+}
+
+// -- The queue ---------------------------------------------------------------------
+
+/// What a store promises of a decision set's queue beyond the port: its
+/// order, and that an occurrence set aside stays out of it.
+fn queue_order(target: Target(tx), _load: Load) -> Result(Nil, String) {
+  let set = unique(target, "queue")
+  let name = unique(target, "queued")
+  // Built again over the restarted store.
+  let asks = fn(target) { desk(target, point(name, None), asking(set)) }
+  let undated = unique(target, "undated")
+  let far = unique(target, "far")
+  let near = unique(target, "near")
+  use now <- result.try(
+    transaction(target, fn(tx) { target.adapter.port.now(tx) |> store_text }),
+  )
+  let tomorrow = timestamp.add(now, duration.hours(24))
+  // 2300-01-01T00:00:00Z
+  let in_2300 = timestamp.from_unix_seconds(10_413_792_000)
+  // The latest due arrives first, so arrival order cannot pass for this.
+  use Nil <- result.try(
+    [#(undated, None), #(far, Some(in_2300)), #(near, Some(tomorrow))]
+    |> list.try_each(fn(card) {
+      let #(key, deadline) = card
+      let expectation = expectation_for(key, about: ana)
+      let expectation = case deadline {
+        Some(at) -> decisions.decided_by(expectation, at:)
+        None -> expectation
+      }
+      within(target, decisions.recommend_once(
+        asks(target),
+        _,
+        key: to_key(key),
+        expectation:,
+        proposal: proposal_for(
+          key,
+          output: "80.00",
+          by: Rules("rules", "1"),
+          score: 0.5,
+        ),
+      ))
+      |> result.map_error(said)
+      |> result.replace(Nil)
+    }),
+  )
+  use Nil <- result.try(queued_as(
+    target,
+    set,
+    [near, far, undated],
+    "with every card waiting",
+  ))
+  use Nil <- result.try(
+    transaction(target, fn(tx) {
+      target.backlog.set_aside_occurrence(tx, undated, "set aside by a test")
+      |> store_text
+    }),
+  )
+  let left_out = fn(target: Target(tx), when) {
+    use Nil <- result.try(queued_as(target, set, [near, far], when))
+    use waiting <- result.try(
+      transaction(target, fn(tx) {
+        target.adapter.port.waiting(tx, name, ana) |> store_text
+      }),
+    )
+    expect(
+      list.sort(waiting, string.compare)
+        == list.sort([near, far], string.compare),
+      when <> ", waiting returned " <> string.inspect(waiting),
+    )
+  }
+  use Nil <- result.try(left_out(target, "once one was set aside"))
+  // Somebody who already had its link opens the card, which appends.
+  let open = fn(target: Target(tx), validator) {
+    use before <- result.try(load_entries(target, undated))
+    use _ <- result.try(
+      within(
+        target,
+        decisions.open(
+          asks(target),
+          _,
+          occurrence: to_key(undated),
+          by: Validator(validator, [set]),
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      |> result.map_error(said),
+    )
+    use after <- result.try(load_entries(target, undated))
+    expect(
+      list.length(after) > list.length(before),
+      "opening the card appended nothing, so it shows nothing here",
+    )
+  }
+  use Nil <- result.try(open(target, "bia"))
+  use Nil <- result.try(left_out(target, "after a later append"))
+  use again <- result.try(target.restart())
+  let after_restart = {
+    use Nil <- result.try(open(again, "felipe"))
+    use Nil <- result.try(left_out(again, "after a restart and an append"))
+    invariants(again, [asks(again)])
+  }
+  again.adapter.cleanup()
+  after_restart
+}
+
+fn queued_as(
+  target: Target(tx),
+  set: String,
+  wanted: List(String),
+  when: String,
+) -> Result(Nil, String) {
+  use page <- result.try(target.queue(set, 10))
+  use first <- result.try(target.queue(set, 2))
+  let wanted = list.map(wanted, to_key)
+  expect(
+    page == wanted && first == list.take(wanted, 2),
+    when
+      <> ", the queue was "
+      <> string.inspect(page)
+      <> " and its first two "
+      <> string.inspect(first)
+      <> ", not "
+      <> string.inspect(wanted),
+  )
 }

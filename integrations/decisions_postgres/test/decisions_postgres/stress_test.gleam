@@ -10,7 +10,7 @@ import gleam/list
 import gleam/string
 import stress_target
 
-const count = 30
+const count = 31
 
 fn run(index: Int) -> Nil {
   let assert Ok(scenario) = list.drop(stress.scenarios(), index) |> list.first
@@ -142,4 +142,8 @@ pub fn scenario_28_s21d_test() {
 
 pub fn scenario_29_s21e_test() {
   run(29)
+}
+
+pub fn scenario_30_queue_order_test() {
+  run(30)
 }
