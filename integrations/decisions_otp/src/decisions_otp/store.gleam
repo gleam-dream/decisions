@@ -826,8 +826,9 @@ fn queue_order(id: String, head: Head) -> #(Int, Int, String) {
   )
 }
 
-/// Later than any due time a store will hold (the year 2286).
-const no_due = 9_999_999_999_999
+/// Later than any due time a store holds: the start of the year 10000, in
+/// milliseconds. The core refuses a deadline from there on.
+const no_due = 253_402_300_800_000
 
 fn heads_in(store: Store, open: Open) -> List(#(String, Head)) {
   scan_kind(store, open.buffer, HeadKey("", 0))
