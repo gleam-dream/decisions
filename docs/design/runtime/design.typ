@@ -170,34 +170,9 @@
 ])
 
 #section(title: "The stress suite", lead: "The port's clauses that need several processes, and the race and crash conditions, written once against any store.", body: [
-  #md-table(2, (
-    [*Scenario*], [*What it shows*],
-    [A1], [Forty validators give the same verdict, approval and rejection in alternate trials, beside eight wake-ups and a superseding event on one occurrence: one verdict stands and ends the occurrence as it says, the tool runs at most once, every loser gets a typed refusal.],
-    [A2], [Sixteen validators drain a queue: each occurrence is decided once and nobody blocks.],
-    [A3], [A withdrawal, a wake-up and the clock passing the hold race: each trial ends withdrawn with no send or released with one, and both endings occur.],
-    [A4], [A random walk of eight processes over fifty occurrences keeps every invariant, and every earlier record is a prefix of the later.],
-    [One key], [Concurrent `recommend_once` on one key: one occurrence, one effect.],
-    [Clauses], [A load of an absent or present id waits; uncommitted writes, wake-ups and notices are invisible; a process killed inside a transaction or a savepoint leaves nothing and releases its lock; concurrent `happened` and `decide` do not deadlock; wake-ups and notices survive a restart; `now` moves inside an open transaction; `schedule` leaves a delivered wake-up alone.],
-    [Held superseded], [A held occurrence whose hold has ended, raced by its wake-up and a superseding event: each trial ends released once or superseded with nothing released.],
-    [Expect], [A key expected with `decisions.expect`, raced by a slow model's recommendation and a superseding event: no occurrence for the older trigger is left waiting or released.],
-    [Concurrent admissions], [Eight transactions about one subject, each `happened` then `expect` of its own key, all open before any commits: the subject lock orders them, so exactly one key is left pending, every other key was superseded before it began, and the lock's id holds nothing.],
-    [B1], [A worker killed during the model, and after the commit before acknowledging: one occurrence per trigger.],
-    [B2], [A process killed inside the verdict after the tool wrote: no write, the occurrence still waits, a second verdict succeeds once.],
-    [B4], [The runtime killed with holds pending and started again after they ended: each released once.],
-    [B5], [A random runtime child killed every 50 ms while occurrences move; the triggers arrive in waves paced by the kills, so at least five children die while work is in flight: all settle.],
-    [B6], [A record that no longer decodes is set aside at once; a follower and a trigger that always fail are set aside after three attempts; the jobs behind them are delivered.],
-    [B7], [A model that raises and one that hangs: a typed failure within the deadline, on the record.],
-    [Own deadline], [Four keys expected with one deadline of their own, the store restarted before it: each expires once at the deadline, a late recommendation is recorded expired, a late failure writes nothing and a late verdict are refused.],
-    [Every notice], [Records that ended before they began (superseded, lapsed at their own deadline), lapsed records recommended late before and after their wake-up, and one rejected: the runtime hands each settlement notice to the point's follower exactly once, none dropped or set aside.],
-    [S21a], [Holders of one number race their settles: one failed attempt per number, numbered without gap or repeat, and a good output is never lost (#adr(94)).],
-    [S21b], [`settle` with `Abandon` races `settle` with each other outcome, every racer a holder of the first try: one ending, one notice; an abandon ends the key fresh or stale; a recommendation after it is kept and inert. Trials in a set order make the recommendation, the abandon and the give-up each come first.],
-    [S21c], [Wake-ups race late settles, attempts and abandons at `recommend_by`: one expiry, one notice, a late recommendation inert.],
-    [S21d], [One job delivered to eight workers that each loop attempt and settle: at most one failed attempt per number, one recommendation and a single ending. A third of the jobs are expected with as many tries as the workers fail, so the last failure ends the expectation given up, with one notice.],
-    [S21e], [One job delivered to eight workers at once through `decisions.work` with `isolated.try`, every model started before any settles: one failed attempt per round, then one recommendation.],
-  ))
   #points(
     [A race starts every process at a gate and releases them in shuffled order. A crash is `process.kill` at a named kill point. Every scenario ends with the invariant check over the points it used.],
-    [A store runs the suite by building a `stress.Target` and calling `stress.run(target, load)`; `default_load` and `light_load` fix the sizes. All thirty scenarios run against the OTP store and against PostgreSQL, each as one test there, at the light load in `gleam test` and at the default load on request (#adr(26)). The PostgreSQL target drives `decisions_otp/runtime` over its own tables through a test-only backlog; production delivery there remains Grind's. Where a scenario restarts the store, the PostgreSQL target stops the runtime and its pool and opens a new pool over the same schema; it does not restart the server. In the OTP store the restart scenario commits while the restart is in flight, and the invisibility scenario checks that a commit appears whole.],
+    [A store runs the suite by building a `stress.Target` and calling `stress.run(target, load)`; `default_load` and `light_load` fix the sizes. Every scenario runs against the OTP store and against PostgreSQL, each as one test there, at the light load in `gleam test` and at the default load on request (#adr(26)). The PostgreSQL target drives `decisions_otp/runtime` over its own tables through a test-only backlog; production delivery there remains Grind's. Where a scenario restarts the store, the PostgreSQL target stops the runtime and its pool and opens a new pool over the same schema; it does not restart the server. In the OTP store the restart scenario commits while the restart is in flight, and the invisibility scenario checks that a commit appears whole.],
     [`decisions_otp/scale` writes the workloads of condition H and use case 12 once against the same target: H1 to H6 and moderation at volume. Each asserts that the work was done as well as timing it. The results and their limits are in `docs/BENCHMARKS.md`.],
   )
 ])
