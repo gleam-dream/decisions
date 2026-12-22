@@ -181,8 +181,9 @@ failure):
   aside at once.
 - `Drop` finishes the job.
 
-Setting aside emits `telemetry.set_aside`; no job is dropped silently. An
-early wake-up is snoozed by the time left on the store's clock. `sweep(store,
+Setting aside emits `telemetry.set_aside`; no job is dropped silently: while
+the store refuses to set a row aside, its job snoozes and tries again, past the
+snooze limit too. An early wake-up is snoozed by the time left on the store's clock. `sweep(store,
 db)` gives a job to every pending wake-up and undelivered notice of a followed
 point that has none (run it at start). `deliver_due` and `deliver_notices`
 deliver what is due now through the same code paths, for tests with a clock
