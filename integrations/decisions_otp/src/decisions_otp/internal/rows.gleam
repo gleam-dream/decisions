@@ -25,8 +25,8 @@ pub type Key {
   AppKey(table: String, key: String)
   EvidenceKey(ref: Ref, unused: Int)
   /// One row per decision set an occurrence waits in, in queue order:
-  /// `#(due ms or a time later than any, arrived ms, id)`.
-  QueueKey(set: String, order: #(Int, Int, String))
+  /// `#(due, arrived ms, id)`.
+  QueueKey(set: String, order: QueueOrder)
   /// Present while `waiting` must return the occurrence: `about` is
   /// `#(point, subject)`.
   WaitingKey(about: #(String, Subject), id: String)
@@ -44,6 +44,20 @@ pub type Key {
   /// `Pending`), in the order `expectations` lists it:
   /// `#(recommend_by ms, id)`.
   ExpectKey(point: String, order: #(Int, String))
+}
+
+/// Where an occurrence stands in a queue: its due time, when it arrived in
+/// milliseconds, and its id.
+pub type QueueOrder =
+  #(Due, Int, String)
+
+/// When an occurrence in a queue is due. The table keeps keys in Erlang's
+/// term order, so the names and the shape matter: both variants hold one
+/// field, and `due_at` sorts before `no_due`, so whatever has a due time
+/// comes before everything that has none.
+pub type Due {
+  DueAt(ms: Int)
+  NoDue(Nil)
 }
 
 /// What a job set aside was.

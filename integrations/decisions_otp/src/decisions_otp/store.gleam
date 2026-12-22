@@ -106,11 +106,11 @@ import decisions_otp/backlog.{
 }
 import decisions_otp/internal/owner.{type Change, type Message, Change}
 import decisions_otp/internal/rows.{
-  type Buffer, type Key, type Lock, type Row, AppKey, AppRow, AsideKey, AsideRow,
-  EntryKey, EntryRow, EvidenceKey, EvidenceRow, ExpectKey, HeadKey, HeadRow,
-  IndexRow, NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow,
-  PointKey, QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey,
-  WakeAtKey, WakeKey, WakeRow,
+  type Buffer, type Key, type Lock, type QueueOrder, type Row, AppKey, AppRow,
+  AsideKey, AsideRow, DueAt, EntryKey, EntryRow, EvidenceKey, EvidenceRow,
+  ExpectKey, HeadKey, HeadRow, IndexRow, NoDue, NoticeKey, NoticeRow,
+  OccurrenceLock, PendingKey, PendingRow, PointKey, QueueKey, ReviewKey,
+  SettledKey, TriggerKey, TriggerRow, WaitingKey, WakeAtKey, WakeKey, WakeRow,
 }
 import decisions_otp/live.{type Hint, type Topic}
 import gleam/bool
@@ -743,7 +743,7 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
       })
       rows.delete(open.buffer, WaitingKey(#(old.point, old.subject), id))
       rows.delete(open.buffer, ReviewKey(old.point, id))
-      rows.delete(open.buffer, ExpectKey(old.point, expect_order(id, old)))
+      list.each(expect_keys(id, old), rows.delete(open.buffer, _))
     }
     None -> rows.put(open.buffer, PointKey(new.point, #(-1, id)), IndexRow)
   }
@@ -763,15 +763,7 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
   list.each(new.awaiting, fn(set) {
     rows.put(open.buffer, QueueKey(set, queue_order(id, new)), IndexRow)
   })
-  case new.status {
-    port_types.Pending ->
-      rows.put(
-        open.buffer,
-        ExpectKey(new.point, expect_order(id, new)),
-        IndexRow,
-      )
-    _ -> Nil
-  }
+  list.each(expect_keys(id, new), rows.put(open.buffer, _, IndexRow))
   case port_types.is_waiting(new.status) {
     True ->
       rows.put(open.buffer, WaitingKey(#(new.point, new.subject), id), IndexRow)
@@ -779,16 +771,16 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
   }
 }
 
-/// The soonest `recommend_by` first, then by id. A pending head's due time
-/// is its `recommend_by`.
-fn expect_order(id: String, head: Head) -> #(Int, String) {
-  #(
-    case head.due {
-      Some(due) -> wire.milliseconds(due)
-      None -> no_due
-    },
-    id,
-  )
+/// A record's row in `expectations`: the soonest `recommend_by` first, then
+/// by id. A pending head's due time is its `recommend_by`; a head that is
+/// not pending, or has none, is not listed.
+fn expect_keys(id: String, head: Head) -> List(Key) {
+  case head.status, head.due {
+    port_types.Pending, Some(due) -> [
+      ExpectKey(head.point, #(wire.milliseconds(due), id)),
+    ]
+    _, _ -> []
+  }
 }
 
 /// An id the store holds, as a key. The port is given only keys, so text
@@ -803,19 +795,21 @@ fn stored_key(id: String) -> keys.Key {
 
 /// The soonest due first, those with no due time last, then by arrival,
 /// then by id.
-fn queue_order(id: String, head: Head) -> #(Int, Int, String) {
+fn queue_order(id: String, head: Head) -> QueueOrder {
   #(
     case head.due {
-      Some(due) -> wire.milliseconds(due)
-      None -> no_due
+      Some(due) -> DueAt(wire.milliseconds(due))
+      None -> NoDue(Nil)
     },
     wire.milliseconds(head.arrived),
     id,
   )
 }
 
-/// Later than any due time a store will hold (the year 2286).
-const no_due = 9_999_999_999_999
+/// The key a scan of `set`'s queue starts from. Only its set is read.
+fn queue_probe(set: String) -> Key {
+  QueueKey(set, #(DueAt(0), 0, ""))
+}
 
 fn heads_in(store: Store, open: Open) -> List(#(String, Head)) {
   scan_kind(store, open.buffer, HeadKey("", 0))
@@ -982,8 +976,8 @@ fn indexed(
   open: Open,
   set: String,
   limit: Int,
-) -> List(#(#(Int, Int, String), String)) {
-  let probe = QueueKey(set, #(0, 0, ""))
+) -> List(#(QueueOrder, String)) {
+  let probe = queue_probe(set)
   case limit > 0 {
     True -> scan_limit(store, open.buffer, probe, limit)
     False -> scan(store, open.buffer, probe)
@@ -1040,7 +1034,7 @@ pub fn queue_page_for(
 type Stream {
   Stream(
     set: String,
-    ahead: List(#(#(Int, Int, String), String)),
+    ahead: List(#(QueueOrder, String)),
     last: Option(Key),
     done: Bool,
   )
@@ -1049,8 +1043,7 @@ type Stream {
 fn fill(store: Store, stream: Stream, chunk: Int) -> Stream {
   case stream.ahead, stream.done {
     [], False -> {
-      let found =
-        range(store, QueueKey(stream.set, #(0, 0, "")), stream.last, chunk)
+      let found = range(store, queue_probe(stream.set), stream.last, chunk)
       let ahead =
         list.filter_map(found, fn(pair) {
           case pair.0 {
@@ -1083,7 +1076,7 @@ fn merge(
   so_far: List(String),
 ) -> List(String) {
   let streams = list.map(streams, fill(store, _, chunk))
-  let first: Option(#(#(Int, Int, String), String)) =
+  let first: Option(#(QueueOrder, String)) =
     list.fold(streams, None, fn(best, stream: Stream) {
       case stream.ahead, best {
         [head, ..], None -> Some(head)
@@ -1160,11 +1153,14 @@ fn take_allowed(
   }
 }
 
-fn compare_order(
-  a: #(Int, Int, String),
-  b: #(Int, Int, String),
-) -> order.Order {
-  case int.compare(a.0, b.0) {
+fn compare_order(a: QueueOrder, b: QueueOrder) -> order.Order {
+  let due = case a.0, b.0 {
+    DueAt(a), DueAt(b) -> int.compare(a, b)
+    DueAt(_), NoDue(Nil) -> order.Lt
+    NoDue(Nil), DueAt(_) -> order.Gt
+    NoDue(Nil), NoDue(Nil) -> order.Eq
+  }
+  case due {
     order.Eq ->
       case int.compare(a.1, b.1) {
         order.Eq -> string.compare(a.2, b.2)
