@@ -1,6 +1,8 @@
 //// S19 and S20: random interleavings of the expectation verbs
 //// over several keys and subjects, checked op by op against a reference
-//// model, and a liveness check (S19) from states reached along the way.
+//// model, and a liveness check (S19) every 10 ops and at the end of each run:
+//// the clock past every deadline and the due wake-ups delivered leave nothing
+//// open.
 ////
 //// The model's `settle` is the rule table of ADR 0094: open /
 //// recommend_by passed unwritten / ended (deadline, abandoned, gave up) /
@@ -1139,67 +1141,6 @@ pub fn run(seed: Int) -> Dict(String, Int) {
   dict.insert(state.seen, "ops", ops)
 }
 
-const runs_per_test = 60
-
-const blocks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-
-fn runs(block: Int) -> Nil {
-  list.each(world.numbers(1, runs_per_test), fn(i) {
-    let _ = run(block * 1000 + i)
-    Nil
-  })
-}
-
-pub fn s20_random_interleavings_block_1_test() {
-  runs(1)
-}
-
-pub fn s20_random_interleavings_block_2_test() {
-  runs(2)
-}
-
-pub fn s20_random_interleavings_block_3_test() {
-  runs(3)
-}
-
-pub fn s20_random_interleavings_block_4_test() {
-  runs(4)
-}
-
-pub fn s20_random_interleavings_block_5_test() {
-  runs(5)
-}
-
-pub fn s20_random_interleavings_block_6_test() {
-  runs(6)
-}
-
-pub fn s20_random_interleavings_block_7_test() {
-  runs(7)
-}
-
-pub fn s20_random_interleavings_block_8_test() {
-  runs(8)
-}
-
-pub fn s20_random_interleavings_block_9_test() {
-  runs(9)
-}
-
-pub fn s20_random_interleavings_block_10_test() {
-  runs(10)
-}
-
-/// S19 on its own: whatever the ops, the clock past every deadline and the
-/// due wake-ups delivered leave nothing open. (Every S20 run also checks it
-/// every 10 ops and at its end, on a copy of the store.)
-pub fn s19_liveness_from_every_tenth_state_test() {
-  list.each(world.numbers(1, 20), fn(i) {
-    let _ = run(9000 + i)
-    Nil
-  })
-}
-
 /// A repeated expect whose `recommend_by` is later but whose `decide_by` is
 /// earlier keeps the earlier of each: 15 and 120 from 15/240 then, a
 /// minute on, 20/120. A model that folded `decide_by` into `recommend_by`
@@ -1251,19 +1192,22 @@ pub fn a_repeated_expect_keeps_each_earlier_deadline_test() {
 
 /// The random walks reach every outcome the model names, and every cell of
 /// the settle rule table: without this, a generator that never got there
-/// would pass for the wrong reason. Prints the counts over the 600 S20
-/// runs (the blocks' seeds).
+/// would pass for the wrong reason. It is the one test that runs the walks:
+/// each `run` checks every op and panics with its seed. Prints the counts.
 pub fn s20_the_walks_reach_every_outcome_test() {
-  let seen =
-    list.flat_map(blocks, fn(block) {
-      list.map(world.numbers(1, runs_per_test), fn(i) { block * 1000 + i })
+  let seeds =
+    list.flat_map(world.numbers(1, 10), fn(block) {
+      list.map(world.numbers(1, 60), fn(i) { block * 1000 + i })
     })
+
+  let seen =
+    seeds
     |> list.fold(dict.new(), fn(total, seed) {
       dict.combine(total, run(seed), fn(a, b) { a + b })
     })
   io.println(
     "\nS20 coverage over "
-    <> int.to_string(list.length(blocks) * runs_per_test)
+    <> int.to_string(list.length(seeds))
     <> " runs:\n"
     <> {
       dict.to_list(seen)
