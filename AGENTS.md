@@ -60,9 +60,8 @@ For the core edit loop, run `nix develop --command gleam test`.
 in this order: the root package, `examples/usage`, `integrations/decisions_otp`,
 `integrations/decisions_fabric`, `integrations/decisions_postgres` (through `scripts/test-postgres.sh`), then
 `scripts/check_negative.sh` and `scripts/check_javascript.sh`. It does not run
-formatting or design validation. It prints a `SKIP` line for a part that does
-not exist and says at the end which parts were not tested. CI runs it with
-`--require-all`, which fails the run when a part is missing.
+formatting or design validation. It runs every part and fails when one is
+missing.
 
 - `examples/usage` is a separate package (path dependency on `decisions`) that imports only public modules. Run `gleam test` inside it.
 - `integrations/decisions_otp` is a separate package so that the core never depends on `gleam_otp`. Run `gleam test` inside it.

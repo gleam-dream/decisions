@@ -119,7 +119,7 @@
     [Scale runs], [H1 to H6 and moderation at volume against the OTP store (`integrations/decisions_otp/bench`) and PostgreSQL (`scripts/test-postgres.sh scale`).], [Observational; gate nothing. Method, machine and numbers in `docs/BENCHMARKS.md` (#adr(28)).],
   ))
   #points(
-    [`scripts/test.sh` builds every package with warnings as errors, compiles authored Erlang with `-Werror`, and runs the parts in order; CI runs it with `--require-all`. Formatting is `nix flake check`; this layer is checked by `design-gate-check`.],
+    [`scripts/test.sh` builds every package with warnings as errors, compiles authored Erlang with `-Werror`, and runs the parts in order. A missing part fails the run. Formatting is `nix flake check`; this layer is checked by `design-gate-check`.],
     [Every model in the tests is scripted; no test calls a provider. The tests establish lifecycle and record behavior, not model quality. The database harness disables fsync, so no test establishes durability across power loss.],
   )
 ])
