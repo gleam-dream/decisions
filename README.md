@@ -3,14 +3,6 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** in decisions 0.7, `work` answers whether its delivery made
-> the recommendation (`Made`), ran another try (`Tried`) or found the key
-> not open (`Untried`), and the PostgreSQL trigger takes a named job, an
-> observer and its waits. The stored record is unchanged from 0.6, which
-> reads no record an earlier release wrote. The integrations accept only
-> core 0.7. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
-
 Decisions keeps the record of a **decision point** in Gleam: a place in your
 system where a model recommends an output, a policy either proceeds or asks a
 person, the person approves, rejects or corrects it, and the final output

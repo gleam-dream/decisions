@@ -344,19 +344,6 @@ decisions_postgres.transaction_with(pool, fn(tx) {
 // Error(OwnFailed(TriesAboveSnoozeLimit(tries:, limit:))): nothing committed.
 ```
 
-## Upgrading to 0.8.0
-
-- Take decisions 0.7 (`decisions = ">= 0.7.0 and < 0.8.0"`) and follow its
-  part of the [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07), which
-  gives each API change with before and after code.
-- 0.8.0 adds no migration. Its schema is 0.7.0's baseline, version 1, so a
-  0.7.0 deployment upgrades in place: start the 0.8.0 nodes on the same
-  schema, with nothing to `migrate`.
-- From 0.6.0 or earlier there is no upgrade path: drain the old queues,
-  stop the old nodes, keep the old schema or a dump for history, `migrate`
-  a fresh schema and start the 0.8.0 nodes, as the
-  [0.6 guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#upgrading-a-fresh-start-no-upgrade-path) describes.
-
 ## Pending records
 
 A record is `pending` when a trigger was expected (`decisions.expect`) and
