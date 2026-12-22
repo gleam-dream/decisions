@@ -777,7 +777,6 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
       use facts <- decode.field("facts", wire.facts_decoder())
       decode.success(Informed(from:, facts:))
     }
-    "policy_applied" -> policy_applied_decoder(None)
     "opened" -> {
       use by <- decode.field("by", decode.string)
       use drifted <- decode.field("drifted", decode.list(wire.ref_decoder()))

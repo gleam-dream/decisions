@@ -163,8 +163,6 @@ type BundleOps(output) {
   BundleOps(
     names: fn(output) -> List(String),
     without: fn(output, List(String)) -> Result(output, Nil),
-    /// Whether the item named holds the same command in both lists.
-    same_item: fn(output, output, String) -> Bool,
     item_facts: List(#(String, Kind, fn(output, String) -> Result(Fact, Nil))),
     /// The points an item of this bundle may be handed to (`hands_to`).
     delegates: List(String),
@@ -257,14 +255,6 @@ pub fn bundle_point(
     |> bundle.new
     |> result.replace_error(Nil)
   }
-  let same_item = fn(a: Bundle(o), b: Bundle(o), item: String) {
-    let find = fn(list: Bundle(o)) {
-      bundle.items(list)
-      |> list.find(fn(one) { vocabulary.item_name(one.0) == item })
-      |> result.map(fn(one) { one.1 })
-    }
-    find(a) == find(b)
-  }
   Point(
     name:,
     output: bundle.codec(codec),
@@ -276,7 +266,7 @@ pub fn bundle_point(
     reviewers: None,
     withdrawers: None,
     after_correction: AsksAgain(
-      BundleOps(names:, without:, same_item:, item_facts: [], delegates: []),
+      BundleOps(names:, without:, item_facts: [], delegates: []),
     ),
   )
 }
@@ -823,7 +813,7 @@ pub fn hand_over_point(hand_over: HandOver(o)) -> String {
 /// A delegate occurrence the bundle no longer needs, because the bundle
 /// settled first: expire it with `recall` on the delegate point's desk.
 pub opaque type Recall {
-  Recall(bundle: Key, item: String, point: String, key: Key)
+  Recall(bundle: Key, point: String, key: Key)
 }
 
 /// The delegate point the recalled item was handed to.
@@ -1845,44 +1835,30 @@ fn still_open(
   }
 }
 
-/// Entries to append to a record that has not begun, and the record they
-/// leave.
-type PendingWrite(o) {
-  PendingWrite(
-    key: Key,
-    added: List(Entry(o)),
-    before: Option(occurrence.Pending),
-    pending: occurrence.Pending,
-  )
-}
-
-/// The entries `events` add to a record that has not begun, with its
-/// head. When they leave the record lapsed (an expectation whose deadline
-/// has already passed), its expiry is added with them.
+/// `events` added to a record that has not begun. When they leave the
+/// record lapsed (an expectation whose deadline has already passed), its
+/// expiry is added with them.
 fn pending_write(
   key: Key,
   entries: List(Entry(o)),
-  before: Option(occurrence.Pending),
   events: List(Event(o)),
   now: Timestamp,
-) -> Result(PendingWrite(o), Refusal) {
-  let added = pending_entries(entries, events, now)
-  let added = case occurrence.fold(key, list.append(entries, added)) {
+) -> Result(Change(o), Refusal) {
+  let after = fn(events) {
+    list.append(entries, pending_entries(entries, events, now))
+  }
+  let written = after(events)
+  let written = case occurrence.fold(key, written) {
     Error(occurrence.NotYet(pending)) ->
       case occurrence.pending_has_lapsed(pending, now) {
         True ->
-          pending_entries(
-            entries,
-            list.append(events, [entry.Expired(ending.DeadlinePassed)]),
-            now,
-          )
-        False -> added
+          after(list.append(events, [entry.Expired(ending.DeadlinePassed)]))
+        False -> written
       }
-    _ -> added
+    _ -> written
   }
-  case occurrence.fold(key, list.append(entries, added)) {
-    Error(occurrence.NotYet(pending)) ->
-      Ok(PendingWrite(key:, added:, before:, pending:))
+  case occurrence.fold(key, written) {
+    Error(occurrence.NotYet(_)) -> Ok(Grew(after: written, owed: []))
     _ -> Error(not_a_record())
   }
 }
@@ -2119,33 +2095,29 @@ fn expected_event(
 }
 
 /// `expect`, on the entries `fetch` loaded and locked under `key`, at
-/// `now`: where the key stands, and what it writes, if anything.
+/// `now`: what it writes, if anything.
 fn expect_loaded(
   point: Point(o, k),
   key: Key,
   entries: List(Entry(o)),
   now: Timestamp,
   expectation: Expectation,
-) -> Result(#(Standing(o), Option(PendingWrite(o))), Refusal) {
+) -> Result(Change(o), Refusal) {
   use #(expected, by) <- result.try(expected_event(point, expectation, now))
   let otherwise = fn(trigger, subject) {
     Error(ExpectedOtherwise(trigger:, subject:))
-  }
-  let wrote = fn(write: PendingWrite(o)) {
-    #(standing_of(key, write.pending), Some(write))
   }
   case occurrence.fold(key, entries) {
     Ok(found) -> {
       use found <- result.try(mine(point, found))
       use Nil <- result.try(not_handed_over(found))
       case found.subject == expectation.subject {
-        True -> Ok(#(Recommended(found), None))
+        True -> Ok(Unchanged)
         False -> otherwise(found.trigger, found.subject)
       }
     }
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
-    Error(occurrence.NoEntries) ->
-      pending_write(key, entries, None, [expected], now) |> result.map(wrote)
+    Error(occurrence.NoEntries) -> pending_write(key, entries, [expected], now)
     Error(occurrence.NotYet(pending)) ->
       case
         pending.subject == expectation.subject,
@@ -2153,18 +2125,18 @@ fn expect_loaded(
         pending.trigger == expectation.trigger
       {
         False, _, _ -> otherwise(pending.trigger, pending.subject)
-        True, Some(cause), _ -> Ok(#(Ended(cause), None))
+        True, Some(_), _ -> Ok(Unchanged)
         True, None, same_trigger ->
           case occurrence.pending_has_lapsed(pending, now), same_trigger {
             // Ended by time, whatever the trigger: the expiry is written.
-            True, _ -> lapse(key, entries, pending, now) |> result.map(wrote)
+            True, _ -> lapse(key, entries, now)
             False, False -> otherwise(pending.trigger, pending.subject)
             False, True ->
               case
                 timestamp.compare(by, pending.recommend_by) != order.Lt
                 && !earlier(expectation.decide_by, pending.decide_by)
               {
-                True -> Ok(#(standing_of(key, pending), None))
+                True -> Ok(Unchanged)
                 False -> {
                   // The key keeps its first tries; the entry states them.
                   use #(again, _) <- result.try(expected_event(
@@ -2172,8 +2144,7 @@ fn expect_loaded(
                     Expectation(..expectation, tries: pending.tries),
                     now,
                   ))
-                  pending_write(key, entries, Some(pending), [again], now)
-                  |> result.map(wrote)
+                  pending_write(key, entries, [again], now)
                 }
               }
           }
@@ -2222,9 +2193,7 @@ fn attempting(
     Error(occurrence.NoRecommendation) -> Error(not_a_record())
     Error(occurrence.NotYet(pending)) ->
       case pending.ended, occurrence.pending_has_lapsed(pending, now) {
-        None, True ->
-          lapse(key, entries, pending, now)
-          |> result.map(fn(write) { grew_by(entries, Some(write)) })
+        None, True -> lapse(key, entries, now)
         _, _ -> Ok(Unchanged)
       }
   }
@@ -2320,10 +2289,7 @@ fn settle_loaded(
           failure:,
         )
       }
-      let write = fn(events) {
-        pending_write(key, entries, Some(pending), events, now)
-        |> result.map(fn(write) { grew_by(entries, Some(write)) })
-      }
+      let write = fn(events) { pending_write(key, entries, events, now) }
       case outcome, pending.ended, occurrence.pending_has_lapsed(pending, now) {
         _, Some(ending.Superseded(_)), _ -> Ok(Unchanged)
         Recommend(proposal), _, _ ->
@@ -2336,9 +2302,7 @@ fn settle_loaded(
           )
           |> result.map(grew)
         _, Some(_), _ -> Ok(Unchanged)
-        _, None, True ->
-          lapse(key, entries, pending, now)
-          |> result.map(fn(write) { grew_by(entries, Some(write)) })
+        _, None, True -> lapse(key, entries, now)
         Failed(failure), None, False ->
           case fresh, budget.is_last(pending.tries, attempt.number) {
             True, True ->
@@ -2524,16 +2488,9 @@ fn not_handed_over(found: Occurrence(o)) -> Result(Nil, Refusal) {
 fn lapse(
   key: Key,
   entries: List(Entry(o)),
-  pending: occurrence.Pending,
   now: Timestamp,
-) -> Result(PendingWrite(o), Refusal) {
-  pending_write(
-    key,
-    entries,
-    Some(pending),
-    [entry.Expired(ending.DeadlinePassed)],
-    now,
-  )
+) -> Result(Change(o), Refusal) {
+  pending_write(key, entries, [entry.Expired(ending.DeadlinePassed)], now)
 }
 
 fn standing_of(key: Key, pending: occurrence.Pending) -> Standing(o) {
@@ -4356,8 +4313,7 @@ fn superseding(
         True -> ending.DeadlinePassed
         False -> ending.Superseded(event:)
       }
-      pending_write(id, entries, Some(pending), [entry.Expired(cause)], now)
-      |> result.map(fn(write) { grew_by(entries, Some(write)) })
+      pending_write(id, entries, [entry.Expired(cause)], now)
     }
     Error(occurrence.NotYet(_)) -> Ok(Unchanged)
     _ -> {
@@ -4677,9 +4633,7 @@ fn wake_pending(
   now: Timestamp,
 ) -> Result(Change(o), Refusal) {
   case occurrence.pending_has_lapsed(pending, now) {
-    True ->
-      lapse(id, entries, pending, now)
-      |> result.map(fn(write) { grew_by(entries, Some(write)) })
+    True -> lapse(id, entries, now)
     False -> Ok(Unchanged)
   }
 }
@@ -5058,16 +5012,6 @@ fn grew(draft: Draft(o)) -> Change(o) {
   Grew(after: draft.occurrence.entries, owed: draft.owed)
 }
 
-fn grew_by(
-  entries: List(Entry(o)),
-  write: Option(PendingWrite(o)),
-) -> Change(o) {
-  case write {
-    Some(write) -> Grew(after: list.append(entries, write.added), owed: [])
-    None -> Unchanged
-  }
-}
-
 /// One change, then the next on the record it left.
 fn then(first: Change(o), next: Change(o)) -> Change(o) {
   case first, next {
@@ -5204,16 +5148,8 @@ fn stepping(
   }
   let no_reasons = fn(_) { Ok([]) }
   case act {
-    Doing(Expecting(expectation:)) -> {
-      use #(_, write) <- result.map(expect_loaded(
-        point,
-        key,
-        entries,
-        now,
-        expectation,
-      ))
-      grew_by(entries, write)
-    }
+    Doing(Expecting(expectation:)) ->
+      expect_loaded(point, key, entries, now, expectation)
     RecommendingOnce(expectation:, proposal:) ->
       case entries {
         [] ->
@@ -5883,7 +5819,6 @@ fn settling(
         tx,
         Recall(
           bundle: current.id,
-          item: pair.0,
           point: pair.1,
           key: delegate_key(
             current.id,

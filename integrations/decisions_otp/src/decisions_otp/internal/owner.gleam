@@ -56,9 +56,9 @@ pub type Message {
   )
   Unsubscribe(id: Int)
   Exited(process.Down)
-  /// The tables and the settings `#(lock_timeout, capacity, backoff)`,
+  /// The tables and the settings `#(lock_timeout, backoff)`,
   /// for a handle taken by name.
-  Describe(reply: Subject(#(Tables, #(Int, Int, Int))))
+  Describe(reply: Subject(#(Tables, #(Int, Int))))
   /// Tell subscribers that missed hints, once their mailboxes have room.
   Flush
   /// Run a read between two commits, for a reader that could not find
@@ -105,7 +105,7 @@ type State {
     queues: Dict(Lock, List(Int)),
     subscribers: Dict(Int, Subscriber),
     by_topic: Dict(Topic, List(Int)),
-    settings: #(Int, Int, Int),
+    settings: #(Int, Int),
     self: Subject(Message),
     /// Whether a `Flush` is on its way.
     flushing: Bool,
@@ -118,7 +118,7 @@ type State {
 pub fn start(
   capacity: Int,
   name: Option(process.Name(Message)),
-  settings: #(Int, Int, Int),
+  settings: #(Int, Int),
   load: fn(Tables) -> Nil,
 ) -> Result(actor.Started(#(Subject(Message), Tables)), actor.StartError) {
   let builder =

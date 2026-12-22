@@ -10,14 +10,14 @@
 %% {{lock, Lock}, held}.
 -module(decisions_otp_ffi).
 -export([range/4, due_triggers/3, pending_due/3, stable/2, bump_version/1,
-         version/1, new_table/0, new_buffer/0, drop_buffer/1, read/3, read_committed/2,
-         scan/3, scan_limit/4, scan_committed/2, scan_kind/3, scan_kind_committed/3,
+         new_table/0, new_buffer/0, drop_buffer/1, read/3, read_committed/2,
+         scan/3, scan_limit/4, scan_kind/3, scan_kind_committed/2,
          due_wakes/3, buffer_put/3, buffer_delete/2, buffer_writes/1,
          buffer_heads/2, snapshot/1, restore/2, holds_lock/2, note_lock/2,
          apply_writes/2, all_rows/1, load_rows/2, counter/2, peek_counter/2,
          put_counter/3, claim/2, unclaim/2, attempt/1, reraise/1,
-         system_ms/0, monotonic_us/0, mailbox/1, schedulers/0, quiet/0,
-         children/1, set_role/1, parent/0, identity/1, new_id/0,
+         system_ms/0, monotonic_us/0, mailbox/1, quiet/0,
+         children/1, set_role/1, parent/0, new_id/0,
          spawn_bounded/2]).
 
 %% A UUID version 7: 48 bits of Unix milliseconds, then random bits. Ids made
@@ -85,21 +85,13 @@ scan_limit(Table, Buffer, Probe, Limit) ->
 scan_committed(Table, Probe) ->
     select(Table, setelement(3, Probe, '_')).
 
-%% Rows whose key has Probe's tag, at most Limit of them when Limit > 0.
+%% Rows whose key has Probe's tag.
 scan_kind(Table, Buffer, Probe) ->
     Pattern = setelement(2, setelement(3, Probe, '_'), '_'),
     merge(select(Table, Pattern), buffered(Buffer, Pattern)).
 
-scan_kind_committed(Table, Probe, Limit) ->
-    Pattern = setelement(2, setelement(3, Probe, '_'), '_'),
-    case Limit > 0 of
-        true ->
-            case ets:select(Table, [{{Pattern, '_'}, [], ['$_']}], Limit) of
-                {Rows, _} -> Rows;
-                '$end_of_table' -> []
-            end;
-        false -> select(Table, Pattern)
-    end.
+scan_kind_committed(Table, Probe) ->
+    select(Table, setelement(2, setelement(3, Probe, '_'), '_')).
 
 %% The keys of up to Limit committed wake_at_key rows whose due time is at
 %% most Now, soonest first. The keys are ordered by due time, so the walk
@@ -310,8 +302,6 @@ mailbox(Pid) ->
         undefined -> 0
     end.
 
-schedulers() -> erlang:system_info(schedulers_online).
-
 %% Crash and supervisor reports are noise in a run that kills on purpose.
 quiet() ->
     logger:set_primary_config(level, none),
@@ -342,5 +332,3 @@ parent() ->
 set_role(Role) ->
     erlang:put(decisions_otp_role, Role),
     nil.
-
-identity(Value) -> Value.

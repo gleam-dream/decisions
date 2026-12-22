@@ -135,7 +135,6 @@ pub opaque type Store {
     pid: Pid,
     tables: owner.Tables,
     lock_timeout: Int,
-    capacity: Int,
     backoff: Int,
   )
 }
@@ -260,8 +259,8 @@ pub fn named(name: Name) -> Result(Store, OwnerError) {
     owner.Describe,
     5000,
   ))
-  let #(lock_timeout, capacity, backoff) = settings
-  Ok(Store(owner: subject, pid:, tables:, lock_timeout:, capacity:, backoff:))
+  let #(lock_timeout, backoff) = settings
+  Ok(Store(owner: subject, pid:, tables:, lock_timeout:, backoff:))
 }
 
 fn start_loaded(
@@ -286,18 +285,11 @@ fn start_loaded(
   use started <- result.map(owner.start(
     capacity,
     name,
-    #(lock_timeout, capacity, backoff),
+    #(lock_timeout, backoff),
     load,
   ))
   let #(subject, tables) = started.data
-  Store(
-    owner: subject,
-    pid: started.pid,
-    tables:,
-    lock_timeout:,
-    capacity:,
-    backoff:,
-  )
+  Store(owner: subject, pid: started.pid, tables:, lock_timeout:, backoff:)
 }
 
 /// When a job that has failed `attempts` times is due again.
@@ -547,14 +539,8 @@ fn scan_limit(
   })
 }
 
-fn scan_kind_committed(
-  store: Store,
-  probe: Key,
-  limit: Int,
-) -> List(#(Key, Row)) {
-  stable(store, fn() {
-    rows.scan_kind_committed(store.tables.rows, probe, limit)
-  })
+fn scan_kind_committed(store: Store, probe: Key) -> List(#(Key, Row)) {
+  stable(store, fn() { rows.scan_kind_committed(store.tables.rows, probe) })
 }
 
 fn range(
@@ -873,7 +859,7 @@ fn settled(
   rows.put(
     open.buffer,
     NoticeKey(id, 0),
-    NoticeRow(Notice(point:, occurrence:), rows.NoticePending, 0, 0),
+    NoticeRow(Notice(point:, occurrence:), attempts: 0),
   )
   rows.put(open.buffer, PendingKey(id, 0), PendingRow(0))
   Ok(Nil)
@@ -1637,7 +1623,6 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
       {
         Ok(_) -> {
           rows.delete(open.buffer, PendingKey(pending.id, 0))
-          update_notice(store, open, pending.id, rows.NoticeDelivered)
           Ok(True)
         }
         Error(Nil) -> Ok(False)
@@ -1710,7 +1695,7 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
       set_aside_occurrence(store, open, occurrence, reason)
     },
     aside: fn() {
-      scan_kind_committed(store, AsideKey(0, 0), 0)
+      scan_kind_committed(store, AsideKey(0, 0))
       |> list.filter_map(fn(pair) {
         case pair.1 {
           AsideRow(job:, reason:, attempts:, at:) ->
@@ -1767,19 +1752,6 @@ fn wake_at_key(key: Key, row: Row) -> Result(Key, Nil) {
   }
 }
 
-fn update_notice(
-  store: Store,
-  open: Open,
-  id: Int,
-  state: rows.NoticeState,
-) -> Nil {
-  case rows.read(store.tables.rows, open.buffer, NoticeKey(id, 0)) {
-    Ok(NoticeRow(..) as row) ->
-      rows.put(open.buffer, NoticeKey(id, 0), NoticeRow(..row, state:))
-    _ -> Nil
-  }
-}
-
 fn failed(store: Store, open: Open, job: Job) -> Result(Int, StoreError) {
   case job {
     WakeJob(wake:) -> {
@@ -1805,11 +1777,7 @@ fn failed(store: Store, open: Open, job: Job) -> Result(Int, StoreError) {
           rows.put(
             open.buffer,
             NoticeKey(pending.id, 0),
-            NoticeRow(
-              ..row,
-              attempts: attempts + 1,
-              not_before: later(store, attempts + 1),
-            ),
+            NoticeRow(..row, attempts: attempts + 1),
           )
           case
             rows.read(store.tables.rows, open.buffer, PendingKey(pending.id, 0))
@@ -1873,12 +1841,7 @@ fn postpone(
     NoticeJob(pending:) -> {
       use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
       case rows.read(store.tables.rows, open.buffer, NoticeKey(pending.id, 0)) {
-        Ok(NoticeRow(..) as row) -> {
-          rows.put(
-            open.buffer,
-            NoticeKey(pending.id, 0),
-            NoticeRow(..row, not_before: until),
-          )
+        Ok(NoticeRow(..)) -> {
           case
             rows.read(store.tables.rows, open.buffer, PendingKey(pending.id, 0))
           {
@@ -1980,7 +1943,6 @@ fn set_aside(
         _ -> 0
       }
       rows.delete(open.buffer, PendingKey(pending.id, 0))
-      update_notice(store, open, pending.id, rows.NoticeSetAside(reason))
       keep(
         rows.AsideNotice(
           pending.id,

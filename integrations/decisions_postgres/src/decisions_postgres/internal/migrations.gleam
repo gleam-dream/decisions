@@ -28,22 +28,6 @@ pub type Migration {
 pub const lock =
   "SELECT true FROM (SELECT pg_advisory_xact_lock(hashtextextended('decisions-postgres-migrate', 0))) AS l"
 
-/// Every head status the schema accepts. `migrations_test` checks it
-/// against `decisions/store.status_names`.
-pub const statuses = [
-  "pending", "recommended", "awaiting", "accepted", "held", "released",
-  "rejected", "expired", "withdrawn", "refused",
-]
-
-/// Every entry kind the schema accepts. `migrations_test` checks it
-/// against `decisions/entry.kinds`.
-pub const kinds = [
-  "attempt_failed", "expected", "recommended", "informed", "policy_applied",
-  "opened", "expanded", "noted", "decided", "verdict_refused", "reviewed",
-  "held", "withdrawn", "released", "effected", "refused", "expired", "assessed",
-  "handed_over", "returned",
-]
-
 /// A migration step waits at most this long for a lock, so it cannot queue
 /// every query behind a long transaction; it fails instead, and `migrate`
 /// is run again.

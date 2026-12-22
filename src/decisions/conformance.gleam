@@ -197,8 +197,7 @@ fn first_entry_once(adapter: Adapter(tx)) -> Result(Nil, String) {
   let first = fn(tx) {
     use found <- result.try(load(adapter, tx, id))
     case found {
-      [] ->
-        append(adapter, tx, id, head(adapter, "p"), [stored(1, "recommended")])
+      [] -> append(adapter, tx, id, head("p"), [stored(1, "recommended")])
       _ -> Ok(Nil)
     }
   }
@@ -214,7 +213,7 @@ fn first_entry_once(adapter: Adapter(tx)) -> Result(Nil, String) {
     )
   })
   // A second first entry, written without loading, is refused.
-  let written = head(adapter, "p")
+  let written = head("p")
   refused(
     adapter,
     fn(tx) {
@@ -234,8 +233,8 @@ fn entries_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
     ),
   ]
   let more = [stored(3, "opened"), stored(4, "decided")]
-  use Nil <- result.try(appended(adapter, id, head(adapter, "p"), written))
-  use Nil <- result.try(appended(adapter, id, head(adapter, "p"), more))
+  use Nil <- result.try(appended(adapter, id, head("p"), written))
+  use Nil <- result.try(appended(adapter, id, head("p"), more))
   use found <- reading(adapter, id)
   expect(
     found == list.append(written, more),
@@ -245,7 +244,7 @@ fn entries_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
 
 fn repeated_sequence(adapter: Adapter(tx)) -> Result(Nil, String) {
   let id = fresh_id(adapter, "repeat")
-  let written = head(adapter, "p")
+  let written = head("p")
   use Nil <- result.try(
     appended(adapter, id, written, [
       stored(1, "recommended"),
@@ -265,7 +264,7 @@ fn repeated_sequence(adapter: Adapter(tx)) -> Result(Nil, String) {
 
 fn gap_refused(adapter: Adapter(tx)) -> Result(Nil, String) {
   let id = fresh_id(adapter, "gap")
-  let written = head(adapter, "p")
+  let written = head("p")
   use Nil <- result.try(
     appended(adapter, id, written, [stored(1, "recommended")]),
   )
@@ -280,7 +279,7 @@ fn gap_refused(adapter: Adapter(tx)) -> Result(Nil, String) {
 
 fn second_release(adapter: Adapter(tx)) -> Result(Nil, String) {
   let id = fresh_id(adapter, "release")
-  let written = head(adapter, "p")
+  let written = head("p")
   use Nil <- result.try(
     appended(adapter, id, written, [
       stored(1, "recommended"),
@@ -310,7 +309,7 @@ fn second_release(adapter: Adapter(tx)) -> Result(Nil, String) {
 
 fn rollback_leaves_nothing(adapter: Adapter(tx)) -> Result(Nil, String) {
   let id = fresh_id(adapter, "rollback")
-  let written = head(adapter, "p")
+  let written = head("p")
   let later = at(adapter, 60)
   let rolled =
     within(adapter, fn(tx) {
@@ -357,14 +356,14 @@ fn savepoint_rolls_back(adapter: Adapter(tx)) -> Result(Nil, String) {
   use Nil <- result.try(
     within(adapter, fn(tx) {
       use Nil <- result.try(
-        append(adapter, tx, outer, head(adapter, "p"), [
+        append(adapter, tx, outer, head("p"), [
           stored(1, "recommended"),
         ]),
       )
       use ran <- result.try(
         adapter.port.atomically(tx, fn(tx) {
           case
-            adapter.port.append(tx, key_of(inner), head(adapter, "p"), [
+            adapter.port.append(tx, key_of(inner), head("p"), [
               stored(1, "recommended"),
             ])
           {
@@ -383,7 +382,7 @@ fn savepoint_rolls_back(adapter: Adapter(tx)) -> Result(Nil, String) {
         "atomically returned " <> string.inspect(ran),
       ))
       // The transaction is still usable after the savepoint rolled back.
-      append(adapter, tx, outer, head(adapter, "p"), [stored(2, "refused")])
+      append(adapter, tx, outer, head("p"), [stored(2, "refused")])
     }),
   )
   use tx <- within(adapter)
@@ -405,7 +404,7 @@ fn savepoint_keeps(adapter: Adapter(tx)) -> Result(Nil, String) {
     within(adapter, fn(tx) {
       use ran <- result.try(
         adapter.port.atomically(tx, fn(tx) {
-          append(adapter, tx, inner, head(adapter, "p"), [
+          append(adapter, tx, inner, head("p"), [
             stored(1, "recommended"),
           ])
           |> result.map_error(vocabulary.Unsure)
@@ -429,7 +428,7 @@ fn savepoint_raises(adapter: Adapter(tx)) -> Result(Nil, String) {
   use Nil <- result.try(
     within(adapter, fn(tx) {
       use Nil <- result.try(
-        append(adapter, tx, outer, head(adapter, "p"), [
+        append(adapter, tx, outer, head("p"), [
           stored(1, "recommended"),
         ]),
       )
@@ -437,7 +436,7 @@ fn savepoint_raises(adapter: Adapter(tx)) -> Result(Nil, String) {
         rescue.rescue(fn() {
           adapter.port.atomically(tx, fn(tx) {
             let _ =
-              adapter.port.append(tx, key_of(inner), head(adapter, "p"), [
+              adapter.port.append(tx, key_of(inner), head("p"), [
                 stored(1, "recommended"),
               ])
             panic as "the tool raised after writing"
@@ -448,7 +447,7 @@ fn savepoint_raises(adapter: Adapter(tx)) -> Result(Nil, String) {
         "a raise inside the savepoint did not reach the caller",
       ))
       // The transaction is still usable after the savepoint rolled back.
-      append(adapter, tx, outer, head(adapter, "p"), [stored(2, "refused")])
+      append(adapter, tx, outer, head("p"), [stored(2, "refused")])
     }),
   )
   use tx <- within(adapter)
@@ -469,7 +468,7 @@ fn savepoint_in_rollback(adapter: Adapter(tx)) -> Result(Nil, String) {
     within(adapter, fn(tx) {
       use _ <- result.try(
         adapter.port.atomically(tx, fn(tx) {
-          append(adapter, tx, inner, head(adapter, "p"), [
+          append(adapter, tx, inner, head("p"), [
             stored(1, "recommended"),
           ])
           |> result.map_error(vocabulary.Unsure)
@@ -643,7 +642,7 @@ fn waiting(adapter: Adapter(tx)) -> Result(Nil, String) {
   // A pending head always holds its due time, the expectation's deadline,
   // and an expired head always holds how it ended.
   let with = fn(status, subject, point) {
-    let base = head(adapter, point)
+    let base = head(point)
     let due = case status {
       store.Pending -> Some(base.arrived)
       _ -> None
@@ -892,7 +891,7 @@ fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
   // A tool that writes, then refuses: what it wrote must not survive.
   let tool = fn(tx) {
     use Nil <- result.try(
-      append(adapter, tx, side, head(adapter, "side"), [
+      append(adapter, tx, side, head("side"), [
         stored(1, "recommended"),
       ])
       |> result.map_error(vocabulary.Unsure),
@@ -1323,7 +1322,7 @@ fn at(adapter: Adapter(tx), seconds: Int) -> Timestamp {
   |> timestamp.add(duration.seconds(seconds))
 }
 
-fn head(_adapter: Adapter(tx), point: String) -> Head {
+fn head(point: String) -> Head {
   Head(
     point:,
     subject: Subject("company", "clinica-x"),
