@@ -66,7 +66,7 @@ fn cause_of(ending: Ending) -> ending.ExpiryCause {
   }
 }
 
-// -- 1. A late recommendation is inert --------------------------------------------------
+// -- A late recommendation is inert --------------------------------------------------
 
 /// After the ending, a good output arrives: it is kept, starts expired with
 /// the ending's cause, and nothing may show, decide, release, wake or
@@ -252,7 +252,7 @@ pub fn late_with_a_future_deadline_gets_no_wake_up_test() {
   assert head(w).due == None
 }
 
-// -- 2. Taken whatever its number, but only the first ----------------------------------
+// -- Taken whatever its number, but only the first ----------------------------------
 
 /// A very old try (number 1) settles a good output after three failures
 /// and a recommendation by try 4: the first recommendation stands; one
@@ -309,7 +309,7 @@ pub fn a_late_one_cannot_be_followed_by_another_test() {
   assert notices(w) == 1
 }
 
-// -- 3. The settlement notice and what a follower reads, per ending ------------
+// -- The settlement notice and what a follower reads, per ending ------------
 
 /// Each ending admits one notice; a follower reading the key on it finds
 /// the record not begun with that cause (`read_record`), and `read` refuses
@@ -380,8 +380,8 @@ pub fn follower_of_an_abandon_test() {
   follower(AbandonedBy, decisions.EndedBefore(ending.Abandoned("moot")))
 }
 
-/// `read` on a key that gave up refuses it as given up, with the failure
-/// (fix c): an abandon whose reason is "gave up" stays an abandon.
+/// `read` on a key that gave up refuses it as given up, with the failure: an
+/// abandon whose reason is "gave up" stays an abandon.
 pub fn follower_of_a_give_up_reads_a_give_up_test() {
   follower(
     GaveUpBy,
@@ -398,7 +398,7 @@ pub fn follower_of_a_give_up_reads_a_give_up_test() {
     == Error(decisions.EndedBefore(ending.Abandoned("gave up")))
 }
 
-// -- 4. Audit: a good output after a give-up -------------------------------------
+// -- Audit: a good output after a give-up -------------------------------------
 
 fn archive() {
   learning.Archive(
@@ -522,12 +522,12 @@ pub fn an_assessment_of_a_late_output_counts_test() {
   assert { learning.tally([assessed]) |> learning.total }.assessed == 1
 }
 
-// -- 5. Give-up edges --------------------------------------------------------------
+// -- Give-up edges --------------------------------------------------------------
 
-/// A give-up from a stale try writes no failed attempt, and its ending
-/// keeps its failure (fix a). For a newer try (taken in a transaction that
-/// wrote a failure and rolled back) on a key with no recorded failure, the
-/// record still says why it gave up.
+/// A give-up from a stale try writes no failed attempt, and its ending keeps
+/// its failure. For a newer try (taken in a transaction that wrote a failure
+/// and rolled back) on a key with no recorded failure, the record still says
+/// why it gave up.
 pub fn a_newer_try_gives_up_with_its_failure_on_the_ending_test() {
   let w = world.new()
   let _ = open15(w)

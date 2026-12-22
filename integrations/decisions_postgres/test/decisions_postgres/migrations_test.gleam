@@ -54,7 +54,6 @@ pub fn the_shipped_sql_is_the_statements_migrate_runs_test() {
 }
 
 pub fn the_schema_accepts_exactly_the_core_entry_kinds_test() {
-  assert migrations.kinds == entry.kinds
   let assert [baseline] = migrations.all()
   let quoted =
     list.map(entry.kinds, fn(kind) { "'" <> kind <> "'" })
@@ -63,10 +62,9 @@ pub fn the_schema_accepts_exactly_the_core_entry_kinds_test() {
 }
 
 pub fn the_schema_accepts_exactly_the_core_statuses_test() {
-  assert migrations.statuses == store.status_names
   let assert [baseline] = migrations.all()
   let quoted =
-    list.map(migrations.statuses, fn(status) { "'" <> status <> "'" })
+    list.map(store.status_names, fn(status) { "'" <> status <> "'" })
     |> string.join(", ")
   assert list.any(baseline.up, string.contains(
     _,

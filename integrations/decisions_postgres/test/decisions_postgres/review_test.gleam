@@ -1,9 +1,8 @@
-//// The corrections an independent review of this adapter asked for, each
-//// with the scenario that shows it: a follower that raises, a delivery
-//// that is snoozed for ever, a pending row with no job, paging by commit
-//// order, names too long for the store, an append with no entries, an
-//// application role that does not own the tables, and the classification
-//// of a real deadlock and a real serialization failure.
+//// The adapter at its edges: a follower that raises, a delivery that is
+//// snoozed for ever, a pending row with no job, paging by commit order,
+//// names too long for the store, an append with no entries, an application
+//// role that does not own the tables, and the classification of a real
+//// deadlock and a real serialization failure.
 
 import decisions
 import decisions/key
@@ -51,9 +50,9 @@ fn attempts_of(env: kit.Env, worker_id: String) -> Int {
   )
 }
 
-/// G1: a follower that raises is an application failure: counted, and the
-/// notice is set aside after the last attempt. Without the catch, the raise
-/// crashed the attempt and Grind held the job uncertain.
+/// A follower that raises is an application failure: counted, and the notice
+/// is set aside after the last attempt. Without the catch, the raise crashed
+/// the attempt and Grind held the job uncertain.
 pub fn a_follower_that_raises_is_counted_and_set_aside_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("raises"), policy: kit.proceed())
@@ -78,8 +77,8 @@ pub fn a_follower_that_raises_is_counted_and_set_aside_test() {
   assert attempts_of(env, "decisions.settlement") == 2
 }
 
-/// G1: a notice delivered again and again without an outcome (the store
-/// stays unavailable to its follower) is set aside when its snooze limit is
+/// A notice delivered again and again without an outcome (the store stays
+/// unavailable to its follower) is set aside when its snooze limit is
 /// reached, and reported; the job is never dropped silently.
 pub fn a_notice_snoozed_to_its_limit_is_set_aside_test() {
   let #(name, store) = kit.store()
@@ -106,10 +105,10 @@ pub fn a_notice_snoozed_to_its_limit_is_set_aside_test() {
   assert attempts_of(env, "decisions.settlement") <= 1
 }
 
-/// G1: a point added to `following` after its occurrences settled has
-/// notices with no job, and a wake-up row can be left with none (here: its
-/// job went to a runtime that never runs it); nothing delivers them until
-/// `sweep` admits a job for each, and then each is delivered once.
+/// A point added to `following` after its occurrences settled has notices
+/// with no job, and a wake-up row can be left with none (here: its job went
+/// to a runtime that never runs it); nothing delivers them until `sweep`
+/// admits a job for each, and then each is delivered once.
 pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
   let spec = kit.Spec(..kit.spec("swept"), policy: kit.proceed())
   let held =
@@ -200,9 +199,9 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
   kit.check(env, [unfollowed_desk, held_desk])
 }
 
-/// G2: a settlement whose transaction began first and committed last is
-/// not skipped: pages follow commit order, and a page never passes a
-/// transaction still running.
+/// A settlement whose transaction began first and committed last is not
+/// skipped: pages follow commit order, and a page never passes a transaction
+/// still running.
 pub fn settled_since_never_skips_a_late_commit_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("paged"), policy: kit.proceed())
@@ -250,9 +249,9 @@ fn page_of_one(env: kit.Env, point, since, after) {
   page
 }
 
-/// G3: an occurrence id or a point name longer than the store keeps is
-/// refused at once with a conflict that says so; nothing is written and
-/// the `NOTIFY` payload stays bounded.
+/// An occurrence id or a point name longer than the store keeps is refused at
+/// once with a conflict that says so; nothing is written and the `NOTIFY`
+/// payload stays bounded.
 pub fn names_longer_than_the_store_keeps_are_refused_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("long"), policy: kit.proceed())
@@ -293,7 +292,7 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
   assert constraint == "decisions_occurrences_id_length"
 }
 
-/// G6: an append with no entries replaces the head, as the port says.
+/// An append with no entries replaces the head, as the port says.
 pub fn an_append_with_no_entries_replaces_the_head_test() {
   let #(name, store) = kit.store()
   use env <- kit.run(name, store, kit.options(), [], [])
@@ -340,9 +339,9 @@ pub fn an_append_with_no_entries_replaces_the_head_test() {
     kit.within(env, decisions_postgres.inspection().head(_, kit.key_of(absent)))
 }
 
-/// G7: an application role that does not own the tables, with the grants
-/// the README lists, runs the verbs; it cannot change an entry, and it
-/// cannot switch the append-only trigger off.
+/// An application role that does not own the tables, with the grants the
+/// README lists, runs the verbs; it cannot change an entry, and it cannot
+/// switch the append-only trigger off.
 pub fn an_application_role_cannot_rewrite_the_record_test() {
   let #(name, store) = kit.store()
   use env <- kit.run(name, store, kit.options(), [], [])
@@ -394,8 +393,8 @@ pub fn an_application_role_cannot_rewrite_the_record_test() {
   process.kill(started.pid)
 }
 
-/// G10: a real deadlock (40P01) and a real serialization failure (40001)
-/// are both `Contended`: nothing was written, run it again.
+/// A real deadlock (40P01) and a real serialization failure (40001) are both
+/// `Contended`: nothing was written, run it again.
 pub fn a_deadlock_and_a_serialization_failure_are_contention_test() {
   let #(name, store) = kit.store()
   let spec = kit.spec("contended")

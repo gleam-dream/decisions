@@ -327,8 +327,8 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
       }
     })
   assert list.all(came, fn(c) { c.1 <= 1 })
-  // B2: a recommendation settled and not the one on the record; B3: a
-  // give-up that left the key open. both 0.
+  // The tally's `B2` is a recommendation settled and not the one on the
+  // record, and its `B3` a give-up that left the key open: both 0.
   let ids =
     list.map(opened, fn(item) {
       case

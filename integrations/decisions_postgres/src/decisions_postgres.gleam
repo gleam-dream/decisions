@@ -1171,22 +1171,18 @@ pub type Waker =
 /// Grind's schema must be at version 15 or later for this (see the
 /// package README).
 ///
-/// A refusal is acted on by `decisions.handling(DeskRefused(refusal))`
-/// alone, the same rule as the settlement worker's:
+/// A refusal is acted on by `decisions.handling(DeskRefused(refusal))` alone,
+/// the same rule as the settlement worker's; `decisions.disposition` says
+/// which refusal is which:
 ///
-/// - `Redeliver` (the store was contended or unavailable): the job is
-///   snoozed for 2 seconds and delivered again. A snooze uses no attempt.
-/// - `Backoff` (a conflict, a policy that cannot be read, a consulted
-///   point that cannot be asked, a tool that answered `Unsure`): the
-///   attempt is counted and retried with Grind's backoff (the registered
-///   worker's retry policy); after the last attempt (`with_wake_attempts`,
-///   20 unless set) the wake-up's row is set aside.
-/// - `SetAside` (the record does not decode, the policy cannot be
-///   published, facts that are not declared, an output that does not
-///   encode, a key another point holds): the wake-up's row and the
-///   occurrence are set aside (`set_aside`), so they block nothing.
-/// - `Drop` (the record says nothing is left to do): the row is removed
-///   and the job succeeds.
+/// - `Redeliver`: the job is snoozed for 2 seconds and delivered again. A
+///   snooze uses no attempt.
+/// - `Backoff`: the attempt is counted and retried with Grind's backoff (the
+///   registered worker's retry policy); after the last attempt
+///   (`with_wake_attempts`, 20 unless set) the wake-up's row is set aside.
+/// - `SetAside`: the wake-up's row and the occurrence are set aside
+///   (`set_aside`), so they block nothing.
+/// - `Drop`: the row is removed and the job succeeds.
 ///
 /// A waker that raises is treated as `Backoff`: counted, and set aside
 /// after the last attempt. A wake-up delivered again without an outcome
@@ -2032,10 +2028,8 @@ fn abandoned_delivery(
 
 /// The wake-up worker's settlement (`worker.with_settlement`), run by Grind
 /// in a transaction of its own when a delivery is abandoned for good. It
-/// does database work only. Public only for the package's tests, which call
-/// it with an abandoned job built by `grind/testing.abandoned`.
-@internal
-pub fn settle_wake(
+/// does database work only.
+fn settle_wake(
   tx: pog.Connection,
   job: Abandoned(WakeJob),
 ) -> Result(worker.Settlement(String, String), String) {
@@ -2052,10 +2046,8 @@ pub fn settle_wake(
   )
 }
 
-/// The settlement worker's settlement, as `settle_wake`. Public only for
-/// the package's tests.
-@internal
-pub fn settle_notice(
+/// The settlement worker's settlement, as `settle_wake`.
+fn settle_notice(
   tx: pog.Connection,
   job: Abandoned(NoticeJob),
 ) -> Result(worker.Settlement(String, String), String) {
@@ -2197,35 +2189,28 @@ pub type Follower =
 /// A follower's failure is acted on by `decisions.handling(failure)`
 /// alone, the same rule `decisions_otp`'s runtime follows:
 ///
-/// - `Redeliver` (a contended or unavailable store): the job is snoozed
-///   for 2 seconds and delivered again. A snooze uses no attempt.
-/// - `Backoff` (the application's own failure, a conflict, a policy that
-///   cannot be read, a consulted point that cannot be asked, a tool that
-///   answered `Unsure`): the attempt is counted and retried with Grind's
-///   backoff (the registered worker's retry policy); after the last attempt
+/// - `Redeliver`: the job is snoozed for 2 seconds and delivered again. A
+///   snooze uses no attempt.
+/// - `Backoff`: the attempt is counted and retried with Grind's backoff (the
+///   registered worker's retry policy); after the last attempt
 ///   (`with_settlement_attempts`, 20 unless set) the notice is set aside. A
 ///   follower that raises is counted the same way.
-/// - `SetAside` (a record that does not decode, an unpublishable policy,
-///   undeclared facts, an output that does not encode, a key another point
-///   holds): the notice is set aside at once.
-/// - `Drop` (what follows was refused for good, for example the next
-///   occurrence moved on): the notice is marked delivered and the job
-///   succeeds, with the refusal in its output.
+/// - `SetAside`: the notice is set aside at once.
+/// - `Drop`: the notice is marked delivered and the job succeeds, with the
+///   refusal in its output.
 ///
-/// A follower that raises is an application failure (`Backoff`). A notice
-/// delivered again without an outcome `with_snooze_limit` times is set
-/// aside. With no follower for its point, the notice is set aside at once.
-/// Setting aside emits `telemetry.set_aside`; nothing drops a job
+/// A notice delivered again without an outcome `with_snooze_limit` times is
+/// set aside. With no follower for its point, the notice is set aside at
+/// once. Setting aside emits `telemetry.set_aside`; nothing drops a job
 /// silently. `sweep` gives a job to any undelivered notice of a followed
 /// point left without one, such as one that settled before its point was
 /// followed.
 ///
 /// An attempt whose lease expires is replayed up to 10 times, and then the
-/// job is settled in Grind's sense (`worker.with_settlement`: what becomes
-/// of an abandoned job, which is not this worker's settlement notice) by
-/// the rule `wake_worker` states, with the notice's row in place of the
-/// wake-up's: replayed at most `authorized_replay_limit` times, then set
-/// aside.
+/// job is settled in Grind's sense (`worker.with_settlement`: what becomes of
+/// an abandoned job, which is not this worker's settlement notice) by the
+/// rule `wake_worker` states, with the notice's row in place of the
+/// wake-up's.
 ///
 /// A record superseded before it began (expected, then a newer event), or
 /// lapsed at its own deadline before it began (its `recommend_by`), or

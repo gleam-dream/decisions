@@ -14,8 +14,8 @@ import support/policies
 import support/refund.{Refund}
 import support/world
 
-/// F2. A policy written in Gleam cannot misspell a fact: it uses the key.
-/// A policy that arrives as data is refused when it is published.
+/// A policy written in Gleam cannot misspell a fact: it uses the key. A
+/// policy that arrives as data is refused when it is published.
 pub fn a_policy_that_reads_an_undeclared_fact_is_not_publishable_test() {
   let sound =
     policies.checked(
@@ -91,7 +91,7 @@ pub fn a_desk_refuses_to_use_an_unpublishable_policy_test() {
   assert refund.refunds(w) == []
 }
 
-/// F4. Rules the types do not hold, and the typed refusals that do.
+/// Rules the types do not hold, and the typed refusals that do.
 pub fn run_time_refusals_are_typed_test() {
   let w = world.new()
   let ask =
@@ -125,7 +125,7 @@ pub fn run_time_refusals_are_typed_test() {
     ))
     == Error(decisions.ReasonRequired)
 
-  // E7. A validator outside the decision set cannot even open the card.
+  // A validator outside the decision set cannot even open the card.
   assert world.in_tx(w, world.open_and_decide(
       refunds,
       _,

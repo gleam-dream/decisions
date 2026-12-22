@@ -551,8 +551,8 @@ pub fn the_codec_refuses_a_repeated_or_empty_name_test() {
   let assert Error(_) = read("[]")
 }
 
-/// A `recommended` entry written by 0.3 carried a `bundle` member. It still
-/// decodes; the member is not read.
+/// A `recommended` entry with a `bundle` member still decodes; the member is
+/// not read.
 pub fn a_recommended_entry_written_by_0_3_still_decodes_test() {
   let codec = wire.text()
   let written =
@@ -695,7 +695,7 @@ pub fn the_tally_over_three_proposals_test() {
     == Error(Nil)
 }
 
-// -- Round two: the policy asked again, reasons, reviews ---------------------------
+// -- The policy asked again, reasons, reviews ---------------------------
 
 fn reply_only() -> Bundle(Command) {
   plan([#("reply", Run("reply"))])
@@ -1017,7 +1017,7 @@ pub fn a_reviewer_rejection_reaches_the_tally_test() {
     )
 }
 
-// -- Round three: retries, holds, consults and stale reviews -----------------------
+// -- Retries, holds, consults and stale reviews -----------------------
 
 pub fn a_retry_after_resume_gives_the_same_verdict_test() {
   let w = world.new()

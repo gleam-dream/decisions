@@ -310,6 +310,7 @@ pub fn a_recommendation_after_the_expiry_is_recorded_expired_test() {
   at_seconds(w, day + 5)
   let late = settle_recommend(w, try, proposing.bare(proposal()))
   assert late.status == occurrence.Expired(DeadlinePassed)
+  assert occurrence.account(late) == occurrence.Lapsed(DeadlinePassed)
   assert kinds(late) == ["expected", "expired", "recommended"]
   assert late.policy_version == None
   assert notices(w) == 1
@@ -348,6 +349,8 @@ pub fn a_proposal_whose_deadline_has_passed_is_recorded_expired_test() {
     recommend_plain(w, proposing.valid_until(proposal(), at: world.t0()))
   assert late.valid_until == Some(world.t0())
   assert late.status == occurrence.Expired(DeadlinePassed)
+  assert occurrence.account(late) == occurrence.Lapsed(DeadlinePassed)
+  assert kinds(late) == ["expected", "recommended", "expired"]
   assert notices(w) == 1
   invariants(w)
 }
@@ -390,15 +393,6 @@ pub fn a_proposal_may_set_an_earlier_deadline_test() {
     recommend(w, proposing.valid_until(proposal(), at: earlier))
   assert known.valid_until == Some(earlier)
   assert wake_times(w) == [earlier]
-}
-
-pub fn repeating_the_expectation_keeps_the_first_deadline_test() {
-  let w = world.new()
-  let assert Ok(_) = expect_by(w, closes())
-  let later = timestamp.add(closes(), duration.hours(1))
-  let assert Ok(_) = expect_by(w, later)
-  assert list.length(memory.entries(w.db, proposing.key_of(key))) == 1
-  assert head(w).due == Some(closes())
 }
 
 // -- Superseding --------------------------------------------------------------------
@@ -590,20 +584,7 @@ pub fn an_equal_or_later_deadline_writes_nothing_test() {
       ),
     ))
   assert list.length(memory.entries(w.db, proposing.key_of(key))) == 1
-}
-
-pub fn recommend_with_a_passed_proposal_deadline_is_expired_test() {
-  let w = world.new()
-  at_seconds(w, 10)
-  let assert Ok(late) =
-    world.in_tx(w, proposing.recommend(
-      desk(),
-      _,
-      proposing.valid_until(proposal(), at: world.t0()),
-    ))
-  assert late.status == occurrence.Expired(DeadlinePassed)
-  assert occurrence.account(late) == occurrence.Lapsed(DeadlinePassed)
-  assert kinds(late) == ["expected", "recommended", "expired"]
+  assert head(w).due == Some(closes())
 }
 
 pub fn a_proposal_deadline_is_kept_in_whole_milliseconds_test() {
@@ -711,13 +692,4 @@ pub fn a_key_superseded_before_its_deadline_stays_refused_after_it_test() {
       answer == Ok(decisions.Ended(ending.Superseded("newer_message")))
     }
   assert memory.entries(w.db, proposing.key_of(key)) == before
-}
-
-pub fn a_late_recommendation_after_the_expiry_is_lapsed_test() {
-  let w = world.new()
-  let assert Ok(_) = expect_by(w, closes())
-  let try = held(w)
-  at_seconds(w, day + 5)
-  let late = settle_recommend(w, try, proposing.bare(proposal()))
-  assert occurrence.account(late) == occurrence.Lapsed(DeadlinePassed)
 }

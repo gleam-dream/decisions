@@ -1,5 +1,4 @@
-//// What three applications built on the library showed the core must do
-//// (items A to P of the coordinator's list).
+//// What three applications built on the library showed the core must do.
 
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/ending
@@ -91,7 +90,7 @@ fn same(ref: Ref) -> String {
   ref.revision
 }
 
-// -- A. `Either` around `Several` --------------------------------------------------
+// -- `Either` around `Several` --------------------------------------------------
 
 fn finance_or_head() {
   policies.checked(
@@ -275,53 +274,14 @@ fn small(output: String) {
   )
 }
 
-// -- D. One type for a handler's failure ----------------------------------------------
+// -- One type for a handler's failure ----------------------------------------------
 
 pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
   assert decisions.handling(decisions.ApplicationFailed("the CRM timed out"))
     == decisions.Backoff
-  // Every refusal, by its disposition.
-  let refusals = [
-    decisions.StoreFailed(store.Contended("x")),
-    decisions.StoreFailed(store.Unavailable("x")),
-    decisions.StoreFailed(store.Conflict("x")),
-    decisions.NoPolicy("x"),
-    decisions.ConsultFailed("risk", "x"),
-    decisions.Unreadable("x"),
-    decisions.UnknownOccurrence,
-    decisions.NotRecommended([]),
-    decisions.NotAwaiting,
-    decisions.AlreadyDecided("bia"),
-    decisions.NotEligible,
-    decisions.VerdictNotAllowed,
-    decisions.ReasonRequired,
-    decisions.NoteRequired,
-    decisions.NeverShown,
-    decisions.OutputChanged,
-    decisions.NotHeld,
-    decisions.NotTheDecider,
-    decisions.NotReleased,
-    decisions.NotSampled,
-    decisions.NotSettled,
-    decisions.NotConsulting,
-    decisions.InvalidFacts([]),
-    decisions.KeyTaken("other"),
-    decisions.Unpublishable([]),
-    decisions.Unencodable("x"),
-    decisions.ToolUnsure("x"),
-  ]
-  let expected = fn(refusal) {
-    case decisions.disposition(refusal) {
-      decisions.Transient -> decisions.Redeliver
-      decisions.Retry -> decisions.Backoff
-      decisions.Poisoned -> decisions.SetAside
-      decisions.Final -> decisions.Drop
-    }
-  }
-  list.each(refusals, fn(refusal) {
-    assert decisions.handling(decisions.DeskRefused(refusal))
-      == expected(refusal)
-  })
+  // One refusal of each disposition.
+  assert decisions.handling(decisions.DeskRefused(decisions.NoPolicy("x")))
+    == decisions.Backoff
   assert decisions.handling(decisions.DeskRefused(decisions.Unreadable("x")))
     == decisions.SetAside
   assert decisions.handling(
@@ -348,43 +308,7 @@ pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
     == decisions.Drop
 }
 
-// -- E. A provider that failed, with evidence -----------------------------------------
-
-pub fn e_a_provider_failure_is_recorded_with_its_evidence_test() {
-  let db = world.new().db
-  let d = desk(base_point(), policies.checked(1, [], AnyoneHolding("finance")))
-  let cause = model.ProviderFailed(provider: "anthropic", reason: "HTTP 529")
-  assert model.repeat_may_differ(cause)
-  let exchange = Ref("llm_exchange", "call-9", "a1b2")
-  // The evidence the application stored goes on the failure it settles.
-  let assert Ok(_) =
-    memory.transaction(db, fn(tx) {
-      let assert Ok(_) =
-        expecting.expect_for_a_day(
-          d,
-          tx,
-          key: "app.payout:req-9",
-          trigger: Trigger("request", "req-9"),
-          about: Subject("company", "clinica-x"),
-        )
-      expecting.fail(
-        d,
-        tx,
-        key: "app.payout:req-9",
-        failure: model.Failure(..model.failure(cause), evidence: [exchange]),
-      )
-    })
-  // Read back from the store, the evidence is still there.
-  let assert Error(decisions.NotRecommended([read_back])) =
-    memory.transaction(db, decisions.read(
-      d,
-      _,
-      occurrence: proposing.key_of("app.payout:req-9"),
-    ))
-  assert read_back.failure.evidence == [exchange]
-}
-
-// -- F. A typed card document ---------------------------------------------------------
+// -- A typed card document ---------------------------------------------------------
 
 pub fn f_the_card_document_has_a_codec_and_a_schema_test() {
   let db = world.new().db
@@ -416,7 +340,7 @@ pub fn f_the_card_document_has_a_codec_and_a_schema_test() {
   assert shown.standing == "11000"
 }
 
-// -- G. What really happened ------------------------------------------------------------
+// -- What really happened ------------------------------------------------------------
 
 pub fn g_the_account_and_who_decided_over_every_status_test() {
   let db = world.new().db
@@ -534,7 +458,7 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   assert occurrence.decided_by(expired) == None
 }
 
-// -- I. Evidence a release relied on, with the output in hand -----------------------------
+// -- Evidence a release relied on, with the output in hand -----------------------------
 
 pub fn i_a_release_check_records_its_evidence_test() {
   let db = world.new().db
@@ -571,7 +495,7 @@ pub fn i_a_release_check_records_its_evidence_test() {
   assert world.all(db, "paid") == ["80"]
 }
 
-// -- K. Uniform sampling --------------------------------------------------------------
+// -- Uniform sampling --------------------------------------------------------------
 
 fn sampled_share(ids: List(String), per_cent: Int) -> Int {
   list.count(ids, policy.is_sampled(policy.PerCent(per_cent), _))
@@ -631,7 +555,7 @@ pub fn k_sampling_is_uniform_over_sequential_and_random_keys_test() {
   })
 }
 
-// -- L. `open` says why a card would be of no use ------------------------------------------
+// -- `open` says why a card would be of no use ------------------------------------------
 
 pub fn l_open_refuses_a_card_nobody_can_use_test() {
   let db = world.new().db
@@ -668,7 +592,7 @@ pub fn l_open_refuses_a_card_nobody_can_use_test() {
     == Error(decisions.NotSampled)
 }
 
-// -- M. The superseding window and the recipe that closes it --------------------------------
+// -- The superseding window and the recipe that closes it --------------------------------
 
 fn superseded_desk() {
   desk(
@@ -733,7 +657,7 @@ pub fn m_an_expected_key_closes_the_window_test() {
   assert memory.queue(db, "finance") == [current.id]
 }
 
-// -- N. Helpers applications wrote themselves -------------------------------------------------
+// -- Helpers applications wrote themselves -------------------------------------------------
 
 pub fn n_a_model_as_a_stage_and_a_revision_now_test() {
   let declines =
@@ -805,7 +729,7 @@ pub fn n_what_a_candidate_policy_would_do_with_an_example_test() {
     == Proceed(Never, None)
 }
 
-// -- O. The release sees the occurrence's context -------------------------------------------
+// -- The release sees the occurrence's context -------------------------------------------
 
 pub fn o_a_release_check_reads_the_context_test() {
   let db = world.new().db

@@ -148,15 +148,6 @@ pub fn work_on_a_key_nothing_expects_runs_nothing_test() {
   assert memory.entries(w.db, proposing.key_of(expecting.key)) == []
 }
 
-pub fn a_stale_abandon_still_ends_the_key_test() {
-  let w = world.new()
-  let first = open(w, 3)
-  let _ = opened(settle(w, first, failed()))
-  assert settle(w, first, Abandon("stop"))
-    == Ok(Ended(ending.Abandoned("stop")))
-  assert list.last(kinds(w)) == Ok("expired")
-}
-
 /// The try is handed the attempt it settles: the key and the point it is
 /// a try of, so a try needs no second copy of either.
 pub fn the_try_is_handed_its_key_and_point_test() {

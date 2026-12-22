@@ -356,7 +356,6 @@ type Act(o) {
 /// previewed.
 pub opaque type Applied(o) {
   Applied(
-    shown: Bundle(o),
     /// Items the item policy pre-denied, in the recommended order, each
     /// with the name of the item it followed there.
     set_aside: List(#(#(Item, o), List(String))),
@@ -497,7 +496,6 @@ pub fn apply(
 ) -> Applied(o) {
   let start =
     Applied(
-      shown:,
       set_aside:,
       items: shown.items,
       judged: [],

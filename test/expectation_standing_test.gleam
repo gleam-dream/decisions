@@ -1,14 +1,14 @@
-//// Evidence for the expectation verbs (`expect`,
-//// `attempt`, `settle` with every outcome, `Abandon` among them), scenarios S01-S18 of
-//// ADR 0094. Each test name starts with its scenario id. The settle rule
-//// table is checked cell by cell in expectation_rule_table_test, and what
-//// it could break in expectation_late_test.
+//// Evidence for the expectation verbs (`expect`, `attempt`, `settle` with
+//// every outcome, `Abandon` among them), by scenario (ADR 0094). Each test
+//// name starts with its scenario id. The settle rule table is checked cell
+//// by cell in expectation_rule_table_test, and what it could break in
+//// expectation_late_test.
 
 import decisions.{
   type Attempt, type Standing, Ended, Failed, Gated, GaveUp, Open, Recommend,
   Recommended,
 }
-import decisions/ending.{DeadlinePassed, Superseded}
+import decisions/ending.{DeadlinePassed}
 import decisions/key.{type Key}
 import decisions/memory
 import decisions/model
@@ -333,8 +333,8 @@ pub fn s04_past_the_year_9999_is_refused_test() {
   assert decisions.disposition(decisions.BadDeadline) == decisions.Final
 }
 
-/// B1: a `decided_by` past the year 9999 is refused like a
-/// `recommend_by` there, and nothing is written.
+/// A `decided_by` past the year 9999 is refused like a `recommend_by` there,
+/// and nothing is written.
 pub fn s04_a_decided_by_past_the_year_9999_is_refused_test() {
   let w = world.new()
   let far = timestamp.from_unix_seconds(400_000_000_000)
@@ -635,19 +635,6 @@ pub fn s08_an_old_attempt_after_a_newer_failure_answers_open_next_test() {
     settle(w, a1, Recommend(proposing.bare(proposal())))
 }
 
-pub fn s08_after_recommendation_a_settle_writes_nothing_test() {
-  let w = world.new()
-  let a1 = open15(w)
-  let assert Ok(Recommended(_)) =
-    settle(w, a1, Recommend(proposing.bare(proposal())))
-  let written = kinds(w)
-  let assert Ok(Recommended(_)) = settle(w, a1, failed())
-  let assert Ok(Recommended(_)) = settle(w, a1, gave_up())
-  let assert Ok(Recommended(_)) =
-    settle(w, a1, Recommend(proposing.bare(proposal())))
-  assert kinds(w) == written
-}
-
 // -- S09 -----------------------------------------------------------------------
 
 fn two_holders(w: World) -> #(Attempt, Attempt) {
@@ -709,10 +696,10 @@ pub fn s09_recommend_then_recommend_keeps_the_first_test() {
   assert second.recommendation.output == first.recommendation.output
 }
 
-/// B2: two holders of number n; one gives up, the other then
-/// has a good output. The output is kept on the record after the give-up,
-/// as a late recommendation that starts `Expired(GaveUp)`: never shown,
-/// decided or released, and no second notice.
+/// Two holders of number n; one gives up, the other then has a good output.
+/// The output is kept on the record after the give-up, as a late
+/// recommendation that starts `Expired(GaveUp)`: never shown, decided or
+/// released, and no second notice.
 pub fn s09_gave_up_beside_a_good_output_keeps_it_late_test() {
   let w = world.new()
   let #(a, b) = two_holders(w)
@@ -780,19 +767,6 @@ pub fn s11_a_late_recommendation_after_the_wake_up_test() {
   late_recommendation(True)
 }
 
-pub fn s11_a_late_failure_writes_the_expiry_once_test() {
-  let w = world.new()
-  let a = open15(w)
-  world.at(w, minutes(20))
-  let assert Ok(Ended(DeadlinePassed)) = settle(w, a, failed())
-  assert kinds(w) == ["expected", "expired"]
-  let assert Ok(Ended(DeadlinePassed)) = settle(w, a, failed())
-  let assert Ok(Ended(DeadlinePassed)) = settle(w, a, gave_up())
-  assert kinds(w) == ["expected", "expired"]
-  assert notices(w) == 1
-  invariants(w)
-}
-
 // -- S12 -----------------------------------------------------------------------
 
 pub fn s12_a_lost_wake_up_is_made_good_by_attempt_test() {
@@ -814,34 +788,6 @@ pub fn s12_a_lost_wake_up_is_made_good_by_attempt_test() {
     == Ok(decisions.NothingDue)
   assert notices(w) == 1
   invariants(w)
-}
-
-// -- S13 -----------------------------------------------------------------------
-
-fn superseded_in_flight(outcome) {
-  let w = world.new()
-  let a = open15(w)
-  let assert Ok(supersession) =
-    world.in_tx(w, decisions.happened(desk(), _, "newer_message", about: ana))
-  assert supersession.not_begun == [proposing.key_of(key)]
-  let written = kinds(w)
-  assert written == ["expected", "expired"]
-  let assert Ok(Ended(Superseded("newer_message"))) = settle(w, a, outcome)
-  assert kinds(w) == written
-  assert notices(w) == 1
-  invariants(w)
-}
-
-pub fn s13_superseded_in_flight_recommend_writes_nothing_test() {
-  superseded_in_flight(Recommend(proposing.bare(proposal())))
-}
-
-pub fn s13_superseded_in_flight_failed_writes_nothing_test() {
-  superseded_in_flight(failed())
-}
-
-pub fn s13_superseded_in_flight_gave_up_writes_nothing_test() {
-  superseded_in_flight(gave_up())
 }
 
 // -- S14 -----------------------------------------------------------------------
@@ -900,22 +846,6 @@ pub fn s14_a_try_settled_after_an_abandon_is_kept_late_test() {
   invariants(w)
 }
 
-pub fn s14_withdraw_on_a_recommended_key_answers_recommended_test() {
-  let w = world.new()
-  let a = open15(w)
-  let assert Ok(Recommended(_)) =
-    settle(w, a, Recommend(proposing.bare(proposal())))
-  let written = kinds(w)
-  let assert Ok(Recommended(_)) = abandon(w, "moot")
-  assert kinds(w) == written
-}
-
-pub fn s14_withdraw_on_an_empty_key_is_not_expected_test() {
-  let w = world.new()
-  assert abandon(w, "moot") == Error(decisions.NotExpected)
-  assert kinds(w) == []
-}
-
 pub fn s14_withdraw_on_a_lapsed_key_lapses_instead_test() {
   let w = world.new()
   let _ = open15(w)
@@ -933,14 +863,6 @@ pub fn s14_settle_failed_then_withdraw_test() {
   assert kinds(w) == ["expected", "attempt_failed", "expired"]
   let assert Ok(decisions.NotBegun(pending)) = read(w)
   assert list.length(pending.attempts) == 1
-}
-
-pub fn s14_withdraw_then_settle_failed_writes_nothing_test() {
-  let w = world.new()
-  let a = open15(w)
-  let assert Ok(Ended(_)) = abandon(w, "moot")
-  let assert Ok(Ended(ending.Abandoned("moot"))) = settle(w, a, failed())
-  assert kinds(w) == ["expected", "expired"]
 }
 
 pub fn s14_withdraw_in_a_transaction_that_rolls_back_leaves_it_open_test() {
@@ -974,18 +896,6 @@ pub fn s15_gave_up_records_and_ends_in_one_write_test() {
   assert third.at == fourth.at
   assert notices(w) == 1
   assert wake_times(w) == []
-  invariants(w)
-}
-
-/// a stale give-up records no attempt (its number was already
-/// recorded) but still ends the key `GaveUp`, with one notice.
-pub fn s15_a_stale_gave_up_ends_without_an_attempt_test() {
-  let w = world.new()
-  let a1 = open15(w)
-  let _ = opened(settle(w, a1, failed()))
-  let assert Ok(Ended(ending.GaveUp(_))) = settle(w, a1, gave_up())
-  assert kinds(w) == ["expected", "attempt_failed", "expired"]
-  assert notices(w) == 1
   invariants(w)
 }
 

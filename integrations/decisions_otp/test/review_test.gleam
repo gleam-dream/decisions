@@ -1,5 +1,5 @@
-//// The corrections an independent review of the package asked for, one
-//// test each (O1 to O7).
+//// Restarts, whole commits, blocked wake-ups, pages and mailboxes of the
+//// store and its runtime.
 
 import decisions
 import decisions/model
@@ -46,8 +46,8 @@ fn entry(seq: Int, kind: String) -> port_types.Stored {
   port_types.Stored(seq:, at: wire.from_milliseconds(seq), kind:, event: "{}")
 }
 
-/// O1. A restart keeps every commit it acknowledged, with commits in
-/// flight from eight processes.
+/// A restart keeps every commit it acknowledged, with commits in flight from
+/// eight processes.
 pub fn a_restart_keeps_every_acknowledged_commit_test() {
   list.each(lab.numbers(1, 5), fn(_) {
     let s = lab.start()
@@ -93,8 +93,8 @@ fn drain(subject: process.Subject(a), so_far: List(a)) -> List(a) {
   }
 }
 
-/// O2. A reader never sees a commit in part: a card whose due time moves
-/// in every commit is never in its queue twice, nor missing.
+/// A reader never sees a commit in part: a card whose due time moves in every
+/// commit is never in its queue twice, nor missing.
 pub fn a_reader_never_sees_a_commit_in_part_test() {
   let s = lab.start()
   let port = store.port()
@@ -149,8 +149,8 @@ fn read_until_done(
   }
 }
 
-/// O3. A settlement that commits after a later-stamped one is still read
-/// once by a reader that keeps its cursor; the same for `occurrences_of`.
+/// A settlement that commits after a later-stamped one is still read once by
+/// a reader that keeps its cursor; the same for `occurrences_of`.
 pub fn a_page_reader_does_not_skip_a_late_commit_test() {
   let s = lab.start()
   let port = store.port()
@@ -230,8 +230,8 @@ fn last_cursor(
   }
 }
 
-/// O4. Wake-ups the store cannot take (contended for ever) do not block a
-/// healthy one behind them in the same batch.
+/// Wake-ups the store cannot take (contended for ever) do not block a healthy
+/// one behind them in the same batch.
 pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
   let s = lab.start()
   let port = store.port()
@@ -296,7 +296,7 @@ pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
   assert store.backlog(s).aside() == Ok([])
 }
 
-/// O5. More than 256 triggers backing off do not hide a new one.
+/// More than 256 triggers backing off do not hide a new one.
 pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
   lab.quiet()
   let assert Ok(s) =
@@ -325,7 +325,7 @@ pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
   assert found.key == lab.key_of("new")
 }
 
-/// O6. A page of a validator's queue is the head of their whole queue.
+/// A page of a validator's queue is the head of their whole queue.
 pub fn a_validator_s_page_is_the_head_of_their_queue_test() {
   let s = lab.start()
   let finance = lab.desk(lab.point("o6.finance", None), lab.asking("finance"))
@@ -353,7 +353,7 @@ pub fn a_validator_s_page_is_the_head_of_their_queue_test() {
   assert store.queue_page_for(s, lab.bia, 100) == everything
 }
 
-/// O7. A wake-up still backing off is not taken by a second runtime.
+/// A wake-up still backing off is not taken by a second runtime.
 pub fn a_wake_up_backing_off_is_not_taken_test() {
   lab.quiet()
   let assert Ok(s) =
@@ -373,7 +373,7 @@ pub fn a_wake_up_backing_off_is_not_taken_test() {
   assert jobs.due(store.now(s), 10) == Ok([])
 }
 
-/// O7. A deadline leaves nothing in the caller's mailbox.
+/// A deadline leaves nothing in the caller's mailbox.
 pub fn a_deadline_leaves_the_caller_s_mailbox_empty_test() {
   let checked = process.new_subject()
   process.spawn(fn() {
@@ -409,7 +409,7 @@ pub fn a_deadline_leaves_the_caller_s_mailbox_empty_test() {
   }
 }
 
-/// O7. Parallel replay's workers die with their caller.
+/// Parallel replay's workers die with their caller.
 pub fn replay_workers_die_with_their_caller_test() {
   let started = process.new_subject()
   let caller =
@@ -431,8 +431,8 @@ pub fn replay_workers_die_with_their_caller_test() {
   )
 }
 
-/// O7. A slow owner is "no answer in time", not "stopped", and
-/// `subscribe` says so instead of returning a dead subscription.
+/// A slow owner is "no answer in time", not "stopped", and `subscribe` says
+/// so instead of returning a dead subscription.
 pub fn a_slow_owner_is_not_a_stopped_one_test() {
   let s = lab.start()
   suspend(store.owner(s))

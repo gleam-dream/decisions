@@ -44,8 +44,8 @@ fn request(w: world.World, desk, key: String) {
   made
 }
 
-/// L1: a validator who opens the same card again, with nothing changed,
-/// gets the same showing back, and the record does not grow.
+/// A validator who opens the same card again, with nothing changed, gets the
+/// same showing back, and the record does not grow.
 pub fn a_card_opened_again_records_one_showing_test() {
   let w = world.new()
   let desk = refund.desk(asking())
@@ -59,8 +59,8 @@ pub fn a_card_opened_again_records_one_showing_test() {
   assert memory.entries(w.db, waiting.id) == entries
 }
 
-/// L1: a released, sampled occurrence is opened only by someone `review`
-/// would admit; the person who asked for it is refused.
+/// A released, sampled occurrence is opened only by someone `review` would
+/// admit; the person who asked for it is refused.
 pub fn only_a_possible_reviewer_opens_a_sampled_release_test() {
   let w = world.new()
   let desk = refund.desk(sampling())
@@ -74,8 +74,7 @@ pub fn only_a_possible_reviewer_opens_a_sampled_release_test() {
     world.in_tx(w, world.open(desk, _, released.id, world.caio))
 }
 
-/// L4: a model that raises with a large reason is recorded with a bounded
-/// one.
+/// A model that raises with a large reason is recorded with a bounded one.
 pub fn a_large_raise_is_recorded_within_a_bound_test() {
   let huge = string.repeat("provider body ", 10_000)
   let raising = model.new(fn(_, _) { panic as huge })

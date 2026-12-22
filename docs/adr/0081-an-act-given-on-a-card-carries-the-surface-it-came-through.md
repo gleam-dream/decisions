@@ -25,13 +25,13 @@ Recorded on 2026-12-02, as ADR-0077 on its branch, and renumbered when the bundl
 
 ## Verification
 
-The tests named without a file are in `test/verdict_surface_test.gleam`; those marked uc22 are in `test/uc22_bundle_policies_test.gleam`. `scripts/test.sh` runs them, and `scripts/test-postgres.sh` the PostgreSQL test.
+The tests named without a file are in `test/verdict_surface_test.gleam`; those marked uc22 are in `test/uc22_bundle_policies_test.gleam`. `scripts/test.sh` runs them.
 
 - **The card.** `a_card_has_no_surface_until_told_test`: none from `open`, kept through `note` and `expand`, and a second `through` replaces the first.
 - **Never empty, never long.** `an_empty_surface_is_no_surface_test`, `a_long_surface_is_cut_test`, `a_malformed_stored_surface_does_not_decode_test` and `a_null_surface_does_not_decode_test`. The fixture `build_a_surface` fails to compile, so a surface is built only through `vocabulary.surface` (`scripts/check_negative.sh`).
 - **Every act.** `a_verdict_records_its_surface_test`, `a_review_records_its_surface_test`, `a_refused_verdict_keeps_its_surface_test` for a refusal at release; in uc22, `a_bundle_verdict_keeps_its_surface_test`, `a_bundle_review_keeps_its_surface_test`, `a_denied_verdict_keeps_its_surface_test` for a policy's deny, `an_approval_a_return_left_denied_keeps_its_surface_test` for the deny of an approval, and `a_hand_over_and_the_delegates_verdict_keep_their_surfaces_test` for the hand-over and the delegate's own verdict. The two bundle tests also show that `preview` through a card with a surface writes nothing.
 - **Sent again.** `a_verdict_sent_again_through_another_surface_keeps_the_first_test`, and in uc22 the hand-over and the refusal sent again in the tests above.
-- **Stored as before.** `a_verdict_without_a_surface_is_stored_as_before_test` and `a_verdict_stored_before_surfaces_reads_without_one_test`; against PostgreSQL, `a_verdict_keeps_its_surface_through_the_store_test` in `integrations/decisions_postgres/test/decisions_postgres/verdict_surface_test.gleam`. That file once showed the released core 0.3.0 reading a row with a `surface` member. It no longer can: the integrations build against this repository's core and ship with it as one release, so the suite has no older core to read with.
+- **Stored as before.** `a_verdict_without_a_surface_is_stored_as_before_test` and `a_verdict_stored_before_surfaces_reads_without_one_test`. A store keeps an entry's text as it is given (`decisions/conformance`), so no store needs a test of its own.
 - **The export.** `the_export_carries_the_surface_test`, and in uc22 `the_export_always_names_the_surface_test`, which asserts the member names of each exported verdict and hand-over.
 - **Usage.** `examples/usage/src/decisions_usage/surface.gleam`, run by `a_verdict_says_what_it_came_through_test`.
 

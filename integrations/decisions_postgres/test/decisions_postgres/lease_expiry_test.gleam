@@ -5,12 +5,10 @@
 //// and `sweep` tells a job a settlement will still decide from one left
 //// for a person.
 ////
-//// `abandoned_test` covers what the settlement decides from an abandoned
-//// job built with `grind/testing.abandoned`. These tests instead run the
-//// real path, so they check what a built value cannot: that the workers
-//// declare their settlement and replay policy, that the replay counts Grind
-//// hands over reach the bound, that Grind applies the decisions, and the
-//// Grind state `sweep` reads.
+//// These tests run the real path, so they check that the workers declare
+//// their settlement and replay policy, that the replay counts Grind hands
+//// over reach the bound, that Grind applies the decisions, and the Grind
+//// state `sweep` reads.
 ////
 //// That is why this module reaches into Grind's tables, deliberately:
 ////
@@ -35,7 +33,9 @@ import gleam/string
 import gleam/time/duration
 import grind
 import grind/admin
-import grind/job.{type State, BusinessFailed, Queued, Scheduled, Uncertain}
+import grind/job.{
+  type State, BusinessFailed, Queued, Scheduled, Succeeded, Uncertain,
+}
 import kit
 import pog
 
@@ -106,6 +106,18 @@ fn job_state(env: kit.Env, job: Int) -> State {
     admin.list(env.jobs, admin.query(limit: 100) |> admin.after(job - 1))
   let assert Ok(found) = list.find(jobs, fn(summary) { summary.id == job })
   found.state
+}
+
+/// Use up the replays the settlement authorises: each settlement replays
+/// the job, and one abandonment holds it uncertain again, since no replay
+/// is left under the abandonment policy.
+fn use_up_authorized_replays(env: kit.Env, job: Int) -> Nil {
+  list.each(kit.int_range(authorized), fn(_) {
+    settle(env)
+    assert replayed(job_state(env, job))
+    abandon(env, job)
+    assert job_state(env, job) == Uncertain
+  })
 }
 
 /// The error a wake-up job ended with.
@@ -206,31 +218,23 @@ fn with_notice(
 pub fn a_wake_up_abandoned_past_the_bound_is_set_aside_test() {
   use env, store, occurrence, job <- with_wake_up
   abandon_for_good(env, job)
-  list.each(kit.int_range(authorized), fn(_) {
-    settle(env)
-    assert replayed(job_state(env, job))
-    // No replay is left under the abandonment policy: one abandonment
-    // holds it uncertain again.
-    abandon(env, job)
-    assert job_state(env, job) == Uncertain
-  })
+  use_up_authorized_replays(env, job)
   settle(env)
   assert job_state(env, job) == BusinessFailed
   let assert #(_, Some(reason)) = wake_row(env, occurrence)
-  assert string.contains(reason, "abandoned")
-  assert string.contains(wake_job_error(env, store, job), "abandoned")
+  // The reason counts both kinds of replay.
+  assert string.contains(
+    reason,
+    "abandoned after 10 replays and 3 authorised replays",
+  )
+  assert wake_job_error(env, store, job) == reason
 }
 
 /// The same bound for a settlement notice.
 pub fn a_notice_abandoned_past_the_bound_is_set_aside_test() {
   use env, _store, occurrence, job <- with_notice
   abandon_for_good(env, job)
-  list.each(kit.int_range(authorized), fn(_) {
-    settle(env)
-    assert job_state(env, job) == Queued
-    abandon(env, job)
-    assert job_state(env, job) == Uncertain
-  })
+  use_up_authorized_replays(env, job)
   settle(env)
   assert job_state(env, job) == BusinessFailed
   let assert #(_, Some(reason)) = notice_row(env, occurrence)
@@ -254,6 +258,58 @@ pub fn a_cancelled_abandoned_wake_up_ends_and_sweep_replaces_it_test() {
   let #(replacement, _) = wake_row(env, occurrence)
   assert replacement != job
   assert job_state(env, replacement) == Scheduled
+}
+
+/// A cancellation requested once the authorised replays are used up ends
+/// the job the same way: the row is not set aside.
+pub fn a_wake_up_cancelled_past_the_bound_stays_pending_test() {
+  use env, store, occurrence, job <- with_wake_up
+  abandon_for_good(env, job)
+  use_up_authorized_replays(env, job)
+  let assert Ok(handle) =
+    grind.bind(env.jobs, decisions_postgres.wake_worker(store, []), job)
+  let assert Ok(grind.AlreadyUncertain) = grind.cancel(env.jobs, handle)
+  settle(env)
+  assert job_state(env, job) == BusinessFailed
+  assert string.contains(wake_job_error(env, store, job), "cancellation")
+  assert wake_row(env, occurrence) == #(job, option.None)
+}
+
+/// A row no longer pending (here: the wake-up was cancelled) leaves
+/// nothing to deliver: the job ends succeeded, as a delivery that finds
+/// nothing pending does.
+pub fn an_abandoned_wake_up_with_nothing_pending_succeeds_test() {
+  use env, store, occurrence, job <- with_wake_up
+  abandon_for_good(env, job)
+  let assert Ok(pog.Returned(count: 1, ..)) =
+    pog.query("DELETE FROM decisions_wakes WHERE occurrence_id = $1")
+    |> pog.parameter(pog.text(occurrence))
+    |> pog.execute(env.db)
+  settle(env)
+  assert job_state(env, job) == Succeeded
+  let assert Ok(handle) =
+    grind.bind(env.jobs, decisions_postgres.wake_worker(store, []), job)
+  assert grind.outcome(env.jobs, handle)
+    == Ok(grind.Succeeded("nothing pending"))
+}
+
+/// A notice already delivered leaves nothing to deliver either.
+pub fn an_abandoned_notice_already_delivered_succeeds_test() {
+  use env, store, occurrence, job <- with_notice
+  abandon_for_good(env, job)
+  let assert Ok(pog.Returned(count: 1, ..)) =
+    pog.query(
+      "UPDATE decisions_settled SET delivered_at = clock_timestamp()
+       WHERE occurrence_id = $1",
+    )
+    |> pog.parameter(pog.text(occurrence))
+    |> pog.execute(env.db)
+  settle(env)
+  assert job_state(env, job) == Succeeded
+  let assert Ok(handle) =
+    grind.bind(env.jobs, decisions_postgres.settlement_worker(store, []), job)
+  assert grind.outcome(env.jobs, handle)
+    == Ok(grind.Succeeded("nothing pending"))
 }
 
 // -- The sweep --------------------------------------------------------------------

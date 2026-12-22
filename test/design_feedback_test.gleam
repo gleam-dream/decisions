@@ -89,8 +89,8 @@ fn decide(db: Memory, desk, id: Key, verdict) {
   memory.transaction(db, world.open_and_decide(desk, _, id, bia, verdict))
 }
 
-/// 1. A recorded refusal, sent again with the same token, appends nothing;
-/// a failed try, settled again with the same attempt, is recorded once.
+/// A recorded refusal, sent again with the same token, appends nothing; a
+/// failed try, settled again with the same attempt, is recorded once.
 pub fn record_refusal_is_safe_to_repeat_test() {
   let db = world.new().db
   let refusing = desk(fn(_, _) { Error(vocabulary.Refuse("closed")) })
@@ -137,7 +137,7 @@ pub fn record_refusal_is_safe_to_repeat_test() {
   let assert [_] = pending.attempts
 }
 
-/// 2. Only a settled occurrence is assessed; rejected and expired ones are.
+/// Only a settled occurrence is assessed; rejected and expired ones are.
 pub fn assess_needs_a_settled_occurrence_test() {
   let db = world.new().db
   let d = desk(ok_tool)
@@ -165,8 +165,8 @@ pub fn assess_needs_a_settled_occurrence_test() {
   assert assess(waiting.id) == Ok(Nil)
 }
 
-/// 3. The recorded tally and the replay judge the same occurrences, so
-/// their agreement figures have one denominator.
+/// The recorded tally and the replay judge the same occurrences, so their
+/// agreement figures have one denominator.
 pub fn tally_and_replay_judge_alike_test() {
   let db = world.new().db
   let d = desk(ok_tool)

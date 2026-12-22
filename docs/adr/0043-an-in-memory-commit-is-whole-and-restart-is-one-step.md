@@ -15,5 +15,5 @@
 
 ## Evidence and history
 
-- Independent review of both adapters, 2026-11-15, findings O1, O2, O7 and O9 (probes PROBE1 and PROBE2). `integrations/decisions_otp/src/decisions_otp/store.gleam`; the stress scenarios "uncommitted writes are invisible" (now also: a commit appears whole) and "wake-ups and notices survive a store restart" (now with commits in flight).
+- Independent review of both adapters, 2026-11-15. `integrations/decisions_otp/src/decisions_otp/store.gleam`; `integrations/decisions_otp/test/review_test.gleam`; the stress scenarios "uncommitted writes are invisible" (now also: a commit appears whole) and "wake-ups and notices survive a store restart" (now with commits in flight).
 - Cost: the in-memory 5 000-holds workload went from about 336 ms to about 690 ms, because readers can no longer see a commit in part (`docs/BENCHMARKS.md`).

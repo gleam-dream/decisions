@@ -17,7 +17,7 @@
 //// | held superseded | a held occurrence whose hold has ended, raced by its wake-up and a superseding event: each trial ends released (the wake-up came first) or superseded with nothing released, never both |
 //// | admissions | eight transactions about one subject, each `happened` then `expect` of its own key, all open before any commits: the subject lock orders them, so exactly one key is left pending, every other key was superseded before it began, and the lock's id holds nothing |
 //// | expect | a key expected with `decisions.expect`, raced by a slow model's recommendation and a superseding event: never a stale occurrence left waiting; the same sequence without `expect` leaves one, which is why the verb exists |
-//// | one key | concurrent `recommend_once` on one key: one occurrence, one effect |
+//// | one key | concurrent `recommend_once` on one key, for twenty keys: one occurrence and one effect each |
 //// | clauses | a load of an absent or present id waits for the transaction that holds it (seen positively: the load returns after the holder is let go); uncommitted writes, wake-ups and notices are invisible, and a commit appears to a racing reader all at once; a process killed inside a transaction or a savepoint leaves nothing and releases its lock; concurrent `happened` and `decide` do not deadlock; wake-ups and notices survive a store restart, and so does every commit acknowledged while four processes commit through the restart; `now` is the wall clock at the moment of the call, so a transaction that stays open sees time move; `schedule` leaves alone a wake-up a delivery already took |
 //// | B1 | a worker killed during the model, and after the commit before acknowledging: one occurrence per trigger |
 //// | B2 | a process killed inside the verdict after the tool wrote: no write, the occurrence still waits, a second verdict succeeds once |
@@ -106,8 +106,7 @@ pub type Target(tx) {
   )
 }
 
-/// How much work each scenario does. `default_load` is the size STRESS.md
-/// states; a slower store may run `light_load`.
+/// How much work each scenario does. A slower store may run `light_load`.
 pub type Load {
   Load(
     /// Trials of A1.
@@ -125,9 +124,7 @@ pub type Load {
   )
 }
 
-/// The load of STRESS.md: A1 with 20 trials, A2 with 200, A3 with 200
-/// trials, A4 with 200 steps per process, B4 with 100 holds and B5 with
-/// 500 triggers.
+/// The load of a full run.
 pub fn default_load() -> Load {
   Load(
     a1_trials: 20,
@@ -1517,23 +1514,31 @@ fn admit(
 
 fn one_key(target: Target(tx), _load: Load) -> Result(Nil, String) {
   let desk = desk(target, point(unique(target, "auto"), None), proceeding())
-  let key = unique(target, "trigger")
-  let results =
-    race(numbers(1, 32), fn(_) {
-      within(target, recommend(
-        desk,
-        _,
-        key,
-        about: ana,
-        output: "done",
-        by: Rules("rules", "1"),
-        score: 1.0,
-      ))
-      |> result.map_error(said)
-      |> result.try(made)
-      |> result.map(fn(found) { found.id })
-    })
-  use ids <- result.try(result.all(results))
+  let keys = list.map(numbers(1, 20), fn(_) { unique(target, "trigger") })
+  use Nil <- result.try(
+    list.try_each(keys, fn(key) {
+      let results =
+        race(numbers(1, 32), fn(_) {
+          within(target, recommend(
+            desk,
+            _,
+            key,
+            about: ana,
+            output: "done",
+            by: Rules("rules", "1"),
+            score: 1.0,
+          ))
+          |> result.map_error(said)
+          |> result.try(made)
+          |> result.map(fn(found) { found.id })
+        })
+      use ids <- result.try(result.all(results))
+      expect(
+        list.unique(ids) == [to_key(key)],
+        "the deliveries saw " <> string.inspect(list.unique(ids)),
+      )
+    }),
+  )
   use rows <- result.try(effects(target, desk))
   use found <- result.try(
     transaction(target, fn(tx) {
@@ -1545,15 +1550,19 @@ fn one_key(target: Target(tx), _load: Load) -> Result(Nil, String) {
     }),
   )
   use Nil <- result.try(expect(
-    list.unique(ids) == [to_key(key)],
-    "the deliveries saw " <> string.inspect(list.unique(ids)),
-  ))
-  use Nil <- result.try(expect(
-    found == [key],
+    list.sort(found, string.compare) == list.sort(keys, string.compare),
     "the store holds " <> string.inspect(found),
   ))
+  // One effect for each key, not two for one key and none for another.
+  use Nil <- result.try(
+    list.try_each(keys, fn(key) {
+      let sent =
+        list.count(rows, fn(row) { string.starts_with(row, decisions_key(key)) })
+      expect(sent == 1, key <> ": " <> int.to_string(sent) <> " effects")
+    }),
+  )
   use Nil <- result.try(expect(
-    list.length(rows) == 1,
+    list.length(rows) == list.length(keys),
     int.to_string(list.length(rows)) <> " effects",
   ))
   invariants(target, [desk])
@@ -3905,7 +3914,7 @@ fn ex_audit(
 type Answer =
   #(String, Result(decisions.Standing(String), String))
 
-/// B2 of round 1: a recommendation that was settled and is not the one on
+/// The tally's `B2`: a recommendation that was settled and is not the one on
 /// the record (lost to a give-up or an abandon before it). always 0.
 fn ex_b2(answers: List(Answer), audited: Audited) -> Int {
   list.count(answers, fn(answer) {
@@ -3927,7 +3936,7 @@ fn the_records(known: occurrence.Occurrence(String), audited: Audited) -> Bool {
   && Some(known.recommendation.output) == audited.output
 }
 
-/// B3 of round 1: a give-up or an abandon that left the key open (a stale
+/// The tally's `B3`: a give-up or an abandon that left the key open (a stale
 /// one dropped). a give-up or an abandon always ends an open key.
 fn ex_b3(answers: List(Answer)) -> Int {
   list.count(answers, fn(answer) {
@@ -4251,8 +4260,8 @@ fn s21_abandon_races_settle(
       Ok(
         list.flatten([
           [fate_name(audited.fate)],
-          // The give-up's Attempt 1 was stale: a failure of 1 came first,
-          // and the give-up still ended the key (round 1's B3 dropped it).
+          // The give-up's Attempt 1 was stale: a failure of 1 came first, and
+          // the give-up still ended the key.
           case fate_cause(audited.fate), gave_up_by_racer {
             Some(ending.GaveUp(_)), False -> ["stale_gave_up_ended_the_key"]
             Some(ending.GaveUp(_)), True -> ["fresh_gave_up_ended_the_key"]

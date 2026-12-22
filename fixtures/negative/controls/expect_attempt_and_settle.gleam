@@ -1,5 +1,5 @@
-// Control for an_expectation_without_a_deadline, expect_without_a_deadline,
-// build_an_expectation, build_an_attempt and renumber_an_attempt: an
+// Control for an_expectation_without_a_deadline,
+// build_an_expectation and build_an_attempt: an
 // expectation with its deadline, the try it gives, its outcome settled and
 // the three standings matched without a catch-all.
 import decisions

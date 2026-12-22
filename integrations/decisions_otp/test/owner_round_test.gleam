@@ -1,6 +1,6 @@
-//// The owner's round: `expect`, a try that abandons or fails and is
-//// delivered again, a failed model with its evidence, and a lone worker
-//// that does not loop on a redelivered trigger.
+//// `expect`, a try that abandons or fails and is delivered again, a failed
+//// model with its evidence, and a lone worker that does not loop on a
+//// redelivered trigger.
 
 import decisions
 import decisions/ending
@@ -182,8 +182,7 @@ pub fn the_runtime_delivers_a_failed_try_again_test() {
   assert store.backlog(s).aside() == Ok([])
 }
 
-/// Issue 02. A failed model's evidence travels to the attempt on the
-/// record.
+/// A failed model's evidence travels to the attempt on the record.
 pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.evidence", None), lab.asking("finance"))
@@ -465,9 +464,9 @@ pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
   assert store.backlog(s).claim_trigger() == Ok(None)
 }
 
-/// Issue 16. One worker, one trigger that keeps ending `Redeliver`: the
-/// other triggers are worked, and the stuck one's deliveries are spaced
-/// by at least two polls.
+/// One worker, one trigger that keeps ending `Redeliver`: the other triggers
+/// are worked, and the stuck one's deliveries are spaced by at least two
+/// polls.
 pub fn a_lone_worker_does_not_loop_on_a_redelivered_trigger_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("owner.lone", None), lab.proceeding())

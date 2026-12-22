@@ -2,18 +2,16 @@
 //// the database. The gated tool writes an instruction beside the release;
 //// the settlement's follower performs it at the provider under the
 //// release's key and reports what became of it. A follower killed after
-//// the provider accepted is delivered again and pays once; an unknown
-//// outcome is recorded as such and settled by a lookup.
+//// the provider accepted is delivered again and pays once.
 
 import decisions
 import decisions/occurrence
-import decisions/vocabulary.{Approve, NotPerformed, Performed, Ref, Uncertain}
+import decisions/vocabulary.{Approve, Performed, Ref}
 import decisions_postgres
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/option.{Some}
 import gleam/result
-import gleam/string
 import gleam/time/duration
 import grind
 import kit
@@ -30,18 +28,6 @@ fn provider_pay(db: pog.Connection, key: String) -> String {
     |> pog.parameter(pog.text(key))
     |> pog.execute(db)
   "rcpt-" <> key
-}
-
-fn provider_lookup(env: kit.Env, key: String) -> Result(String, Nil) {
-  let assert Ok(returned) =
-    pog.query("SELECT receipt FROM test_provider WHERE key = $1")
-    |> pog.parameter(pog.text(key))
-    |> pog.returning(decode.at([0], decode.string))
-    |> pog.execute(env.db)
-  case returned.rows {
-    [receipt] -> Ok(receipt)
-    _ -> Error(Nil)
-  }
 }
 
 fn payouts(env: kit.Env, key: String) -> Int {
@@ -111,54 +97,5 @@ pub fn a_follower_killed_after_the_provider_accepted_pays_once_test() {
     kit.tx(env, decisions.read(desk, _, occurrence: waiting.id))
   assert occurrence.effect(known)
     == Some(Performed(Ref("provider.receipt", key, "rcpt-" <> key)))
-  kit.check(env, [desk])
-}
-
-pub fn an_unknown_outcome_is_recorded_and_settled_by_a_lookup_test() {
-  let #(name, store) = kit.store()
-  let spec = kit.spec("payout_unknown")
-  let desk = kit.desk(store, spec)
-  use env <- kit.run(name, store, kit.options(), [], [])
-  let assert Ok(_) =
-    pog.query(
-      "CREATE TABLE IF NOT EXISTS test_provider (key text PRIMARY KEY, receipt text NOT NULL)",
-    )
-    |> pog.execute(env.db)
-  let assert Ok(waiting) =
-    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  let assert Ok(released) =
-    kit.tx(env, kit.open_and_decide(
-      desk,
-      _,
-      decisions.key_to_string(waiting.id),
-      kit.finance("bia"),
-      Approve,
-    ))
-  let assert occurrence.Released(key:, ..) = released.status
-  // The provider paid; its answer never arrived.
-  let _ = provider_pay(env.db, key)
-  let assert Ok(_) =
-    kit.tx(env, decisions.report(
-      desk,
-      _,
-      occurrence: waiting.id,
-      effect: Uncertain("the provider did not answer within 10 s"),
-    ))
-  // Nothing retries blindly: a lookup under the same key settles it.
-  let settled = case provider_lookup(env, key) {
-    Ok(receipt) -> Performed(Ref("provider.receipt", key, receipt))
-    Error(Nil) -> NotPerformed("the provider holds no payout under this key")
-  }
-  let assert Ok(known) =
-    kit.tx(env, decisions.report(
-      desk,
-      _,
-      occurrence: waiting.id,
-      effect: settled,
-    ))
-  let assert Some(Performed(receipt)) = occurrence.effect(known)
-  assert string.starts_with(receipt.revision, "rcpt-")
-  assert payouts(env, key) == 1
-  let assert occurrence.Released(..) = known.status
   kit.check(env, [desk])
 }

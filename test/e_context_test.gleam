@@ -32,8 +32,8 @@ type Brief {
   Brief(request: String, standing: String)
 }
 
-/// F3. The one function that reads the context. The model, the card, the
-/// export and a replay all get their `Brief` from it.
+/// The one function that reads the context. The model, the card, the export
+/// and a replay all get their `Brief` from it.
 fn reader() -> Reader(Brief) {
   fn(manifest: Manifest, sources: Sources) {
     case manifest.refs {
@@ -162,7 +162,6 @@ fn latest(ref: Ref) -> String {
   }
 }
 
-/// E1 and F3.
 pub fn the_card_shows_what_the_model_read_after_the_world_has_changed_test() {
   let w = world.new()
   let waiting = recommended(w)
@@ -218,8 +217,8 @@ pub fn the_card_shows_what_the_model_read_after_the_world_has_changed_test() {
     )
 }
 
-/// E2. The card as a document, read by a client that has none of the
-/// point's code.
+/// The card as a document, read by a client that has none of the point's
+/// code.
 pub fn the_card_crosses_a_boundary_as_json_test() {
   let w = world.new()
   let waiting = recommended(w)
@@ -283,8 +282,8 @@ pub fn the_card_crosses_a_boundary_as_json_test() {
     )
 }
 
-/// E3 and E4. What the validator did is on the record, and so is the view
-/// her verdict was given on.
+/// What the validator did is on the record, and so is the view her verdict
+/// was given on.
 pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
   let w = world.new()
   let waiting = recommended(w)
@@ -344,8 +343,8 @@ pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
     })
   assert world.all(w.db, "codes") == ["17.01"]
 
-  // E4. The verdict names the showing it was given on, and that showing
-  // records which inputs had already changed.
+  // The verdict names the showing it was given on, and that showing records
+  // which inputs had already changed.
   assert occurrence.seen(decided) == [#("bia", ticket.seen)]
   let assert Ok(showing) =
     list.find(decided.entries, fn(entry) { entry.seq == ticket.seen })
@@ -358,8 +357,8 @@ pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
     })
     == Error(decisions.NeverShown)
 
-  // E3. Replay the same model twice: on what the model had, and on what
-  // Bia had. Only the second agrees with her.
+  // Replay the same model twice: on what the model had, and on what Bia had.
+  // Only the second agrees with her.
   let archive =
     Archive(
       render: fn(_) { Ok("code") },

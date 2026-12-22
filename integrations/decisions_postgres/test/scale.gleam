@@ -1,7 +1,7 @@
-//// The scale run: H1 to H6 of STRESS.md against a real PostgreSQL, the
-//// savepoint's cost and the NOTIFY latency. Not part of `gleam test`; run
-//// it with `bash scripts/test-postgres.sh scale` from the repository root.
-//// It prints one line per measurement.
+//// The scale run: H1 to H6 (`decisions_otp/scale`) against a real
+//// PostgreSQL, the savepoint's cost and the NOTIFY latency. Not part of
+//// `gleam test`; run it with `bash scripts/test-postgres.sh scale` from the
+//// repository root. It prints one line per measurement.
 
 import decisions.{type Desk, type Ordinary}
 import decisions/store

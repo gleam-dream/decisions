@@ -1,4 +1,4 @@
-//// Policy behaviours that changed after 0.1, pinned.
+//// Policy behaviours that are easy to change by accident, pinned.
 
 import decisions/fact
 import decisions/policy.{All, AnyoneHolding, Ask, Never, Proceed, When}

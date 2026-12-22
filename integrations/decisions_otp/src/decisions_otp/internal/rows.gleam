@@ -46,13 +46,6 @@ pub type Key {
   ExpectKey(point: String, order: #(Int, String))
 }
 
-/// Where a settlement notice stands.
-pub type NoticeState {
-  NoticePending
-  NoticeDelivered
-  NoticeSetAside(reason: String)
-}
-
 /// What a job set aside was.
 pub type AsideJob {
   AsideWake(point: String, occurrence: String, at: Int)
@@ -66,7 +59,7 @@ pub type Row {
   HeadRow(head: Head, last: Int, released: Bool)
   /// `not_before`: milliseconds before which a failed one is not due.
   WakeRow(attempts: Int, not_before: Int)
-  NoticeRow(notice: Notice, state: NoticeState, attempts: Int, not_before: Int)
+  NoticeRow(notice: Notice, attempts: Int)
   /// `not_before`: milliseconds before which a failed one is not due.
   PendingRow(not_before: Int)
   TriggerRow(
@@ -120,21 +113,13 @@ pub fn read_committed(table: Table, key: Key) -> Result(Row, Nil)
 @external(erlang, "decisions_otp_ffi", "scan")
 pub fn scan(table: Table, buffer: Buffer, probe: Key) -> List(#(Key, Row))
 
-@external(erlang, "decisions_otp_ffi", "scan_committed")
-pub fn scan_committed(table: Table, probe: Key) -> List(#(Key, Row))
-
 /// Rows whose key has `probe`'s tag, in key order.
 @external(erlang, "decisions_otp_ffi", "scan_kind")
 pub fn scan_kind(table: Table, buffer: Buffer, probe: Key) -> List(#(Key, Row))
 
-/// Committed rows whose key has `probe`'s tag, at most `limit` of them
-/// when `limit` is positive.
+/// Committed rows whose key has `probe`'s tag.
 @external(erlang, "decisions_otp_ffi", "scan_kind_committed")
-pub fn scan_kind_committed(
-  table: Table,
-  probe: Key,
-  limit: Int,
-) -> List(#(Key, Row))
+pub fn scan_kind_committed(table: Table, probe: Key) -> List(#(Key, Row))
 
 /// The keys of up to `limit` committed `WakeAtKey` rows due at `now`, the
 /// soonest first. It walks the ordered table from the first such key, so
@@ -176,13 +161,10 @@ pub fn pending_due(table: Table, now: Int, limit: Int) -> List(#(Key, Row))
 @external(erlang, "decisions_otp_ffi", "stable")
 pub fn stable(table: Table, read: fn() -> a) -> Result(a, Nil)
 
-/// Make the commit version odd before a commit is applied and even after.
+/// Make the commit version, twice the number of commits applied, odd
+/// before a commit is applied and even after.
 @external(erlang, "decisions_otp_ffi", "bump_version")
 pub fn bump_version(table: Table) -> Int
-
-/// The commit version: twice the number of commits applied.
-@external(erlang, "decisions_otp_ffi", "version")
-pub fn version(table: Table) -> Int
 
 /// The store's clock in milliseconds, from its counters.
 pub fn clock_ms(counters: Table) -> Int {

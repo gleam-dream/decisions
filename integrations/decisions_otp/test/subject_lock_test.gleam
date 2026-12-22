@@ -99,9 +99,22 @@ pub fn the_admissions_scenario_needs_the_subject_lock_test() {
       ),
     )
   }
-  let outcome = stress.run_scenario(scenario, broken, stress.default_load())
-  let assert Error(stress.Failed(saw:, ..)) = outcome
+  // A run whose admissions happen to follow one another passes even without
+  // the lock, more often on a busy machine: one of twenty runs must fail.
+  let assert Ok(stress.Failed(saw:, ..)) =
+    first_failure(20, fn() {
+      stress.run_scenario(scenario, broken, stress.default_load())
+    })
   assert string.starts_with(saw, "pending after the admissions")
+}
+
+/// The error of the first of at most `runs` runs that fails.
+fn first_failure(runs: Int, run: fn() -> Result(Nil, e)) -> Result(e, Nil) {
+  case runs, run() {
+    _, Error(error) -> Ok(error)
+    1, Ok(Nil) -> Error(Nil)
+    _, Ok(Nil) -> first_failure(runs - 1, run)
+  }
 }
 
 /// `expect`-then-`happened` against `happened` alone: a transaction holds

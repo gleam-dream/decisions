@@ -48,12 +48,16 @@
 //// classifies by the same `handling` with the same default of 20
 //// attempts, and times its retries with Grind; see its README.
 ////
-//// | `handling` | Example | What the runtime does |
-//// | --- | --- | --- |
-//// | `Redeliver` | `DeskRefused(StoreFailed(Contended(..)))` or `StoreFailed(Unavailable(..))`; a failed backlog call or commit, or a commit whose outcome is unknown | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0 |
-//// | `Backoff` | `ApplicationFailed(reason)` or a handler that raises; `DeskRefused` of `StoreFailed(Conflict(..))`, `NoPolicy`, `ConsultFailed` (such as a policy step that consults a point the desk has no handler for), `ToolUnsure` or `NotExpected` (a try before its expectation committed) | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
-//// | `SetAside` | `DeskRefused` of `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable` or `KeyTaken` | sets the job aside at once |
-//// | `Drop` | `DeskRefused(UnknownOccurrence)`, `NotAwaiting` and every other refusal | removes the job as done; reported by `[decisions, job, dropped]` |
+//// `decisions.handling` and `decisions.disposition` say which failure is
+//// which; a failed backlog call or commit is a `Redeliver`, and a handler
+//// that raises a `Backoff`.
+////
+//// | `handling` | What the runtime does |
+//// | --- | --- |
+//// | `Redeliver` | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0 |
+//// | `Backoff` | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
+//// | `SetAside` | sets the job aside at once |
+//// | `Drop` | removes the job as done; reported by `[decisions, job, dropped]` |
 ////
 //// A job set aside leaves its queue and stays readable
 //// (`decisions_otp/backlog.Backlog.aside`); `[decisions, job, set_aside]`
@@ -601,15 +605,12 @@ fn deliver_batch(
 
 // -- Why a delivery did not commit -----------------------------------------------------
 
-/// Why one delivery rolled back, and what that means for the job.
 /// Why a delivery rolled back, as what to do with its job and the reason
 /// to report. The action is `decisions.handling`'s, and nothing else's.
 type Fault {
   Fault(handling: decisions.Handling, reason: String)
 }
 
-/// The one rule both runtimes follow: `decisions.handling` decides; this
-/// only adds the text for the report.
 /// A handler that raised failed as the application's own work does.
 fn raised(crash: Crash) -> Fault {
   from_handler(decisions.ApplicationFailed("raised: " <> string.inspect(crash)))

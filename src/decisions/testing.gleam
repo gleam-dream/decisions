@@ -16,12 +16,11 @@
 //// | I8 | The head equals the head the record implies (`occurrence.head`), field by field |
 //// | I9 | A record not begun holds no more failed attempts than its tries, and one that holds as many has ended given up with the last one's failure (ADR 0100) |
 ////
-//// I4 differs from STRESS.md's "one deciding verdict per validator per
-//// occurrence" on purpose. A correction replaces the output that stands,
-//// and four eyes then needs fresh approvals of the new output, possibly
-//// from someone who approved the old one; so the rule is one verdict per
-//// validator for each output that stands, and a correction starts a new
-//// round that its author belongs to.
+//// I4 counts verdicts for each output that stands. A correction replaces the
+//// output that stands, and four eyes then needs fresh approvals of the new
+//// output, possibly from someone who approved the old one; so the rule is
+//// one verdict per validator for each output that stands, and a correction
+//// starts a new round that its author belongs to.
 ////
 //// A record that has not begun (expected, perhaps with failed attempts)
 //// needs a wake-up at its own deadline

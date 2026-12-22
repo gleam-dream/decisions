@@ -1,11 +1,9 @@
-//// The owner's round against the database: a held occurrence superseded
-//// releases nothing and its later wake-up does nothing; an expected key
-//// superseded before its recommendation is refused at its try
-//// and nothing is written; `expect` commits with the application's own
-//// row and job; pending records are found by one query and kept out of
-//// every validator's queue; a follower that meets `EndedBefore(Superseded)` ends
-//// its job as done; and `refusing` joins a PostgreSQL transaction to a
-//// verb-shaped helper.
+//// Against the database: a held occurrence superseded releases nothing and
+//// its later wake-up does nothing; an expected key superseded before its
+//// recommendation is refused at its try and nothing is written; `expect`
+//// commits with the application's own row and job; pending records are found
+//// by one query and kept out of every validator's queue; and a follower that
+//// meets `EndedBefore(Superseded)` ends its job as done.
 
 import decisions
 import decisions/ending
@@ -286,53 +284,6 @@ pub fn a_follower_that_meets_superseded_before_ends_done_test() {
     decode.bool,
   )
   kit.check(env, [desk, next_desk])
-}
-
-/// Issue 03: `refusing` is `transaction` in the shape of a verb. A refusal
-/// comes back as it is; a failure of the transaction keeps its
-/// classification.
-pub fn refusing_keeps_refusals_and_store_classifications_test() {
-  let #(name, store) = kit.store()
-  // The store's own lock timeout, short, ends the wait below.
-  let store =
-    decisions_postgres.with_lock_timeout(store, Some(kit.lock_timeout(50)))
-  let spec = kit.spec("refusing")
-  let desk = kit.desk(store, spec)
-  use env <- kit.run(name, store, kit.options(), [], [])
-  let assert Error(decisions.UnknownOccurrence) =
-    decisions_postgres.refusing(env.pool, decisions.read(
-      desk,
-      _,
-      occurrence: kit.key_of(kit.tag("absent")),
-    ))
-  let assert Ok(made) =
-    decisions_postgres.refusing(env.pool, kit.recommend(
-      desk,
-      _,
-      kit.proposal(spec.name, kit.ana),
-    ))
-  // A lock held elsewhere, and a lock timeout: contention, kept as such.
-  let port = decisions_postgres.port(store)
-  let holder = process.new_subject()
-  process.spawn_unlinked(fn() {
-    let _ =
-      decisions_postgres.transaction(env.pool, fn(tx) {
-        let _ = port.load(tx, made.id)
-        let release = process.new_subject()
-        process.send(holder, release)
-        let _ = process.receive(release, 10_000)
-        Ok(Nil)
-      })
-      |> result.map_error(fn(_: decisions_postgres.Failure) { Nil })
-    Nil
-  })
-  let assert Ok(release) = process.receive(holder, 5000)
-  let assert Error(decisions.StoreFailed(store.Contended(detail))) =
-    decisions_postgres.refusing(env.pool, fn(tx) {
-      decisions.read(desk, tx, occurrence: made.id)
-    })
-  assert string.contains(detail, "55P03")
-  process.send(release, Nil)
 }
 
 /// A record superseded before it began still settles, so its point's

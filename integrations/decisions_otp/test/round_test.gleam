@@ -1,4 +1,4 @@
-//// What three applications asked of the package: one test per item.
+//// What applications need of the package.
 
 import decisions
 import decisions/model
@@ -50,9 +50,9 @@ fn recommend(s: store.Store, desk, key: String) -> Nil {
   Nil
 }
 
-/// Item 1. A desk refusal that is transient is retried without counting;
-/// an application failure is counted, waits out its backoff, and is set
-/// aside when it keeps failing.
+/// A desk refusal that is transient is retried without counting; an
+/// application failure is counted, waits out its backoff, and is set aside
+/// when it keeps failing.
 pub fn a_handler_failure_is_acted_on_by_kind_test() {
   lab.quiet()
   let assert Ok(s) =
@@ -123,8 +123,7 @@ pub fn a_handler_failure_is_acted_on_by_kind_test() {
     store.backlog(s).aside()
 }
 
-/// Item 2. A point's occurrences, and those settled since a time, in
-/// pages.
+/// A point's occurrences, and those settled since a time, in pages.
 pub fn occurrences_are_read_in_pages_test() {
   let s = lab.start()
   let automatic = lab.desk(lab.point("item2.auto", None), lab.proceeding())
@@ -192,7 +191,7 @@ fn pad(n: Int) -> String {
   }
 }
 
-/// Item 4. The runtime's events carry its name.
+/// The runtime's events carry its name.
 pub fn events_carry_the_runtime_s_name_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("item4.auto", None), lab.proceeding())
@@ -231,8 +230,8 @@ fn wait_for(
   }
 }
 
-/// Item 5. The store as a child of the application's tree, reached by
-/// name. Its exit restarts an empty store, and a fresh handle reaches it.
+/// The store as a child of the application's tree, reached by name. Its exit
+/// restarts an empty store, and a fresh handle reaches it.
 pub fn the_store_is_a_supervised_child_test() {
   lab.quiet()
   let name = store.new_name("item5_store")
@@ -264,8 +263,8 @@ pub fn the_store_is_a_supervised_child_test() {
   lab.stop_runtime(tree)
 }
 
-/// Item 6. The application pauses and resumes its runtime through a
-/// control, and finds its children without knowing their numbers.
+/// The application pauses and resumes its runtime through a control, and
+/// finds its children without knowing their numbers.
 pub fn the_runtime_is_paused_and_resumed_through_its_control_test() {
   let s = lab.start()
   let desk = lab.desk(lab.point("item6.auto", None), lab.proceeding())
@@ -317,7 +316,7 @@ pub fn the_runtime_is_paused_and_resumed_through_its_control_test() {
   lab.stop_runtime(tree)
 }
 
-/// Item 7. A model's process dies with its caller.
+/// A model's process dies with its caller.
 pub fn an_isolated_model_dies_with_its_caller_test() {
   let started = process.new_subject()
   let hangs =
@@ -339,8 +338,8 @@ pub fn an_isolated_model_dies_with_its_caller_test() {
   assert lab.wait_until(fn() { !process.is_alive(model_pid) }, within: 1000)
 }
 
-/// Item 9. A subscriber that dropped hints is told so, even when nothing
-/// changes after.
+/// A subscriber that dropped hints is told so, even when nothing changes
+/// after.
 pub fn missed_hints_are_reported_without_another_change_test() {
   lab.quiet()
   let assert Ok(s) = store.start(store.Config(..lab.config(), hint_capacity: 2))
@@ -366,8 +365,8 @@ pub fn missed_hints_are_reported_without_another_change_test() {
   lab.kill(subscriber)
 }
 
-/// Item 10. A trigger is handed out once when nothing fails: 300
-/// triggers, eight workers, 300 deliveries and 300 `trigger_worked`.
+/// A trigger is handed out once when nothing fails: 300 triggers, eight
+/// workers, 300 deliveries and 300 `trigger_worked`.
 pub fn a_trigger_is_worked_once_test() {
   let s = lab.start()
   let counter = lab.start()
@@ -417,7 +416,7 @@ fn collect(
   }
 }
 
-/// Item 11. The review queue is indexed and has a topic.
+/// The review queue is indexed and has a topic.
 pub fn the_review_queue_has_a_topic_and_an_index_test() {
   let s = lab.start()
   // Proceed and sample every one.
