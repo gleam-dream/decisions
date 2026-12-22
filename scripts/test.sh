@@ -21,6 +21,11 @@ native_output="$(mktemp -d)"
 trap 'rm -rf "$native_output"' EXIT
 
 for package in . examples/usage integrations/decisions_otp integrations/decisions_fabric integrations/decisions_postgres; do
+  # Without its own manifest, gleam would build the root package here instead.
+  if [[ ! -f "$package/gleam.toml" ]]; then
+    echo "FAIL: missing $package/gleam.toml" >&2
+    exit 1
+  fi
   echo "== $package =="
   (
     cd "$package"
