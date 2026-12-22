@@ -379,7 +379,7 @@ adapters compared", in the runtime context of the
 From the repository root, in the dev shell:
 
 ```sh
-nix develop path:/code/gleam-dream/decisions --no-update-lock-file --command bash scripts/test-postgres.sh
+nix develop --command bash scripts/test-postgres.sh
 ```
 
 The script starts a throwaway PostgreSQL 16 cluster, sets
@@ -397,12 +397,12 @@ runtime and its pool and opens a new pool over the same schema; it does not
 restart PostgreSQL. The scenarios at their default load:
 
 ```sh
-nix develop path:/code/gleam-dream/decisions --no-update-lock-file --command bash scripts/test-postgres.sh stress
+nix develop --command bash scripts/test-postgres.sh stress
 ```
 
 The scale run is the same script with one argument; its results are in
 [BENCHMARKS.md](https://github.com/gleam-dream/decisions/blob/main/docs/BENCHMARKS.md):
 
 ```sh
-nix develop path:/code/gleam-dream/decisions --no-update-lock-file --command bash scripts/test-postgres.sh scale
+nix develop --command bash scripts/test-postgres.sh scale
 ```

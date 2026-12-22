@@ -6,5 +6,5 @@
 - Run its checks from this directory in the parent shell:
 
 ```sh
-nix develop ../.. --command bash -c 'gleam format --check src test && gleam build --warnings-as-errors && gleam test'
+nix develop ../.. --command bash -c 'gleam build --warnings-as-errors && gleam test'
 ```

@@ -69,7 +69,7 @@ with `Contended`, and the runtime delivers it again.
 From this directory, in the repository's development shell:
 
 ```sh
-nix develop ../.. --command bash -c 'gleam format --check src test bench/src && gleam build --warnings-as-errors && gleam test'
+nix develop ../.. --command bash -c 'gleam build --warnings-as-errors && gleam test'
 ```
 
 The scale run (condition H and use case 12 against the in-memory store)

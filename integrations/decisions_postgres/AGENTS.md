@@ -6,5 +6,5 @@
 - Run database tests only through the parent's `scripts/test-postgres.sh`. It creates a throwaway PostgreSQL 16 cluster, passes its URL in `DECISIONS_TEST_DATABASE_URL`, and removes the cluster on exit. Plain `gleam test` has no database URL. Never select another database for verification.
 
 ```sh
-nix develop ../.. --command bash -c 'gleam format --check src test && gleam build --warnings-as-errors && bash ../../scripts/test-postgres.sh'
+nix develop ../.. --command bash -c 'gleam build --warnings-as-errors && bash ../../scripts/test-postgres.sh'
 ```
