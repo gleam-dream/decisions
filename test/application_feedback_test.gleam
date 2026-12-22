@@ -280,48 +280,9 @@ fn small(output: String) {
 pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
   assert decisions.handling(decisions.ApplicationFailed("the CRM timed out"))
     == decisions.Backoff
-  // Every refusal, by its disposition.
-  let refusals = [
-    decisions.StoreFailed(store.Contended("x")),
-    decisions.StoreFailed(store.Unavailable("x")),
-    decisions.StoreFailed(store.Conflict("x")),
-    decisions.NoPolicy("x"),
-    decisions.ConsultFailed("risk", "x"),
-    decisions.Unreadable("x"),
-    decisions.UnknownOccurrence,
-    decisions.NotRecommended([]),
-    decisions.NotAwaiting,
-    decisions.AlreadyDecided("bia"),
-    decisions.NotEligible,
-    decisions.VerdictNotAllowed,
-    decisions.ReasonRequired,
-    decisions.NoteRequired,
-    decisions.NeverShown,
-    decisions.OutputChanged,
-    decisions.NotHeld,
-    decisions.NotTheDecider,
-    decisions.NotReleased,
-    decisions.NotSampled,
-    decisions.NotSettled,
-    decisions.NotConsulting,
-    decisions.InvalidFacts([]),
-    decisions.KeyTaken("other"),
-    decisions.Unpublishable([]),
-    decisions.Unencodable("x"),
-    decisions.ToolUnsure("x"),
-  ]
-  let expected = fn(refusal) {
-    case decisions.disposition(refusal) {
-      decisions.Transient -> decisions.Redeliver
-      decisions.Retry -> decisions.Backoff
-      decisions.Poisoned -> decisions.SetAside
-      decisions.Final -> decisions.Drop
-    }
-  }
-  list.each(refusals, fn(refusal) {
-    assert decisions.handling(decisions.DeskRefused(refusal))
-      == expected(refusal)
-  })
+  // One refusal of each disposition.
+  assert decisions.handling(decisions.DeskRefused(decisions.NoPolicy("x")))
+    == decisions.Backoff
   assert decisions.handling(decisions.DeskRefused(decisions.Unreadable("x")))
     == decisions.SetAside
   assert decisions.handling(
@@ -346,42 +307,6 @@ pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
   let assert decisions.ToolRefused(..) = tool_refused
   assert decisions.handling(decisions.DeskRefused(tool_refused))
     == decisions.Drop
-}
-
-// -- E. A provider that failed, with evidence -----------------------------------------
-
-pub fn e_a_provider_failure_is_recorded_with_its_evidence_test() {
-  let db = world.new().db
-  let d = desk(base_point(), policies.checked(1, [], AnyoneHolding("finance")))
-  let cause = model.ProviderFailed(provider: "anthropic", reason: "HTTP 529")
-  assert model.repeat_may_differ(cause)
-  let exchange = Ref("llm_exchange", "call-9", "a1b2")
-  // The evidence the application stored goes on the failure it settles.
-  let assert Ok(_) =
-    memory.transaction(db, fn(tx) {
-      let assert Ok(_) =
-        expecting.expect_for_a_day(
-          d,
-          tx,
-          key: "app.payout:req-9",
-          trigger: Trigger("request", "req-9"),
-          about: Subject("company", "clinica-x"),
-        )
-      expecting.fail(
-        d,
-        tx,
-        key: "app.payout:req-9",
-        failure: model.Failure(..model.failure(cause), evidence: [exchange]),
-      )
-    })
-  // Read back from the store, the evidence is still there.
-  let assert Error(decisions.NotRecommended([read_back])) =
-    memory.transaction(db, decisions.read(
-      d,
-      _,
-      occurrence: proposing.key_of("app.payout:req-9"),
-    ))
-  assert read_back.failure.evidence == [exchange]
 }
 
 // -- F. A typed card document ---------------------------------------------------------

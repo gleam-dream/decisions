@@ -1264,8 +1264,12 @@ pub fn a_bundle_that_lapsed_before_a_return_expires_at_its_wake_up_test() {
     world.read(w, d, proposing.key_of("order-114")).status,
   )
   wake_bundle(w, d, "order-114")
-  assert world.read(w, d, proposing.key_of("order-114")).status
-    == occurrence.Expired(ending.DeadlinePassed)
+  let lapsed = world.read(w, d, proposing.key_of("order-114"))
+  assert lapsed.status == occurrence.Expired(ending.DeadlinePassed)
+  assert kinds(lapsed)
+    == ["expected", "recommended", "policy_applied", "returned", "expired"]
+  assert learning.escalations([lapsed])
+    == [#("invoice-review", learning.Escalations(1, 0, 0, 0, 1, 0, 0))]
   assert world.all(w.db, "sent") == []
 }
 
@@ -1369,6 +1373,7 @@ pub fn a_deny_after_a_return_is_recorded_and_sends_the_bundle_back_test() {
   wake_bundle(w, d, "order-119")
   let back = world.read(w, d, proposing.key_of("order-119"))
   assert back.status == occurrence.Awaiting(AnyoneHolding("ops"))
+  assert back.later == []
   let assert Ok(last) = list.last(back.entries)
   let assert entry.PolicyApplied(
     outcome: Deny(Reason("too small", None)),
@@ -1529,51 +1534,6 @@ pub fn an_item_whose_name_holds_a_slash_returns_test() {
     testing.audit_record(d),
     testing.audit_record(review_desk(True)),
   ])
-}
-
-pub fn a_deny_after_a_return_ends_the_timeline_test() {
-  let w = world.new()
-  let d = order_desk_with(False, True)
-  let _ = recommend(w, d, "order-124", order_77())
-  let c = card(w, d, "order-124", ana)
-  let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
-      d,
-      _,
-      c,
-      decisions.judging(c)
-        |> bundle.keep(named("followup"), reason: None)
-        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
-    ))
-  let assert Ok(_) =
-    review_by_bo(
-      w,
-      review_desk_with(False, True),
-      "order-124/invoice/1",
-      Correct(IssueInvoice(100), Reason("goodwill", None)),
-    )
-  wake_bundle(w, d, "order-124")
-  let back = world.read(w, d, proposing.key_of("order-124"))
-  assert back.later == []
-}
-
-pub fn a_return_to_a_lapsed_bundle_is_kept_on_the_record_test() {
-  let w = world.new()
-  let d = order_desk(True)
-  let _ = recommend(w, d, "order-125", order_77())
-  world.at(w, duration.hours(73))
-  let assert Ok(_) =
-    world.in_tx(w, decisions.wake(
-      review_desk(True),
-      _,
-      occurrence: proposing.key_of("order-125/invoice/1"),
-    ))
-  wake_bundle(w, d, "order-125")
-  let lapsed = world.read(w, d, proposing.key_of("order-125"))
-  assert kinds(lapsed)
-    == ["expected", "recommended", "policy_applied", "returned", "expired"]
-  assert learning.escalations([lapsed])
-    == [#("invoice-review", learning.Escalations(1, 0, 0, 0, 1, 0, 0))]
 }
 
 /// A judgment holds what the operator did and the showing it answers: it is

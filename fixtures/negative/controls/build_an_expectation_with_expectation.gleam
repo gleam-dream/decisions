@@ -1,4 +1,4 @@
-// Control for build_an_expectation, expect_without_a_deadline,
+// Control for build_an_expectation,
 // an_expectation_without_tries and an_int_for_tries: tries made by
 // `decisions.tries`, and an expectation with its deadline and its tries.
 import decisions

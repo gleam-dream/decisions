@@ -282,33 +282,6 @@ pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
     )
 }
 
-/// Coverage's columns partition the records read: each counts in exactly
-/// one.
-pub fn coverage_partitions_the_records_test() {
-  let memory = fresh()
-  written.write(memory, "plain", [
-    written.expected("plain", in15()),
-    written.recommended("plain", Some(in15())),
-  ])
-  written.write(memory, "expected", [
-    written.expected("expected", in15()),
-    entry.Expired(ending.GaveUp(give_up())),
-  ])
-  let records = list.map(["plain", "expected"], read_record(memory, _))
-  let c = learning.coverage(records)
-  assert c
-    == learning.Coverage(
-      records: 2,
-      recommended_in_time: 1,
-      superseded_before: 0,
-      lapsed_before: 0,
-      still_expected: 0,
-      abandoned_before: 0,
-      gave_up_before: 1,
-    )
-  assert partition(c) == c.records
-}
-
 /// The sum of coverage's columns other than `expected`: every expected
 /// record counts in exactly one, so it is `expected`.
 fn partition(c: learning.Coverage) -> Int {

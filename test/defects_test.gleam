@@ -453,6 +453,7 @@ pub fn failures_say_whether_a_retry_can_help_test() {
   assert model.repeat_may_differ(model.Deadline(duration.seconds(30)))
   assert model.repeat_may_differ(model.Undecodable("x"))
   assert model.repeat_may_differ(model.ReadFailed("balance", "x", "timeout"))
+  assert model.repeat_may_differ(model.ProviderFailed("x", "y"))
   assert !model.repeat_may_differ(model.Declined("no stage answered"))
   assert !model.repeat_may_differ(model.NotRecorded("balance", "x"))
   let empty = model.cascade([])

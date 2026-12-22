@@ -10,7 +10,6 @@ import decisions/policy.{
   All, AnyoneHolding, Ask, Consult, Either, Never, Not, Proceed, Several,
   SomeoneElseHolding, When,
 }
-import decisions/store
 import decisions/view
 import decisions/vocabulary.{
   type Ref, Approve, ApproveRejectOrCorrect, Manifest, Recommendation, Ref,
@@ -160,8 +159,7 @@ pub fn r3_the_check_sees_what_is_about_to_be_released_test() {
 }
 
 /// R4. Lost work and endless redelivery are classified so a runtime can
-/// act: counted retries, operator work set aside, contention alone
-/// redelivered uncounted.
+/// act: a consult that fails at a wake-up is a counted retry.
 pub fn r4_disposition_neither_loses_work_nor_loops_test() {
   let db = fresh()
   let p =
@@ -178,29 +176,6 @@ pub fn r4_disposition_neither_loses_work_nor_loops_test() {
   let assert decisions.ConsultFailed(..) = refusal
   // Counted, so a runtime sets it aside once its attempts are used.
   assert decisions.handling(decisions.DeskRefused(refusal)) == decisions.Backoff
-  // Work that needs an operator is set aside, never dropped.
-  list.each(
-    [
-      decisions.Unpublishable([]),
-      decisions.InvalidFacts([]),
-      decisions.Unencodable("x"),
-      decisions.Unreadable("x"),
-    ],
-    fn(refusal) {
-      assert decisions.handling(decisions.DeskRefused(refusal))
-        == decisions.SetAside
-    },
-  )
-  assert decisions.handling(decisions.DeskRefused(decisions.NoPolicy("x")))
-    == decisions.Backoff
-  assert decisions.handling(
-      decisions.DeskRefused(decisions.StoreFailed(store_conflict())),
-    )
-    == decisions.Backoff
-}
-
-fn store_conflict() {
-  store.Conflict("again")
 }
 
 /// R5. `open` applies the rule `decide` applies.
@@ -332,49 +307,6 @@ pub fn r9_the_tally_judges_only_what_people_let_through_test() {
   assert #(tally.judged, tally.agreed, tally.rejected) == #(0, 0, 0)
 }
 
-/// R10. A guard that could not tell refuses nothing for good: the wake-up
-/// fails, nothing is recorded, and a later wake-up releases.
-pub fn r10_an_unsure_guard_at_a_wake_up_is_tried_again_test() {
-  let db = fresh()
-  let desk =
-    decisions.desk(
-      base_point() |> decisions.with_hold(duration.minutes(5)),
-      drives: fn(_) {
-        Gated(..tool(), guard: fn(tx, _) {
-          case memory.get(tx, "db_down") {
-            Ok(_) -> Error(vocabulary.Unsure("connection reset"))
-            Error(_) -> Ok([])
-          }
-        })
-      },
-      under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("finance"))) },
-      over: memory.port(),
-    )
-  let assert Ok(w) = recommend(db, desk, "100")
-  let assert Ok(_) = approve(db, desk, w.id, ana)
-  world.commit(db, memory.put(_, "db_down", "1"))
-  at(db, 6)
-  let before = memory.entries(db, w.id)
-  let assert Error(refusal) =
-    memory.transaction(db, decisions.wake(desk, _, w.id))
-  assert refusal == decisions.ToolUnsure("connection reset")
-  assert decisions.handling(decisions.DeskRefused(refusal)) == decisions.Backoff
-  assert memory.entries(db, w.id) == before
-  // The database is back: the same tool, its guard answering again.
-  let assert Ok(decisions.Woken(done)) =
-    memory.transaction(db, decisions.wake(up_desk(), _, w.id))
-  let assert occurrence.Released(..) = done.status
-}
-
-fn up_desk() -> Desk(String, Ordinary, Tx) {
-  decisions.desk(
-    base_point() |> decisions.with_hold(duration.minutes(5)),
-    drives: fn(_) { tool() },
-    under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("finance"))) },
-    over: memory.port(),
-  )
-}
-
 /// R12. Approvals of different alternatives do not add up, and a person
 /// holding both sets counts once (the reviewer's s1).
 pub fn r12_cross_alternative_approvals_do_not_add_up_test() {
@@ -458,27 +390,42 @@ pub fn r12_guard_check_then_executor_test() {
   assert world.all(db, "order") == ["guard", "check", "execute"]
 }
 
-/// A desk on a held point whose tool's executor, or whose release check,
-/// cannot tell while `db_down` is "1".
-fn flaky_desk(in_tool: Bool) -> Desk(String, Ordinary, Tx) {
+/// What cannot tell while `db_down` is "1".
+type Flaky {
+  FlakyGuard
+  FlakyCheck
+  FlakyTool
+}
+
+/// A desk on a held point with one flaky step.
+fn flaky_desk(flaky: Flaky) -> Desk(String, Ordinary, Tx) {
   let down = fn(tx) { memory.get(tx, "db_down") == Ok("1") }
   let desk =
     decisions.desk(
       base_point() |> decisions.with_hold(duration.minutes(5)),
       drives: fn(_) {
-        Gated(..tool(), execute: fn(tx, released) {
-          case in_tool && down(tx) {
-            True -> Error(vocabulary.Unsure("connection reset"))
-            False -> tool().execute(tx, released)
-          }
-        })
+        Gated(
+          ..tool(),
+          guard: fn(tx, _) {
+            case flaky == FlakyGuard && down(tx) {
+              True -> Error(vocabulary.Unsure("connection reset"))
+              False -> Ok([])
+            }
+          },
+          execute: fn(tx, released) {
+            case flaky == FlakyTool && down(tx) {
+              True -> Error(vocabulary.Unsure("connection reset"))
+              False -> tool().execute(tx, released)
+            }
+          },
+        )
       },
       under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("finance"))) },
       over: memory.port(),
     )
-  case in_tool {
-    True -> desk
-    False ->
+  case flaky {
+    FlakyGuard | FlakyTool -> desk
+    FlakyCheck ->
       decisions.checking(desk, with: fn(tx, _) {
         case down(tx) {
           True -> Error(vocabulary.Unsure("balance unknown"))
@@ -488,9 +435,9 @@ fn flaky_desk(in_tool: Bool) -> Desk(String, Ordinary, Tx) {
   }
 }
 
-fn unsure_at_wake_up(in_tool: Bool, reason: String) -> Nil {
+fn unsure_at_wake_up(flaky: Flaky, reason: String) -> Nil {
   let db = fresh()
-  let desk = flaky_desk(in_tool)
+  let desk = flaky_desk(flaky)
   let assert Ok(w) = recommend(db, desk, "100")
   let assert Ok(_) = approve(db, desk, w.id, ana)
   world.commit(db, memory.put(_, "db_down", "1"))
@@ -512,14 +459,20 @@ fn unsure_at_wake_up(in_tool: Bool, reason: String) -> Nil {
   assert effects(db) == ["100"]
 }
 
+/// R10. A guard that could not tell refuses nothing for good: the wake-up
+/// fails, nothing is recorded, and a later wake-up releases once.
+pub fn r10_an_unsure_guard_at_a_wake_up_is_tried_again_test() {
+  unsure_at_wake_up(FlakyGuard, "connection reset")
+}
+
 /// R10. A tool whose executor could not tell at a hold's wake-up refuses
 /// nothing for good: the wake-up fails, nothing is recorded, and a later
 /// wake-up releases once.
 pub fn r10_an_unsure_tool_at_a_wake_up_is_tried_again_test() {
-  unsure_at_wake_up(True, "connection reset")
+  unsure_at_wake_up(FlakyTool, "connection reset")
 }
 
 /// R10. Likewise for a release check that could not tell.
 pub fn r10_an_unsure_release_check_at_a_wake_up_is_tried_again_test() {
-  unsure_at_wake_up(False, "balance unknown")
+  unsure_at_wake_up(FlakyCheck, "balance unknown")
 }

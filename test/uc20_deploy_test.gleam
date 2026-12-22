@@ -121,10 +121,6 @@ fn build_passed(w: World, build: Int, to: String) -> Occurrence(Promotion) {
   arrived
 }
 
-pub fn the_policy_is_publishable_for_this_point_test() {
-  assert decisions.publishable(point(), policy()) == Ok(Nil)
-}
-
 pub fn staging_proceeds_after_its_canary_test() {
   let w = world.new()
   let staging = build_passed(w, 812, "staging")

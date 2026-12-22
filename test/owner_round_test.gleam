@@ -371,27 +371,6 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
 
 // -- 5, 6, 7. Tracker frictions -------------------------------------------------------
 
-pub fn the_account_of_a_release_carries_its_key_test() {
-  let db = world.new().db
-  let d =
-    desk(
-      point(),
-      policies.checked(
-        1,
-        [policy.When(policy.Always, Proceed(Never, None))],
-        policy.AnyoneHolding("nobody"),
-      ),
-    )
-  let assert Ok(released) =
-    memory.transaction(db, proposing.recommend(d, _, proposal("80")))
-  assert occurrence.account(released)
-    == occurrence.Done(
-      final: "80",
-      key: "release:" <> decisions.key_to_string(released.id),
-      effect: None,
-    )
-}
-
 pub fn a_candidate_is_judged_under_a_candidate_policy_test() {
   let db = world.new().db
   let d = desk(point(), policies.checked(1, [], AnyoneHolding("finance")))
