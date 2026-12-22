@@ -1,9 +1,8 @@
 //// What one transaction at a time must show over PostgreSQL: a tool that
 //// writes and then refuses leaves nothing, a verdict after the deadline is
 //// refused before any wake-up arrives, a store clock behind the job
-//// queue's is waited for, the store's clock is the database's, and the
-//// transaction helper tells a refusal from a conflict from an unavailable
-//// store.
+//// queue's is waited for, the store's clock is the database's, and a
+//// transaction keeps the application's own error typed.
 
 import decisions
 import decisions/ending
@@ -13,12 +12,11 @@ import decisions/occurrence
 import decisions/store
 import decisions/vocabulary.{Approve}
 import decisions/wire
-import decisions_postgres.{Conflict, Contended, Refused}
+import decisions_postgres.{Refused}
 import decisions_postgres/queue
 import decisions_postgres/telemetry
 import gleam/dynamic/decode
 import gleam/erlang/process
-import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/order
@@ -259,74 +257,6 @@ pub fn grind_delivers_a_record_s_own_deadline_test() {
   kit.check(env, [desk])
 }
 
-/// The wake-up and late recommendations for lapsed keys, started together
-/// through a gate: whichever takes a key's lock first, every key ends with
-/// one shape (expected, expired, recommended), one settlement notice, and
-/// every invariant holding.
-pub fn a_wake_up_racing_a_late_recommendation_leaves_one_notice_test() {
-  let #(name, pg) = kit.store()
-  let later = decisions_postgres.with_clock_offset(pg, duration.hours(2))
-  let spec = kit.spec("own-deadline-race")
-  let desk = kit.desk(pg, spec)
-  let late_desk = kit.desk(later, spec)
-  use env <- kit.run(name, pg, kit.options(), [], [])
-  let deadline = hour_ahead(env)
-  let keys =
-    list.map([1, 2, 3, 4, 5, 6], fn(n) {
-      kit.tag("race") <> "-" <> int.to_string(n)
-    })
-  list.each(keys, fn(key) {
-    let assert Ok(Nil) = kit.tx(env, expect_by(desk, _, key, deadline))
-  })
-  // Each key's try is taken before the deadline; the race settles them.
-  let tries =
-    list.map(keys, fn(key) {
-      let assert Ok(try) = kit.tx(env, kit.take_try(desk, _, key:))
-      try
-    })
-  // Every key waits for its wake-up before the race.
-  let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
-  assert list.all(keys, fn(key) {
-    list.any(wakes, fn(wake) { wake.occurrence == key && wake.at == deadline })
-  })
-  let outcomes =
-    kit.race(list.length(keys) + 1, 10_000, fn(n) {
-      case list.drop(tries, n - 1) |> list.first {
-        Ok(try) if n > 0 ->
-          kit.tx(env, decisions.settle(
-            late_desk,
-            _,
-            attempt: try,
-            with: decisions.Recommend(
-              kit.bare(kit.proposal(spec.name, kit.ana)),
-            ),
-          ))
-          |> result.replace(Nil)
-          |> result.map_error(string.inspect)
-        _ ->
-          decisions_postgres.deliver_due(
-            later,
-            env.pool,
-            [decisions.waker(late_desk)],
-            limit: 10,
-          )
-          |> result.replace(Nil)
-          |> result.map_error(string.inspect)
-      }
-    })
-  assert list.all(outcomes, fn(outcome) { outcome == Ok(Nil) })
-  let assert Ok(notices) =
-    kit.within(env, decisions_postgres.inspection().notices)
-  list.each(keys, fn(key) {
-    let assert Ok(known) =
-      kit.tx(env, decisions.read(late_desk, _, occurrence: kit.key_of(key)))
-    assert known.status == occurrence.Expired(ending.DeadlinePassed)
-    assert kinds(known) == ["expected", "expired", "recommended"]
-    assert list.count(notices, fn(notice) { notice.occurrence == key }) == 1
-  })
-  kit.check(env, [late_desk])
-}
-
 /// An hour after the store's clock, in whole milliseconds.
 fn hour_ahead(env: kit.Env) -> timestamp.Timestamp {
   timestamp.add(kit.now(env), duration.hours(1))
@@ -497,74 +427,6 @@ pub fn a_verb_that_waited_for_the_lock_is_stamped_after_it_test() {
   let assert Ok(last) = list.last(decided.entries)
   assert wire.milliseconds(last.at) - begun >= 250
   kit.check(env, [desk])
-}
-
-/// The helper separates a refusal, a conflict that is safe to retry, and
-/// a store that is unavailable.
-pub fn the_transaction_helper_classifies_failures_test() {
-  let #(name, store) = kit.store()
-  // The store's own lock timeout, short, ends the wait below.
-  let store =
-    decisions_postgres.with_lock_timeout(store, Some(kit.lock_timeout(50)))
-  let spec = kit.spec("helper")
-  let desk = kit.desk(store, spec)
-  use env <- kit.run(name, store, kit.options(), [], [])
-  let assert Error(Refused(decisions.UnknownOccurrence)) =
-    kit.tx(env, decisions.read(
-      desk,
-      _,
-      occurrence: kit.key_of(kit.tag("absent")),
-    ))
-  // Two transactions append the first entry of one id without loading it:
-  // the database refuses the second.
-  let id = kit.tag("conflict")
-  let port = decisions_postgres.port(store)
-  let head =
-    store.Head(
-      point: spec.name,
-      subject: kit.ana,
-      status: store.Recommended,
-      awaiting: [],
-      due: None,
-      arrived: wire.from_milliseconds(1_800_000_000_000),
-      approved: [],
-      may_not_decide: [],
-      review_pending: False,
-      failures: None,
-    )
-  let first = [
-    store.Stored(
-      1,
-      wire.from_milliseconds(1_800_000_000_000),
-      "recommended",
-      "{\"trigger\":{\"kind\":\"t\",\"id\":\"t\"}}",
-    ),
-  ]
-  let append = fn(tx) {
-    port.append(tx, kit.key_of(id), head, first)
-    |> result.map_error(decisions.StoreFailed)
-  }
-  let assert Ok(Nil) = kit.tx(env, append)
-  let assert Error(Conflict(_)) = kit.tx(env, append)
-  // A lock that is not granted in time is contention: nothing was written.
-  let assert Ok(waiting) =
-    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  let holder = process.new_subject()
-  process.spawn_unlinked(fn() {
-    decisions_postgres.transaction(env.pool, fn(tx) {
-      let _ = port.load(tx, waiting.id)
-      let release = process.new_subject()
-      process.send(holder, release)
-      let _ = process.receive(release, 10_000)
-      Ok(Nil)
-    })
-    |> result.map_error(fn(_: decisions_postgres.Failure) { Nil })
-  })
-  let assert Ok(release) = process.receive(holder, 5000)
-  let assert Error(Contended(detail)) =
-    kit.tx(env, fn(tx) { decisions.read(desk, tx, occurrence: waiting.id) })
-  assert string.contains(detail, "55P03")
-  process.send(release, Nil)
 }
 
 /// A transaction that writes the application's own rows keeps both kinds

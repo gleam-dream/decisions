@@ -166,54 +166,6 @@ pub fn the_worker_recommends_from_the_try_test() {
   kit.check(env, [desk])
 }
 
-/// A failed try is delivered again without counting against the job's
-/// attempts: the expectation's tries end the key, given up with the last
-/// failure, and the job is done. Three tries outlast two attempts.
-pub fn a_failed_try_is_delivered_again_until_the_tries_give_up_test() {
-  let #(name, store) = kit.store()
-  let spec = kit.Spec(..kit.spec("trigger_fails"), policy: kit.proceed())
-  let desk = kit.desk(store, spec)
-  let triggers = trigger.new(grind.named(name)) |> trigger.with_attempts(2)
-  let down = model.failure(model.Raised("down"))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers
-          |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) }),
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
-  let assert Ok(decisions.Open(_)) =
-    decisions_postgres.transaction_with(env.pool, submit_in(
-      triggers,
-      _,
-      desk,
-      key: kit.key_of("k-3"),
-      expectation: decisions.expectation(
-        trigger: Trigger("test", "k-3"),
-        about: kit.ana,
-        recommend_by: decisions.Within(duration.hours(1)),
-        tries: kit.tries(3),
-      ),
-      job: trigger.job(""),
-    ))
-  let assert [#("succeeded", _)] =
-    kit.finished_jobs(env, trigger.worker_id(desk))
-  let assert decisions.NotBegun(occurrence.Pending(
-    ended: Some(ending.GaveUp(gave_up)),
-    attempts:,
-    ..,
-  )) = standing(env, desk, "k-3")
-  assert gave_up.cause == down.cause
-  assert list.length(attempts) == 3
-  kit.check(env, [desk])
-}
-
 /// `submit` refuses an expectation with more tries than one above the
 /// triggers' snooze limit, and nothing commits: its failed tries before
 /// the last would each be one delivery without an outcome, so the limit
@@ -1024,7 +976,7 @@ pub fn an_observer_that_raises_leaves_the_job_to_the_record_test() {
 /// uncounted, as the record says, until the tries give the key up; the
 /// job never counts an attempt and never abandons the key, even with a
 /// single counted attempt.
-pub fn an_observer_that_raises_on_an_open_try_still_snoozes_test() {
+pub fn failed_tries_are_snoozed_uncounted_even_when_the_observer_raises_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_obs_open"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
@@ -1056,10 +1008,11 @@ pub fn an_observer_that_raises_on_an_open_try_still_snoozes_test() {
     ))
   assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("succeeded", 3)]
   let assert decisions.NotBegun(occurrence.Pending(
-    ended: Some(ending.GaveUp(_)),
+    ended: Some(ending.GaveUp(gave_up)),
     attempts:,
     ..,
   )) = standing(env, desk, "k-obs-open")
+  assert gave_up.cause == down.cause
   assert list.length(attempts) == 3
   kit.check(env, [desk])
 }

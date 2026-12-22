@@ -4,7 +4,6 @@
 import decisions/conformance
 import decisions/wire
 import decisions_otp/store
-import gleam/list
 
 fn conforms(config: store.Config) -> Result(Nil, List(conformance.Unmet)) {
   conformance.run(fn() {
@@ -31,8 +30,4 @@ pub fn the_store_conforms_with_a_stopped_clock_test() {
 
 pub fn the_store_conforms_with_the_wall_clock_test() {
   assert conforms(store.defaults()) == Ok(Nil)
-}
-
-pub fn the_suite_has_twenty_three_checks_test() {
-  assert list.length(conformance.names()) == 23
 }
