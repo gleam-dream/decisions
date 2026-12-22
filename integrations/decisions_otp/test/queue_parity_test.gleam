@@ -54,6 +54,20 @@ pub fn an_occurrence_set_aside_stays_out_after_a_later_append_test() {
   // Opening the card did append.
   assert store.entries(s, known.id) != before
   assert #(store.queue(s, "finance"), waiting()) == #([], Ok([]))
+  // A restart keeps it out too.
+  let assert Ok(again) = store.restart(s, store.defaults())
+  let assert Ok(_) =
+    store.transaction(
+      again,
+      decisions.open(
+        desk,
+        _,
+        occurrence: known.id,
+        by: lab.felipe,
+        latest: fn(ref) { ref.revision },
+      ),
+    )
+  assert store.queue(again, "finance") == []
 }
 
 /// The queue is the soonest due first, those with no due time last. A

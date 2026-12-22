@@ -108,7 +108,7 @@ import decisions_otp/internal/owner.{type Change, type Message, Change}
 import decisions_otp/internal/rows.{
   type Buffer, type Key, type Lock, type Row, AppKey, AppRow, AsideKey, AsideRow,
   EntryKey, EntryRow, EvidenceKey, EvidenceRow, ExpectKey, HeadKey, HeadRow,
-  IndexRow, NoticeKey, NoticeRow, OccurrenceLock, PendingKey, PendingRow,
+  IndexRow, NoticeKey, NoticeRow, OccurrenceLock, OutKey, PendingKey, PendingRow,
   PointKey, QueueKey, ReviewKey, SettledKey, TriggerKey, TriggerRow, WaitingKey,
   WakeAtKey, WakeKey, WakeRow,
 }
@@ -709,7 +709,9 @@ fn append(
         HeadKey(id, 0),
         HeadRow(head:, last: last + list.length(fresh), released: releases == 1),
       )
-      index(open, id, old, head)
+      let aside =
+        rows.read(store.tables.rows, open.buffer, OutKey(id, 0)) == Ok(IndexRow)
+      index(open, id, old, head, aside)
       Ok(Nil)
     }
   }
@@ -734,8 +736,14 @@ fn waiting(
 /// Keep the two indexes beside a head: one row per decision set it waits
 /// in, keyed by queue order, and one row while `waiting` must return it.
 /// Both are rows of the transaction, so they commit and roll back with
-/// the head.
-fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
+/// the head. An occurrence set aside gets neither, as in PostgreSQL.
+fn index(
+  open: Open,
+  id: String,
+  old: Option(Head),
+  new: Head,
+  aside: Bool,
+) -> Nil {
   case old {
     Some(old) -> {
       list.each(old.awaiting, fn(set) {
@@ -760,9 +768,13 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
     True -> rows.put(open.buffer, ReviewKey(new.point, id), IndexRow)
     False -> Nil
   }
-  list.each(new.awaiting, fn(set) {
-    rows.put(open.buffer, QueueKey(set, queue_order(id, new)), IndexRow)
-  })
+  case aside {
+    True -> Nil
+    False ->
+      list.each(new.awaiting, fn(set) {
+        rows.put(open.buffer, QueueKey(set, queue_order(id, new)), IndexRow)
+      })
+  }
   case new.status {
     port_types.Pending ->
       rows.put(
@@ -772,7 +784,7 @@ fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
       )
     _ -> Nil
   }
-  case port_types.is_waiting(new.status) {
+  case port_types.is_waiting(new.status) && !aside {
     True ->
       rows.put(open.buffer, WaitingKey(#(new.point, new.subject), id), IndexRow)
     False -> Nil
@@ -1873,7 +1885,8 @@ fn postpone(
 }
 
 /// Take an occurrence out of its queues and `waiting`, and set aside its
-/// pending wake-ups. Its head and entries stay, so it can still be read.
+/// pending wake-ups. Its head and entries stay, so it can still be read,
+/// and its `OutKey` row keeps a later append from bringing it back.
 fn set_aside_occurrence(
   store: Store,
   open: Open,
@@ -1883,6 +1896,7 @@ fn set_aside_occurrence(
   use Nil <- result.try(take(store, open, OccurrenceLock(occurrence)))
   case rows.read(store.tables.rows, open.buffer, HeadKey(occurrence, 0)) {
     Ok(HeadRow(head:, ..)) -> {
+      rows.put(open.buffer, OutKey(occurrence, 0), IndexRow)
       list.each(head.awaiting, fn(set) {
         rows.delete(open.buffer, QueueKey(set, queue_order(occurrence, head)))
       })

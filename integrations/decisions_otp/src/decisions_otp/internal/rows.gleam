@@ -30,6 +30,9 @@ pub type Key {
   /// Present while `waiting` must return the occurrence: `about` is
   /// `#(point, subject)`.
   WaitingKey(about: #(String, Subject), id: String)
+  /// Present once an occurrence was set aside: no queue and no `waiting`
+  /// returns it, whatever is appended later.
+  OutKey(occurrence: String, unused: Int)
   /// Every occurrence of a point, in the order the owner committed their
   /// first entries: `#(commit, id)`. A transaction writes commit -1; the
   /// owner gives the number when it applies the commit.
