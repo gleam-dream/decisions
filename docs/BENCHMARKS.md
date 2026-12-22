@@ -55,8 +55,7 @@ Captured on 2026-11-16 from the final source of the three packages, after the
 last code change, on a quiet machine (load average 3 to 4). The repository was
 not under Git, so no commit identifies the capture. The OTP figures are one run
 of the bench package; the PostgreSQL figures are one run of
-`scripts/test-postgres.sh scale`. An earlier capture of the same day, taken
-before one fix, is quoted where it explains a change.
+`scripts/test-postgres.sh scale`.
 
 Machine: Apple M2 Max, 12 logical cores, 32 GiB of memory, Darwin 27.2.0,
 Erlang/OTP 29 with 12 schedulers online. PostgreSQL 16.15 on the same machine,
@@ -88,35 +87,10 @@ Further measurements in the same capture:
 - OTP, beside H4: the port's `waiting` over 10 000 waiting occurrences, 1 000
   of them about the subject, 272 µs in one call.
 
-### What moved, and why
-
-- **In-memory H1 with 16 processes** is about 80 000/s in both captures of
-  2026-11-16 (84 200/s and 79 751/s), against 48 736/s retained on 2026-11-15.
-  The earlier figure was captured while other work shared the machine. Nothing
-  here shows that the code got faster.
-- **H4 (1 000 superseded by one event).** The owner's round first made it
-  slower: 59.6 ms in memory and 552 ms on PostgreSQL in the earlier capture of
-  2026-11-16, because superseding read each occurrence twice through the port.
-  That is fixed, with one load per superseded record
-  (`happened_loads_each_record_once_test`), and the capture reads 43.3 ms and
-  392 ms. The subject lock adds one `load` per `happened`.
-- **In-memory H5** reads 718 ms, against 834 ms retained. The adapter's
-  builder had measured the 5 000-holds workload going from about 336 ms to
-  about 690 ms when every reader began to see a commit whole
-  ([ADR 0043](adr/0043-an-in-memory-commit-is-whole-and-restart-is-one-step.md)).
-- **A paged export of 10 000 occurrences** reads 3.6 ms, against 4.2 ms
-  retained. The builder had measured it going from 166 ms to 3.6 ms when
-  pages began to follow commit order from an index
-  ([ADR 0044](adr/0044-paged-reads-follow-commit-order.md)).
-- **PostgreSQL** H1 to H3, H5 and `NOTIFY` are within a few per cent of the
-  retained figures, mostly slightly faster; the capture gives no reason beyond
-  run-to-run variation.
-
 ### What admission costs in PostgreSQL
 
-The prototype admitted 2 400 recommendations per second at one connection
-(median 0.39 ms a call); the adapter admits about 1 550 (median 0.63 ms). The
-scale run measures each suspected cost by removing it, from one process:
+The adapter admits about 1 550 recommendations per second at one connection
+(median 0.63 ms a call). The scale run measures each suspected cost by removing it, from one process:
 
 | Variant                                                    | Per second | Median per call |
 | ---------------------------------------------------------- | ---------- | --------------- |
@@ -129,18 +103,11 @@ scale run measures each suspected cost by removing it, from one process:
 - The savepoint is the largest part, about 0.15 ms a call (two round trips).
   The port's contract requires it.
 - The store's clock is a query (`clock_timestamp()`, median 0.06 ms on its
-  own), about 0.07 ms a call in admission. The prototype read the node's
-  clock, which the contract no longer allows.
+  own), about 0.07 ms a call in admission.
 - The gap-check foreign key costs about 0.01 ms a call, within the noise, and
   Grind's consumers on the shared pool cost nothing measurable.
 - With the savepoint, the clock query and the foreign key removed, a call
-  takes 0.39 ms, the prototype's figure: in this capture nothing else remains
-  to attribute.
-
-The prototype's other figures (`decision-point-lab/FINDINGS-2.md`, "Numbers")
-were 9 400/s for H1 with 16 processes, a queue page in 0.23 ms, a load of
-1 000 entries in 6.9 ms, H4 in 0.39 s and H5 in 5.7 s through Grind; it took
-them with its own workloads, not with `decisions_otp/scale`.
+  takes 0.39 ms.
 
 ## Limits
 
@@ -163,4 +130,3 @@ them with its own workloads, not with `decisions_otp/scale`.
 - [`integrations/decisions_otp/README.md`](../integrations/decisions_otp/README.md)
   and [`integrations/decisions_postgres/README.md`](../integrations/decisions_postgres/README.md)
   for the run commands.
-- `decision-point-lab/FINDINGS-2.md`, "Numbers", for the prototype's figures.

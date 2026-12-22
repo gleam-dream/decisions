@@ -2794,17 +2794,6 @@ against any adapter.
   needs approvals from two sets at once; the last waits for the first point that
   needs it.
 
-## Numbers
-
-On an Apple M2 Max with 12 schedulers, recommending and releasing 10 000
-occurrences from 16 processes ran at 79 751/s against the in-memory OTP store
-and 7 152/s against PostgreSQL 16 with fsync off. A paged export of 10 000
-occurrences from the OTP store takes about 3.6 ms. In PostgreSQL the savepoint
-around the gated tool costs about 0.15 ms a call and the store-clock query
-about 0.07 ms. These are observational captures with scripted models; see
-[BENCHMARKS.md](https://github.com/gleam-dream/decisions/blob/main/docs/BENCHMARKS.md) for the method, every workload and the
-limits.
-
 ## Examples and references
 
 - The [usage examples](https://github.com/gleam-dream/decisions/blob/main/examples/usage/README.md) are a separate Gleam package
@@ -2820,4 +2809,6 @@ limits.
   OTP runtime with no database). They are in
   [gleam-dream/oversight](https://github.com/gleam-dream/oversight/tree/main/apps)
   under `apps/`, recorded in Oversight's design layer with its ADRs 0033 to 0039. Each pins this repository to one commit as Git+path dependencies.
+- [BENCHMARKS.md](https://github.com/gleam-dream/decisions/blob/main/docs/BENCHMARKS.md) holds the scale runs against both stores: method,
+  machine, numbers and limits.
 - See [AGENTS.md](https://github.com/gleam-dream/decisions/blob/main/AGENTS.md) for development and validation commands.
