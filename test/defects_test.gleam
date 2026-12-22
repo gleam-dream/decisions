@@ -1,6 +1,4 @@
-//// One test per defect the prototype's PostgreSQL and agent builds found,
-//// numbered as in the lab's FINDINGS-2.md "What must change in the
-//// design". Each fails without its fix.
+//// One test per defect an earlier prototype had. Each fails without its fix.
 
 import decisions
 import decisions/entry
@@ -51,7 +49,7 @@ fn request(desk, w: world.World, fee: String) {
   waiting
 }
 
-/// 1. `decide` refuses a verdict after the validity has passed, though the
+/// `decide` refuses a verdict after the validity has passed, though the
 /// wake-up that expires the occurrence was never delivered.
 pub fn defect_1_a_verdict_after_the_deadline_is_refused_test() {
   let w = world.new()
@@ -79,10 +77,10 @@ pub fn defect_1_a_verdict_after_the_deadline_is_refused_test() {
     == Error(decisions.NotAwaiting)
 }
 
-/// 2. The clock is read after the occurrence is loaded and locked, and an
-/// entry is never stored earlier than the one before it. Here another
-/// writer appends at +10 s while this verb waits for the lock, and this
-/// verb's clock then reads +5 s.
+/// The clock is read after the occurrence is loaded and locked, and an entry
+/// is never stored earlier than the one before it. Here another writer
+/// appends at +10 s while this verb waits for the lock, and this verb's clock
+/// then reads +5 s.
 pub fn defect_2_entries_are_stored_in_time_order_test() {
   let w = world.new()
   let plain = refund.desk(ask())
@@ -133,9 +131,8 @@ pub fn defect_2_entries_are_stored_in_time_order_test() {
   assert list.sort(times, timestamp.compare) == times
 }
 
-/// 3. `wake` says whether anything was due. A job that arrives before the
-/// hold ends is told when to come back, writes nothing, and the hold is
-/// not lost.
+/// `wake` says whether anything was due. A job that arrives before the hold
+/// ends is told when to come back, writes nothing, and the hold is not lost.
 pub fn defect_3_an_early_wake_up_says_when_to_come_back_test() {
   let w = world.new()
   let drafted =
@@ -169,8 +166,8 @@ pub fn defect_3_an_early_wake_up_says_when_to_come_back_test() {
   assert reply.outbox(w) == [reply.draft_text]
 }
 
-/// 4. Superseding contains an occurrence it cannot read: the others about
-/// that subject are still superseded, and the unreadable one is reported.
+/// Superseding contains an occurrence it cannot read: the others about that
+/// subject are still superseded, and the unreadable one is reported.
 pub fn defect_4_one_unreadable_occurrence_does_not_stop_superseding_test() {
   let w = world.new()
   let first =
@@ -201,9 +198,9 @@ pub fn defect_4_one_unreadable_occurrence_does_not_stop_superseding_test() {
     world.in_tx(w, decisions.read(reply.desk(), _, occurrence: second.id))
 }
 
-/// 5. Admission locks an occurrence that does not exist yet: the port's
-/// `load` is asked for the key, and so locks it, before anything is
-/// appended under it.
+/// Admission locks an occurrence that does not exist yet: the port's `load`
+/// is asked for the key, and so locks it, before anything is appended under
+/// it.
 pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
   let w = world.new()
   let base = memory.port()
@@ -244,9 +241,9 @@ pub fn defect_5_admission_loads_and_locks_the_key_first_test() {
   assert world.all(w.db, "calls") == ["load refund-5", "append refund-5"]
 }
 
-/// 6. The guard and the gated tool run inside a savepoint. A tool that
-/// writes and then refuses after a hold leaves nothing, and the occurrence
-/// ends refused in the same transaction.
+/// The guard and the gated tool run inside a savepoint. A tool that writes
+/// and then refuses after a hold leaves nothing, and the occurrence ends
+/// refused in the same transaction.
 pub fn defect_6_a_tool_that_writes_then_refuses_leaves_nothing_test() {
   let w = world.new()
   let tool =
@@ -281,8 +278,8 @@ pub fn defect_6_a_tool_that_writes_then_refuses_leaves_nothing_test() {
   assert refund.refunds(w) == []
 }
 
-/// 7. The head carries the due time, the arrival time and who approved,
-/// so a queue never decodes an entry.
+/// The head carries the due time, the arrival time and who approved, so a
+/// queue never decodes an entry.
 pub fn defect_7_the_head_carries_due_arrival_and_approvals_test() {
   let w = world.new()
   let desk =
@@ -310,9 +307,9 @@ pub fn defect_7_the_head_carries_due_arrival_and_approvals_test() {
   assert head.awaiting == ["finance"]
 }
 
-/// 8. The record holds the reads the model received. Observing is the
-/// default; a model that reports what it received is believed, so a read
-/// it made and never received is not on the record.
+/// The record holds the reads the model received. Observing is the default; a
+/// model that reports what it received is believed, so a read it made and
+/// never received is not on the record.
 pub fn defect_8_a_reported_read_is_believed_test() {
   let w = world.new()
   let sources =
@@ -350,7 +347,7 @@ pub fn defect_8_a_reported_read_is_believed_test() {
     == ["second"]
 }
 
-/// 9. Drift is flagged for a read that changed, not only for a context
+/// Drift is flagged for a read that changed, not only for a context
 /// reference.
 pub fn defect_9_a_changed_read_is_flagged_test() {
   let w = world.new()
@@ -405,8 +402,8 @@ fn stash(value: a) -> Nil
 @external(erlang, "decisions_test_ffi", "unstash")
 fn unstash() -> fn(String, String) -> Result(String, model.Failure)
 
-/// 10. A model that raises leaves nothing behind and is a typed failure,
-/// and a read made after the model returned does not crash.
+/// A model that raises leaves nothing behind and is a typed failure, and a
+/// read made after the model returned does not crash.
 pub fn defect_10_a_raising_model_is_contained_test() {
   let w = world.new()
   let sources =

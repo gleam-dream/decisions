@@ -895,9 +895,9 @@ fn delegate_key(bundle: Key, item: String, n: Int) -> Key {
 }
 
 /// The trigger kind of a delegate occurrence's proposal. It only names the
-/// trigger: an application may use the same kind for its own proposals,
-/// and a record of an earlier release may hold it. What makes an
-/// occurrence a delegate is its parent (`is_delegate`).
+/// trigger: an application may use the same kind for its own proposals, so it
+/// proves nothing. What makes an occurrence a delegate is its parent
+/// (`is_delegate`).
 const hand_over_kind = "hand_over"
 
 /// The name a delegate occurrence's `released` entry gives in place of a
@@ -906,10 +906,9 @@ pub const return_tool = "return"
 
 /// Whether the occurrence is a delegate occurrence: one `take` recommended
 /// for an item a bundle handed over. Its parent says so, and nothing else
-/// does: only `take` records `ParentBundle`, which no proposal can hang
-/// from (`HangsFrom`) and which no record written before hand-overs
-/// existed can hold. So no occurrence an application recommended, under
-/// whatever trigger kind and parent, is released without its tool.
+/// does: only `take` records `ParentBundle`, which no proposal can hang from
+/// (`HangsFrom`). So no occurrence an application recommended, under whatever
+/// trigger kind and parent, is released without its tool.
 fn is_delegate(current: Occurrence(o)) -> Bool {
   case current.parent {
     Some(vocabulary.ParentBundle(_)) -> True
@@ -1155,11 +1154,10 @@ fn last_correction_reason(current: Occurrence(o)) -> Reason {
   |> result.unwrap(vocabulary.Reason("corrected", None))
 }
 
-/// The item policy of a bundle point's desk, read in the caller's
-/// transaction like the policy (ADR 0078): at admission it pre-judges
-/// every command, and the pre-judgments are kept on the `policy_applied`
-/// entry. Without it, a bundle has no pre-judgments and the operator
-/// judges the whole list, as before.
+/// The item policy of a bundle point's desk, read in the caller's transaction
+/// like the policy (ADR 0078): at admission it pre-judges every command, and
+/// the pre-judgments are kept on the `policy_applied` entry. Without it, a
+/// bundle has no pre-judgments and the operator judges the whole list.
 pub fn item_policy(
   desk: Desk(Bundle(o), Bundled, tx),
   under items: fn(tx) -> Result(ItemPolicy, String),
@@ -2863,14 +2861,13 @@ pub fn allowed(card: Card(o)) -> Verdicts {
   card.allowed
 }
 
-/// The card, saying what the act given on it comes through, such as
-/// `"desk"` or `"mcp:claude-desktop"`. Every entry that records a person's
-/// judgment given on the card keeps it: `decided`, `reviewed`,
-/// `handed_over`, and `verdict_refused` however the verdict was refused
-/// (ADR 0081). The library never reads it: what a surface means, and how
-/// it is spelled, is the application's. A card from `open` or `resume`
-/// has none, and an act given on it is recorded without one, as every act
-/// was before surfaces existed.
+/// The card, saying what the act given on it comes through, such as `"desk"`
+/// or `"mcp:claude-desktop"`. Every entry that records a person's judgment
+/// given on the card keeps it: `decided`, `reviewed`, `handed_over`, and
+/// `verdict_refused` however the verdict was refused (ADR 0081). The library
+/// never reads it: what a surface means, and how it is spelled, is the
+/// application's. A card from `open` or `resume` has none, and an act given
+/// on it is recorded without one.
 ///
 /// It never fails, because a surface decides nothing and must not cost a
 /// person their verdict. An empty text names no surface, so the card is

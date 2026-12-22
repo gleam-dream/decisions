@@ -1,9 +1,7 @@
 //// A bundle over PostgreSQL: an occurrence whose output is an ordered list
 //// of named commands is recommended, judged with `decide_bundle` and
-//// released through the real store, so the bundle codec and the item
-//// reasons of the `decided` entry are written and read back there. The
-//// store writes at schema version 2 as at version 3, and migration 3 keeps
-//// a head a 0.3 node wrote with its bundle columns set.
+//// released through the real store, so the bundle codec and the item reasons
+//// of the `decided` entry are written and read back there.
 
 import decisions.{type Bundled, type Desk, type Ordinary, Gated}
 import decisions/bundle.{type Bundle}

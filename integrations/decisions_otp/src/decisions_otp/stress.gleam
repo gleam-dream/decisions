@@ -106,8 +106,7 @@ pub type Target(tx) {
   )
 }
 
-/// How much work each scenario does. `default_load` is the size STRESS.md
-/// states; a slower store may run `light_load`.
+/// How much work each scenario does. A slower store may run `light_load`.
 pub type Load {
   Load(
     /// Trials of A1.
@@ -125,9 +124,7 @@ pub type Load {
   )
 }
 
-/// The load of STRESS.md: A1 with 20 trials, A2 with 200, A3 with 200
-/// trials, A4 with 200 steps per process, B4 with 100 holds and B5 with
-/// 500 triggers.
+/// The load of a full run.
 pub fn default_load() -> Load {
   Load(
     a1_trials: 20,
@@ -3917,7 +3914,7 @@ fn ex_audit(
 type Answer =
   #(String, Result(decisions.Standing(String), String))
 
-/// B2 of round 1: a recommendation that was settled and is not the one on
+/// The tally's `B2`: a recommendation that was settled and is not the one on
 /// the record (lost to a give-up or an abandon before it). always 0.
 fn ex_b2(answers: List(Answer), audited: Audited) -> Int {
   list.count(answers, fn(answer) {
@@ -3939,7 +3936,7 @@ fn the_records(known: occurrence.Occurrence(String), audited: Audited) -> Bool {
   && Some(known.recommendation.output) == audited.output
 }
 
-/// B3 of round 1: a give-up or an abandon that left the key open (a stale
+/// The tally's `B3`: a give-up or an abandon that left the key open (a stale
 /// one dropped). a give-up or an abandon always ends an open key.
 fn ex_b3(answers: List(Answer)) -> Int {
   list.count(answers, fn(answer) {
@@ -4263,8 +4260,8 @@ fn s21_abandon_races_settle(
       Ok(
         list.flatten([
           [fate_name(audited.fate)],
-          // The give-up's Attempt 1 was stale: a failure of 1 came first,
-          // and the give-up still ended the key (round 1's B3 dropped it).
+          // The give-up's Attempt 1 was stale: a failure of 1 came first, and
+          // the give-up still ended the key.
           case fate_cause(audited.fate), gave_up_by_racer {
             Some(ending.GaveUp(_)), False -> ["stale_gave_up_ended_the_key"]
             Some(ending.GaveUp(_)), True -> ["fresh_gave_up_ended_the_key"]

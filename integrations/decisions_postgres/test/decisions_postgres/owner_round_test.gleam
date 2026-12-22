@@ -1,10 +1,9 @@
-//// The owner's round against the database: a held occurrence superseded
-//// releases nothing and its later wake-up does nothing; an expected key
-//// superseded before its recommendation is refused at its try
-//// and nothing is written; `expect` commits with the application's own
-//// row and job; pending records are found by one query and kept out of
-//// every validator's queue; and a follower that meets `EndedBefore(Superseded)`
-//// ends its job as done.
+//// Against the database: a held occurrence superseded releases nothing and
+//// its later wake-up does nothing; an expected key superseded before its
+//// recommendation is refused at its try and nothing is written; `expect`
+//// commits with the application's own row and job; pending records are found
+//// by one query and kept out of every validator's queue; and a follower that
+//// meets `EndedBefore(Superseded)` ends its job as done.
 
 import decisions
 import decisions/ending

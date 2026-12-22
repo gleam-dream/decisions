@@ -112,9 +112,9 @@ pub fn an_abandoned_expectation_ends_with_its_reason_test() {
     == Error(decisions.EndedBefore(ending.Abandoned("customer left")))
 }
 
-/// A give-up keeps on its ending the failure it gave up on, whether or not
-/// a failed attempt was written for it: a stale give-up, which writes none,
-/// still says why (fix a).
+/// A give-up keeps on its ending the failure it gave up on, whether or not a
+/// failed attempt was written for it: a stale give-up, which writes none,
+/// still says why.
 pub fn a_give_up_says_why_even_without_an_attempt_of_its_own_test() {
   let memory = fresh()
   written.write(memory, "g", [
@@ -129,8 +129,8 @@ pub fn a_give_up_says_why_even_without_an_attempt_of_its_own_test() {
   assert attempt.failure == model.failure(model.Raised("first"))
 }
 
-/// `read` on a key given up refuses it as given up, with the failure, and
-/// not as an abandon (fix c).
+/// `read` on a key given up refuses it as given up, with the failure, and not
+/// as an abandon.
 pub fn read_on_a_key_given_up_refuses_it_as_given_up_test() {
   let memory = fresh()
   written.write(memory, "g", [
@@ -235,9 +235,9 @@ pub fn recommend_once_after_an_abandon_writes_nothing_test() {
     == Error(decisions.EndedBefore(ending.Abandoned("customer left")))
 }
 
-/// Coverage counts a record by how its expectation ended before anything
-/// was recommended, also when a late recommendation came after (fix b),
-/// and one recommended in time as such: the columns sum to `expected`.
+/// Coverage counts a record by how its expectation ended before anything was
+/// recommended, also when a late recommendation came after, and one
+/// recommended in time as such: the columns sum to `expected`.
 pub fn coverage_counts_a_record_by_the_ending_before_its_recommendation_test() {
   let memory = fresh()
   let ended = [

@@ -1,8 +1,8 @@
-//// Evidence for the expectation verbs (`expect`,
-//// `attempt`, `settle` with every outcome, `Abandon` among them), scenarios S01-S18 of
-//// ADR 0094. Each test name starts with its scenario id. The settle rule
-//// table is checked cell by cell in expectation_rule_table_test, and what
-//// it could break in expectation_late_test.
+//// Evidence for the expectation verbs (`expect`, `attempt`, `settle` with
+//// every outcome, `Abandon` among them), by scenario (ADR 0094). Each test
+//// name starts with its scenario id. The settle rule table is checked cell
+//// by cell in expectation_rule_table_test, and what it could break in
+//// expectation_late_test.
 
 import decisions.{
   type Attempt, type Standing, Ended, Failed, Gated, GaveUp, Open, Recommend,
@@ -333,8 +333,8 @@ pub fn s04_past_the_year_9999_is_refused_test() {
   assert decisions.disposition(decisions.BadDeadline) == decisions.Final
 }
 
-/// B1: a `decided_by` past the year 9999 is refused like a
-/// `recommend_by` there, and nothing is written.
+/// A `decided_by` past the year 9999 is refused like a `recommend_by` there,
+/// and nothing is written.
 pub fn s04_a_decided_by_past_the_year_9999_is_refused_test() {
   let w = world.new()
   let far = timestamp.from_unix_seconds(400_000_000_000)
@@ -696,10 +696,10 @@ pub fn s09_recommend_then_recommend_keeps_the_first_test() {
   assert second.recommendation.output == first.recommendation.output
 }
 
-/// B2: two holders of number n; one gives up, the other then
-/// has a good output. The output is kept on the record after the give-up,
-/// as a late recommendation that starts `Expired(GaveUp)`: never shown,
-/// decided or released, and no second notice.
+/// Two holders of number n; one gives up, the other then has a good output.
+/// The output is kept on the record after the give-up, as a late
+/// recommendation that starts `Expired(GaveUp)`: never shown, decided or
+/// released, and no second notice.
 pub fn s09_gave_up_beside_a_good_output_keeps_it_late_test() {
   let w = world.new()
   let #(a, b) = two_holders(w)

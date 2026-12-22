@@ -1,6 +1,5 @@
-//// One test per correction an independent review asked for (C1 to C15),
-//// each the reviewer's probe scenario turned around: it fails without the
-//// correction.
+//// Corrections, consults, holds and reviews at their edges. Each test fails
+//// without the rule it states.
 
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/ending
@@ -114,9 +113,9 @@ fn decide(db, desk, card, verdict) {
   memory.transaction(db, decisions.decide(desk, _, card, verdict))
 }
 
-/// C1. A card shown before someone else's correction cannot approve the
-/// corrected output, fresh or through its ticket; the view shows the
-/// output that stands and who approved it.
+/// A card shown before someone else's correction cannot approve the corrected
+/// output, fresh or through its ticket; the view shows the output that stands
+/// and who approved it.
 pub fn c1_a_stale_card_cannot_approve_a_correction_test() {
   let db = fresh()
   let desk = four_eyes()
@@ -156,8 +155,8 @@ pub fn c1_a_stale_card_cannot_approve_a_correction_test() {
   let assert occurrence.Released(final: "999", ..) = done.status
 }
 
-/// C2. A later answer that consults asks the consulted point, and a
-/// wake-up never names a time already past.
+/// A later answer that consults asks the consulted point, and a wake-up never
+/// names a time already past.
 pub fn c2_a_consulting_step_asks_and_wake_never_loops_test() {
   let db = fresh()
   let asked = fn(tx, consultation: decisions.Consultation(String)) {
@@ -192,8 +191,8 @@ pub fn c2_a_consulting_step_asks_and_wake_never_loops_test() {
   ])
 }
 
-/// C3. Once the hold has ended by the store's clock, the decider can no
-/// longer withdraw, whether or not the wake-up was delivered.
+/// Once the hold has ended by the store's clock, the decider can no longer
+/// withdraw, whether or not the wake-up was delivered.
 pub fn c3_withdraw_after_the_hold_ended_is_refused_test() {
   let db = fresh()
   let desk =
@@ -214,8 +213,8 @@ pub fn c3_withdraw_after_the_hold_ended_is_refused_test() {
   assert effects(db) == ["100"]
 }
 
-/// C4. After the validity passed, no verb shows or writes on the
-/// occurrence, delivered wake-up or not.
+/// After the validity passed, no verb shows or writes on the occurrence,
+/// delivered wake-up or not.
 pub fn c4_nothing_is_shown_or_written_after_the_deadline_test() {
   let db = fresh()
   let desk =
@@ -250,7 +249,7 @@ pub fn c4_nothing_is_shown_or_written_after_the_deadline_test() {
   assert memory.entries(db, w.id) == before
 }
 
-/// C5. A refusal is recorded only from the token the desk made, with the
+/// A refusal is recorded only from the token the desk made, with the
 /// validator, the verdict and the showing it was given on.
 pub fn c5_a_refusal_is_recorded_only_from_its_token_test() {
   let db = fresh()
@@ -298,9 +297,9 @@ pub fn c5_a_refusal_is_recorded_only_from_its_token_test() {
   ])
 }
 
-/// C6. A card opened while the occurrence waited for a consulted point was
-/// never shown as a card to decide on; `inform` takes the answer only from
-/// the consulted point, with declared facts of the declared type.
+/// A card opened while the occurrence waited for a consulted point was never
+/// shown as a card to decide on; `inform` takes the answer only from the
+/// consulted point, with declared facts of the declared type.
 pub fn c6_only_a_recorded_showing_decides_and_only_the_consulted_point_answers_test() {
   let db = fresh()
   let risk = fact.text("risk")
@@ -352,8 +351,8 @@ pub fn c6_only_a_recorded_showing_decides_and_only_the_consulted_point_answers_t
   let assert occurrence.Released(..) = done.status
 }
 
-/// C7. Under `SomeoneElseHolding`, neither the person who asked nor a
-/// person recommending their own act may approve.
+/// Under `SomeoneElseHolding`, neither the person who asked nor a person
+/// recommending their own act may approve.
 pub fn c7_four_eyes_cannot_be_bypassed_with_asked_by_test() {
   let db = fresh()
   let desk =
@@ -386,7 +385,7 @@ pub fn c7_four_eyes_cannot_be_bypassed_with_asked_by_test() {
   let assert occurrence.Released(..) = done.status
 }
 
-/// C8. Every verb reads the clock after the port's `load` returns.
+/// Every verb reads the clock after the port's `load` returns.
 pub fn c8_the_clock_is_read_after_the_lock_test() {
   let db = fresh()
   let base = memory.port()
@@ -436,8 +435,8 @@ pub fn c8_the_clock_is_read_after_the_lock_test() {
   })
 }
 
-/// C10. The checker sees a dropped policy-step wake-up and a head that
-/// disagrees with its record.
+/// The checker sees a dropped policy-step wake-up and a head that disagrees
+/// with its record.
 pub fn c10_the_checker_sees_missing_wake_ups_and_a_wrong_head_test() {
   let db = fresh()
   let p =
@@ -484,9 +483,9 @@ pub fn c10_the_checker_sees_missing_wake_ups_and_a_wrong_head_test() {
     )
 }
 
-/// C11. Each judged occurrence counts once toward agreement, against what
-/// the recommender proposed: an approval after a correction is not
-/// agreement, and two approvals are one judgement.
+/// Each judged occurrence counts once toward agreement, against what the
+/// recommender proposed: an approval after a correction is not agreement, and
+/// two approvals are one judgement.
 pub fn c11_each_occurrence_is_judged_once_test() {
   let db = fresh()
   let desk = four_eyes()
@@ -507,8 +506,8 @@ pub fn c11_each_occurrence_is_judged_once_test() {
   assert #(tally.agreed, tally.judged) == #(1, 2)
 }
 
-/// C12. One review per reviewer, never by whoever decided, asked or
-/// recommended it, and only by the point's reviewers when it names them.
+/// One review per reviewer, never by whoever decided, asked or recommended
+/// it, and only by the point's reviewers when it names them.
 pub fn c12_reviews_have_an_eligibility_test() {
   let db = fresh()
   let point = base_point() |> decisions.reviewed_by("audit")
@@ -552,8 +551,8 @@ pub fn c12_reviews_have_an_eligibility_test() {
     == Error(decisions.NotEligible)
 }
 
-/// C13. A consulted point's answer applies the policy current then, and
-/// the entry records that version.
+/// A consulted point's answer applies the policy current then, and the entry
+/// records that version.
 pub fn c13_inform_applies_and_records_the_current_version_test() {
   let db = fresh()
   let risk = fact.text("risk")
@@ -590,8 +589,8 @@ pub fn c13_inform_applies_and_records_the_current_version_test() {
     == ["consult", "ask"]
 }
 
-/// C14. A failed consult handler, a key another point holds, the tool on
-/// the release, and the reads of a cascade.
+/// A failed consult handler, a key another point holds, the tool on the
+/// release, and the reads of a cascade.
 pub fn c14_interface_corrections_test() {
   let db = fresh()
   let failing =
@@ -712,8 +711,8 @@ pub fn c14_interface_corrections_test() {
     == Error(decisions.NotEligible)
 }
 
-/// C15. `PerCent(0)` survives storage; superseding after the deadline says
-/// the deadline ended it; a held occurrence is not superseded.
+/// `PerCent(0)` survives storage; superseding after the deadline says the
+/// deadline ended it; a held occurrence is not superseded.
 pub fn c15_documented_behaviour_holds_test() {
   let p =
     policies.checked(

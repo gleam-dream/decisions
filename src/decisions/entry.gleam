@@ -146,7 +146,7 @@ pub type Event(output) {
   ///
   /// `surface` is what the application said the verdict came through
   /// (`decisions.through`), never read by the library; `None` when it said
-  /// nothing, as on every record written before surfaces existed.
+  /// nothing.
   Decided(
     by: String,
     verdict: Verdict(output),
@@ -564,8 +564,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
             #("sampled", json.bool(sampled)),
             #("later", json.array(later, policy.step_to_json)),
           ],
-          // Written only on the first answer of a bundle with an item
-          // policy, so every other answer is stored as before.
+          // Written only on the first answer of a bundle with an item policy.
           case item_version {
             Some(item_version) -> [
               #("item_version", json.int(item_version)),
@@ -1005,8 +1004,7 @@ fn returned_decoder(standing: o) -> Decoder(Event(o)) {
   decode.success(Returned(from:, item:, by:, result:, standing:))
 }
 
-/// The `reasons` member, written only when there are some, so every other
-/// verdict is stored as before item reasons existed.
+/// The `reasons` member, written only when there are some.
 fn item_reasons(reasons: List(#(Item, Reason))) -> List(#(String, Json)) {
   case reasons {
     [] -> []
@@ -1014,8 +1012,7 @@ fn item_reasons(reasons: List(#(Item, Reason))) -> List(#(String, Json)) {
   }
 }
 
-/// The surface of a person's act, written only when the application gave
-/// one, so an act without one is stored as before surfaces existed.
+/// The surface of a person's act, written only when the application gave one.
 fn surface_member(surface: Option(Surface)) -> List(#(String, Json)) {
   case surface {
     Some(surface) -> [

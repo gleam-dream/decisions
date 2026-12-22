@@ -62,8 +62,8 @@ fn s21_repeated() -> Nil {
   fail_on(failed)
 }
 
-/// Every shared scenario at the load STRESS.md states, one line each,
-/// failing at the end when any failed.
+/// Every shared scenario at the default load, one line each, failing at the
+/// end when any failed.
 fn stress_at_default_load() -> Nil {
   list.filter_map(stress.scenarios(), fn(scenario) {
     let outcome =

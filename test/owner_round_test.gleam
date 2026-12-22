@@ -1,5 +1,5 @@
-//// The owner's round: the undo window in the policy, a held occurrence
-//// superseded, work in flight expected, and four tracker frictions.
+//// The undo window in the policy, a held occurrence superseded, and work in
+//// flight expected.
 
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/ending.{Superseded}
@@ -96,7 +96,7 @@ fn undo_window() {
   )
 }
 
-// -- 1. The undo window in the policy -------------------------------------------
+// -- The undo window in the policy -------------------------------------------
 
 pub fn a_proceed_hold_is_stored_with_the_policy_and_checked_test() {
   let p = undo_window()
@@ -157,7 +157,7 @@ pub fn a_policy_hold_holds_only_what_the_policy_lets_proceed_test() {
   let assert occurrence.Released(..) = released.status
 }
 
-// -- 2. A held occurrence superseded ---------------------------------------------------
+// -- A held occurrence superseded ---------------------------------------------------
 
 pub fn a_held_policy_proceed_is_superseded_and_releases_nothing_test() {
   let db = world.new().db
@@ -240,7 +240,7 @@ pub fn a_released_occurrence_is_not_superseded_test() {
   audit(db, d)
 }
 
-// -- 4. Work in flight is expected ---------------------------------------------------
+// -- Work in flight is expected ---------------------------------------------------
 
 fn admit(db: Memory, d, key: String) {
   memory.transaction(db, expecting.expect_for_a_day(
@@ -369,7 +369,7 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
   audit(db, d)
 }
 
-// -- 5, 6, 7. Tracker frictions -------------------------------------------------------
+// -- Smaller rules -------------------------------------------------------
 
 pub fn a_candidate_is_judged_under_a_candidate_policy_test() {
   let db = world.new().db

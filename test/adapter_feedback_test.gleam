@@ -58,8 +58,7 @@ fn head_of(db: Memory, id: Key) -> store.Head {
   head
 }
 
-/// 1. The head names who may not decide, and the queue leaves their cards
-/// out.
+/// The head names who may not decide, and the queue leaves their cards out.
 pub fn the_head_says_who_may_not_decide_test() {
   let felipe = Validator("felipe", ["finance", "managers"])
   let bia = Validator("bia", ["finance"])
@@ -98,7 +97,7 @@ pub fn the_head_says_who_may_not_decide_test() {
     )
 }
 
-/// 2. A clock with microseconds is reduced to whole milliseconds, so the
+/// A clock with microseconds is reduced to whole milliseconds, so the
 /// wake-ups and the head match the record exactly.
 pub fn a_finer_clock_is_kept_in_whole_milliseconds_test() {
   let db = world.new().db
@@ -178,7 +177,7 @@ pub fn a_lock_timeout_is_at_least_one_millisecond_test() {
   assert store.lock_timeout_milliseconds(timeout) == 1
 }
 
-/// 3. Contention says nothing was written and a retry is safe.
+/// Contention says nothing was written and a retry is safe.
 pub fn contention_is_its_own_store_error_test() {
   let db = world.new().db
   let base = memory.port()
@@ -206,7 +205,7 @@ pub fn contention_is_its_own_store_error_test() {
   assert memory.heads(db) == []
 }
 
-/// 4. Every refusal has a disposition a runtime can act on.
+/// Every refusal has a disposition a runtime can act on.
 pub fn every_refusal_is_classified_test() {
   // A real `ToolRefused`, with the token only the desk makes.
   let db = world.new().db

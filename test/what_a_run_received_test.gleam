@@ -167,7 +167,7 @@ pub fn a_failed_run_keeps_the_reads_it_received_test() {
       ]),
     )
 
-  // A failure that read nothing is the failure it always was.
+  // A failure that read nothing names no reads.
   let declines =
     model.new(fn(_, _) { Error(model.failure(model.Declined("no input"))) })
   assert model.run(declines, context(), sources())

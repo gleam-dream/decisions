@@ -230,8 +230,7 @@ pub fn a_malformed_stored_surface_does_not_decode_test() {
   assert result.is_error(read(string.repeat("a", 256)))
 }
 
-/// A verdict given without a surface is stored as before surfaces existed:
-/// the entry has no `surface` member.
+/// A verdict given without a surface is stored without a `surface` member.
 pub fn a_verdict_without_a_surface_is_stored_as_before_test() {
   let db = world.new().db
   let d = desk(ok_tool, asking())
@@ -254,7 +253,7 @@ fn last_decided(known: Occurrence(o)) -> Entry(o) {
   found
 }
 
-/// Entries stored before surfaces existed read with no surface.
+/// Entries stored without a `surface` member read with no surface.
 pub fn a_verdict_stored_before_surfaces_reads_without_one_test() {
   let at = timestamp.from_unix_seconds(1_800_000_000)
   let read = fn(kind: String, event: String) {

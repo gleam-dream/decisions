@@ -47,6 +47,6 @@ pub fn sweep_reads_pending_rows_in_batches_test() {
     )
   assert swept
     == decisions_postgres.Swept(wakes: 2, notices: 0, left_uncertain: [])
-  // Before batching: two Grind reads for each of the 600 rows.
+  // Batched, not two Grind reads for each of the 600 rows.
   assert statements < 100
 }

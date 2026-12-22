@@ -1,14 +1,14 @@
-//// A replay spread over processes. It has no deadline of its own: a
-//// candidate that hangs holds its worker for ever. Give a candidate a
-//// deadline by isolating it first,
-//// `replay.replay(examples, isolated.model(candidate, within: duration.seconds(5), heap:), ..)`,
-//// so that an example it does not answer in time is unanswered with
-//// `model.Deadline`. The workers die with the caller.
-////
 //// A replay spread over processes. A replay is a pure function of each
-//// self-contained example (`decisions/learning.replay_one`), so it runs
-//// on every core and adds up to the same tally as `learning.replay`, with
-//// the unanswered examples in the same order.
+//// self-contained example (`decisions/learning.replay_one`), so it runs on
+//// every core and adds up to the same tally as `learning.replay`, with the
+//// unanswered examples in the same order.
+////
+//// It has no deadline of its own: a candidate that hangs holds its worker
+//// for ever. Give a candidate a deadline by isolating it first,
+//// `replay.replay(examples, isolated.model(candidate, within:
+//// duration.seconds(5), heap:), ..)`, so that an example it does not answer
+//// in time is unanswered with `model.Deadline`. The workers die with the
+//// caller.
 ////
 //// ```gleam
 //// import decisions_otp/replay

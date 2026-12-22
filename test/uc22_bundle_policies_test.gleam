@@ -1133,8 +1133,6 @@ pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test()
     == [#("invoice-review", learning.Escalations(1, 0, 1, 0, 0, 0, 0))]
 }
 
-// -- Review round 1: regressions ------------------------------------------------------
-
 /// The bundle's wake-up, which a return makes due at once: the
 /// application's scheduler delivers it.
 fn wake_bundle(
@@ -1397,8 +1395,6 @@ pub fn an_item_only_a_policy_approved_is_automated_test() {
   assert counts.pre_approved == 1
   assert counts.approved_by_person == 1
 }
-
-// -- Review round 2: regressions ------------------------------------------------------
 
 pub fn an_approval_before_a_return_does_not_count_after_it_test() {
   let w = world.new()

@@ -243,8 +243,8 @@ pub fn tries_one_above_the_snooze_limit_give_up_test() {
 }
 
 /// A repeated `submit` of a key already expected answers where the key
-/// stands, as it always has, even after the snooze limit was lowered
-/// below its tries: the limit is checked only for a key newly expected.
+/// stands, even after the snooze limit was lowered below its tries: the limit
+/// is checked only for a key newly expected.
 pub fn a_repeated_submit_after_the_limit_is_lowered_answers_the_standing_test() {
   let #(name, store) = kit.store()
   let desk = kit.desk(store, kit.spec("trigger_lowered"))

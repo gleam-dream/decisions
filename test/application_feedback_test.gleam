@@ -1,5 +1,4 @@
-//// What three applications built on the library showed the core must do
-//// (items A to P of the coordinator's list).
+//// What three applications built on the library showed the core must do.
 
 import decisions.{type Desk, type Ordinary, Gated}
 import decisions/ending
@@ -91,7 +90,7 @@ fn same(ref: Ref) -> String {
   ref.revision
 }
 
-// -- A. `Either` around `Several` --------------------------------------------------
+// -- `Either` around `Several` --------------------------------------------------
 
 fn finance_or_head() {
   policies.checked(
@@ -275,7 +274,7 @@ fn small(output: String) {
   )
 }
 
-// -- D. One type for a handler's failure ----------------------------------------------
+// -- One type for a handler's failure ----------------------------------------------
 
 pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
   assert decisions.handling(decisions.ApplicationFailed("the CRM timed out"))
@@ -309,7 +308,7 @@ pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
     == decisions.Drop
 }
 
-// -- F. A typed card document ---------------------------------------------------------
+// -- A typed card document ---------------------------------------------------------
 
 pub fn f_the_card_document_has_a_codec_and_a_schema_test() {
   let db = world.new().db
@@ -341,7 +340,7 @@ pub fn f_the_card_document_has_a_codec_and_a_schema_test() {
   assert shown.standing == "11000"
 }
 
-// -- G. What really happened ------------------------------------------------------------
+// -- What really happened ------------------------------------------------------------
 
 pub fn g_the_account_and_who_decided_over_every_status_test() {
   let db = world.new().db
@@ -459,7 +458,7 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   assert occurrence.decided_by(expired) == None
 }
 
-// -- I. Evidence a release relied on, with the output in hand -----------------------------
+// -- Evidence a release relied on, with the output in hand -----------------------------
 
 pub fn i_a_release_check_records_its_evidence_test() {
   let db = world.new().db
@@ -496,7 +495,7 @@ pub fn i_a_release_check_records_its_evidence_test() {
   assert world.all(db, "paid") == ["80"]
 }
 
-// -- K. Uniform sampling --------------------------------------------------------------
+// -- Uniform sampling --------------------------------------------------------------
 
 fn sampled_share(ids: List(String), per_cent: Int) -> Int {
   list.count(ids, policy.is_sampled(policy.PerCent(per_cent), _))
@@ -556,7 +555,7 @@ pub fn k_sampling_is_uniform_over_sequential_and_random_keys_test() {
   })
 }
 
-// -- L. `open` says why a card would be of no use ------------------------------------------
+// -- `open` says why a card would be of no use ------------------------------------------
 
 pub fn l_open_refuses_a_card_nobody_can_use_test() {
   let db = world.new().db
@@ -593,7 +592,7 @@ pub fn l_open_refuses_a_card_nobody_can_use_test() {
     == Error(decisions.NotSampled)
 }
 
-// -- M. The superseding window and the recipe that closes it --------------------------------
+// -- The superseding window and the recipe that closes it --------------------------------
 
 fn superseded_desk() {
   desk(
@@ -658,7 +657,7 @@ pub fn m_an_expected_key_closes_the_window_test() {
   assert memory.queue(db, "finance") == [current.id]
 }
 
-// -- N. Helpers applications wrote themselves -------------------------------------------------
+// -- Helpers applications wrote themselves -------------------------------------------------
 
 pub fn n_a_model_as_a_stage_and_a_revision_now_test() {
   let declines =
@@ -730,7 +729,7 @@ pub fn n_what_a_candidate_policy_would_do_with_an_example_test() {
     == Proceed(Never, None)
 }
 
-// -- O. The release sees the occurrence's context -------------------------------------------
+// -- The release sees the occurrence's context -------------------------------------------
 
 pub fn o_a_release_check_reads_the_context_test() {
   let db = world.new().db
