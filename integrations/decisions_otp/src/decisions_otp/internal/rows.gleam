@@ -70,7 +70,8 @@ pub type AsideJob {
 /// A row.
 pub type Row {
   EntryRow(stored: Stored)
-  HeadRow(head: Head, last: Int, released: Bool)
+  /// `aside`: the occurrence was set aside, which nothing undoes.
+  HeadRow(head: Head, last: Int, released: Bool, aside: Bool)
   /// `not_before`: milliseconds before which a failed one is not due.
   WakeRow(attempts: Int, not_before: Int)
   NoticeRow(notice: Notice, attempts: Int)

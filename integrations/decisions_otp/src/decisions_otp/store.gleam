@@ -408,20 +408,26 @@ fn changes(store: Store, open: Open) -> List(Change) {
   rows.written_of_kind(open.buffer, HeadKey("", 0))
   |> list.filter_map(fn(pair) {
     case pair {
-      #(HeadKey(occurrence:, ..) as key, HeadRow(head:, ..)) -> {
-        let #(before, reviewed) = case
-          rows.read_committed(store.tables.rows, key)
-        {
-          Ok(HeadRow(head: old, ..)) -> #(old.awaiting, old.review_pending)
-          _ -> #([], False)
+      #(HeadKey(occurrence:, ..) as key, HeadRow(head:, aside:, ..) as row) -> {
+        let change = fn(before, reviewed) {
+          Change(
+            point: head.point,
+            occurrence: stored_key(occurrence),
+            status: port_types.status_name(head.status),
+            queues: list.unique(list.append(before, head.awaiting)),
+            reviews: reviewed || head.review_pending,
+          )
         }
-        Ok(Change(
-          point: head.point,
-          occurrence: stored_key(occurrence),
-          status: port_types.status_name(head.status),
-          queues: list.unique(list.append(before, head.awaiting)),
-          reviews: reviewed || head.review_pending,
-        ))
+        case rows.read_committed(store.tables.rows, key) {
+          Ok(HeadRow(head: old, ..) as before) ->
+            case HeadRow(..before, aside:) == row {
+              // Set aside and nothing else: no entry was appended, so
+              // nobody is told, as in PostgreSQL.
+              True -> Error(Nil)
+              False -> Ok(change(old.awaiting, old.review_pending))
+            }
+          _ -> Ok(change([], False))
+        }
       }
       _ -> Error(Nil)
     }
@@ -675,11 +681,16 @@ fn append(
 ) -> Result(Nil, StoreError) {
   use store, open <- within(tx)
   use Nil <- result.try(take(store, open, OccurrenceLock(id)))
-  let #(last, released, old) = case
+  let #(last, released, aside, old) = case
     rows.read(store.tables.rows, open.buffer, HeadKey(id, 0))
   {
-    Ok(HeadRow(head: old, last:, released:)) -> #(last, released, Some(old))
-    _ -> #(0, False, None)
+    Ok(HeadRow(head: old, last:, released:, aside:)) -> #(
+      last,
+      released,
+      aside,
+      Some(old),
+    )
+    _ -> #(0, False, False, None)
   }
   let in_order =
     list.index_map(fresh, fn(stored, index) { stored.seq == last + index + 1 })
@@ -707,9 +718,19 @@ fn append(
       rows.put(
         open.buffer,
         HeadKey(id, 0),
-        HeadRow(head:, last: last + list.length(fresh), released: releases == 1),
+        HeadRow(
+          head:,
+          last: last + list.length(fresh),
+          released: releases == 1,
+          aside:,
+        ),
       )
-      index(open, id, old, head)
+      log(open, id, old, head)
+      let before = case old {
+        Some(old) -> listed(id, old, aside)
+        None -> []
+      }
+      relist(open, from: before, to: listed(id, head, aside))
       Ok(Nil)
     }
   }
@@ -731,56 +752,56 @@ fn waiting(
   |> Ok
 }
 
-/// Keep the two indexes beside a head: one row per decision set it waits
-/// in, keyed by queue order, and one row while `waiting` must return it.
-/// Both are rows of the transaction, so they commit and roll back with
-/// the head.
-fn index(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
-  case old {
-    Some(old) -> {
-      list.each(old.awaiting, fn(set) {
-        rows.delete(open.buffer, QueueKey(set, queue_order(id, old)))
-      })
-      rows.delete(open.buffer, WaitingKey(#(old.point, old.subject), id))
-      rows.delete(open.buffer, ReviewKey(old.point, id))
-      list.each(expect_keys(id, old), rows.delete(open.buffer, _))
-    }
-    None -> rows.put(open.buffer, PointKey(new.point, #(-1, id)), IndexRow)
-  }
+/// Write the rows that commit order keeps: one for a point's new
+/// occurrence, one for an occurrence that has just settled.
+fn log(open: Open, id: String, old: Option(Head), new: Head) -> Nil {
   let was_settled = case old {
     Some(old) -> port_types.is_settled(old.status)
-    None -> False
+    None -> {
+      rows.put(open.buffer, PointKey(new.point, #(-1, id)), IndexRow)
+      False
+    }
   }
   case port_types.is_settled(new.status), was_settled {
     True, False ->
       rows.put(open.buffer, SettledKey(new.point, #(-1, -1, id)), IndexRow)
     _, _ -> Nil
   }
-  case new.review_pending {
-    True -> rows.put(open.buffer, ReviewKey(new.point, id), IndexRow)
-    False -> Nil
-  }
-  list.each(new.awaiting, fn(set) {
-    rows.put(open.buffer, QueueKey(set, queue_order(id, new)), IndexRow)
-  })
-  list.each(expect_keys(id, new), rows.put(open.buffer, _, IndexRow))
-  case port_types.is_waiting(new.status) {
-    True ->
-      rows.put(open.buffer, WaitingKey(#(new.point, new.subject), id), IndexRow)
-    False -> Nil
-  }
 }
 
-/// A record's row in `expectations`: the soonest `recommend_by` first, then
-/// by id. A pending head's due time is its `recommend_by`; a head that is
-/// not pending, or has none, is not listed.
-fn expect_keys(id: String, head: Head) -> List(Key) {
-  case head.status, head.due {
+/// Every row that lists an occurrence somewhere, from its head and whether
+/// it was set aside: the one place that decides what `waiting`, the queues,
+/// the review queue and `expectations` return. An occurrence set aside is
+/// in no decision queue and not in `waiting`, as in PostgreSQL.
+fn listed(id: String, head: Head, aside: Bool) -> List(Key) {
+  let waiting = case port_types.is_waiting(head.status) && !aside {
+    True -> [WaitingKey(#(head.point, head.subject), id)]
+    False -> []
+  }
+  let queued = case aside {
+    True -> []
+    False -> list.map(head.awaiting, QueueKey(_, queue_order(id, head)))
+  }
+  let review = case head.review_pending {
+    True -> [ReviewKey(head.point, id)]
+    False -> []
+  }
+  // The soonest `recommend_by` first, then by id. A pending head's due time
+  // is its `recommend_by`.
+  let expected = case head.status, head.due {
     port_types.Pending, Some(due) -> [
       ExpectKey(head.point, #(wire.milliseconds(due), id)),
     ]
     _, _ -> []
   }
+  list.flatten([waiting, queued, review, expected])
+}
+
+/// Replace the rows that list an occurrence. They are rows of the
+/// transaction, so they commit and roll back with the head.
+fn relist(open: Open, from old: List(Key), to new: List(Key)) -> Nil {
+  list.each(old, rows.delete(open.buffer, _))
+  list.each(new, rows.put(open.buffer, _, IndexRow))
 }
 
 /// An id the store holds, as a key. The port is given only keys, so text
@@ -1878,13 +1899,12 @@ fn set_aside_occurrence(
 ) -> Result(Nil, StoreError) {
   use Nil <- result.try(take(store, open, OccurrenceLock(occurrence)))
   case rows.read(store.tables.rows, open.buffer, HeadKey(occurrence, 0)) {
-    Ok(HeadRow(head:, ..)) -> {
-      list.each(head.awaiting, fn(set) {
-        rows.delete(open.buffer, QueueKey(set, queue_order(occurrence, head)))
-      })
-      rows.delete(
-        open.buffer,
-        WaitingKey(#(head.point, head.subject), occurrence),
+    Ok(HeadRow(head:, aside:, ..) as row) -> {
+      rows.put(open.buffer, HeadKey(occurrence, 0), HeadRow(..row, aside: True))
+      relist(
+        open,
+        from: listed(occurrence, head, aside),
+        to: listed(occurrence, head, True),
       )
       rows.scan(
         store.tables.rows,

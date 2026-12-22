@@ -241,3 +241,34 @@ pub fn a_subscriber_that_dies_is_forgotten_test() {
     process.receive(hints, 500)
   assert occurrence == lab.key_of("after")
 }
+
+/// Setting an occurrence aside appends nothing, so nobody is told, the
+/// first time or again. A later append is told as any other.
+pub fn setting_aside_tells_no_subscriber_test() {
+  let s = lab.start()
+  refund(s, "refund-aside")
+  let key = lab.key_of("refund-aside")
+  let hints = process.new_subject()
+  let assert Ok(_) = store.subscribe(s, live.ToOccurrence(key), hints)
+  let set_aside = fn() {
+    let assert Ok(Nil) =
+      store.transaction(s, fn(tx) {
+        store.backlog(s).set_aside_occurrence(tx, "refund-aside", "a test")
+      })
+    Nil
+  }
+  set_aside()
+  set_aside()
+  assert process.receive(hints, 200) == Error(Nil)
+  let desk =
+    lab.desk(lab.point("billing.fee_refund", None), lab.asking("finance"))
+  let assert Ok(_) =
+    store.transaction(
+      s,
+      decisions.open(desk, _, occurrence: key, by: lab.felipe, latest: fn(ref) {
+        ref.revision
+      }),
+    )
+  let assert Ok(Changed(occurrence: told, ..)) = process.receive(hints, 1000)
+  assert told == key
+}
