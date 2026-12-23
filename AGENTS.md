@@ -51,6 +51,7 @@ Use the shared tools directly, then run application tests:
 ```sh
 nix flake check
 nix run .#design-gate-check -- docs/design .
+nix run .#snips -- --check --commands deny README.md
 nix develop --command bash scripts/test.sh
 ```
 

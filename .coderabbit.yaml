@@ -14,9 +14,10 @@
 #
 # Packages: decisions (root, Hex), decisions_otp, decisions_fabric and
 # decisions_postgres (integrations/, Git tags). json_blueprint reaches
-# decisions_otp and decisions_postgres through the Hex core; they import no
-# json/blueprint module. decisions_fabric depends on it directly, to compare a
-# Fabric tool's arguments with the tool's input codec.
+# decisions_otp and decisions_postgres through the Hex core: decisions_otp
+# imports none of its modules, decisions_postgres imports json/blueprint/value.
+# decisions_fabric depends on it directly, to compare a Fabric tool's arguments
+# with the tool's input codec.
 language: en-US
 tone_instructions: >-
   Literal and concise. Report only defects you can evidence from the diff, its

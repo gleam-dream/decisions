@@ -149,6 +149,9 @@ stateDiagram-v2
   refused --> [*]
 ```
 
+A bundle point has one more status, `waiting_for_returns`, while items it handed
+to another point are out.
+
 `accepted` lasts only inside a verb. The guard, the release check and the tool
 each answer `vocabulary.Stop` when they do not allow a release: `Refuse` for
 good, or `Unsure` when they could not tell, such as a lost connection. When a

@@ -73,20 +73,20 @@ result, so a run that only 0.8 nodes touched holds one content per read. A
 tool bound with `tool.bind`, a run a Fabric 0.7 node touched, or a
 reconciliation followed by a fresh result can still give one read two
 contents; the run's failure is then `model.Contradicted`, which
-`recommendation` returns and the application records as a failed attempt.
+`outcome` returns and the application records as a failed attempt.
 
 ## Admitting a run, and replaying a candidate
 
 `test/admit_example.gleam` is the job that admits a finished run, compiled and
 tested; the root README quotes it (region `fabric-admit`). In one
 transaction the job expects the run's key with one try, takes it,
-`recommendation` keeps the evidence and says what to record, and the job
+`outcome` keeps the evidence and says what to record, and the job
 settles the try: it recommends, or records the failed attempt, which ends
 the expectation, since it allowed one try.
 The key is expected in the admitting transaction, so its deadline is
 counted from then and the run's output is never refused as late. With the evidence kept, the export needs no
 `Archive.reads`: the record's reads resolve through the evidence. When the evidence
-store fails, `recommendation` returns `EvidenceFailed(read, reason)`; rolling back what was kept
+store fails, `outcome` returns `EvidenceFailed(read, reason)`; rolling back what was kept
 before it is the job's transaction's to do, and evidence left behind is
 harmless, since it never changes and is named by its digest.
 

@@ -28,8 +28,8 @@
   ),
   edges: (
     (from: "app", to: "core", relation: "call", label: "verbs in its transaction"),
-    (from: "otp", to: "core", relation: "dependency", label: "path dependency"),
-    (from: "pg", to: "core", relation: "dependency", label: "path dependency"),
+    (from: "otp", to: "core", relation: "dependency", label: "Hex dependency"),
+    (from: "pg", to: "core", relation: "dependency", label: "Hex dependency"),
     (from: "pg", to: "grind", relation: "dependency", label: "wake-up and notice jobs"),
     (from: "pg", to: "db", relation: "call", label: "port statements"),
     (from: "app", to: "otp", relation: "call", label: "runtime, isolated calls"),
@@ -89,7 +89,6 @@
     [The points, their codecs, their gated tools and guards, and where each policy version is stored], [These carry the application's types and meaning. The desk reads the policy through a function the application supplies.],
     [Who holds which decision set], [Membership is a fact of the validator's session, never of the record.],
     [Delivery: registering the Grind workers, or starting the OTP store and runtime in its supervision tree], [Capacity, queues and supervision are deployment choices. The OTP store goes first under a `RestForOne` supervisor with the runtime after it, because a restarted store is empty and every earlier handle fails.],
-    [Closing the superseding window], [It keeps the latest trigger per subject in its own row and checks it inside the recommending transaction (#adr(34)).],
     [The follower of each point and the follow-on run], [What comes after an occurrence is application behavior; it must build its context from the world as it is.],
     [The evidence store, the renderer and the archive used for export], [Where content lives and how a context becomes a prompt is the application's.],
     [The Fabric agent, its tools and its runs, and the llm_wire and Relay recipes], [`decisions_fabric` reads a finished run's record and nothing else (#adr(91)); no package depends on llm_wire or Relay (#adr(4)).],

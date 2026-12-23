@@ -2,18 +2,19 @@
 
 ## Supported versions
 
-This repository holds three packages: `decisions`, `decisions_otp` and
-`decisions_postgres`. Security fixes are released for the latest minor version
-of `decisions` on [Hex](https://hex.pm/packages/decisions), and for the latest
-Git tag of each integration (`decisions_otp-v…`, `decisions_postgres-v…`), which
-are not on Hex. Older versions do not receive patches; upgrade to the latest
-release to get a fix. Fixes land first on the default branch, `main`.
+This repository holds four packages: `decisions`, `decisions_otp`,
+`decisions_fabric` and `decisions_postgres`. Security fixes are released for the
+latest minor version of `decisions` on [Hex](https://hex.pm/packages/decisions),
+and for the latest Git tag of each integration (`decisions_otp-v…`,
+`decisions_fabric-v…`, `decisions_postgres-v…`), which are not on Hex. Older
+versions do not receive patches; upgrade to the latest release to get a fix.
+Fixes land first on the default branch, `main`.
 
-| Version                                                 | Supported |
-| ------------------------------------------------------- | --------- |
-| Latest minor release of `decisions` on Hex              | Yes       |
-| Latest Git tag of `decisions_otp`, `decisions_postgres` | Yes       |
-| Older releases                                          | No        |
+| Version                                                                     | Supported |
+| --------------------------------------------------------------------------- | --------- |
+| Latest minor release of `decisions` on Hex                                  | Yes       |
+| Latest Git tag of `decisions_otp`, `decisions_fabric`, `decisions_postgres` | Yes       |
+| Older releases                                                              | No        |
 
 ## Reporting a vulnerability
 
