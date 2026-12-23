@@ -26,9 +26,12 @@
 
 import decisions
 import decisions_postgres
+import decisions_postgres/telemetry
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{type Option, Some}
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import grind
@@ -38,6 +41,7 @@ import grind/job.{
 }
 import kit
 import pog
+import sinal
 
 /// The replays `ReplayAfterLeaseExpiry` gives both workers: the job is
 /// held uncertain when the attempt after the last replay is abandoned.
@@ -208,6 +212,52 @@ pub fn a_notice_abandoned_past_the_bound_is_set_aside_test() {
   assert job_state(env, job) == BusinessFailed
   let assert #(_, Some(reason)) = notice_row(env, occurrence)
   assert string.contains(reason, "abandoned")
+}
+
+/// Every event about the point of `occurrence` that a node which delivers
+/// jobs emits, once it runs what this one left in the queue.
+fn told(env: kit.Env, occurrence: String) -> List(telemetry.SetAside) {
+  let point =
+    kit.scalar(
+      env.db,
+      "SELECT point FROM decisions_occurrences WHERE id = $1",
+      [pog.text(occurrence)],
+      decode.string,
+    )
+  let #(aside, watch) = kit.watch_aside(point)
+  let #(name, store) = kit.store()
+  let node = kit.start(name, store, kit.delivering(), [], [], Some(env.schema))
+  let heard = process.receive(aside, 3000)
+  kit.stop(node)
+  let _ = sinal.detach(watch)
+  result.map(heard, list.wrap) |> result.unwrap([])
+}
+
+/// A wake-up the settlement sets aside is reported like any other, with the
+/// reason its row holds.
+pub fn a_wake_up_the_settlement_sets_aside_is_reported_test() {
+  use env, _store, occurrence, job <- with_wake_up
+  abandon_for_good(env, job)
+  use_up_authorized_replays(env, job)
+  kit.settle_due(env)
+  let assert #(_, Some(reason)) = wake_row(env, occurrence)
+  assert list.map(told(env, occurrence), fn(event) {
+      #(event.kind, event.reason)
+    })
+    == [#(telemetry.WakeUp, reason)]
+}
+
+/// And so is a notice.
+pub fn a_notice_the_settlement_sets_aside_is_reported_test() {
+  use env, _store, occurrence, job <- with_notice
+  abandon_for_good(env, job)
+  use_up_authorized_replays(env, job)
+  kit.settle_due(env)
+  let assert #(_, Some(reason)) = notice_row(env, occurrence)
+  assert list.map(told(env, occurrence), fn(event) {
+      #(event.kind, event.reason)
+    })
+    == [#(telemetry.Notice, reason)]
 }
 
 /// Grind declines a replay under a pending cancellation, so the

@@ -14,6 +14,7 @@ import decisions/testing
 import decisions/vocabulary.{Trigger}
 import decisions_postgres
 import decisions_postgres/internal/sql
+import decisions_postgres/telemetry
 import decisions_postgres/trigger
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -30,6 +31,7 @@ import grind/testing as grind_testing
 import grind/worker
 import kit
 import pog
+import sinal
 import sinal/correlation
 
 fn expectation(key: String, tries tries: Int) -> decisions.Expectation {
@@ -668,6 +670,39 @@ pub fn a_record_that_does_not_decode_is_set_aside_with_its_job_test() {
   assert process.receive(tries, 0) == Error(Nil)
   let assert #(Some(reason), 0) = record_aside(env, "k-7")
   assert string.starts_with(reason, "set aside: the record does not decode")
+}
+
+/// Setting that record aside is reported, as when the wake-up worker does
+/// it: its own wake-up, which would have reported it, went aside with it.
+pub fn a_record_a_trigger_sets_aside_is_reported_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_told"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers = trigger.new(grind.named(name))
+  let #(aside, watch) = kit.watch_aside(spec.name)
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, fn(_) { recommending(spec.name) }),
+  )
+  let assert Ok(_) =
+    decisions_postgres.transaction_with(env.pool, fn(tx) {
+      use standing <- result.try(submit_in(
+        triggers,
+        tx,
+        desk,
+        key: kit.key_of("k-11"),
+        expectation: expectation("k-11", tries: 20),
+        job: trigger.job(""),
+      ))
+      poison(tx, "k-11")
+      Ok(standing)
+    })
+  let heard = process.receive(aside, 3000)
+  let _ = sinal.detach(watch)
+  let assert Ok(event) = heard
+  assert #(event.kind, event.occurrence) == #(telemetry.Occurrence, "k-11")
 }
 
 /// The same record met by the settlement of a job whose lease kept
