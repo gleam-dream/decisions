@@ -20,7 +20,8 @@
 //// import decisions_otp/store
 ////
 //// let hints = process.new_subject()
-//// let subscription = store.subscribe(s, live.ToOccurrence("refund-1"), hints)
+//// let assert Ok(subscription) =
+////   store.subscribe(s, to: live.ToOccurrence(key), hints:)
 //// case process.receive(hints, 5000) {
 ////   Ok(live.Changed(occurrence:, status:, ..)) -> reread(occurrence)
 ////   Ok(live.Missed(_)) -> reread_everything()

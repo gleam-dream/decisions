@@ -22,12 +22,13 @@
 ////
 //// ```gleam
 //// import decisions/memory
+//// import gleam/result
 ////
 //// let store = memory.new()
 //// let desk = decisions.desk(point, drives:, under:, over: memory.port())
-//// let assert Ok(decisions.Recommended(waiting)) =
+//// let assert Ok(decisions.OnceRecommended(waiting)) =
 ////   memory.transaction(store, fn(tx) {
-////     let key = decisions.new_key(desk, tx)
+////     use key <- result.try(decisions.new_key(desk, tx))
 ////     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
 ////   })
 //// memory.queue(store, "finance")

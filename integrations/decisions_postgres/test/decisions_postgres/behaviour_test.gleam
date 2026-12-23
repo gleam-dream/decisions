@@ -160,7 +160,7 @@ pub fn a_verdict_after_the_deadline_is_refused_before_any_wake_up_test() {
   kit.check(env, [desk])
 }
 
-/// Two keys expected with their own deadline (`expect_until`) an hour
+/// Two keys expected with their own deadline (`recommend_by`) an hour
 /// ahead, one whose model failed: the pending queue shows the deadline, a
 /// wake-up before it is not due (`wake` answers `NotDue`), and
 /// a store whose clock stands past the deadline expires both through the

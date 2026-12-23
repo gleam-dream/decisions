@@ -2,7 +2,8 @@
 //// whole lifecycle as one pure function, `apply`, and the read side of the
 //// record.
 ////
-//// An occurrence moves through nine statuses:
+//// An occurrence moves through nine statuses, and a bundle through a
+//// tenth, `WaitingForReturns`, while items it handed over are out:
 ////
 //// ```text
 //// Recommended ──policy──▶ Awaiting ──verdicts──▶ Accepted ──▶ Held ──▶ Released

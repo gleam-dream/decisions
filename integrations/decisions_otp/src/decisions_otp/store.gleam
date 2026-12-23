@@ -84,8 +84,14 @@
 ////
 //// let assert Ok(s) = store.start(store.defaults())
 //// let desk = decisions.desk(point, drives:, under:, over: store.port())
-//// let assert Ok(waiting) =
-////   store.transaction(s, decisions.recommend_once(desk, _, key:, proposal:))
+//// let assert Ok(once) =
+////   store.transaction(s, decisions.recommend_once(
+////     desk,
+////     _,
+////     key:,
+////     expectation:,
+////     proposal:,
+////   ))
 //// ```
 
 import decisions/entry
