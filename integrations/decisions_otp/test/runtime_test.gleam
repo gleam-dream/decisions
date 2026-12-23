@@ -6,7 +6,7 @@ import decisions/store as decisions_store
 import decisions/vocabulary.{Approve, Person, Rules}
 import decisions_otp/backlog
 import decisions_otp/runtime.{Dispatcher, Sweeper, Worker}
-import decisions_otp/store.{type Store}
+import decisions_otp/store
 import decisions_otp/telemetry
 import gleam/erlang/process
 import gleam/list
@@ -16,18 +16,6 @@ import gleam/time/duration
 import sinal
 import sinal/correlation
 import support/lab
-
-/// Calls of a step, counted outside any transaction in a store of its
-/// own, so that a rolled-back transaction does not undo the count.
-fn calls(counter: Store, name: String) -> Int {
-  lab.within(counter, store.add(_, "calls", name))
-  lab.within(counter, store.rows(_, "calls"))
-  |> list.count(fn(pair) { pair.1 == name })
-}
-
-fn quick(config: runtime.Config(tx)) -> runtime.Config(tx) {
-  runtime.Config(..config, poll: duration.milliseconds(5))
-}
 
 /// Killed: the sweeper, inside the transaction that delivers a wake-up,
 /// after the gated tool wrote. Lost: that transaction, so the reply is not
@@ -42,7 +30,7 @@ pub fn the_sweeper_killed_mid_delivery_loses_nothing_test() {
       lab.point("reply.draft", Some(duration.minutes(2))),
       lab.proceeding(),
       fn(_) {
-        case calls(counter, "tool") {
+        case lab.calls(counter, "tool") {
           1 -> {
             process.send(inside, Nil)
             process.sleep_forever()
@@ -69,7 +57,7 @@ pub fn the_sweeper_killed_mid_delivery_loses_nothing_test() {
         points: [runtime.point(desk, settled: runtime.nothing_follows)],
         work: fn(_) { Ok(runtime.Done) },
       )
-      |> quick,
+      |> lab.quick,
     )
   let assert Ok(Nil) = process.receive(inside, 5000)
   let sweeper = lab.child(tree, Sweeper)
@@ -78,7 +66,7 @@ pub fn the_sweeper_killed_mid_delivery_loses_nothing_test() {
   assert lab.child(tree, Sweeper) != sweeper
   // The tool ran twice: once in the killed transaction, which left
   // nothing, and once in the new sweeper's. This call is the third.
-  assert calls(counter, "tool") == 3
+  assert lab.calls(counter, "tool") == 3
   lab.stop_runtime(tree)
   assert store.wakes(s) == []
   assert lab.effects(s, desk) == 1
@@ -94,7 +82,7 @@ pub fn the_dispatcher_killed_mid_delivery_loses_nothing_test() {
   let desk = lab.desk(lab.point("lab.auto", None), lab.proceeding())
   let follow = fn(tx, record: decisions.Record(String)) {
     let assert decisions.Begun(known) = record
-    case calls(counter, "follow") {
+    case lab.calls(counter, "follow") {
       1 -> {
         process.send(inside, Nil)
         process.sleep_forever()
@@ -121,7 +109,7 @@ pub fn the_dispatcher_killed_mid_delivery_loses_nothing_test() {
         points: [runtime.point(desk, settled: follow)],
         work: fn(_) { Ok(runtime.Done) },
       )
-      |> quick,
+      |> lab.quick,
     )
   let assert Ok(Nil) = process.receive(inside, 5000)
   let dispatcher = lab.child(tree, Dispatcher)
@@ -146,7 +134,7 @@ pub fn a_worker_killed_while_it_works_loses_nothing_test() {
   let inside = process.new_subject()
   let desk = lab.desk(lab.point("lab.auto", None), lab.proceeding())
   let work = fn(submitted: backlog.Submitted) {
-    case calls(counter, "work") {
+    case lab.calls(counter, "work") {
       1 -> {
         process.send(inside, process.self())
         process.sleep_forever()
@@ -175,7 +163,7 @@ pub fn a_worker_killed_while_it_works_loses_nothing_test() {
         ..runtime.config(store.backlog(s), points: [], work:),
         workers: 2,
       )
-      |> quick,
+      |> lab.quick,
     )
   let assert Ok(worker) = process.receive(inside, 5000)
   assert list.any(runtime.children(tree), fn(pair) {
@@ -207,7 +195,7 @@ pub fn the_store_owner_killed_takes_the_runtime_down_test() {
         points: [runtime.point(desk, settled: runtime.nothing_follows)],
         work: fn(_) { Ok(runtime.Done) },
       )
-      |> quick,
+      |> lab.quick,
     )
   let monitor = process.monitor(tree)
   process.unlink(store.owner(s))
@@ -237,7 +225,7 @@ pub fn a_verdict_is_followed_once_test() {
         ],
         work: fn(_) { Ok(runtime.Done) },
       )
-      |> quick,
+      |> lab.quick,
     )
   let assert Ok(_) =
     store.transaction(s, lab.recommend(
@@ -312,7 +300,7 @@ pub fn the_runtime_reports_through_sinal_test() {
         ),
         attempts: 3,
       )
-      |> quick,
+      |> lab.quick,
     )
   let assert Ok(wake) = process.receive(wakes, 5000)
   let assert Ok(settled) = process.receive(settlements, 5000)
@@ -344,18 +332,11 @@ pub fn a_contended_store_is_retried_without_counting_test() {
   let port = store.port()
   // The same point over a port whose loads are contended five times.
   let flaky =
-    decisions.desk(
+    lab.desk_over(
       decisions.point_of(healthy),
-      drives: fn(_) {
-        decisions.Gated(
-          name: "none",
-          guard: fn(_, _) { Ok([]) },
-          execute: fn(_, _) { Ok(Nil) },
-        )
-      },
-      under: fn(_) { Ok(lab.proceeding()) },
-      over: decisions_store.Port(..port, load: fn(tx, id) {
-        case calls(counter, "load") <= 5 {
+      lab.proceeding(),
+      decisions_store.Port(..port, load: fn(tx, id) {
+        case lab.calls(counter, "load") <= 5 {
           True -> Error(decisions_store.Contended("the row is busy"))
           False -> port.load(tx, id)
         }
@@ -373,18 +354,21 @@ pub fn a_contended_store_is_retried_without_counting_test() {
     ))
   let tree =
     lab.start_runtime(
-      runtime.config(
-        store.backlog(s),
-        points: [
-          runtime.point(flaky, settled: fn(tx, record) {
-            let assert decisions.Begun(known) = record
-            store.add(tx, "followed", decisions.key_to_string(known.id))
-            Ok(Nil)
-          }),
-        ],
-        work: fn(_) { Ok(runtime.Done) },
+      runtime.Config(
+        ..runtime.config(
+          store.backlog(s),
+          points: [
+            runtime.point(flaky, settled: fn(tx, record) {
+              let assert decisions.Begun(known) = record
+              store.add(tx, "followed", decisions.key_to_string(known.id))
+              Ok(Nil)
+            }),
+          ],
+          work: fn(_) { Ok(runtime.Done) },
+        ),
+        attempts: 3,
       )
-      |> quick,
+      |> lab.quick,
     )
   assert lab.wait_until(
     fn() { lab.within(s, store.count(_, "followed")) == 1 },

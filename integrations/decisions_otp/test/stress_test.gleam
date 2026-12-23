@@ -1,38 +1,23 @@
 //// The reusable stress suite against the process-safe store, one test per
 //// scenario so that a failure names its scenario.
 
-import decisions_otp/store
 import decisions_otp/stress
 import gleam/list
 import gleam/string
-import gleam/time/duration
-
-@external(erlang, "decisions_otp_ffi", "quiet")
-fn quiet() -> Nil
+import support/lab
 
 fn run(prefix: String) -> Nil {
   run_at(prefix, stress.default_load())
 }
 
 fn run_at(prefix: String, load: stress.Load) -> Nil {
-  quiet()
+  lab.quiet()
   let assert [scenario] =
     list.filter(stress.scenarios(), fn(scenario) {
       string.starts_with(scenario.name, prefix)
     })
   let outcome =
-    stress.run_scenario(
-      scenario,
-      fn() {
-        stress.in_memory(
-          store.Config(
-            ..store.defaults(),
-            retry_backoff: duration.milliseconds(10),
-          ),
-        )
-      },
-      load,
-    )
+    stress.run_scenario(scenario, fn() { stress.in_memory(lab.config()) }, load)
   assert outcome == Ok(Nil)
 }
 

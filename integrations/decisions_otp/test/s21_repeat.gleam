@@ -3,21 +3,17 @@
 //// scenarios' TALLY lines), failing at the end when any run failed:
 //// `nix develop -c gleam run -m s21_repeat` from integrations/decisions_otp.
 
-import decisions_otp/store
 import decisions_otp/stress
 import gleam/int
 import gleam/io
 import gleam/list
 import gleam/string
-import gleam/time/duration
-
-@external(erlang, "decisions_otp_ffi", "quiet")
-fn quiet() -> Nil
+import support/lab
 
 const runs = 100
 
 pub fn main() -> Nil {
-  quiet()
+  lab.quiet()
   let s21 =
     list.filter(stress.scenarios(), fn(scenario) {
       string.starts_with(scenario.name, "S21")
@@ -33,14 +29,7 @@ pub fn main() -> Nil {
             let outcome =
               stress.run_scenario(
                 scenario,
-                fn() {
-                  stress.in_memory(
-                    store.Config(
-                      ..store.defaults(),
-                      retry_backoff: duration.milliseconds(10),
-                    ),
-                  )
-                },
+                fn() { stress.in_memory(lab.config()) },
                 stress.default_load(),
               )
             case outcome {

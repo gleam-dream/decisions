@@ -26,16 +26,6 @@ import sinal
 import support/lab
 import support/policies
 
-fn quick(config: runtime.Config(tx)) -> runtime.Config(tx) {
-  runtime.Config(..config, poll: duration.milliseconds(5))
-}
-
-fn calls(counter: store.Store, name: String) -> Int {
-  lab.within(counter, store.add(_, "calls", name))
-  lab.within(counter, store.rows(_, "calls"))
-  |> list.count(fn(pair) { pair.1 == name })
-}
-
 fn recommend(s: store.Store, desk, key: String) -> Nil {
   let assert Ok(_) =
     store.transaction(s, lab.recommend(
@@ -78,7 +68,7 @@ pub fn a_handler_failure_is_acted_on_by_kind_test() {
         points: [
           runtime.point(busy, settled: fn(tx, record) {
             let assert decisions.Begun(known) = record
-            case calls(counter, "busy") <= 6 {
+            case lab.calls(counter, "busy") <= 6 {
               True ->
                 Error(
                   decisions.DeskRefused(
@@ -99,7 +89,7 @@ pub fn a_handler_failure_is_acted_on_by_kind_test() {
         work: fn(_) { Ok(runtime.Done) },
       )
       |> fn(config) { runtime.Config(..config, attempts: 3) }
-      |> quick,
+      |> lab.quick,
     )
   assert lab.wait_until(
     fn() { lab.within(s, store.count(_, "followed")) == 1 },
@@ -210,7 +200,7 @@ pub fn events_carry_the_runtime_s_name_test() {
         ),
         name: "moderation",
       )
-      |> quick,
+      |> lab.quick,
     )
   recommend(s, desk, "n-1")
   let assert Ok(about) = wait_for(seen, "n-1")
@@ -289,7 +279,7 @@ pub fn the_runtime_is_paused_and_resumed_through_its_control_test() {
         intensity: 10,
         period: 1,
       )
-      |> quick,
+      |> lab.quick,
     )
   let assert Ok(Nil) = runtime.pause(control)
   assert runtime.is_paused(control) == Ok(True)
@@ -385,35 +375,20 @@ pub fn a_trigger_is_worked_once_test() {
     lab.start_runtime(
       runtime.Config(
         ..runtime.config(store.backlog(s), points: [], work: fn(_) {
-          let _ = calls(counter, "work")
+          let _ = lab.calls(counter, "work")
           Ok(runtime.Done)
         }),
         workers: 8,
       )
-      |> quick,
+      |> lab.quick,
     )
-  let reported = collect(worked, 300, [])
+  let reported = lab.collect(worked, 300)
   process.sleep(50)
   lab.stop_runtime(tree)
   let _ = sinal.detach(attachment)
   assert list.length(reported) == 300
   assert list.length(list.unique(reported)) == 300
-  assert calls(counter, "work") == 301
-}
-
-fn collect(
-  subject: process.Subject(String),
-  count: Int,
-  so_far: List(String),
-) -> List(String) {
-  case count {
-    0 -> so_far
-    _ ->
-      case process.receive(subject, 5000) {
-        Ok(key) -> collect(subject, count - 1, [key, ..so_far])
-        Error(Nil) -> so_far
-      }
-  }
+  assert lab.calls(counter, "work") == 301
 }
 
 /// The review queue is indexed and has a topic.
@@ -466,7 +441,7 @@ pub fn a_wake_up_that_cannot_consult_is_set_aside_test() {
         ),
         attempts: 3,
       )
-      |> quick,
+      |> lab.quick,
     )
   assert lab.wait_until(
     fn() { result.unwrap(store.backlog(s).aside(), []) != [] },
@@ -493,7 +468,7 @@ pub fn a_wake_up_meeting_an_unsure_tool_is_backed_off_and_releases_test() {
           name: "send",
           guard: fn(_, _) { Ok([]) },
           execute: fn(tx, released) {
-            case calls(counter, "send") <= 2 {
+            case lab.calls(counter, "send") <= 2 {
               True -> Error(vocabulary.Unsure("the provider did not answer"))
               False -> {
                 store.add(tx, "review.unsure", decisions.release_key(released))
@@ -532,7 +507,7 @@ pub fn a_wake_up_meeting_an_unsure_tool_is_backed_off_and_releases_test() {
         points: [runtime.point(desk, settled: runtime.nothing_follows)],
         work: fn(_) { Ok(runtime.Done) },
       )
-      |> quick,
+      |> lab.quick,
     )
   assert lab.wait_until(fn() { lab.effects(s, desk) == 1 }, within: 5000)
   lab.stop_runtime(tree)

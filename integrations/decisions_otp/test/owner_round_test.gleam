@@ -29,34 +29,12 @@ import gleam/time/timestamp
 import sinal
 import support/lab
 
-/// One delivery of `key`: `decisions.work` with the isolated try of
-/// `chosen`.
-fn work(s: store.Store, desk, key: String, chosen: model.Model(String)) {
-  decisions.work(
-    desk,
-    in: store.transaction(s, _),
-    key: lab.key_of(key),
-    try: isolated.try(
-      source: "owner_round",
-      context: Manifest(refs: [], renderer: "lab-1"),
-      sources: model.recorded(context: [], reads: []),
-      model: chosen,
-    ),
-  )
-}
-
 fn sound() -> model.Model(String) {
   model.new(fn(_, _) { Ok(answer()) })
 }
 
 fn answer() -> vocabulary.Recommendation(String) {
   Recommendation("ok", Rules("r", "1"), RuleFired("r"), [], vocabulary.no_reads)
-}
-
-fn calls(counter: store.Store, name: String) -> Int {
-  lab.within(counter, store.add(_, "calls", name))
-  lab.within(counter, store.rows(_, "calls"))
-  |> list.count(fn(pair) { pair.1 == name })
 }
 
 /// A try that stops for a reason that is no failure abandons its key:
@@ -111,7 +89,7 @@ pub fn the_runtime_delivers_a_failed_try_again_test() {
       in: store.transaction(s, _),
       key: submitted.key,
       try: fn(_) {
-        case key, calls(counter, key) {
+        case key, lab.calls(counter, key) {
           "skip-1", _ -> decisions.Abandon("not wanted")
           _, n if n <= 2 -> decisions.Failed(model.failure(model.Raised("busy")))
           _, _ ->
@@ -204,7 +182,7 @@ pub fn a_failed_model_s_evidence_is_on_the_attempt_test() {
       about: Subject("person", "ev-1"),
     ))
   let assert Ok(decisions.Tried(standing: decisions.Open(_), ..)) =
-    work(
+    lab.work(
       s,
       desk,
       "ev-1",
@@ -233,7 +211,7 @@ pub fn a_key_superseded_before_it_is_recommended_is_superseded_test() {
     store.transaction(s, decisions.happened(desk, _, "superseded", about:))
   let assert Ok(decisions.Untried(decisions.Ended(ending.Superseded(
     "superseded",
-  )))) = work(s, desk, "ex-1", sound())
+  )))) = lab.work(s, desk, "ex-1", sound())
   assert store.queue(s, "finance") == []
 }
 
@@ -263,7 +241,7 @@ pub fn a_key_superseded_while_its_model_runs_records_nothing_test() {
     standing: decisions.Ended(ending.Superseded("superseded")),
     outcome: decisions.Recommend(_),
     ..,
-  )) = work(s, desk, "sw-1", superseding)
+  )) = lab.work(s, desk, "sw-1", superseding)
   assert list.map(store.entries(s, lab.key_of("sw-1")), fn(stored) {
       stored.kind
     })
@@ -297,7 +275,7 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
   // A model whose try was taken before the deadline and that answers after
   // it: its recommendation is kept, already expired.
   let assert Ok(decisions.Tried(standing: decisions.Recommended(late), ..)) =
-    work(
+    lab.work(
       s,
       desk,
       "od-2",
@@ -318,7 +296,7 @@ pub fn a_key_past_its_own_deadline_is_lapsed_or_recorded_expired_test() {
       Error(model.failure(model.Raised("down")))
     })
   let assert Ok(decisions.Untried(decisions.Ended(ending.DeadlinePassed))) =
-    work(s, desk, "od-1", watched)
+    lab.work(s, desk, "od-1", watched)
   assert process.receive(ran, 0) == Error(Nil)
   let assert Ok(decisions.NotBegun(was)) = before
   assert store.transaction(s, decisions.read_record(
@@ -355,7 +333,7 @@ pub fn a_late_recommendation_replays_as_unjudged_test() {
   // The try is taken before the deadline; the wake-up expires the record
   // while the model runs, and the model answers after it.
   let assert Ok(decisions.Tried(standing: decisions.Recommended(late), ..)) =
-    work(
+    lab.work(
       s,
       desk,
       "lr-1",
@@ -434,7 +412,7 @@ pub fn a_worker_acknowledges_a_trigger_superseded_before_test() {
   let answered = process.new_subject()
   let work = fn(submitted: backlog.Submitted) {
     let attempted =
-      work(s, desk, decisions.key_to_string(submitted.key), sound())
+      lab.work(s, desk, decisions.key_to_string(submitted.key), sound())
     process.send(answered, attempted)
     runtime.handled(attempted)
   }
@@ -474,7 +452,7 @@ pub fn a_lone_worker_does_not_loop_on_a_redelivered_trigger_test() {
   let work = fn(submitted: backlog.Submitted) {
     case decisions.key_to_string(submitted.key) {
       "stuck" -> {
-        process.send(tries, monotonic_us() / 1000)
+        process.send(tries, lab.monotonic_us() / 1000)
         Error(
           decisions.DeskRefused(
             decisions.StoreFailed(port_types.Contended("busy")),
@@ -516,30 +494,12 @@ pub fn a_lone_worker_does_not_loop_on_a_redelivered_trigger_test() {
     )
   assert lab.wait_until(fn() { lab.effects(s, desk) == 5 }, within: 5000)
   // Watch a few more redeliveries of the stuck one.
-  let times = collect(tries, 4, [])
+  let times = lab.collect(tries, 4)
   lab.stop_runtime(tree)
   assert list.length(times) == 4
-  list.window_by_2(list.reverse(times))
+  list.window_by_2(times)
   |> list.each(fn(pair) {
     assert pair.1 - pair.0 >= 40
   })
   assert store.backlog(s).aside() == Ok([])
 }
-
-fn collect(
-  subject: process.Subject(Int),
-  count: Int,
-  so_far: List(Int),
-) -> List(Int) {
-  case count {
-    0 -> so_far
-    _ ->
-      case process.receive(subject, 5000) {
-        Ok(at) -> collect(subject, count - 1, [at, ..so_far])
-        Error(Nil) -> so_far
-      }
-  }
-}
-
-@external(erlang, "decisions_otp_ffi", "monotonic_us")
-fn monotonic_us() -> Int

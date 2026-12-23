@@ -2,10 +2,12 @@
 
 import decisions.{type Desk, type Ordinary, type Point, Gated}
 import decisions/fact.{type Key}
+import decisions/model
 import decisions/occurrence.{type Occurrence}
 import decisions/policy.{
   type Policy, AnyoneHolding, Never, PerCent, Proceed, When,
 }
+import decisions/store as port_types
 import decisions/vocabulary.{
   type Recommender, type Subject, ApproveRejectOrCorrect, Manifest,
   Recommendation, Ref, RuleFired, Subject, Trigger, Validator,
@@ -33,6 +35,21 @@ pub const felipe = Validator(subject: "felipe", holds: ["finance", "support"])
 
 @external(erlang, "decisions_otp_ffi", "quiet")
 pub fn quiet() -> Nil
+
+@external(erlang, "decisions_otp_ffi", "monotonic_us")
+pub fn monotonic_us() -> Int
+
+/// How many messages wait in the calling process's mailbox.
+@external(erlang, "probe_ffi", "mailbox")
+pub fn mailbox() -> Int
+
+/// Hold a process still.
+@external(erlang, "probe_ffi", "suspend")
+pub fn suspend(pid: Pid) -> Nil
+
+/// Let a suspended process go again.
+@external(erlang, "probe_ffi", "resume")
+pub fn resume(pid: Pid) -> Nil
 
 pub fn start() -> Store {
   quiet()
@@ -124,6 +141,25 @@ pub fn desk(
   desk_with(point, policy, fn(_) { Nil })
 }
 
+/// `point` over a port of the test's own, with a gated tool that does
+/// nothing.
+pub fn desk_over(
+  point: Point(String, Ordinary),
+  policy: Policy,
+  port: port_types.Port(Tx),
+) -> Desk(String, Ordinary, Tx) {
+  decisions.desk(
+    point,
+    drives: fn(_) {
+      Gated(name: "none", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) { Ok(policy) },
+    over: port,
+  )
+}
+
 pub fn effects(s: Store, desk: Desk(String, Ordinary, Tx)) -> Int {
   within(s, store.count(_, decisions.name(decisions.point_of(desk))))
 }
@@ -133,6 +169,47 @@ pub fn effects(s: Store, desk: Desk(String, Ordinary, Tx)) -> Int {
 pub fn within(s: Store, body: fn(Tx) -> a) -> a {
   let assert Ok(value) = store.transaction(s, fn(tx) { Ok(body(tx)) })
   value
+}
+
+/// Count one more call of a step and return how many there have been. The
+/// counter is a store of its own, so that a rolled-back transaction does
+/// not undo the count.
+pub fn calls(counter: Store, name: String) -> Int {
+  within(counter, store.add(_, "calls", name))
+  within(counter, store.rows(_, "calls"))
+  |> list.count(fn(pair) { pair.1 == name })
+}
+
+/// One delivery of `key`: `decisions.work` with the isolated try of
+/// `chosen`, which has no sources.
+pub fn work(
+  s: Store,
+  desk: Desk(String, Ordinary, Tx),
+  key: String,
+  chosen: model.Model(String),
+) -> Result(decisions.Worked(String), decisions.Refusal) {
+  work_reading(s, desk, key, model.recorded(context: [], reads: []), chosen)
+}
+
+/// `work` with `sources`.
+pub fn work_reading(
+  s: Store,
+  desk: Desk(String, Ordinary, Tx),
+  key: String,
+  sources: model.Sources,
+  chosen: model.Model(String),
+) -> Result(decisions.Worked(String), decisions.Refusal) {
+  decisions.work(
+    desk,
+    in: store.transaction(s, _),
+    key: key_of(key),
+    try: isolated.try(
+      source: "lab",
+      context: Manifest(refs: [], renderer: "lab-1"),
+      sources:,
+      model: chosen,
+    ),
+  )
 }
 
 pub fn recommend(
@@ -223,6 +300,27 @@ pub fn wait_until(condition: fn() -> Bool, within ms: Int) -> Bool {
   }
 }
 
+/// Up to `count` messages, in the order they came, stopping at the first
+/// wait of five seconds that brings none.
+pub fn collect(subject: process.Subject(a), count: Int) -> List(a) {
+  case count {
+    0 -> []
+    _ ->
+      case process.receive(subject, 5000) {
+        Ok(value) -> [value, ..collect(subject, count - 1)]
+        Error(Nil) -> []
+      }
+  }
+}
+
+/// Every message already waiting, in the order they came.
+pub fn drain(subject: process.Subject(a)) -> List(a) {
+  case process.receive(subject, 0) {
+    Ok(value) -> [value, ..drain(subject)]
+    Error(Nil) -> []
+  }
+}
+
 /// Kill `pid` and wait until it is gone.
 pub fn kill(pid: Pid) -> Nil {
   let monitor = process.monitor(pid)
@@ -239,6 +337,13 @@ pub fn numbers(from: Int, to: Int) -> List(Int) {
     True -> []
     False -> [from, ..numbers(from + 1, to)]
   }
+}
+
+/// `config` polling every 5 ms.
+pub fn quick(
+  config: decisions_otp_runtime.Config(tx),
+) -> decisions_otp_runtime.Config(tx) {
+  decisions_otp_runtime.Config(..config, poll: duration.milliseconds(5))
 }
 
 /// Start a runtime from a process of its own, so that killing it does not

@@ -42,12 +42,12 @@ pub fn a_lock_id_holds_nothing_test() {
   process.spawn(fn() {
     process.send(waited, 0)
     let assert Ok([]) = store.transaction(s, store.port().load(_, lock))
-    process.send(waited, monotonic_us())
+    process.send(waited, lab.monotonic_us())
   })
   // Seen positively: the second load started before the release and
   // returned after it.
   let assert Ok(0) = process.receive(waited, 5000)
-  let released = monotonic_us()
+  let released = lab.monotonic_us()
   process.send(gate, Nil)
   let assert Ok(loaded) = process.receive(waited, 5000)
   assert loaded >= released
@@ -60,9 +60,6 @@ pub fn a_lock_id_holds_nothing_test() {
   let assert Ok(again) = store.restart(s, lab.config())
   assert store.heads(again) == []
 }
-
-@external(erlang, "decisions_otp_ffi", "monotonic_us")
-fn monotonic_us() -> Int
 
 /// The shared scenario fails against a store whose `load` does not lock
 /// an id with no entries: the admissions then miss each other and more
@@ -164,17 +161,10 @@ pub fn expect_then_happened_is_a_detected_deadlock_test() {
   let has_subject = process.new_subject()
   let port = store.port()
   let watched =
-    decisions.desk(
+    lab.desk_over(
       decisions.point_of(desk),
-      drives: fn(_) {
-        decisions.Gated(
-          name: "none",
-          guard: fn(_, _) { Ok([]) },
-          execute: fn(_, _) { Ok(Nil) },
-        )
-      },
-      under: fn(_) { Ok(lab.asking("finance")) },
-      over: port_types.Port(..port, load: fn(tx, id) {
+      lab.asking("finance"),
+      port_types.Port(..port, load: fn(tx, id) {
         let loaded = port.load(tx, id)
         case
           string.starts_with(

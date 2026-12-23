@@ -180,15 +180,6 @@ pub fn the_asker_does_not_see_their_own_card_test() {
   assert store.queue_page_for(s, lab.felipe, 50) == [lab.key_of("refund-1")]
 }
 
-@external(erlang, "probe_ffi", "mailbox")
-fn mailbox() -> Int
-
-@external(erlang, "probe_ffi", "suspend")
-fn suspend(pid: process.Pid) -> Nil
-
-@external(erlang, "probe_ffi", "resume")
-fn resume(pid: process.Pid) -> Nil
-
 /// A lock granted just as the wait times out leaves no message behind in
 /// the waiter's mailbox. The owner is held still while the holder commits,
 /// a large commit queues behind it, and the waiter withdraws; let go, the
@@ -228,17 +219,17 @@ pub fn a_grant_that_races_a_withdrawal_leaves_no_message_test() {
     let _ = store.transaction(s, fn(tx) { store.lock(tx, "row") })
     // Room for a late answer to arrive.
     process.sleep(500)
-    process.send(left, mailbox())
+    process.send(left, lab.mailbox())
   })
   // The waiter's request is queued: hold the owner, queue the holder's
   // commit and the large one, let the waiter time out, then let go.
   process.sleep(10)
-  suspend(store.owner(s))
+  lab.suspend(store.owner(s))
   process.send(finish, Nil)
   process.sleep(10)
   process.send(commit, Nil)
   process.sleep(200)
-  resume(store.owner(s))
+  lab.resume(store.owner(s))
   let assert Ok(count) = process.receive(left, 5000)
   assert count == 0
 }
