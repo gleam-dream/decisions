@@ -31,6 +31,7 @@ import decisions/store
 import decisions/tries
 import decisions_postgres.{type Tx}
 import decisions_postgres/internal/sql
+import decisions_postgres/telemetry
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -44,6 +45,7 @@ import grind/abandoned.{type Abandoned}
 import grind/ended.{type Ended}
 import grind/job as grind_job
 import grind/worker
+import pog
 import sinal/correlation.{type Correlation}
 
 /// Where triggers' jobs are admitted, how many counted attempts each
@@ -61,6 +63,7 @@ pub opaque type Triggers {
     attempt_backoff: Option(fn(Int) -> Duration),
     redeliver_after: Duration,
     lease_replays: Int,
+    name: String,
   )
 }
 
@@ -79,6 +82,7 @@ pub fn new(jobs: grind.Grind) -> Triggers {
     attempt_backoff: None,
     redeliver_after: duration.milliseconds(decisions_postgres.retry_after_ms),
     lease_replays: decisions_postgres.replays,
+    name: decisions_postgres.default_name,
   )
 }
 
@@ -141,6 +145,13 @@ pub fn with_redeliver_after(triggers: Triggers, wait: Duration) -> Triggers {
 /// abandons the key; 10 unless set, at least 1. A replay uses no attempt.
 pub fn with_lease_replays(triggers: Triggers, replays: Int) -> Triggers {
   Triggers(..triggers, lease_replays: int.max(1, replays))
+}
+
+/// The `source` of the `telemetry.set_aside` event a trigger's worker emits;
+/// `decisions_postgres.default_name` unless set. Give it the store's own
+/// (`decisions_postgres.with_name`).
+pub fn with_name(triggers: Triggers, name: String) -> Triggers {
+  Triggers(..triggers, name:)
 }
 
 /// Run the trigger jobs in `queue`; the workers built from these
@@ -246,6 +257,16 @@ pub type Submitted {
   Submitted(key: Key, payload: String)
 }
 
+/// A job of a trigger's worker.
+pub type TriggerJob {
+  /// Work the trigger.
+  Work(submitted: Submitted)
+  /// Emit `telemetry.set_aside` for the record under `key`. The job that set
+  /// it aside admits this one in the same transaction, so the event is sent
+  /// only once that has committed.
+  RecordSetAside(key: Key)
+}
+
 /// The Grind worker id of `desk`'s triggers: one worker per point.
 pub fn worker_id(desk: Desk(o, k, Tx)) -> String {
   "decisions.trigger:" <> decisions.name(decisions.point_of(desk))
@@ -297,7 +318,7 @@ pub fn submit(
     )
     grind_job.new(
       definition(triggers, desk, decisions_postgres.never_runs),
-      Submitted(key:, payload: job.payload),
+      Work(Submitted(key:, payload: job.payload)),
     )
     |> grind_job.with_queue(triggers.queue)
     |> with_some(job.id, grind_job.with_id)
@@ -406,42 +427,61 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 ///   its key is abandoned (`Abandon("set aside: " <> reason)`) in one
 ///   transaction: the expectation ends now, with its notice. A record that
 ///   no longer decodes cannot be abandoned: it is set aside instead, with
-///   its wake-ups, and `decisions_postgres/queue.set_aside` lists it. The
-///   reason is
+///   its wake-ups, `decisions_postgres/queue.set_aside` lists it, and a job
+///   of this worker's own emits `telemetry.set_aside`. The reason is
 ///   the last delivery's own, and at the snooze limit it also says how many
 ///   deliveries came before. The job ends discarded for `SetAside` and
 ///   failed otherwise.
-/// - When the store refuses the abandon, neither happens, and Grind tries
-///   both again without running the try. If it refuses them for one to two
-///   leases, the delivery counts as one whose lease expired, below. Each
-///   replay does run the try again, which can pay for another model call.
-/// - A job cancelled in Grind, waiting or running, leaves its key open, to lapse
-///   at its `recommend_by`.
+/// - When the store refuses the abandon, neither happens. Grind keeps the
+///   job's answer and tries the abandon again, after one lease and then twice
+///   as long each time, up to an hour. The try does not run again for it.
+///   Meanwhile the job is `Executing`, and
+///   `[grind, diagnostic, ending_failed]` reports each try.
+/// - A job that a person ends leaves its key open, to lapse at its
+///   `recommend_by`: one cancelled in Grind, waiting or running, or resolved
+///   through `grind/admin`. So does a job whose input no longer decodes.
 ///
 /// An attempt whose lease expires (its node died, or the try hung) is
-/// replayed `with_lease_replays` times (10 unless set). When those replays are used up, Grind holds
-/// the job uncertain and its settlement abandons the key in Grind's own
-/// transaction, so the abandon and Grind's decision commit together, and
-/// the job ends failed. A key no longer open is left as it is.
+/// replayed `with_lease_replays` times (10 unless set), and each replay runs
+/// the try again. When those replays are used up, Grind holds the job
+/// uncertain and asks its settlement. A key still open fails the job, which
+/// abandons it as above, also when a cancellation was requested meanwhile. A
+/// key no longer open ends the job succeeded and is left as it is.
+///
+/// An ending of your own (`worker.with_ending`) runs after this package's, in
+/// the same transaction. A settlement of your own
+/// (`worker.with_settlement`) replaces the package's: set none.
 pub fn worker(
   triggers: Triggers,
   desk desk: Desk(o, k, Tx),
   try try: fn(Submitted) -> fn(Attempt) -> Outcome(o),
   observe observe: fn(worker.Context, Submitted, Worked(o)) -> Nil,
-) -> worker.Worker(Submitted, String, String) {
-  definition(triggers, desk, fn(context, submitted) {
-    deliver(triggers, desk, try, observe, context, submitted)
+) -> worker.Worker(TriggerJob, String, String) {
+  definition(triggers, desk, fn(context, job) {
+    case job {
+      Work(submitted:) ->
+        deliver(triggers, desk, try, observe, context, submitted)
+      RecordSetAside(key:) ->
+        decisions_postgres.report_aside(
+          triggers.name,
+          worker.connection(context),
+          "SELECT point, id, set_aside_reason FROM decisions_occurrences
+           WHERE id = $1 AND set_aside_at IS NOT NULL",
+          pog.text(decisions.key_to_string(key)),
+          [telemetry.Occurrence],
+        )
+    }
   })
   |> decisions_postgres.with_settlement(fn(tx, job) { settle(desk, tx, job) })
-  |> decisions_postgres.with_ending(fn(tx, job) { end(desk, tx, job) })
+  |> decisions_postgres.with_ending(fn(tx, job) { end(triggers, desk, tx, job) })
   |> retrying(triggers.attempt_backoff)
 }
 
 /// Grind's default retry policy, unless `with_attempt_backoff` set one.
 fn retrying(
-  worker: worker.Worker(Submitted, String, String),
+  worker: worker.Worker(TriggerJob, String, String),
   backoff: Option(fn(Int) -> Duration),
-) -> worker.Worker(Submitted, String, String) {
+) -> worker.Worker(TriggerJob, String, String) {
   case backoff {
     None -> worker
     Some(backoff) ->
@@ -467,21 +507,34 @@ pub fn unobserved(
 fn definition(
   triggers: Triggers,
   desk: Desk(o, k, Tx),
-  handle: fn(worker.Context, Submitted) -> worker.Response(String, String),
-) -> worker.Worker(Submitted, String, String) {
+  handle: fn(worker.Context, TriggerJob) -> worker.Response(String, String),
+) -> worker.Worker(TriggerJob, String, String) {
   worker.responding(
     worker_id(desk),
     input: worker.codec(
-      worker.infallible(fn(submitted: Submitted) {
-        json.object([
-          #("key", json.string(decisions.key_to_string(submitted.key))),
-          #("payload", json.string(submitted.payload)),
-        ])
+      worker.infallible(fn(job: TriggerJob) {
+        case job {
+          Work(Submitted(key:, payload:)) ->
+            json.object([
+              #("key", json.string(decisions.key_to_string(key))),
+              #("payload", json.string(payload)),
+            ])
+          RecordSetAside(key:) ->
+            decisions_postgres.set_aside_to_json([
+              #("key", json.string(decisions.key_to_string(key))),
+            ])
+        }
       }),
       {
-        use key <- decode.field("key", key_decoder())
-        use payload <- decode.field("payload", decode.string)
-        decode.success(Submitted(key:, payload:))
+        let work = {
+          use key <- decode.field("key", key_decoder())
+          use payload <- decode.field("payload", decode.string)
+          decode.success(Work(Submitted(key:, payload:)))
+        }
+        decode.one_of(work, [
+          decode.at(["set_aside", "key"], key_decoder())
+          |> decode.map(RecordSetAside),
+        ])
       },
     ),
     output: decisions_postgres.text_codec(),
@@ -589,87 +642,116 @@ fn respond(
 }
 
 /// The job's ending (`worker.with_ending`), run by Grind in the transaction
-/// that ends it without success: the key is given up with it, or neither
-/// happens. The key of a job that was cancelled is left as it is. An error
-/// rolls both back, and Grind tries the ending again without running the
-/// try.
+/// that ends it without success: its key ends with it, or neither happens.
+/// Every refusal that is not known to leave nothing open is an error, so the
+/// job does not end as if its key had: Grind tries again without running the
+/// try. The key of a job that was cancelled is left as it is.
 fn end(
+  triggers: Triggers,
   desk: Desk(o, k, Tx),
   tx: Tx,
-  job: Ended(Submitted, String),
+  job: Ended(TriggerJob, String),
 ) -> Result(Nil, String) {
-  case ended.cause(job) {
-    ended.Cancelled(_) -> Ok(Nil)
-    cause ->
-      give_up(
-        desk,
-        tx,
-        ended.input(job),
-        decisions_postgres.ending_reason(cause),
-      )
-      |> result.replace(Nil)
+  case ended.input(job), decisions_postgres.ending_reason(ended.cause(job)) {
+    RecordSetAside(..), _ | _, None -> Ok(Nil)
+    Work(submitted:), Some(reason) -> {
+      let key = submitted.key
+      let reason = "set aside: " <> reason
+      case decisions.abandon(desk, tx, key:, reason:) {
+        Ok(_) -> Ok(Nil)
+        // The abandon reads the record, so one that does not decode leaves
+        // every queue instead, as when the wake-up worker finds it so.
+        Error(decisions.Unreadable(_)) ->
+          set_aside(triggers, desk, tx, key, reason, ended.correlation(job))
+        // No record, or another point's, which is sound and not this job's.
+        Error(decisions.NotExpected) | Error(decisions.KeyTaken(_)) -> Ok(Nil)
+        Error(refusal) ->
+          case decisions.disposition(refusal) {
+            decisions.Final -> Ok(Nil)
+            decisions.Transient | decisions.Retry | decisions.Poisoned ->
+              Error(decisions.describe(refusal))
+          }
+      }
+    }
   }
 }
 
-/// What giving up a job's key did.
-type GivenUp {
-  /// The key ended `Abandoned`, now or before.
-  KeyAbandoned
-  /// The record does not decode, so nothing can end its key: it left every
-  /// queue, with its wake-ups, as when the wake-up worker finds it so.
-  RecordSetAside
-  /// The key ended otherwise, or no record of this point is under it.
-  NothingOpen
-}
-
-/// End the key of a job that will not run again, in the transaction that
-/// ends the job. Every refusal that is not known to leave nothing open is an
-/// error, so the job does not end as if its key had.
-fn give_up(
+/// Set the record under `key` aside, with its wake-ups, and admit the job
+/// that reports it.
+fn set_aside(
+  triggers: Triggers,
   desk: Desk(o, k, Tx),
   tx: Tx,
-  submitted: Submitted,
+  key: Key,
   reason: String,
-) -> Result(GivenUp, String) {
-  let reason = "set aside: " <> reason
-  case decisions.abandon(desk, tx, key: submitted.key, reason:) {
-    Ok(decisions.Ended(ending.Abandoned(_))) -> Ok(KeyAbandoned)
-    Ok(_) -> Ok(NothingOpen)
-    Error(decisions.Unreadable(_)) ->
-      decisions_postgres.occurrence_aside(
-        decisions_postgres.connection(tx),
-        decisions.key_to_string(submitted.key),
-        reason,
+  correlation: Correlation,
+) -> Result(Nil, String) {
+  let connection = decisions_postgres.connection(tx)
+  use point <- result.try(
+    decisions_postgres.occurrence_aside(
+      connection,
+      decisions.key_to_string(key),
+      reason,
+    )
+    |> result.map_error(store.describe),
+  )
+  case point {
+    // It was set aside before.
+    None -> Ok(Nil)
+    Some(_) ->
+      grind_job.new(
+        definition(triggers, desk, decisions_postgres.never_runs),
+        RecordSetAside(key:),
       )
-      |> result.replace(RecordSetAside)
-      |> result.map_error(store.describe)
-    // No record, or another point's, which is sound and not this job's.
-    Error(decisions.NotExpected) | Error(decisions.KeyTaken(_)) ->
-      Ok(NothingOpen)
-    Error(refusal) ->
-      case decisions.disposition(refusal) {
-        decisions.Final -> Ok(NothingOpen)
-        decisions.Transient | decisions.Retry | decisions.Poisoned ->
-          Error(decisions.describe(refusal))
-      }
+      |> grind_job.with_queue(triggers.queue)
+      |> grind_job.with_correlation(correlation)
+      |> grind.submit_in(triggers.jobs, connection, _)
+      |> result.replace(Nil)
+      |> result.map_error(grind.describe_submit_error)
   }
 }
 
-/// Grind's settlement of a job its lease expiries used up: give up the key
-/// in Grind's transaction. An error asks Grind to try later.
+/// Grind's settlement of a job its lease expiries used up. It only decides: a
+/// job whose key is still open fails, and its ending gives the key up. An
+/// error asks Grind to try later.
 fn settle(
   desk: Desk(o, k, Tx),
   tx: Tx,
-  job: Abandoned(Submitted),
+  job: Abandoned(TriggerJob),
 ) -> Result(worker.Settlement(String, String), String) {
-  let reason =
-    "abandoned after "
-    <> int.to_string(abandoned.replays(job))
-    <> " replays: each delivery died with its node or outlived its lease"
-  use given_up <- result.map(give_up(desk, tx, abandoned.input(job), reason))
-  case given_up {
-    KeyAbandoned | RecordSetAside ->
-      worker.ConfirmFailure("set aside: " <> reason)
-    NothingOpen -> worker.ConfirmSuccess("nothing pending")
+  let open = case abandoned.input(job) {
+    Work(submitted:) -> is_open(desk, tx, submitted.key)
+    // Its event is all it has left to do, and may be lost.
+    RecordSetAside(..) -> Ok(False)
+  }
+  use open <- result.map(open |> result.map_error(decisions.describe))
+  case open {
+    True ->
+      worker.ConfirmFailure(
+        "abandoned after "
+        <> int.to_string(abandoned.replays(job))
+        <> " replays: each delivery died with its node or outlived its lease",
+      )
+    False -> worker.ConfirmSuccess("nothing pending")
+  }
+}
+
+/// Whether the key still waits for a recommendation of this point. A record
+/// that does not decode counts as open: something must still take it out of
+/// its queues.
+fn is_open(desk: Desk(o, k, Tx), tx: Tx, key: Key) -> Result(Bool, Refusal) {
+  case decisions.read_record(desk, tx, key:) {
+    Ok(decisions.NotBegun(pending)) ->
+      Ok(
+        pending.ended == None
+        && pending.point == decisions.name(decisions.point_of(desk)),
+      )
+    Ok(decisions.Begun(_)) -> Ok(False)
+    Error(refusal) ->
+      case decisions.disposition(refusal) {
+        decisions.Final -> Ok(False)
+        decisions.Poisoned -> Ok(True)
+        decisions.Transient | decisions.Retry -> Error(refusal)
+      }
   }
 }

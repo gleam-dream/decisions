@@ -670,9 +670,9 @@ fn copied_bytes(term: a) -> Int
 
 /// The worker definition travels with every Grind job it runs, copied a
 /// few times per job (ADR 0057). It carries the desk once in its
-/// handler, and once in each of its settlement and its ending, which abandon
-/// the key, and little else beside: not the triggers, and no second copy of
-/// a closure.
+/// handler, once in its settlement, which reads the key, and once in its
+/// ending, which abandons it; the triggers in its handler and its ending,
+/// which both admit or time jobs; and little else beside.
 pub fn the_worker_carries_its_desk_three_times_and_little_else_test() {
   let #(name, store) = kit.store()
   let desk = kit.desk(store, kit.spec("trigger_size"))
@@ -684,7 +684,8 @@ pub fn the_worker_carries_its_desk_three_times_and_little_else_test() {
       try: fn(_) { fn(_) { decisions.Abandon("unused") } },
       observe: trigger.unobserved,
     )
-  assert copied_bytes(worker) <= 3 * copied_bytes(desk) + 1536
+  assert copied_bytes(worker)
+    <= 3 * copied_bytes(desk) + 2 * copied_bytes(triggers) + 1792
 }
 
 /// An entry no codec reads, under `key`, in the transaction `tx`.
@@ -838,7 +839,10 @@ pub fn a_key_another_point_holds_is_not_set_aside_test() {
   let assert Ok(_) =
     grind.submit(
       env.jobs,
-      job.new(worker, trigger.Submitted(key: kit.key_of("k-10"), payload: "")),
+      job.new(
+        worker,
+        trigger.Work(trigger.Submitted(key: kit.key_of("k-10"), payload: "")),
+      ),
     )
   assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("discarded", 1)]
   assert record_aside(env, "k-10") == #(None, 1)
@@ -1338,7 +1342,7 @@ pub fn a_store_and_its_triggers_start_from_the_same_limits_test() {
     grind_testing.perform_with(
       triggered,
       context,
-      trigger.Submitted(kit.key_of("k-defaults"), ""),
+      trigger.Work(trigger.Submitted(kit.key_of("k-defaults"), "")),
     )
   assert after == duration.seconds(2)
   // Grind keeps the limit: a wake-up and a notice delivered again for the

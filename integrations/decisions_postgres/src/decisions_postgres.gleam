@@ -598,7 +598,7 @@ fn schedule(
     admit_wake(
       store,
       tx,
-      WakeJob(wake: id, point:, occurrence:, at_ms: wire.milliseconds(at)),
+      WakeRow(wake: id, point:, occurrence:, at_ms: wire.milliseconds(at)),
       "decisions.wake:" <> int.to_string(id),
     )
   })
@@ -625,7 +625,7 @@ fn settled(
       admit_notice(
         store,
         tx,
-        NoticeJob(notice: id, point:, occurrence:),
+        NoticeRow(notice: id, point:, occurrence:),
         "decisions.settlement:" <> int.to_string(id),
       )
     _, _ -> Ok(Nil)
@@ -637,10 +637,12 @@ fn settled(
 fn admit_wake(
   store: Store,
   tx: pog.Connection,
-  input: WakeJob,
+  input: WakeRow,
   submission: String,
 ) -> Result(Nil, StoreError) {
-  job.new(wake_definition(store, never_runs), input)
+  let WakeRow(wake:, point:, occurrence:, at_ms:) = input
+  WakeJob(wake:, point:, occurrence:, at_ms:)
+  |> job.new(wake_definition(store, never_runs), _)
   |> job.with_id(submission)
   |> job.with_queue(store.queue)
   // Grind waits on the database's clock; the store's may be offset.
@@ -655,10 +657,12 @@ fn admit_wake(
 fn admit_notice(
   store: Store,
   tx: pog.Connection,
-  input: NoticeJob,
+  input: NoticeRow,
   submission: String,
 ) -> Result(Nil, StoreError) {
-  job.new(settlement_definition(store, never_runs), input)
+  let NoticeRow(notice:, point:, occurrence:) = input
+  NoticeJob(notice:, point:, occurrence:)
+  |> job.new(settlement_definition(store, never_runs), _)
   |> job.with_id(submission)
   |> job.with_queue(store.queue)
   |> admit(store, tx, _)
@@ -1149,22 +1153,22 @@ pub fn occurrence_aside(
 
 // -- Wake-ups ---------------------------------------------------------------------------
 
-/// A job of the wake-up worker. Both name the wake-up's row in
-/// `decisions_wakes`, its point, its occurrence and its time.
+/// A job of the wake-up worker.
 pub type WakeJob {
-  /// Deliver the wake-up.
+  /// Deliver the wake-up: its row in `decisions_wakes`, its point, its
+  /// occurrence and its time.
   WakeJob(wake: Int, point: String, occurrence: String, at_ms: Int)
-  /// Emit `telemetry.set_aside` for each of `kinds`. The job that set them
-  /// aside admits this one in the same transaction, so the event is sent
-  /// only once that has committed.
-  WakeSetAside(
-    wake: Int,
-    point: String,
-    occurrence: String,
-    at_ms: Int,
-    kinds: List(telemetry.Kind),
-    reason: String,
-  )
+  /// Emit `telemetry.set_aside` for the wake-up in this row, and with
+  /// `record` for its occurrence too. The job that set them aside admits this
+  /// one in the same transaction, so the event is sent only once that has
+  /// committed. The row holds the rest.
+  WakeSetAside(wake: Int, record: Bool)
+}
+
+/// A pending row of `decisions_wakes`, as its job names it and as the
+/// sweep and `deliver_due` read it.
+type WakeRow {
+  WakeRow(wake: Int, point: String, occurrence: String, at_ms: Int)
 }
 
 /// One point's wake handler, as `decisions.waker(desk)` returns it.
@@ -1202,8 +1206,7 @@ pub type Waker =
 /// are used up, Grind holds the job uncertain and runs the worker's
 /// declared settlement (`worker.with_settlement`; in Grind's sense: what
 /// becomes of an abandoned job, not a decision's settlement or its
-/// notice). It reads the wake-up's row in Grind's transaction and does
-/// nothing else:
+/// notice). It reads the wake-up's row and decides, and writes nothing:
 ///
 /// - The row is no longer pending: the job ends succeeded ("nothing
 ///   pending"), as a delivery that finds it gone does.
@@ -1212,11 +1215,8 @@ pub type Waker =
 ///   a new job, since the row, not the Grind job, is the authority.
 /// - Otherwise the delivery is replayed, at most `authorized_replay_limit`
 ///   (3) times per job; delivery is idempotent, so a replay is safe.
-/// - After that the row is set aside with the reason, in the same
-///   transaction, and the job ends failed with it. This setting aside
-///   emits no `telemetry.set_aside`, because the settlement may run more
-///   than once and keeps to database work; Grind reports the committed
-///   settlement as `[grind, job, resolved]` and keeps the reason on the job.
+/// - After that the settlement ends the job failed, and the row is set
+///   aside with the reason as below.
 ///
 /// Grind's schema must be at version 15 or later for this (see the
 /// package README).
@@ -1240,19 +1240,26 @@ pub type Waker =
 /// set) is set aside the next time. With no waker for its point, the
 /// wake-up's row is set aside.
 ///
-/// The row is set aside in the transaction that ends the job
-/// (`worker.with_ending`), so neither happens without the other. When the
-/// store refuses the write, Grind tries both again without running the
-/// waker; if it refuses them for one to two leases, the delivery is an
-/// abandoned one, above. The job ends discarded for `SetAside` or a missing
-/// waker, and failed after its last attempt or at its snooze limit. A job of
-/// this worker's own then emits `telemetry.set_aside`, once the transaction
-/// has committed; if that job is replayed, the event may repeat. A job
-/// cancelled in Grind, waiting or running, leaves its row pending. `sweep` gives a
-/// job to any pending row left without one.
+/// However the job fails, its row is set aside in the transaction that ends
+/// it (`worker.with_ending`), so neither happens without the other. When the
+/// store refuses the write, Grind keeps the job's answer and tries the write
+/// again, after one lease and then twice as long each time, up to an hour.
+/// The waker does not run again for it. Meanwhile the job is `Executing`, and
+/// `[grind, diagnostic, ending_failed]` reports each try.
 ///
-/// The worker has its ending and its settlement: setting another on it
-/// replaces this package's.
+/// The job ends discarded for `SetAside` or a missing waker, and failed after
+/// its last attempt, at its snooze limit or by its settlement. A job of this
+/// worker's own then emits `telemetry.set_aside`, once the transaction has
+/// committed; if that job is replayed, the event may repeat.
+///
+/// A job that a person ends leaves its row pending: one cancelled in Grind,
+/// waiting or running, or resolved through `grind/admin`. So does a job whose
+/// input no longer decodes. `sweep` gives a job to any pending row left
+/// without one.
+///
+/// An ending of your own (`worker.with_ending`) runs after this package's, in
+/// the same transaction. A settlement of your own
+/// (`worker.with_settlement`) replaces the package's: set none.
 pub fn wake_worker(
   store: Store,
   wakers: List(Waker),
@@ -1279,33 +1286,36 @@ fn wake_definition(
     "decisions.wake",
     input: worker.codec(
       worker.infallible(fn(wake: WakeJob) {
-        let row = [
-          #("wake", json.int(wake.wake)),
-          #("point", json.string(wake.point)),
-          #("occurrence", json.string(wake.occurrence)),
-          #("at_ms", json.int(wake.at_ms)),
-        ]
         case wake {
-          WakeJob(..) -> json.object(row)
-          WakeSetAside(kinds:, reason:, ..) ->
-            json.object([#("set_aside", aside_to_json(kinds, reason)), ..row])
+          WakeJob(wake:, point:, occurrence:, at_ms:) ->
+            json.object([
+              #("wake", json.int(wake)),
+              #("point", json.string(point)),
+              #("occurrence", json.string(occurrence)),
+              #("at_ms", json.int(at_ms)),
+            ])
+          WakeSetAside(wake:, record:) ->
+            set_aside_to_json([
+              #("wake", json.int(wake)),
+              #("record", json.bool(record)),
+            ])
         }
       }),
       {
-        use wake <- decode.field("wake", decode.int)
-        use point <- decode.field("point", decode.string)
-        use occurrence <- decode.field("occurrence", decode.string)
-        use at_ms <- decode.field("at_ms", decode.int)
-        use aside <- decode.optional_field(
-          "set_aside",
-          None,
-          decode.map(aside_decoder(), Some),
-        )
-        decode.success(case aside {
-          None -> WakeJob(wake:, point:, occurrence:, at_ms:)
-          Some(#(kinds, reason)) ->
-            WakeSetAside(wake:, point:, occurrence:, at_ms:, kinds:, reason:)
-        })
+        let deliver = {
+          use wake <- decode.field("wake", decode.int)
+          use point <- decode.field("point", decode.string)
+          use occurrence <- decode.field("occurrence", decode.string)
+          use at_ms <- decode.field("at_ms", decode.int)
+          decode.success(WakeJob(wake:, point:, occurrence:, at_ms:))
+        }
+        decode.one_of(deliver, [
+          decode.at(["set_aside"], {
+            use wake <- decode.field("wake", decode.int)
+            use record <- decode.field("record", decode.bool)
+            decode.success(WakeSetAside(wake:, record:))
+          }),
+        ])
       },
     ),
     output: text_codec(),
@@ -1334,29 +1344,12 @@ pub fn text_codec() -> worker.Codec(String) {
   worker.codec(worker.infallible(json.string), decode.string)
 }
 
-/// What a job set aside, for the job that reports it. A node of an earlier
-/// release ignores the field, finds the row no longer pending and does
-/// nothing.
-fn aside_to_json(kinds: List(telemetry.Kind), reason: String) -> json.Json {
-  json.object([
-    #("kinds", json.array(kinds, fn(k) { json.string(telemetry.kind_name(k)) })),
-    #("reason", json.string(reason)),
-  ])
-}
-
-fn aside_decoder() -> decode.Decoder(#(List(telemetry.Kind), String)) {
-  let kind = {
-    use name <- decode.then(decode.string)
-    case name {
-      "wake_up" -> decode.success(telemetry.WakeUp)
-      "notice" -> decode.success(telemetry.Notice)
-      "occurrence" -> decode.success(telemetry.Occurrence)
-      _ -> decode.failure(telemetry.WakeUp, "Kind")
-    }
-  }
-  use kinds <- decode.field("kinds", decode.list(kind))
-  use reason <- decode.field("reason", decode.string)
-  decode.success(#(kinds, reason))
+/// The input of a job that reports what was set aside. A node of an earlier
+/// release cannot read it and ends the job failed, so that the lost event is
+/// seen; the row stays set aside.
+@internal
+pub fn set_aside_to_json(row: List(#(String, json.Json))) -> json.Json {
+  json.object([#("set_aside", json.object(row))])
 }
 
 type WakeOutcome {
@@ -1386,10 +1379,18 @@ fn deliver_wake(
   input: WakeJob,
 ) -> worker.Response(String, String) {
   case input {
-    WakeSetAside(point:, occurrence:, kinds:, reason:, ..) ->
-      report_aside(store, kinds, point, occurrence, reason)
-    WakeJob(..) ->
-      case deliver_one(store, wakers, worker.connection(context), input) {
+    WakeSetAside(wake:, record:) ->
+      report_aside(
+        store.name,
+        worker.connection(context),
+        "SELECT point, occurrence_id, set_aside_reason FROM decisions_wakes
+         WHERE id = $1 AND set_aside_at IS NOT NULL",
+        pog.int(wake),
+        aside_kinds(record:),
+      )
+    WakeJob(wake:, point:, occurrence:, at_ms:) -> {
+      let row = WakeRow(wake:, point:, occurrence:, at_ms:)
+      case deliver_one(store, wakers, worker.connection(context), row) {
         WakeDelivered -> worker.Succeeded("delivered")
         WakeNothing -> worker.Succeeded("nothing pending")
         WakeEarly(after_ms:) ->
@@ -1398,75 +1399,99 @@ fn deliver_wake(
             reason: "nothing is due before the store's clock reaches it",
           )
         WakeRetry(reason:) -> retry_later(reason)
-        WakeAside(reason:) -> worker.Discarded(reason)
+        WakeAside(reason:, ..) -> worker.Discarded(reason)
         WakeDone(reason:) -> worker.Succeeded("done: " <> reason)
         WakeFailed(reason:) -> worker.Failed(reason)
       }
+    }
   }
 }
 
-/// The wake-up worker's ending (`worker.with_ending`), run by Grind in the
-/// transaction that ends a job without success: the wake-up's row is set
-/// aside with it, or neither is. It may run more than once, so it does
-/// database work only and leaves the event to a job of its own.
-///
-/// A cancelled job leaves its row pending: the row is the authority, and
-/// `sweep` gives it a new job, as after a cancellation in `settle_wake`.
+/// The wake-up worker's ending (`worker.with_ending`): set the wake-up's row
+/// aside, and its record with it when that is what could not be acted on.
 fn end_wake(
   store: Store,
   served: List(#(String, Nil)),
   tx: pog.Connection,
   job: Ended(WakeJob, String),
 ) -> Result(Nil, String) {
-  case ended.cause(job), ended.input(job) {
-    ended.Cancelled(_), _ | _, WakeSetAside(..) -> Ok(Nil)
-    cause, WakeJob(wake:, point:, occurrence:, at_ms:) as input -> {
-      let reason = ending_reason(ended.cause(job))
-      let record =
-        is_discarded(cause) && result.is_ok(wake_target(served, input))
+  use reason <- end_delivery(store, tx, job)
+  case ended.input(job) {
+    WakeSetAside(..) -> Ok(None)
+    WakeJob(wake:, point:, occurrence:, at_ms:) -> {
+      let row = WakeRow(wake:, point:, occurrence:, at_ms:)
+      let record = case ended.cause(job) {
+        ended.Discarded(_) -> result.is_ok(wake_target(served, row))
+        _ -> False
+      }
+      use kinds <- result.map(aside_wake(tx, row, reason, record:))
+      case kinds {
+        [] -> None
+        _ ->
+          Some(job.new(
+            wake_definition(store, never_runs),
+            WakeSetAside(
+              wake:,
+              record: list.contains(kinds, telemetry.Occurrence),
+            ),
+          ))
+      }
+    }
+  }
+}
+
+/// The ending of both delivery workers, run by Grind in the transaction that
+/// ends a job without success. `set_aside` sets the job's row aside with the
+/// reason, and answers the job that reports it, or `None` when the row was no
+/// longer pending. All of it commits or none does. It may run more than once,
+/// so it does database work only and leaves the event to that job.
+///
+/// A cancelled job leaves its row pending: the row is the authority, and
+/// `sweep` gives it a new job.
+fn end_delivery(
+  store: Store,
+  tx: pog.Connection,
+  job: Ended(input, String),
+  set_aside: fn(String) ->
+    Result(Option(job.Job(input, String, String)), StoreError),
+) -> Result(Nil, String) {
+  case ended.cause(job), ending_reason(ended.cause(job)) {
+    ended.SettledAsFailed(cancellation_requested: True, ..), _ | _, None ->
+      Ok(Nil)
+    _, Some(reason) ->
       {
-        use kinds <- result.try(aside_wake(tx, input, reason, record:))
-        case kinds {
-          [] -> Ok(Nil)
-          _ ->
-            job.new(
-              wake_definition(store, never_runs),
-              WakeSetAside(wake:, point:, occurrence:, at_ms:, kinds:, reason:),
-            )
-            |> job.with_id("decisions.wake.set_aside:" <> sql.new_id())
-            |> job.with_queue(store.queue)
+        use report <- result.try(set_aside(reason))
+        case report {
+          None -> Ok(Nil)
+          Some(report) ->
+            job.with_queue(report, store.queue)
+            |> job.with_correlation(ended.correlation(job))
             |> admit(store, tx, _)
             |> result.replace(Nil)
         }
       }
       |> result.map_error(store.describe)
-    }
   }
 }
 
-fn is_discarded(cause: ended.Cause(error)) -> Bool {
-  case cause {
-    ended.Discarded(_) -> True
-    _ -> False
-  }
-}
-
-/// Why a job ended, for the record it leaves: what its last delivery said,
-/// and at the snooze limit how many came before it.
+/// Why a job failed, for the record it leaves: what its last delivery or its
+/// settlement said, and at the snooze limit how many deliveries came before.
+/// `None` for a job that was cancelled, which did not fail.
 @internal
-pub fn ending_reason(cause: ended.Cause(String)) -> String {
+pub fn ending_reason(cause: ended.Cause(String)) -> Option(String) {
   case cause {
     ended.BudgetExhausted(error)
     | ended.RetryDeclined(error)
-    | ended.SettledAsFailed(error:, ..) -> error
-    ended.ResultRefused(reason) | ended.Discarded(reason) -> reason
+    | ended.SettledAsFailed(error:, ..) -> Some(error)
+    ended.ResultRefused(reason) | ended.Discarded(reason) -> Some(reason)
     ended.SnoozeLimitReached(snoozes:, reason:) ->
-      "delivered again "
-      <> int.to_string(snoozes)
-      <> " times without an outcome; the last: "
-      <> reason
-    ended.Cancelled(ended.ByHandler(reason)) -> reason
-    ended.Cancelled(ended.ByCaller) -> "cancelled"
+      Some(
+        "delivered again "
+        <> int.to_string(snoozes)
+        <> " times without an outcome; the last: "
+        <> reason,
+      )
+    ended.Cancelled(_) -> None
   }
 }
 
@@ -1477,7 +1502,8 @@ type WakeResult {
   WakeNothing
   WakeEarly(after_ms: Int)
   WakeRetry(reason: String)
-  WakeAside(reason: String)
+  /// `record`: the occurrence cannot be acted on and goes aside too.
+  WakeAside(reason: String, record: Bool)
   WakeDone(reason: String)
   WakeFailed(reason: String)
 }
@@ -1487,7 +1513,7 @@ type WakeResult {
 /// acted on, so the record is set aside with it (ADR 0070).
 fn wake_target(
   wakers: List(#(String, waker)),
-  input: WakeJob,
+  input: WakeRow,
 ) -> Result(#(waker, Key), String) {
   use waker <- result.try(
     list.key_find(wakers, input.point)
@@ -1504,10 +1530,10 @@ fn deliver_one(
   store: Store,
   wakers: List(Waker),
   db: pog.Connection,
-  input: WakeJob,
+  input: WakeRow,
 ) -> WakeResult {
   case wake_target(wakers, input) {
-    Error(reason) -> WakeAside(reason)
+    Error(reason) -> WakeAside(reason, record: False)
     Ok(#(waker, occurrence)) -> {
       let outcome =
         pog.transaction(db, fn(tx) {
@@ -1601,7 +1627,7 @@ fn deliver_one(
           let reason = decisions.describe(refusal)
           case decisions.handling(decisions.DeskRefused(refusal)) {
             decisions.Redeliver -> WakeRetry(reason)
-            decisions.SetAside -> WakeAside(reason)
+            decisions.SetAside -> WakeAside(reason, record: True)
             decisions.Backoff -> WakeFailed(reason)
             // The record says the wake-up has nothing left to do.
             decisions.Drop ->
@@ -1626,7 +1652,9 @@ fn deliver_one(
 /// runs and the row is removed in one transaction, a waker that answers
 /// `Some(until)` leaves its row pending, and poison is set aside. A counted
 /// failure is not counted here (the row stays pending for the worker).
-/// Returns how many were delivered.
+/// Returns how many were delivered, or the first refused write that would
+/// have set one aside: what came before it stays delivered, and the rest
+/// stays pending.
 ///
 /// It is for tests that use `with_clock_offset` (a wake-up's Grind job is
 /// scheduled on the database's clock and cannot come due sooner), and for
@@ -1654,30 +1682,21 @@ pub fn deliver_due(
     |> pog.returning(wake_row())
     |> sql.run(db),
   )
-  Ok(
-    list.count(due, fn(input) {
-      let delivered = deliver_one(store, wakers, db, input)
-      case delivered {
-        WakeAside(reason:) -> {
-          let record = result.is_ok(wake_target(wakers, input))
-          set_aside_now(
-            store,
-            db,
-            input.point,
-            input.occurrence,
-            reason,
-            fn(tx) { aside_wake(tx, input, reason, record:) },
-          )
-        }
-        _ -> Nil
-      }
-      delivered == WakeDelivered
-    }),
-  )
+  use delivered, input <- list.try_fold(due, 0)
+  case deliver_one(store, wakers, db, input) {
+    WakeDelivered -> Ok(delivered + 1)
+    WakeAside(reason:, record:) ->
+      set_aside_now(store, db, input.point, input.occurrence, reason, fn(tx) {
+        aside_wake(tx, input, reason, record:)
+      })
+      |> result.replace(delivered)
+    _ -> Ok(delivered)
+  }
 }
 
-/// Set aside without a job, in a transaction of its own, and report it. A
-/// write the store refuses leaves the row pending for its job.
+/// Set aside without a job, in a transaction of its own, and report it. The
+/// caller hears a write the store refuses: the row stays pending, and nothing
+/// here tries again.
 fn set_aside_now(
   store: Store,
   db: pog.Connection,
@@ -1685,19 +1704,21 @@ fn set_aside_now(
   occurrence: String,
   reason: String,
   write: fn(pog.Connection) -> Result(List(telemetry.Kind), StoreError),
-) -> Nil {
+) -> Result(Nil, StoreError) {
   case pog.transaction(db, write) {
-    Ok(kinds) -> emit_set_aside(store, kinds, point, occurrence, reason)
-    Error(_) -> Nil
+    Ok(kinds) ->
+      Ok(emit_set_aside(store.name, kinds, point, occurrence, reason))
+    Error(pog.TransactionRolledBack(error)) -> Error(error)
+    Error(pog.TransactionQueryError(error)) -> Error(sql.store_error(error))
   }
 }
 
-fn wake_row() -> decode.Decoder(WakeJob) {
+fn wake_row() -> decode.Decoder(WakeRow) {
   use wake <- decode.field(0, decode.int)
   use point <- decode.field(1, decode.string)
   use occurrence <- decode.field(2, decode.string)
   use at_ms <- decode.field(3, decode.int)
-  decode.success(WakeJob(wake:, point:, occurrence:, at_ms:))
+  decode.success(WakeRow(wake:, point:, occurrence:, at_ms:))
 }
 
 /// What `sweep` admitted.
@@ -1751,7 +1772,7 @@ pub fn sweep(store: Store, db: Pool) -> Result(Swept, StoreError) {
         decode.success(Row(input:, id:, job_id:))
       },
       worker: worker.id(wake_definition(store, never_runs)),
-      readmit: fn(input: WakeJob) {
+      readmit: fn(input: WakeRow) {
         readmit(db, "decisions_wakes", input.wake, fn(tx) {
           admit_wake(
             store,
@@ -1778,13 +1799,13 @@ pub fn sweep(store: Store, db: Pool) -> Result(Swept, StoreError) {
         use occurrence <- decode.field(2, decode.string)
         use job_id <- decode.field(3, decode.optional(decode.int))
         decode.success(Row(
-          input: NoticeJob(notice:, point:, occurrence:),
+          input: NoticeRow(notice:, point:, occurrence:),
           id: notice,
           job_id:,
         ))
       },
       worker: worker.id(settlement_definition(store, never_runs)),
-      readmit: fn(input: NoticeJob) {
+      readmit: fn(input: NoticeRow) {
         readmit(db, "decisions_settled", input.notice, fn(tx) {
           admit_notice(
             store,
@@ -2111,7 +2132,7 @@ fn retry_later(reason: String) -> worker.Response(String, String) {
 /// before its wake-ups.
 fn aside_wake(
   tx: pog.Connection,
-  input: WakeJob,
+  input: WakeRow,
   reason: String,
   record record: Bool,
 ) -> Result(List(telemetry.Kind), StoreError) {
@@ -2131,10 +2152,7 @@ fn aside_wake(
       use pending <- result.try(wake_aside(tx, input.wake, reason))
       use <- bool.guard(when: !pending, return: Ok([]))
       use point <- result.map(occurrence_aside(tx, input.occurrence, reason))
-      [
-        telemetry.WakeUp,
-        ..kind_when(option.is_some(point), telemetry.Occurrence)
-      ]
+      aside_kinds(record: option.is_some(point))
     }
   }
 }
@@ -2165,20 +2183,43 @@ fn wake_aside(
   |> result.map_error(sql.store_error)
 }
 
-/// The job that follows a setting aside: emit its events.
-fn report_aside(
-  store: Store,
+fn aside_kinds(record record: Bool) -> List(telemetry.Kind) {
+  [telemetry.WakeUp, ..kind_when(record, telemetry.Occurrence)]
+}
+
+/// The job that follows a setting aside: read the row, which `select` answers
+/// as its point, its occurrence and the reason, and emit an event for each of
+/// `kinds`.
+@internal
+pub fn report_aside(
+  source: String,
+  db: pog.Connection,
+  select: String,
+  id: pog.Value,
   kinds: List(telemetry.Kind),
-  point: String,
-  occurrence: String,
-  reason: String,
 ) -> worker.Response(String, String) {
-  emit_set_aside(store, kinds, point, occurrence, reason)
-  worker.Succeeded("reported as set aside")
+  let found =
+    pog.query(select)
+    |> pog.parameter(id)
+    |> pog.returning({
+      use point <- decode.field(0, decode.string)
+      use occurrence <- decode.field(1, decode.string)
+      use reason <- decode.field(2, decode.string)
+      decode.success(#(point, occurrence, reason))
+    })
+    |> sql.run(db)
+  case found {
+    Ok([#(point, occurrence, reason), ..]) -> {
+      emit_set_aside(source, kinds, point, occurrence, reason)
+      worker.Succeeded("reported as set aside")
+    }
+    Ok([]) -> worker.Succeeded("nothing is set aside")
+    Error(error) -> retry_later(store.describe(error))
+  }
 }
 
 fn emit_set_aside(
-  store: Store,
+  source: String,
   kinds: List(telemetry.Kind),
   point: String,
   occurrence: String,
@@ -2188,13 +2229,7 @@ fn emit_set_aside(
     sinal.emit(
       telemetry.set_aside(),
       telemetry.Count(1),
-      telemetry.SetAside(
-        source: store.name,
-        kind:,
-        point:,
-        occurrence:,
-        reason:,
-      ),
+      telemetry.SetAside(source:, kind:, point:, occurrence:, reason:),
     )
   })
 }
@@ -2209,7 +2244,7 @@ pub const replays = 10
 
 /// How many replays the workers' declared settlement authorises for one
 /// abandoned wake-up or notice job once Grind's own replays are used up,
-/// before it sets the row aside. `AuthorizeReplay` does not give the job
+/// before it gives the job up. `AuthorizeReplay` does not give the job
 /// its replays back, so each one is a single further delivery.
 pub const authorized_replay_limit = 3
 
@@ -2224,8 +2259,8 @@ type AbandonedDelivery {
   /// Grind declines a replay then. The job ends failed; the row stays the
   /// authority, so `sweep` gives it a new job.
   CancelRequested
-  /// The row is pending and the authorised replays are used up: set the
-  /// row aside.
+  /// The row is pending and the authorised replays are used up: the job
+  /// fails, and its ending sets the row aside.
   GiveUp
 }
 
@@ -2246,23 +2281,25 @@ fn abandoned_delivery(
 }
 
 /// The wake-up worker's settlement (`worker.with_settlement`), run by Grind
-/// in a transaction of its own when a delivery is abandoned for good. It
-/// does database work only.
+/// in a transaction of its own when a delivery is abandoned for good. It only
+/// decides: a job it gives up goes through the worker's ending, as every job
+/// that fails does.
 fn settle_wake(
   tx: pog.Connection,
   job: Abandoned(WakeJob),
 ) -> Result(worker.Settlement(String, String), String) {
-  let wake = abandoned.input(job).wake
-  settle_abandoned(
-    job,
-    pending: pending(
-      tx,
-      "SELECT count(*) FROM decisions_wakes
-       WHERE id = $1 AND set_aside_at IS NULL",
-      wake,
-    ),
-    set_aside: fn(reason) { wake_aside(tx, wake, reason) },
-  )
+  case abandoned.input(job) {
+    WakeJob(wake:, ..) ->
+      pending(
+        tx,
+        "SELECT count(*) FROM decisions_wakes
+         WHERE id = $1 AND set_aside_at IS NULL",
+        wake,
+      )
+    // Its event is all it has left to do, and may be lost.
+    WakeSetAside(..) -> Ok(False)
+  }
+  |> settle_abandoned(job, _)
 }
 
 /// The settlement worker's settlement, as `settle_wake`.
@@ -2270,17 +2307,17 @@ fn settle_notice(
   tx: pog.Connection,
   job: Abandoned(NoticeJob),
 ) -> Result(worker.Settlement(String, String), String) {
-  let notice = abandoned.input(job).notice
-  settle_abandoned(
-    job,
-    pending: pending(
-      tx,
-      "SELECT count(*) FROM decisions_settled
-       WHERE id = $1 AND delivered_at IS NULL AND set_aside_at IS NULL",
-      notice,
-    ),
-    set_aside: fn(reason) { notice_aside(tx, notice, reason) },
-  )
+  case abandoned.input(job) {
+    NoticeJob(notice:, ..) ->
+      pending(
+        tx,
+        "SELECT count(*) FROM decisions_settled
+         WHERE id = $1 AND delivered_at IS NULL AND set_aside_at IS NULL",
+        notice,
+      )
+    NoticeSetAside(..) -> Ok(False)
+  }
+  |> settle_abandoned(job, _)
 }
 
 fn pending(
@@ -2298,8 +2335,7 @@ fn pending(
 /// An `Error` asks Grind to try again later; a storage failure is one.
 fn settle_abandoned(
   job: Abandoned(input),
-  pending pending: Result(Bool, StoreError),
-  set_aside set_aside: fn(String) -> Result(Bool, StoreError),
+  pending: Result(Bool, StoreError),
 ) -> Result(worker.Settlement(String, String), String) {
   use pending <- result.try(pending |> result.map_error(store.describe))
   case abandoned_delivery(pending, job) {
@@ -2310,15 +2346,7 @@ fn settle_abandoned(
         "abandoned with a cancellation requested; its row is still pending, "
         <> "so this job delivered nothing, and sweep gives the row a new job",
       ))
-    GiveUp -> {
-      let reason = given_up(job)
-      case set_aside(reason) {
-        Error(error) -> Error(store.describe(error))
-        // Another delivery took the row since it was read.
-        Ok(False) -> Ok(worker.ConfirmSuccess("nothing pending"))
-        Ok(True) -> Ok(worker.ConfirmFailure(reason))
-      }
-    }
+    GiveUp -> Ok(worker.ConfirmFailure(given_up(job)))
   }
 }
 
@@ -2333,13 +2361,19 @@ fn given_up(job: Abandoned(input)) -> String {
 
 // -- Settlements ---------------------------------------------------------------------------
 
-/// A job of the settlement worker. Both name the notice's row in
-/// `decisions_settled`, its point and its occurrence.
+/// A job of the settlement worker.
 pub type NoticeJob {
-  /// Deliver the notice.
+  /// Deliver the notice: its row in `decisions_settled`, its point and its
+  /// occurrence.
   NoticeJob(notice: Int, point: String, occurrence: String)
-  /// Emit `telemetry.set_aside` for the notice, as `WakeSetAside`.
-  NoticeSetAside(notice: Int, point: String, occurrence: String, reason: String)
+  /// Emit `telemetry.set_aside` for the notice in this row, as
+  /// `WakeSetAside`.
+  NoticeSetAside(notice: Int)
+}
+
+/// A pending row of `decisions_settled`, as `WakeRow`.
+type NoticeRow {
+  NoticeRow(notice: Int, point: String, occurrence: String)
 }
 
 /// `worker.with_settlement` for a worker of the application's whose
@@ -2473,34 +2507,28 @@ fn settlement_definition(
     "decisions.settlement",
     input: worker.codec(
       worker.infallible(fn(notice: NoticeJob) {
-        let row = [
-          #("notice", json.int(notice.notice)),
-          #("point", json.string(notice.point)),
-          #("occurrence", json.string(notice.occurrence)),
-        ]
         case notice {
-          NoticeJob(..) -> json.object(row)
-          NoticeSetAside(reason:, ..) ->
+          NoticeJob(notice:, point:, occurrence:) ->
             json.object([
-              #("set_aside", aside_to_json([telemetry.Notice], reason)),
-              ..row
+              #("notice", json.int(notice)),
+              #("point", json.string(point)),
+              #("occurrence", json.string(occurrence)),
             ])
+          NoticeSetAside(notice:) ->
+            set_aside_to_json([#("notice", json.int(notice))])
         }
       }),
       {
-        use notice <- decode.field("notice", decode.int)
-        use point <- decode.field("point", decode.string)
-        use occurrence <- decode.field("occurrence", decode.string)
-        use aside <- decode.optional_field(
-          "set_aside",
-          None,
-          decode.map(aside_decoder(), Some),
-        )
-        decode.success(case aside {
-          None -> NoticeJob(notice:, point:, occurrence:)
-          Some(#(_, reason)) ->
-            NoticeSetAside(notice:, point:, occurrence:, reason:)
-        })
+        let deliver = {
+          use notice <- decode.field("notice", decode.int)
+          use point <- decode.field("point", decode.string)
+          use occurrence <- decode.field("occurrence", decode.string)
+          decode.success(NoticeJob(notice:, point:, occurrence:))
+        }
+        decode.one_of(deliver, [
+          decode.at(["set_aside", "notice"], decode.int)
+          |> decode.map(NoticeSetAside),
+        ])
       },
     ),
     output: text_codec(),
@@ -2546,10 +2574,18 @@ fn deliver_notice(
   input: NoticeJob,
 ) -> worker.Response(String, String) {
   case input {
-    NoticeSetAside(point:, occurrence:, reason:, ..) ->
-      report_aside(store, [telemetry.Notice], point, occurrence, reason)
-    NoticeJob(..) ->
-      case notice_one(store, followers, worker.connection(context), input) {
+    NoticeSetAside(notice:) ->
+      report_aside(
+        store.name,
+        worker.connection(context),
+        "SELECT point, occurrence_id, set_aside_reason FROM decisions_settled
+         WHERE id = $1 AND set_aside_at IS NOT NULL",
+        pog.int(notice),
+        [telemetry.Notice],
+      )
+    NoticeJob(notice:, point:, occurrence:) -> {
+      let row = NoticeRow(notice:, point:, occurrence:)
+      case notice_one(store, followers, worker.connection(context), row) {
         NoticeDelivered -> worker.Succeeded("delivered")
         NoticeBefore -> worker.Succeeded("delivered before")
         NoticeRetry(reason:) -> retry_later(reason)
@@ -2557,35 +2593,29 @@ fn deliver_notice(
         NoticeDone(reason:) -> worker.Succeeded("done: " <> reason)
         NoticeFailed(reason:) -> worker.Failed(reason)
       }
+    }
   }
 }
 
-/// The settlement worker's ending, as `end_wake`.
+/// The settlement worker's ending: set the notice's row aside.
 fn end_notice(
   store: Store,
   tx: pog.Connection,
   job: Ended(NoticeJob, String),
 ) -> Result(Nil, String) {
-  case ended.cause(job), ended.input(job) {
-    ended.Cancelled(_), _ | _, NoticeSetAside(..) -> Ok(Nil)
-    _, NoticeJob(notice:, point:, occurrence:) -> {
-      let reason = ending_reason(ended.cause(job))
-      {
-        use pending <- result.try(notice_aside(tx, notice, reason))
-        case pending {
-          False -> Ok(Nil)
-          True ->
-            job.new(
-              settlement_definition(store, never_runs),
-              NoticeSetAside(notice:, point:, occurrence:, reason:),
-            )
-            |> job.with_id("decisions.settlement.set_aside:" <> sql.new_id())
-            |> job.with_queue(store.queue)
-            |> admit(store, tx, _)
-            |> result.replace(Nil)
-        }
+  use reason <- end_delivery(store, tx, job)
+  case ended.input(job) {
+    NoticeSetAside(..) -> Ok(None)
+    NoticeJob(notice:, ..) -> {
+      use pending <- result.map(notice_aside(tx, notice, reason))
+      case pending {
+        False -> None
+        True ->
+          Some(job.new(
+            settlement_definition(store, never_runs),
+            NoticeSetAside(notice:),
+          ))
       }
-      |> result.map_error(store.describe)
     }
   }
 }
@@ -2596,7 +2626,7 @@ fn notice_one(
   store: Store,
   followers: List(Follower),
   db: pog.Connection,
-  input: NoticeJob,
+  input: NoticeRow,
 ) -> NoticeResult {
   case list.key_find(followers, input.point), key.from_store(input.occurrence) {
     Error(Nil), _ -> NoticeAside("nothing follows the point " <> input.point)
@@ -2722,7 +2752,8 @@ fn lock_notice(
 /// Deliver now every undelivered settlement notice of a point the store
 /// follows, at most `limit`, the oldest first, through exactly the code
 /// path of `settlement_worker`. A counted failure is not counted here (the
-/// notice stays for the worker). Returns how many were delivered. Like
+/// notice stays for the worker). Returns how many were delivered, or the
+/// first refused write that would have set one aside, as `deliver_due`. Like
 /// `deliver_due`, it is for tests and operators, and safe beside the
 /// worker: the notice's row is locked and marked delivered in the
 /// follower's transaction.
@@ -2746,31 +2777,21 @@ pub fn deliver_notices(
       use notice <- decode.field(0, decode.int)
       use point <- decode.field(1, decode.string)
       use occurrence <- decode.field(2, decode.string)
-      decode.success(NoticeJob(notice:, point:, occurrence:))
+      decode.success(NoticeRow(notice:, point:, occurrence:))
     })
     |> sql.run(db),
   )
-  Ok(
-    list.count(pending, fn(input) {
-      let delivered = notice_one(store, followers, db, input)
-      case delivered {
-        NoticeAside(reason:) ->
-          set_aside_now(
-            store,
-            db,
-            input.point,
-            input.occurrence,
-            reason,
-            fn(tx) {
-              notice_aside(tx, input.notice, reason)
-              |> result.map(kind_when(_, telemetry.Notice))
-            },
-          )
-        _ -> Nil
-      }
-      delivered == NoticeDelivered
-    }),
-  )
+  use delivered, input <- list.try_fold(pending, 0)
+  case notice_one(store, followers, db, input) {
+    NoticeDelivered -> Ok(delivered + 1)
+    NoticeAside(reason:) ->
+      set_aside_now(store, db, input.point, input.occurrence, reason, fn(tx) {
+        notice_aside(tx, input.notice, reason)
+        |> result.map(kind_when(_, telemetry.Notice))
+      })
+      |> result.replace(delivered)
+    _ -> Ok(delivered)
+  }
 }
 
 fn mark_delivered(
