@@ -1624,7 +1624,7 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
     release: fn(submitted: Submitted) {
       rows.unclaim(store.tables.claims, submitted.id)
     },
-    failed: fn(tx, job, _reason) {
+    failed: fn(tx, job) {
       use store, open <- within(tx)
       put_back(store, open, job, fn(attempts) {
         #(attempts + 1, later(store, attempts + 1))

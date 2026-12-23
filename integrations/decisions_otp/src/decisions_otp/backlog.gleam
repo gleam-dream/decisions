@@ -129,7 +129,7 @@ pub type Backlog(tx) {
     /// until a backoff the store chooses has passed (the in-memory store
     /// waits `Config.retry_backoff`, doubled after each failure, at most
     /// 64 times).
-    failed: fn(tx, Job, String) -> Result(Option(Int), StoreError),
+    failed: fn(tx, Job) -> Result(Option(Int), StoreError),
     /// Postpone a job without counting a failed attempt: `due`,
     /// `undelivered` and `claim_trigger` leave it out until the backoff the
     /// store chooses after the given number of failures has passed (the

@@ -304,7 +304,7 @@ fn backlog(
       |> result.map(fn(found) { found != [] })
     },
     release: fn(submitted: Submitted) { unclaim(claims, submitted.id) },
-    failed: fn(tx, job, _reason) {
+    failed: fn(tx, job) {
       use present <- result.try(lock_job(tx, job))
       case present {
         False -> Ok(None)

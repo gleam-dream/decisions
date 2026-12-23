@@ -948,7 +948,7 @@ fn count(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
   let counted =
     run(config, fn(tx) {
       use failed <- result.try(
-        backlog.failed(tx, job, reason) |> result.map_error(store_fault),
+        backlog.failed(tx, job) |> result.map_error(store_fault),
       )
       case failed {
         None -> Ok(Gone)

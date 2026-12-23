@@ -1,15 +1,17 @@
 # Migrating to the next breaking release of decisions_otp
 
-### decisions_otp: `Backlog.failed` answers `Option(Int)`
+### decisions_otp: `Backlog.failed` takes no reason and answers `Option(Int)`
 
 An application that implements `decisions_otp/backlog.Backlog` over its own
 store answers `Some(attempts)` from `failed`, the count with this failure
-included, and `None` when the job is gone, where it answered `0`. A store
-that this repository supplies needs no change.
+included, and `None` when the job is gone, where it answered `0`. It no
+longer receives the failure's reason: the reason of a job set aside comes
+with `set_aside`, and the reason of a counted failure is in the runtime's
+telemetry. A store that this repository supplies needs no change.
 
 ```gleam
 // Before
-failed: fn(tx, job, _reason) {
+failed: fn(tx, job, reason) {
   case locked(tx, job) {
     False -> Ok(0)
     True -> count(tx, job)
@@ -17,7 +19,7 @@ failed: fn(tx, job, _reason) {
 }
 
 // After
-failed: fn(tx, job, _reason) {
+failed: fn(tx, job) {
   case locked(tx, job) {
     False -> Ok(None)
     True -> count(tx, job) |> result.map(Some)

@@ -300,7 +300,7 @@ pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
     let assert Ok(Some(submitted)) = jobs.claim_trigger()
     let assert Ok(Some(1)) =
       store.transaction(s, fn(tx) {
-        jobs.failed(tx, backlog.TriggerJob(submitted), "failed")
+        jobs.failed(tx, backlog.TriggerJob(submitted))
       })
     jobs.release(submitted)
   })
@@ -353,7 +353,7 @@ pub fn a_wake_up_backing_off_is_not_taken_test() {
       store.port().schedule(_, "p", lab.key_of("o-1"), [wake.at]),
     )
   let assert Ok(Some(1)) =
-    store.transaction(s, fn(tx) { jobs.failed(tx, backlog.WakeJob(wake), "x") })
+    store.transaction(s, fn(tx) { jobs.failed(tx, backlog.WakeJob(wake)) })
   assert store.transaction(s, fn(tx) { jobs.take_wake(tx, wake) }) == Ok(False)
   assert jobs.due(store.now(s), 10) == Ok([])
 }
