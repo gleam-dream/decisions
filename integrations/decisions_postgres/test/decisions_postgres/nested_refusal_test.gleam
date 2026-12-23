@@ -10,12 +10,10 @@ import decisions/store
 import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules, Trigger}
 import decisions/wire
 import decisions_postgres.{type Tx}
-import gleam/dynamic/decode
 import gleam/option.{Some}
 import gleam/result
 import gleam/time/duration
 import kit
-import pog
 
 type Names {
   Names(orders: String, review: String)
@@ -77,7 +75,7 @@ fn review(
   )
   |> decisions.returning(with: fn(tx, sent) {
     decisions.returned(
-      orders(store, Names(..names, orders: to), fn(_, _) { Ok(Nil) }),
+      orders(store, Names(..names, orders: to), recalled),
       tx,
       sent,
     )
@@ -118,17 +116,26 @@ fn status(env: kit.Env, id: String) -> String {
   store.status_name(head.status)
 }
 
-/// Deliver what is due in two hours to these wakers, and answer how many
-/// wake-ups of `id` are then left.
-fn delivered(env: kit.Env, wakers, id: String) -> Int {
-  let assert Ok(_) =
-    decisions_postgres.deliver_due(later(env), env.pool, wakers, limit: 10_000)
-  kit.scalar(
-    env.db,
-    "SELECT count(*)::bigint FROM decisions_wakes WHERE occurrence_id = $1",
-    [pog.text(id)],
-    decode.int,
-  )
+/// Deliver what is due in two hours with the `broken` waker, which fails,
+/// and then with the `repaired` one. Answers the record's status after each:
+/// a wake-up that was dropped or set aside would not run again.
+fn delivered(env: kit.Env, id: String, broken, repaired) -> #(String, String) {
+  let deliver = fn(waker) {
+    let assert Ok(_) =
+      decisions_postgres.deliver_due(
+        later(env),
+        env.pool,
+        [waker],
+        limit: 10_000,
+      )
+    status(env, id)
+  }
+  let failed = deliver(decisions.waker(broken))
+  #(failed, deliver(decisions.waker(repaired)))
+}
+
+fn recalled(_: Tx, _: decisions.Recall) {
+  Ok(Nil)
 }
 
 fn later(env: kit.Env) -> decisions_postgres.Store {
@@ -142,9 +149,9 @@ pub fn a_recall_that_fails_keeps_the_bundles_wake_up_test() {
   let names = Names(kit.tag("orders"), kit.tag("review"))
   let failing = fn(_, _) { Error(decisions.ApplicationFailed("closed")) }
   let id = handed_out(env, orders(env.store, names, failing))
-  let left =
-    delivered(env, [decisions.waker(orders(later(env), names, failing))], id)
-  assert #(status(env, id), left) == #("awaiting", 1)
+  let desk = orders(later(env), names, _)
+  assert delivered(env, id, desk(failing), desk(recalled))
+    == #("awaiting", "expired")
 }
 
 /// The nested desk refuses as if its own record had moved on. That says
@@ -155,9 +162,9 @@ pub fn a_recall_refused_for_good_keeps_the_bundles_wake_up_test() {
   let names = Names(kit.tag("orders"), kit.tag("review"))
   let refusing = fn(_, _) { Error(DeskRefused(decisions.NotAwaiting)) }
   let id = handed_out(env, orders(env.store, names, refusing))
-  let left =
-    delivered(env, [decisions.waker(orders(later(env), names, refusing))], id)
-  assert #(status(env, id), left) == #("awaiting", 1)
+  let desk = orders(later(env), names, _)
+  assert delivered(env, id, desk(refusing), desk(recalled))
+    == #("awaiting", "expired")
 }
 
 /// The delegate returns to a desk of the wrong point, which knows no such
@@ -166,11 +173,11 @@ pub fn a_return_refused_for_good_keeps_the_delegates_wake_up_test() {
   let #(name, store) = kit.store()
   use env <- kit.run(name, store, kit.options(), [], [])
   let names = Names(kit.tag("orders"), kit.tag("review"))
-  let id = handed_out(env, orders(env.store, names, fn(_, _) { Ok(Nil) }))
+  let id = handed_out(env, orders(env.store, names, recalled))
   let out = id <> "/refund/1"
-  let elsewhere = review(later(env), names, kit.tag("elsewhere"))
-  let left = delivered(env, [decisions.waker(elsewhere)], out)
-  assert #(status(env, out), left) == #("awaiting", 1)
+  let desk = review(later(env), names, _)
+  assert delivered(env, out, desk(kit.tag("elsewhere")), desk(names.orders))
+    == #("awaiting", "expired")
 }
 
 /// The delegate's record does not decode. The bundle's does, so the bundle
@@ -183,12 +190,7 @@ pub fn an_unreadable_delegate_does_not_set_its_bundle_aside_test() {
     Error(DeskRefused(decisions.Unreadable("entry recommended at 1")))
   }
   let id = handed_out(env, orders(env.store, names, refusing))
-  let _ =
-    delivered(env, [decisions.waker(orders(later(env), names, refusing))], id)
-  assert kit.scalar(
-    env.db,
-    "SELECT set_aside_at IS NULL FROM decisions_occurrences WHERE id = $1",
-    [pog.text(id)],
-    decode.bool,
-  )
+  let desk = orders(later(env), names, _)
+  assert delivered(env, id, desk(refusing), desk(recalled))
+    == #("awaiting", "expired")
 }
