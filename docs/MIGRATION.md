@@ -129,6 +129,15 @@ set_aside: fn(tx, job, reason) {
     worker's attempts (20 unless set), where it cost one. Set fewer attempts
     for a point whose tries are dear.
 
+- `decisions.happened` answers `Error` when the handler that recalls a
+  bundle's items (`handing_over`) or returns a delegate's result
+  (`returning`) refuses, as every other verb does. Before, it answered `Ok`
+  with the record under `unreadable`, and the ending stayed without its
+  other half: a bundle ended while its delegate still waited, or a delegate
+  ended while its bundle still waited for it. Roll the transaction back and
+  deliver the event again. A handler that always fails now stops the event
+  for every record about that subject until it is repaired. `unreadable`
+  holds only records that could not be read. No type changed.
 - `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
   each ending it covers: released, rejected, withdrawn and expired. It names
   the one a store cannot reach. Before, any three statuses were enough, so a

@@ -761,10 +761,8 @@ pub fn a_denied_verdict_that_cannot_be_kept_is_said_test() {
 }
 
 /// `happened` ends a bundle with an item out. Its recall fails on a
-/// statement and says so as an `ApplicationFailed`, which `happened`
-/// reports beside its other records in an `Ok`. PostgreSQL has aborted the
-/// transaction by then: the caller hears a failure, and the bundle and its
-/// delegate still wait.
+/// statement and says so as an `ApplicationFailed`: `happened` answers with
+/// that refusal, and the bundle and its delegate still wait.
 pub fn an_event_whose_recall_fails_on_a_statement_is_no_success_test() {
   let #(name, store) = kit.store()
   use env <- kit.run(name, store, kit.options(), [], [])
@@ -799,7 +797,8 @@ pub fn an_event_whose_recall_fails_on_a_statement_is_no_success_test() {
   }
   let out = id <> "/refund/1"
   let before = #(status(id), status(out))
-  let assert Error(decisions_postgres.Contended(_)) = happened(failing)
+  let assert Error(decisions_postgres.Refused(decisions.RecallFailed(..))) =
+    happened(failing)
   assert #(status(id), status(out)) == before
   let assert Ok(done) = happened(desk)
   assert list.map(done.expired, fn(known) { known.id }) == [kit.key_of(id)]
