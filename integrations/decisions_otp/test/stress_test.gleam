@@ -162,7 +162,11 @@ pub fn s21e_the_shipped_helper_test() {
   run("S21e ")
 }
 
+pub fn queue_order_test() {
+  run("a queue keeps its order")
+}
+
 /// Every scenario has a test above.
 pub fn every_scenario_is_run_test() {
-  assert list.length(stress.names()) == 30
+  assert list.length(stress.names()) == 31
 }
