@@ -3,7 +3,7 @@
 
 import decisions
 import decisions/store as decisions_store
-import decisions/vocabulary.{Approve, Person, Rules}
+import decisions/vocabulary.{Approve, Person, Rules, Trigger}
 import decisions_otp/backlog
 import decisions_otp/runtime.{Dispatcher, Sweeper, Worker}
 import decisions_otp/store
@@ -12,6 +12,7 @@ import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/string
 import gleam/time/duration
 import sinal
 import sinal/correlation
@@ -320,6 +321,103 @@ pub fn the_runtime_reports_through_sinal_test() {
   let assert Ok([backlog.Aside(job: backlog.TriggerJob(_), reason:, ..)]) =
     store.backlog(s).aside()
   assert reason == "no model today"
+}
+
+/// A trigger another delivery finished while this one worked it is gone.
+/// Whatever this delivery answers, nothing is counted, set aside, abandoned
+/// or reported, even by a runtime that allows no failed attempt.
+pub fn a_failure_of_a_job_already_gone_is_not_set_aside_test() {
+  let refused = fn(refusal) { Error(decisions.DeskRefused(refusal)) }
+  list.each(
+    [
+      // Counted, set aside at once, dropped, and postponed.
+      Error(decisions.ApplicationFailed("no model today")),
+      refused(decisions.Unreadable("not a record")),
+      refused(decisions.UnknownOccurrence),
+      Ok(runtime.Again(failures: 1, reason: "no model today")),
+    ],
+    fn(answer) {
+      let #(aside, reported, open) = answered_after_the_job_was_taken(answer)
+      assert aside == Ok([]) as string.inspect(answer)
+      assert reported == Error(Nil) as string.inspect(answer)
+      // Its key is still expected: nothing abandoned it.
+      assert list.map(open, fn(expected) { expected.key })
+        == [lab.key_of("gone")]
+        as string.inspect(answer)
+    },
+  )
+}
+
+/// What a runtime sets aside and reports when its worker answers `answer`
+/// for a trigger another delivery finished meanwhile.
+fn answered_after_the_job_was_taken(
+  answer: Result(runtime.Delivered, decisions.HandlerFailure),
+) {
+  let s = lab.start()
+  let jobs = store.backlog(s)
+  let reported = process.new_subject()
+  let report = fn(_, metadata) { process.send(reported, metadata) }
+  let attachments = [
+    sinal.observe(telemetry.job_set_aside(), report),
+    sinal.observe(telemetry.job_failed(), report),
+    sinal.observe(telemetry.job_dropped(), report),
+  ]
+  let worked = process.new_subject()
+  let gone = lab.key_of("gone")
+  let desk = lab.desk(lab.point("gone.point", None), lab.proceeding())
+  let expectation =
+    decisions.expectation(
+      trigger: Trigger("lab", "gone"),
+      about: lab.ana,
+      recommend_by: decisions.Within(duration.hours(1)),
+      tries: lab.tries(3),
+    )
+  let assert Ok(_) =
+    store.transaction(s, runtime.submit(
+      jobs,
+      _,
+      desk,
+      key: gone,
+      expectation:,
+      payload: "",
+    ))
+  let assert Ok(Nil) =
+    store.transaction(s, jobs.submit(_, lab.key_of("next"), ""))
+  let tree =
+    lab.start_runtime(
+      runtime.Config(
+        ..runtime.config(
+          jobs,
+          points: [runtime.point(desk, settled: runtime.nothing_follows)],
+          work: fn(submitted) {
+            case submitted.key == gone {
+              // Another delivery finishes the trigger while this one works it.
+              True -> {
+                let assert Ok(True) =
+                  store.transaction(s, jobs.finish_trigger(_, submitted))
+                answer
+              }
+              False -> {
+                process.send(worked, Nil)
+                Ok(runtime.Done)
+              }
+            }
+          },
+        ),
+        workers: 1,
+        attempts: 0,
+      )
+      |> lab.quick,
+    )
+  // The one worker takes the next trigger once it is done with the first.
+  let assert Ok(Nil) = process.receive(worked, 5000)
+  lab.stop_runtime(tree)
+  list.each(attachments, sinal.detach)
+  #(
+    jobs.aside(),
+    process.receive(reported, 0),
+    store.expectations(s, point: "gone.point", limit: 10, after: None),
+  )
 }
 
 /// A transient store failure is delivered again without counting toward

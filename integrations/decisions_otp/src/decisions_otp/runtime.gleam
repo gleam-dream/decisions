@@ -54,7 +54,7 @@
 ////
 //// | `handling` | What the runtime does |
 //// | --- | --- |
-//// | `Redeliver` | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0 |
+//// | `Redeliver` | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0, also when another delivery finished the job meanwhile: the store failed to say |
 //// | `Backoff` | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
 //// | `SetAside` | sets the job aside at once |
 //// | `Drop` | removes the job as done; reported by `[decisions, job, dropped]` |
@@ -297,6 +297,8 @@ pub type Config(tx) {
     batch: Int,
     /// How many failed attempts set a job aside. A trigger whose try
     /// failed (`Again`) is not counted: the expectation's tries end it.
+    /// A number below 1 counts as 1: the first counted failure sets the job
+    /// aside.
     attempts: Int,
     /// Who this runtime is, as its telemetry events say (`source`), so
     /// that two runtimes on one node can tell their events apart.
@@ -869,6 +871,7 @@ fn work_one(config: Config(tx), submitted: Submitted) -> Bool {
           |> result.map(acted_or_gone)
         })
       case postponed {
+        Ok(Gone) -> True
         Ok(_) -> {
           report(config, job, reason, 0, started, telemetry.job_failed())
           True
@@ -941,28 +944,30 @@ fn fail(config: Config(tx), job: Job, fault: Fault, started: Int) -> Bool {
 }
 
 /// Count a failed attempt; set the job aside once it has failed
-/// `attempts` times.
+/// `attempts` times. A job another delivery already took has nothing to
+/// count.
 fn count(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
   let backlog = config.backlog
   let counted =
     run(config, fn(tx) {
-      use attempts <- result.try(
-        backlog.failed(tx, job, reason) |> result.map_error(store_fault),
+      use failed <- result.try(
+        backlog.failed(tx, job) |> result.map_error(store_fault),
       )
-      case attempts >= config.attempts {
-        True -> {
-          use Nil <- result.try(
+      case failed {
+        None -> Ok(Gone)
+        Some(attempts) if attempts >= config.attempts -> {
+          // The count holds the job's lock, so the job is still there.
+          use _ <- result.try(
             backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
           )
           abandon_set_aside(config, tx, job, reason)
           |> result.replace(Counted(attempts))
         }
-        False -> Ok(Counted(attempts))
+        Some(attempts) -> Ok(Counted(attempts))
       }
     })
   case counted {
-    // Another delivery already took the job.
-    Ok(Counted(0)) -> True
+    Ok(Gone) -> True
     Ok(Counted(attempts)) -> {
       report(
         config,
@@ -984,8 +989,9 @@ fn count(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
 /// Remove a job a new delivery cannot change, as delivered.
 fn drop(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
   let dropped =
-    run(config, fn(tx) { take(config, tx, job) |> result.replace(Acted(None)) })
+    run(config, fn(tx) { take(config, tx, job) |> result.map(acted_or_gone) })
   case dropped {
+    Ok(Gone) -> True
     Ok(_) -> {
       report(config, job, reason, 0, started, telemetry.job_dropped())
       True
@@ -998,7 +1004,8 @@ fn set_aside_now(config: Config(tx), job: Job, reason: String) -> Bool {
   set_aside_with(config, job, reason, fn(_) { Ok(Nil) })
 }
 
-/// Set a job aside, and do `also` in the same transaction.
+/// Set a job aside, and do `also` in the same transaction. Neither happens
+/// to a job another delivery already took.
 fn set_aside_with(
   config: Config(tx),
   job: Job,
@@ -1009,12 +1016,16 @@ fn set_aside_with(
   let started = monotonic_us()
   let done =
     run(config, fn(tx) {
-      use Nil <- result.try(
+      use found <- result.try(
         backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
       )
-      also(tx) |> result.replace(Counted(0))
+      case found {
+        True -> also(tx) |> result.replace(Acted(None))
+        False -> Ok(Gone)
+      }
     })
   case done {
+    Ok(Gone) -> True
     Ok(_) -> {
       report(config, job, reason, 0, started, telemetry.job_set_aside())
       True

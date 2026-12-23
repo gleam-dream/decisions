@@ -20,13 +20,17 @@
 ////   with the process that holds it**: a worker killed while it works a
 ////   trigger leaves the trigger to the next worker. It never hands out a
 ////   trigger already removed: check the row again after claiming it.
+//// - A job is **gone** once a committed delivery took it: a wake-up taken, a
+////   notice delivered, a trigger finished, or any of them set aside.
+////   `failed`, `postpone` and `set_aside` say so and write nothing then,
+////   also when the store keeps a row about the job.
 //// - A job set aside leaves its queue and stays readable through `aside`.
 ////   `set_aside` acts on a **job** (a wake-up, a notice, a trigger);
 ////   `set_aside_occurrence` acts on the occurrence a wake-up is about, when
 ////   its record cannot be acted on, so that it leaves every queue and
 ////   `waiting`, as in PostgreSQL.
 //// - `failed` counts a failed attempt in a transaction of its own and
-////   returns how many have failed so far.
+////   returns how many have failed so far, or `None` when the job is gone.
 //// - Reads outside a transaction (`due`, `undelivered`, `aside`) see only
 ////   committed rows.
 ////
@@ -82,7 +86,8 @@ pub type Handled {
   Acted(again: Option(Timestamp))
   /// Another delivery already took the job.
   Gone
-  /// A failed attempt was counted; `attempts` have failed so far.
+  /// A failed attempt was counted; `attempts` have failed so far, at
+  /// least 1.
   Counted(attempts: Int)
 }
 
@@ -121,13 +126,14 @@ pub type Backlog(tx) {
     /// claims a trigger whose fate is not yet committed.
     release: fn(Submitted) -> Nil,
     /// Count a failed attempt at a job; returns the attempts failed so
-    /// far, or 0 when the job is gone. Two transactions counting one job
-    /// must not both see the same count: lock the job. It also **postpones
+    /// far, this one included, or `None` when the job is gone. Two
+    /// transactions counting one job must not both see the same count: lock
+    /// the job. It also **postpones
     /// the job**: `due`, `undelivered` and `claim_trigger` leave it out
     /// until a backoff the store chooses has passed (the in-memory store
     /// waits `Config.retry_backoff`, doubled after each failure, at most
     /// 64 times).
-    failed: fn(tx, Job, String) -> Result(Int, StoreError),
+    failed: fn(tx, Job) -> Result(Option(Int), StoreError),
     /// Postpone a job without counting a failed attempt: `due`,
     /// `undelivered` and `claim_trigger` leave it out until the backoff the
     /// store chooses after the given number of failures has passed (the
@@ -137,8 +143,10 @@ pub type Backlog(tx) {
     /// gone. Lock the job, as `failed` does.
     postpone: fn(tx, Job, Int) -> Result(Bool, StoreError),
     /// Take a job out of its queue and keep it, with the reason, where
-    /// `aside` reads it.
-    set_aside: fn(tx, Job, String) -> Result(Nil, StoreError),
+    /// `aside` reads it. `False` when the job is gone: then keep nothing,
+    /// since another delivery finished it or set it aside. Lock the job, as
+    /// `failed` does.
+    set_aside: fn(tx, Job, String) -> Result(Bool, StoreError),
     /// Set aside an occurrence whose record cannot be acted on (it no
     /// longer decodes, for one): take it out of every queue and of the
     /// port's `waiting`, and set aside each of its pending wake-ups, with

@@ -280,7 +280,9 @@ fn job_fields() -> fields.Fields(JobMetadata) {
 
 /// `[decisions, job, failed]`: one attempt at a job failed and was rolled
 /// back; it will be tried again. `attempts` counts the failures that set
-/// a job aside; a transient failure, which does not count, carries 0.
+/// a job aside; a transient failure, which does not count, carries 0. The
+/// store failed to answer then, so another delivery may have finished the
+/// job, and it is not tried again.
 pub fn job_failed() -> Event(Took, JobMetadata) {
   sinal.event(["decisions", "job", "failed"], took(), job_fields())
 }
