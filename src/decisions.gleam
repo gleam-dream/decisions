@@ -3325,7 +3325,8 @@ type Undone(o, e) {
 /// | Takes the verdict | Stays | The verdict | `Ok` |
 /// | The same verdict on the same card, given before | Undone, since the first call kept it | Nothing new | `Ok` |
 /// | The policy denies, or the tool refuses | Undone | The refusal | `PolicyDenies`, `ToolRefused` |
-/// | The refusal cannot be written | Undone | Nothing | `StoreFailed`, whose detail names the refusal |
+/// | The store fails to write the refusal | Undone | Nothing | `StoreFailed`, whose detail names the refusal |
+/// | The record is gone or does not decode | Undone | Nothing | That error, such as `UnknownOccurrence` |
 /// | Any other error, the host's own included | Undone | Nothing | That error |
 ///
 /// - `Ok` does not mean released. It is also a rejection, a first of two
@@ -3350,7 +3351,8 @@ type Undone(o, e) {
 ///   rules this out with a `read` of it in `in`, before the body, which
 ///   holds the lock until the transaction ends.
 /// - The record itself must exist before `act`. One made there is undone
-///   with it, and there is no record left to put a refusal on: `StoreFailed`.
+///   with it, and there is no record left to put a refusal on:
+///   `UnknownOccurrence`. The same call would end the same way again.
 ///
 /// The same verdict sent again on the same card runs nothing, unless someone
 /// else corrected the output since, by a verdict or a review: the card is
@@ -3413,25 +3415,27 @@ fn giving(
         |> result.flatten
       case recorded {
         Ok(_) -> Ok(TurnedDown(refusal))
-        Error(why) -> Error(lift(StoreFailed(not_recorded(refusal, why))))
+        Error(why) -> Error(lift(not_recorded(refusal, why)))
       }
     }
     Error(NothingStays(error)) -> Error(error)
   }
 }
 
-/// The store failure that kept a refusal off the record. It stays a store
-/// failure, since nothing about the answer is kept and it can be given
-/// again; its detail also names the refusal.
-fn not_recorded(refusal: Refusal, why: Refusal) -> StoreError {
+/// Why a refusal is not on the record. A store failure also names the
+/// refusal in its detail. Anything else is about the record itself, such as
+/// `UnknownOccurrence` for one made in `act`, and keeps its own meaning, so
+/// `disposition` does not say to try again what would fail again.
+fn not_recorded(refusal: Refusal, why: Refusal) -> Refusal {
   let detail = fn(said) { said <> "; not recorded: " <> describe(refusal) }
   case why {
-    StoreFailed(store.Contended(detail: said)) -> store.Contended(detail(said))
+    StoreFailed(store.Contended(detail: said)) ->
+      StoreFailed(store.Contended(detail(said)))
     StoreFailed(store.Unavailable(detail: said)) ->
-      store.Unavailable(detail(said))
-    StoreFailed(store.Conflict(detail: said)) -> store.Conflict(detail(said))
-    // The record was made in `act`, so it is gone.
-    _ -> store.Conflict(detail(describe(why)))
+      StoreFailed(store.Unavailable(detail(said)))
+    StoreFailed(store.Conflict(detail: said)) ->
+      StoreFailed(store.Conflict(detail(said)))
+    _ -> why
   }
 }
 

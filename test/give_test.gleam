@@ -504,3 +504,35 @@ pub fn a_record_changed_after_the_undo_takes_no_showing_test() {
     give(desk(), world.in_tx(w, _), id, Approve)
   assert refusals(w, id) == 1
 }
+
+/// A record made in the act is undone with it, so there is nothing to put
+/// the refusal on. Giving it again would end the same way, so the answer is
+/// not a store failure, which says to try again.
+pub fn a_record_made_in_the_act_has_no_place_for_a_refusal_test() {
+  let w = world.new()
+  close(w, "clinica-x")
+  let answer =
+    decisions.give(desk(), in: beside(w), lift: fn(e) { e }, act: fn(tx) {
+      use made <- result.try(proposing.recommend(
+        desk(),
+        tx,
+        proposing.proposal(
+          trigger: Trigger(kind: "transaction", id: "1"),
+          about: world.clinica,
+          context: Manifest(refs: [], renderer: "classify-1"),
+          recommending: Recommendation(
+            output: "supplier",
+            by: Rules("fee-rules", "v1"),
+            explanation: RuleFired("n/a"),
+            signals: [],
+            reads: vocabulary.no_reads,
+          ),
+        ),
+      ))
+      act(desk(), made.id, Approve)(tx)
+    })
+  assert answer == Error(decisions.UnknownOccurrence)
+  assert decisions.disposition(decisions.UnknownOccurrence) == decisions.Drop
+  assert world.all(w.db, "rows") == []
+  assert world.all(w.db, "beside") == ["x"]
+}
