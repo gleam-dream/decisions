@@ -25,9 +25,11 @@
 //// // A request: the verb runs in a transaction of its own.
 //// case decisions_postgres.transaction(db, decisions.recommend_once(refunds, _, key:, expectation:, proposal:)) {
 ////   Ok(standing) -> show(standing)
-////   Error(decisions_postgres.Refused(refusal)) -> explain(refusal)
-////   Error(decisions_postgres.Conflict(_)) -> retry()
-////   Error(_) -> try_later()
+////   Error(refusal) -> case decisions.disposition(refusal) {
+////     decisions.Final -> explain(refusal)
+////     decisions.Transient | decisions.Retry -> try_later()
+////     decisions.Poisoned -> call_an_operator(refusal)
+////   }
 //// }
 //// ```
 ////
