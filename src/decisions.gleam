@@ -3119,13 +3119,7 @@ fn applied(
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
 ) -> bundle.Applied(o) {
-  let at_showing =
-    occurrence.Occurrence(
-      ..card.occurrence,
-      entries: list.filter(card.occurrence.entries, fn(entry) {
-        entry.seq <= card.seen
-      }),
-    )
+  let at_showing = at_showing(card.occurrence, card.seen)
   let denied =
     list.filter_map(occurrence.item_states(at_showing), fn(pair) {
       case pair.1 {
@@ -3447,13 +3441,16 @@ fn bundle_verdict(shown: Bundle(o), final: Bundle(o)) -> Verdict(Bundle(o)) {
 /// record as it is now, so the verdict a retry computes is the one the
 /// first call computed.
 fn shown_at(card: Card(o)) -> o {
+  at_showing(card.occurrence, card.seen) |> occurrence.reviewed
+}
+
+/// The occurrence with the entries its record held at the showing numbered
+/// `seen`. Its other fields stay as they are now.
+fn at_showing(current: Occurrence(o), seen: Int) -> Occurrence(o) {
   occurrence.Occurrence(
-    ..card.occurrence,
-    entries: list.filter(card.occurrence.entries, fn(entry) {
-      entry.seq <= card.seen
-    }),
+    ..current,
+    entries: list.filter(current.entries, fn(entry) { entry.seq <= seen }),
   )
-  |> occurrence.reviewed
 }
 
 /// The check of a bundle verdict's item reasons, run on the record loaded
@@ -3576,13 +3573,7 @@ fn hand_each(
 fn acted_on(verdict: Verdict(o), current: Occurrence(o), seen: Int) -> o {
   case verdict {
     Correct(output:, ..) -> output
-    _ ->
-      occurrence.Occurrence(
-        ..current,
-        entries: list.filter(current.entries, fn(entry) { entry.seq <= seen }),
-      )
-      |> occurrence.standing
-      |> fn(standing) { standing.0 }
+    _ -> occurrence.standing(at_showing(current, seen)).0
   }
 }
 
@@ -3626,15 +3617,7 @@ fn judge(
   // and the entry keeps the surface it was first given through.
   let given = case stale {
     True -> Error(OutputChanged)
-    False ->
-      item_reasons(
-        occurrence.Occurrence(
-          ..waiting,
-          entries: list.filter(waiting.entries, fn(entry) {
-            entry.seq <= card.seen
-          }),
-        ),
-      )
+    False -> item_reasons(at_showing(waiting, card.seen))
   }
   let given_here =
     list.any(waiting.entries, fn(entry) {
