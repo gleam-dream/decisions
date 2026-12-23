@@ -11,12 +11,16 @@ import decisions/vocabulary.{
   type Ref, Agent, Approve, Manifest, Person, Recommendation, Ref, RunAnswer,
   Trigger,
 }
+import decisions/wire
+import gleam/dynamic/decode
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
+import json/blueprint/codec as blueprint
 import support/expecting
 import support/ffi.{stash, unstash}
 import support/held
@@ -515,4 +519,57 @@ pub fn a_failed_attempt_is_on_the_record_test() {
   // Once something is recommended, a late failure is not recorded.
   let assert Ok(decisions.Recommended(_)) = attempt(model.Raised("late"))
   assert list.length(memory.entries(w.db, proposing.key_of("refund-11"))) == 5
+}
+
+/// A stored entry that does not decode says which entry, and the cause the
+/// codec or the decoder gave: text that is not JSON, a missing member and a
+/// member of the wrong type read apart.
+pub fn an_unreadable_entry_says_why_test() {
+  let output =
+    wire.codec({
+      use x <- blueprint.field("x", blueprint.int(), get: fn(x) { x })
+      blueprint.success(x)
+    })
+  let plain =
+    wire.plain(json.int, {
+      use x <- decode.field("x", decode.int)
+      decode.success(x)
+    })
+  let read = fn(kind, event, output) {
+    let assert Error(reason) =
+      entry.from_stored(
+        store.Stored(seq: 1, at: timestamp.from_unix_seconds(0), kind:, event:),
+        output,
+      )
+    reason
+  }
+  // Text that is not JSON, in each way an entry is read.
+  assert string.starts_with(
+    read("handed_over", "not json", output),
+    "entry handed_over at 1: invalid JSON",
+  )
+  assert string.starts_with(
+    read("policy_applied", "not json", output),
+    "entry policy_applied at 1: invalid JSON",
+  )
+  // The text of the entry is not repeated.
+  assert read("opened", "secret", output)
+    == "entry opened at 1: invalid JSON: unexpected character"
+  assert read("handed_over", "{}", output)
+    == "entry handed_over at 1: \"standing\" is missing"
+  // The output, with either kind of codec.
+  let standing = "{\"standing\":{\"x\":\"one\"}}"
+  assert read("handed_over", standing, output)
+    == "entry handed_over at 1: $[\"x\"]: expected an integer"
+  assert read("handed_over", standing, plain)
+    == "entry handed_over at 1: $[\"x\"]: expected Int, found String"
+  // A member that holds no output.
+  assert read(
+      "decided",
+      "{\"verdict\":{\"t\":\"reject\",\"reason\":{}}}",
+      output,
+    )
+    == "entry decided at 1: $[\"reason\"][\"category\"]: expected Field, found Nothing"
+  assert read("decided", "{\"verdict\":{\"t\":\"approve\"}}", output)
+    == "entry decided at 1: $[\"by\"]: expected Field, found Nothing"
 }
