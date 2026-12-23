@@ -1419,11 +1419,11 @@ fn end_wake(
   job: Ended(WakeJob, String),
 ) -> Result(Nil, String) {
   case ended.cause(job), ended.input(job) {
-    ended.Cancelled, _ | _, WakeSetAside(..) -> Ok(Nil)
+    ended.Cancelled(_), _ | _, WakeSetAside(..) -> Ok(Nil)
     cause, WakeJob(wake:, point:, occurrence:, at_ms:) as input -> {
-      let reason = ending_reason(job, store.snooze_limit)
+      let reason = ending_reason(ended.cause(job))
       let record =
-        cause == ended.Discarded && result.is_ok(wake_target(served, input))
+        is_discarded(cause) && result.is_ok(wake_target(served, input))
       {
         use kinds <- result.try(aside_wake(tx, input, reason, record:))
         case kinds {
@@ -1444,18 +1444,29 @@ fn end_wake(
   }
 }
 
+fn is_discarded(cause: ended.Cause(error)) -> Bool {
+  case cause {
+    ended.Discarded(_) -> True
+    _ -> False
+  }
+}
+
 /// Why a job ended, for the record it leaves: what its last delivery said,
 /// and at the snooze limit how many came before it.
 @internal
-pub fn ending_reason(job: Ended(input, String), snooze_limit: Int) -> String {
-  let said = option.unwrap(ended.error(job), ended.reason(job))
-  case ended.cause(job) {
-    ended.SnoozeLimitReached ->
+pub fn ending_reason(cause: ended.Cause(String)) -> String {
+  case cause {
+    ended.BudgetExhausted(error)
+    | ended.RetryDeclined(error)
+    | ended.SettledAsFailed(error:, ..) -> error
+    ended.ResultRefused(reason) | ended.Discarded(reason) -> reason
+    ended.SnoozeLimitReached(snoozes:, reason:) ->
       "delivered again "
-      <> int.to_string(snooze_limit)
+      <> int.to_string(snoozes)
       <> " times without an outcome; the last: "
-      <> said
-    _ -> said
+      <> reason
+    ended.Cancelled(ended.ByHandler(reason)) -> reason
+    ended.Cancelled(ended.ByCaller) -> "cancelled"
   }
 }
 
@@ -2556,9 +2567,9 @@ fn end_notice(
   job: Ended(NoticeJob, String),
 ) -> Result(Nil, String) {
   case ended.cause(job), ended.input(job) {
-    ended.Cancelled, _ | _, NoticeSetAside(..) -> Ok(Nil)
+    ended.Cancelled(_), _ | _, NoticeSetAside(..) -> Ok(Nil)
     _, NoticeJob(notice:, point:, occurrence:) -> {
-      let reason = ending_reason(job, store.snooze_limit)
+      let reason = ending_reason(ended.cause(job))
       {
         use pending <- result.try(notice_aside(tx, notice, reason))
         case pending {

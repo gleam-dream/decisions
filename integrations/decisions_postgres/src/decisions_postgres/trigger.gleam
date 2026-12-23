@@ -429,12 +429,11 @@ pub fn worker(
   try try: fn(Submitted) -> fn(Attempt) -> Outcome(o),
   observe observe: fn(worker.Context, Submitted, Worked(o)) -> Nil,
 ) -> worker.Worker(Submitted, String, String) {
-  let limit = triggers.snooze_limit
   definition(triggers, desk, fn(context, submitted) {
     deliver(triggers, desk, try, observe, context, submitted)
   })
   |> decisions_postgres.with_settlement(fn(tx, job) { settle(desk, tx, job) })
-  |> decisions_postgres.with_ending(fn(tx, job) { end(desk, limit, tx, job) })
+  |> decisions_postgres.with_ending(fn(tx, job) { end(desk, tx, job) })
   |> retrying(triggers.attempt_backoff)
 }
 
@@ -596,18 +595,17 @@ fn respond(
 /// try.
 fn end(
   desk: Desk(o, k, Tx),
-  snooze_limit: Int,
   tx: Tx,
   job: Ended(Submitted, String),
 ) -> Result(Nil, String) {
   case ended.cause(job) {
-    ended.Cancelled -> Ok(Nil)
-    _ ->
+    ended.Cancelled(_) -> Ok(Nil)
+    cause ->
       give_up(
         desk,
         tx,
         ended.input(job),
-        decisions_postgres.ending_reason(job, snooze_limit),
+        decisions_postgres.ending_reason(cause),
       )
       |> result.replace(Nil)
   }
