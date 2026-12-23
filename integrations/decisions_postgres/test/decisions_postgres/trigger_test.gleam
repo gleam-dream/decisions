@@ -25,27 +25,28 @@ import gleam/string
 import gleam/time/duration
 import grind
 import grind/admin
+import grind/testing as grind_testing
 import grind/worker
 import kit
 import pog
 import sinal/correlation
 
-fn expectation(key: String) -> decisions.Expectation {
+fn expectation(key: String, tries tries: Int) -> decisions.Expectation {
   decisions.expectation(
     trigger: Trigger("test", key),
     about: kit.ana,
     recommend_by: decisions.Within(duration.hours(1)),
-    tries: kit.tries(20),
+    tries: kit.tries(tries),
   )
 }
 
-fn submit(env: kit.Env, triggers, desk, key: String) {
+fn submit(env: kit.Env, triggers, desk, key: String, tries tries: Int) {
   decisions_postgres.transaction_with(env.pool, submit_in(
     triggers,
     _,
     desk,
     key: kit.key_of(key),
-    expectation: expectation(key),
+    expectation: expectation(key, tries:),
     job: trigger.job("payload of " <> key),
   ))
 }
@@ -77,6 +78,43 @@ fn recommending(point: String) -> decisions.Outcome(String) {
   decisions.Recommend(kit.bare(kit.proposal(point, kit.ana)))
 }
 
+fn down() -> model.Failure {
+  model.failure(model.Raised("down"))
+}
+
+/// A try that fails every time.
+fn failing(_submitted: trigger.Submitted) -> decisions.Outcome(String) {
+  decisions.Failed(down())
+}
+
+/// The configuration with the triggers' worker, whose every try ends as
+/// `try` says.
+fn working(
+  triggers: trigger.Triggers,
+  desk,
+  try: fn(trigger.Submitted) -> decisions.Outcome(String),
+) -> fn(grind.Config) -> grind.Config {
+  observing(triggers, desk, try, trigger.unobserved)
+}
+
+/// `working`, with an observer.
+fn observing(
+  triggers: trigger.Triggers,
+  desk,
+  try: fn(trigger.Submitted) -> decisions.Outcome(String),
+  observe: fn(worker.Context, trigger.Submitted, decisions.Worked(String)) ->
+    Nil,
+) -> fn(grind.Config) -> grind.Config {
+  let worker =
+    trigger.worker(
+      triggers,
+      desk:,
+      try: fn(submitted) { fn(_) { try(submitted) } },
+      observe:,
+    )
+  grind.with_worker(_, worker)
+}
+
 fn standing(env: kit.Env, desk, key: String) -> decisions.Record(String) {
   let assert Ok(record) =
     kit.tx(env, decisions.read_record(desk, _, key: kit.key_of(key)))
@@ -89,9 +127,11 @@ pub fn submit_expects_the_key_and_admits_one_job_test() {
   let desk = kit.desk(store, spec)
   let triggers = trigger.new(grind.named(name))
   use env <- kit.run(name, store, kit.options(), [], [])
-  let assert Ok(decisions.Open(first)) = submit(env, triggers, desk, "k-1")
+  let assert Ok(decisions.Open(first)) =
+    submit(env, triggers, desk, "k-1", tries: 20)
   assert decisions.attempt_number(first) == 1
-  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-1")
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-1", tries: 20)
   assert list.length(kit.jobs(env, trigger.worker_id(desk))) == 1
   // A key another trigger holds is refused, and nothing is admitted.
   let assert Error(decisions_postgres.LibraryFailed(decisions_postgres.Refused(
@@ -102,12 +142,7 @@ pub fn submit_expects_the_key_and_admits_one_job_test() {
       _,
       desk,
       key: kit.key_of("k-1"),
-      expectation: decisions.expectation(
-        trigger: Trigger("test", "another"),
-        about: kit.ana,
-        recommend_by: decisions.Within(duration.hours(1)),
-        tries: kit.tries(20),
-      ),
+      expectation: expectation("another", tries: 20),
       job: trigger.job(""),
     ))
   assert list.length(kit.jobs(env, trigger.worker_id(desk))) == 1
@@ -124,7 +159,9 @@ pub fn submits_racing_on_one_key_admit_one_job_test() {
   let triggers = trigger.new(grind.named(name))
   use env <- kit.run(name, store, kit.options(), [], [])
   let answered =
-    kit.race(8, 10_000, fn(_) { submit(env, triggers, desk, "k-race") })
+    kit.race(8, 10_000, fn(_) {
+      submit(env, triggers, desk, "k-race", tries: 20)
+    })
   assert list.all(answered, fn(answer) {
     case answer {
       Ok(decisions.Open(_)) -> True
@@ -143,22 +180,14 @@ pub fn the_worker_recommends_from_the_try_test() {
   let desk = kit.desk(store, spec)
   let triggers = trigger.new(grind.named(name))
   let payloads = process.new_subject()
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(submitted) {
-          process.send(payloads, submitted.payload)
-          fn(_) { recommending(spec.name) }
-        },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
+  let configure =
+    working(triggers, desk, fn(submitted) {
+      process.send(payloads, submitted.payload)
+      recommending(spec.name)
+    })
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
-  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-2")
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-2", tries: 20)
   assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("succeeded", 1)]
   assert process.receive(payloads, 0) == Ok("payload of k-2")
   let assert decisions.Begun(made) = standing(env, desk, "k-2")
@@ -175,14 +204,7 @@ pub fn submit_refuses_tries_above_the_snooze_limit_test() {
   let desk = kit.desk(store, kit.spec("trigger_over_limit"))
   let triggers = trigger.new(grind.named(name)) |> trigger.with_snooze_limit(2)
   use env <- kit.run(name, store, kit.options(), [], [])
-  assert decisions_postgres.transaction_with(env.pool, submit_in(
-      triggers,
-      _,
-      desk,
-      key: kit.key_of("k-over"),
-      expectation: tries_expectation("k-over", 4),
-      job: trigger.job(""),
-    ))
+  assert submit(env, triggers, desk, "k-over", tries: 4)
     == Error(
       decisions_postgres.OwnFailed(trigger.TriesAboveSnoozeLimit(
         tries: 4,
@@ -209,28 +231,14 @@ pub fn tries_one_above_the_snooze_limit_give_up_test() {
   let spec = kit.Spec(..kit.spec("trigger_at_limit"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
   let triggers = trigger.new(grind.named(name)) |> trigger.with_snooze_limit(2)
-  let down = model.failure(model.Raised("down"))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, failing),
+  )
   let assert Ok(decisions.Open(_)) =
-    decisions_postgres.transaction_with(env.pool, submit_in(
-      triggers,
-      _,
-      desk,
-      key: kit.key_of("k-at"),
-      expectation: tries_expectation("k-at", 3),
-      job: trigger.job(""),
-    ))
+    submit(env, triggers, desk, "k-at", tries: 3)
   let assert [#("succeeded", _)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   let assert decisions.NotBegun(occurrence.Pending(
@@ -251,28 +259,12 @@ pub fn a_repeated_submit_after_the_limit_is_lowered_answers_the_standing_test() 
   let triggers = trigger.new(grind.named(name)) |> trigger.with_snooze_limit(5)
   use env <- kit.run(name, store, kit.options(), [], [])
   let submit_under = fn(triggers) {
-    decisions_postgres.transaction_with(env.pool, submit_in(
-      triggers,
-      _,
-      desk,
-      key: kit.key_of("k-lowered"),
-      expectation: tries_expectation("k-lowered", 4),
-      job: trigger.job(""),
-    ))
+    submit(env, triggers, desk, "k-lowered", tries: 4)
   }
   let assert Ok(decisions.Open(_)) = submit_under(triggers)
   let assert Ok(decisions.Open(_)) =
     submit_under(triggers |> trigger.with_snooze_limit(1))
   assert list.length(job_ids(env, trigger.worker_id(desk))) == 1
-}
-
-fn tries_expectation(key: String, tries: Int) -> decisions.Expectation {
-  decisions.expectation(
-    trigger: Trigger("test", key),
-    about: kit.ana,
-    recommend_by: decisions.Within(duration.hours(1)),
-    tries: kit.tries(tries),
-  )
 }
 
 /// A store that stays contended delivers the job again without an
@@ -286,33 +278,14 @@ pub fn a_contended_store_at_the_snooze_limit_abandons_the_key_test() {
     contended(store, failing_tries: always, failing_abandons: 0)
   let desk = kit.desk_over(port, spec)
   let triggers = trigger.new(grind.named(name)) |> trigger.with_snooze_limit(2)
-  let down = model.failure(model.Raised("down"))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, failing),
+  )
   let assert Ok(decisions.Open(_)) =
-    decisions_postgres.transaction_with(env.pool, submit_in(
-      triggers,
-      _,
-      desk,
-      key: kit.key_of("k-contended"),
-      expectation: decisions.expectation(
-        trigger: Trigger("test", "k-contended"),
-        about: kit.ana,
-        recommend_by: decisions.Within(duration.hours(1)),
-        tries: kit.tries(2),
-      ),
-      job: trigger.job(""),
-    ))
+    submit(env, triggers, desk, "k-contended", tries: 2)
   let assert [#("discarded", _)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   let assert decisions.NotBegun(occurrence.Pending(
@@ -341,34 +314,15 @@ pub fn a_failed_abandon_at_the_snooze_limit_is_counted_test() {
     trigger.new(grind.named(name))
     |> trigger.with_snooze_limit(2)
     |> trigger.with_attempts(3)
-  let down = model.failure(model.Raised("down"))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers
-          |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) }),
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+    |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) })
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, failing),
+  )
   let assert Ok(decisions.Open(_)) =
-    decisions_postgres.transaction_with(env.pool, submit_in(
-      triggers,
-      _,
-      desk,
-      key: kit.key_of("k-abandon-fails"),
-      expectation: decisions.expectation(
-        trigger: Trigger("test", "k-abandon-fails"),
-        about: kit.ana,
-        recommend_by: decisions.Within(duration.hours(1)),
-        tries: kit.tries(2),
-      ),
-      job: trigger.job(""),
-    ))
+    submit(env, triggers, desk, "k-abandon-fails", tries: 2)
   let assert [#("discarded", _)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   let assert decisions.NotBegun(occurrence.Pending(
@@ -388,28 +342,14 @@ pub fn a_failed_try_at_the_snooze_limit_abandons_the_key_test() {
   let #(port, _) = contended(store, failing_tries: 2, failing_abandons: 0)
   let desk = kit.desk_over(port, spec)
   let triggers = trigger.new(grind.named(name)) |> trigger.with_snooze_limit(2)
-  let down = model.failure(model.Raised("down"))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, failing),
+  )
   let assert Ok(decisions.Open(_)) =
-    decisions_postgres.transaction_with(env.pool, submit_in(
-      triggers,
-      _,
-      desk,
-      key: kit.key_of("k-try-at-limit"),
-      expectation: tries_expectation("k-try-at-limit", 3),
-      job: trigger.job(""),
-    ))
+    submit(env, triggers, desk, "k-try-at-limit", tries: 3)
   let assert [#("discarded", _)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   let assert decisions.NotBegun(occurrence.Pending(
@@ -438,10 +378,10 @@ pub fn abandons_refused_until_the_attempts_run_out_leave_the_key_open_test() {
     name,
     store,
     kit.delivering(),
-    failing_worker(triggers, desk),
+    working(triggers, desk, failing),
   )
   let assert Ok(decisions.Open(_)) =
-    submit_two_tries(env, triggers, desk, "k-open")
+    submit(env, triggers, desk, "k-open", tries: 2)
   let assert [#("business_failed", _)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   let assert decisions.NotBegun(occurrence.Pending(ended: None, ..)) =
@@ -464,10 +404,10 @@ pub fn an_abandon_committed_on_the_last_attempt_keeps_the_limit_reason_test() {
     name,
     store,
     kit.delivering(),
-    failing_worker(triggers, desk),
+    working(triggers, desk, failing),
   )
   let assert Ok(decisions.Open(_)) =
-    submit_two_tries(env, triggers, desk, "k-last")
+    submit(env, triggers, desk, "k-last", tries: 2)
   let assert [#("business_failed", _)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   let assert decisions.NotBegun(occurrence.Pending(
@@ -485,33 +425,7 @@ fn limited_triggers(name) -> trigger.Triggers {
   trigger.new(grind.named(name))
   |> trigger.with_snooze_limit(2)
   |> trigger.with_attempts(2)
-}
-
-fn failing_worker(triggers, desk) {
-  let down = model.failure(model.Raised("down"))
-  fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers
-          |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) }),
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-}
-
-fn submit_two_tries(env: kit.Env, triggers, desk, key: String) {
-  decisions_postgres.transaction_with(env.pool, submit_in(
-    triggers,
-    _,
-    desk,
-    key: kit.key_of(key),
-    expectation: tries_expectation(key, 2),
-    job: trigger.job(""),
-  ))
+  |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) })
 }
 
 const contention = store.Contended("test: the store is contended")
@@ -587,21 +501,18 @@ pub fn a_try_that_keeps_raising_abandons_the_key_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_raises"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
-  let triggers = trigger.new(grind.named(name)) |> trigger.with_attempts(2)
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers
-          |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) }),
-        desk:,
-        try: fn(_) { fn(_) { panic as "the model client crashed" } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
-  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-6")
+  let triggers =
+    trigger.new(grind.named(name))
+    |> trigger.with_attempts(2)
+    |> trigger.with_attempt_backoff(fn(_) { duration.milliseconds(50) })
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, fn(_) { panic as "the model client crashed" }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-6", tries: 20)
   let assert [#("business_failed", 2)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   let assert decisions.NotBegun(occurrence.Pending(
@@ -619,19 +530,14 @@ pub fn a_try_that_abandons_ends_the_key_and_the_job_test() {
   let spec = kit.Spec(..kit.spec("trigger_abandons"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
   let triggers = trigger.new(grind.named(name))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { decisions.Abandon("the input is gone") } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
-  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-4")
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, fn(_) { decisions.Abandon("the input is gone") }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-4", tries: 20)
   assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("succeeded", 1)]
   let assert decisions.NotBegun(occurrence.Pending(
     ended: Some(ending.Abandoned("the input is gone")),
@@ -648,27 +554,18 @@ pub fn a_trigger_whose_lease_keeps_expiring_abandons_its_key_test() {
   let spec = kit.Spec(..kit.spec("trigger_lease"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
   let triggers = trigger.new(grind.named(name))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { recommending(spec.name) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.options(), configure)
-  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-5")
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.options(),
+    working(triggers, desk, fn(_) { recommending(spec.name) }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-5", tries: 20)
   let assert [job] = job_ids(env, trigger.worker_id(desk))
-  expire_until_uncertain(env, job, 20)
-  let assert Ok(_) =
-    admin.settle_due(
-      env.jobs,
-      queue: decisions_postgres.default_queue,
-      limit: 100,
-    )
+  // The first delivery and the default ten replays.
+  assert expiries_until_uncertain(env, job, 0) == 11
+  kit.settle_due(env)
   assert job_state(env, job) == "business_failed"
   let assert decisions.NotBegun(occurrence.Pending(
     ended: Some(ending.Abandoned(reason)),
@@ -708,22 +605,11 @@ pub fn a_refusal_that_sets_aside_discards_the_job_test() {
   let desk = kit.desk(store, spec)
   let triggers = trigger.new(grind.named(name))
   let tries = process.new_subject()
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) {
-          fn(_) {
-            process.send(tries, Nil)
-            recommending(spec.name)
-          }
-        },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
+  let configure =
+    working(triggers, desk, fn(_) {
+      process.send(tries, Nil)
+      recommending(spec.name)
+    })
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
   // The job and an entry no codec reads commit together, so the worker
   // only ever sees the record that does not decode.
@@ -734,7 +620,7 @@ pub fn a_refusal_that_sets_aside_discards_the_job_test() {
         tx,
         desk,
         key: kit.key_of("k-7"),
-        expectation: expectation("k-7"),
+        expectation: expectation("k-7", tries: 20),
         job: trigger.job(""),
       ))
       let assert Ok(_) =
@@ -758,19 +644,14 @@ pub fn the_settlement_of_a_recommended_key_confirms_success_test() {
   let spec = kit.Spec(..kit.spec("trigger_lease_done"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
   let triggers = trigger.new(grind.named(name))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { recommending(spec.name) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.options(), configure)
-  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-8")
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.options(),
+    working(triggers, desk, fn(_) { recommending(spec.name) }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-8", tries: 20)
   let assert [job] = job_ids(env, trigger.worker_id(desk))
   let assert Ok(decisions.Made(..)) =
     decisions.work(
@@ -779,13 +660,9 @@ pub fn the_settlement_of_a_recommended_key_confirms_success_test() {
       key: kit.key_of("k-8"),
       try: fn(_) { recommending(spec.name) },
     )
-  expire_until_uncertain(env, job, 20)
-  let assert Ok(_) =
-    admin.settle_due(
-      env.jobs,
-      queue: decisions_postgres.default_queue,
-      limit: 100,
-    )
+  // The first delivery and the default ten replays.
+  assert expiries_until_uncertain(env, job, 0) == 11
+  kit.settle_due(env)
   assert job_state(env, job) == "succeeded"
   let assert decisions.Begun(_) = standing(env, desk, "k-8")
   kit.check(env, [desk])
@@ -819,42 +696,10 @@ fn expiries_until_uncertain(env: kit.Env, job: Int, done: Int) -> Int {
     "uncertain", _ -> done
     state, 20 -> panic as { "never held uncertain: " <> state }
     _, _ -> {
-      expire_once(env, job)
+      kit.expire_lease(env, job)
       expiries_until_uncertain(env, job, done + 1)
     }
   }
-}
-
-/// Claim the job for a node that never runs it, with its lease already
-/// expired, and let Grind move it, until Grind holds it uncertain.
-fn expire_until_uncertain(env: kit.Env, job: Int, left: Int) -> Nil {
-  case job_state(env, job), left {
-    "uncertain", _ -> Nil
-    state, 0 -> panic as { "never held uncertain: " <> state }
-    _, _ -> {
-      expire_once(env, job)
-      expire_until_uncertain(env, job, left - 1)
-    }
-  }
-}
-
-/// One delivery of `job` that died with its node: its lease expired.
-fn expire_once(env: kit.Env, job: Int) -> Nil {
-  let schema = "\"" <> env.schema <> "\""
-  let assert Ok(pog.Returned(count: 1, ..)) =
-    pog.query("UPDATE " <> schema <> ".grind_jobs
-       SET state = 'executing',
-           attempt_id = nextval('" <> schema <> ".grind_attempts_id_seq'),
-           attempt_epoch = attempt_epoch + 1,
-           attempt_owner = 'a node that died',
-           lease_expires_at = clock_timestamp() - interval '1 millisecond',
-           attempt_count = attempt_count + 1,
-           delivery_count = delivery_count + 1
-       WHERE id = $1 AND state IN ('queued', 'scheduled', 'retryable')")
-    |> pog.parameter(pog.int(job))
-    |> pog.execute(env.db)
-  let assert Ok(_) = admin.quarantine_expired(env.jobs, limit: 100)
-  Nil
 }
 
 // -- The observer and the job's options (ADR 0102) ---------------------------
@@ -870,34 +715,27 @@ pub fn the_observer_is_handed_each_delivery_test() {
   let triggers =
     trigger.new(grind.named(name))
     |> trigger.with_backoff(fn(_) { duration.milliseconds(10) })
-  let down = model.failure(model.Raised("down"))
   let runs = new_counter(1, [])
   let observed = process.new_subject()
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) {
-          fn(_) {
-            add(runs, 1, 1)
-            case get(runs, 1) {
-              1 -> decisions.Failed(down)
-              _ -> recommending(spec.name)
-            }
-          }
-        },
-        observe: fn(context, submitted, worked) {
-          process.send(observed, #(
-            correlation.to_string(worker.correlation(context)),
-            submitted.payload,
-            worked,
-          ))
-        },
-      ),
+  let configure =
+    observing(
+      triggers,
+      desk,
+      fn(_) {
+        add(runs, 1, 1)
+        case get(runs, 1) {
+          1 -> decisions.Failed(down())
+          _ -> recommending(spec.name)
+        }
+      },
+      fn(context, submitted, worked) {
+        process.send(observed, #(
+          correlation.to_string(worker.correlation(context)),
+          submitted.payload,
+          worked,
+        ))
+      },
     )
-  }
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
   let correlated = correlation.unique()
   let assert Ok(decisions.Open(_)) =
@@ -906,7 +744,7 @@ pub fn the_observer_is_handed_each_delivery_test() {
       _,
       desk,
       key: kit.key_of("k-obs"),
-      expectation: expectation("k-obs"),
+      expectation: expectation("k-obs", tries: 20),
       job: trigger.job("observed")
         |> trigger.with_correlation(correlated),
     ))
@@ -945,24 +783,19 @@ pub fn an_observer_that_raises_leaves_the_job_to_the_record_test() {
   let desk = kit.desk(store, spec)
   let triggers = trigger.new(grind.named(name))
   let runs = new_counter(1, [])
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) {
-          fn(_) {
-            add(runs, 1, 1)
-            recommending(spec.name)
-          }
-        },
-        observe: fn(_, _, _) { panic as "the event sink is down" },
-      ),
+  let configure =
+    observing(
+      triggers,
+      desk,
+      fn(_) {
+        add(runs, 1, 1)
+        recommending(spec.name)
+      },
+      fn(_, _, _) { panic as "the event sink is down" },
     )
-  }
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
-  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-obs-r")
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-obs-r", tries: 20)
   assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("succeeded", 1)]
   assert get(runs, 1) == 1
   let assert [output] = job_outputs(env, trigger.worker_id(desk))
@@ -984,35 +817,23 @@ pub fn failed_tries_are_snoozed_uncounted_even_when_the_observer_raises_test() {
     trigger.new(grind.named(name))
     |> trigger.with_attempts(1)
     |> trigger.with_backoff(fn(_) { duration.milliseconds(10) })
-  let down = model.failure(model.Raised("down"))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: fn(_, _, _) { panic as "the event sink is down" },
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    observing(triggers, desk, failing, fn(_, _, _) {
+      panic as "the event sink is down"
+    }),
+  )
   let assert Ok(decisions.Open(_)) =
-    decisions_postgres.transaction_with(env.pool, submit_in(
-      triggers,
-      _,
-      desk,
-      key: kit.key_of("k-obs-open"),
-      expectation: tries_expectation("k-obs-open", 3),
-      job: trigger.job(""),
-    ))
+    submit(env, triggers, desk, "k-obs-open", tries: 3)
   assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("succeeded", 3)]
   let assert decisions.NotBegun(occurrence.Pending(
     ended: Some(ending.GaveUp(gave_up)),
     attempts:,
     ..,
   )) = standing(env, desk, "k-obs-open")
-  assert gave_up.cause == down.cause
+  assert gave_up.cause == down().cause
   assert list.length(attempts) == 3
   kit.check(env, [desk])
 }
@@ -1032,7 +853,7 @@ pub fn submit_gives_the_job_the_application_s_id_test() {
       _,
       desk,
       key: kit.key_of(key),
-      expectation: expectation(key),
+      expectation: expectation(key, tries: 20),
       job: trigger.job(key) |> trigger.with_job_id(id),
     ))
   }
@@ -1068,29 +889,15 @@ pub fn with_backoff_sets_the_wait_after_a_failed_try_test() {
       process.send(asked, failures)
       duration.milliseconds(10)
     })
-  let down = model.failure(model.Raised("down"))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, failing),
+  )
   let started = kit.monotonic_us()
   let assert Ok(decisions.Open(_)) =
-    decisions_postgres.transaction_with(env.pool, submit_in(
-      triggers,
-      _,
-      desk,
-      key: kit.key_of("k-backoff"),
-      expectation: tries_expectation("k-backoff", 4),
-      job: trigger.job(""),
-    ))
+    submit(env, triggers, desk, "k-backoff", tries: 4)
   let assert [#("succeeded", 4)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   assert kit.monotonic_us() - started < 4_000_000
@@ -1116,22 +923,15 @@ pub fn with_redeliver_after_sets_the_wait_after_contention_test() {
     trigger.new(grind.named(name))
     |> trigger.with_snooze_limit(2)
     |> trigger.with_redeliver_after(duration.milliseconds(10))
-  let down = model.failure(model.Raised("down"))
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, failing),
+  )
   let started = kit.monotonic_us()
   let assert Ok(decisions.Open(_)) =
-    submit_two_tries(env, triggers, desk, "k-redeliver")
+    submit(env, triggers, desk, "k-redeliver", tries: 2)
   let assert [#("discarded", _)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   assert kit.monotonic_us() - started < 3_000_000
@@ -1150,27 +950,17 @@ pub fn with_lease_replays_sets_the_replays_test() {
   let spec = kit.Spec(..kit.spec("trigger_replays"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
   let triggers = trigger.new(grind.named(name)) |> trigger.with_lease_replays(2)
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { recommending(spec.name) } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.options(), configure)
-  let assert Ok(decisions.Open(_)) = submit(env, triggers, desk, "k-replays")
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.options(),
+    working(triggers, desk, fn(_) { recommending(spec.name) }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-replays", tries: 20)
   let assert [job] = job_ids(env, trigger.worker_id(desk))
   assert expiries_until_uncertain(env, job, 0) == 3
-  let assert Ok(_) =
-    admin.settle_due(
-      env.jobs,
-      queue: decisions_postgres.default_queue,
-      limit: 100,
-    )
+  kit.settle_due(env)
   let assert decisions.NotBegun(occurrence.Pending(
     ended: Some(ending.Abandoned(reason)),
     ..,
@@ -1211,31 +1001,26 @@ pub fn the_observer_sees_the_key_before_the_snooze_limit_abandons_it_test() {
     trigger.new(grind.named(name))
     |> trigger.with_snooze_limit(1)
     |> trigger.with_redeliver_after(duration.milliseconds(10))
-  let down = model.failure(model.Raised("down"))
   let seen = process.new_subject()
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { decisions.Failed(down) } },
-        observe: fn(context, submitted: trigger.Submitted, worked) {
-          let pool = sql.pool_of(worker.connection(context))
-          let assert Ok(record) =
-            decisions_postgres.refusing(pool, decisions.read_record(
-              desk,
-              _,
-              key: submitted.key,
-            ))
-          process.send(seen, #(worked, record))
-        },
-      ),
+  let configure =
+    observing(
+      triggers,
+      desk,
+      failing,
+      fn(context, submitted: trigger.Submitted, worked) {
+        let pool = sql.pool_of(worker.connection(context))
+        let assert Ok(record) =
+          decisions_postgres.refusing(pool, decisions.read_record(
+            desk,
+            _,
+            key: submitted.key,
+          ))
+        process.send(seen, #(worked, record))
+      },
     )
-  }
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
   let assert Ok(decisions.Open(_)) =
-    submit_two_tries(env, triggers, desk, "k-obs-first")
+    submit(env, triggers, desk, "k-obs-first", tries: 2)
   let assert [#("discarded", _)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   let assert Ok(#(
@@ -1266,20 +1051,14 @@ pub fn with_attempt_backoff_sets_the_wait_between_counted_attempts_test() {
       process.send(asked, attempt)
       duration.milliseconds(-5)
     })
-  let configure = fn(config) {
-    grind.with_worker(
-      config,
-      trigger.worker(
-        triggers,
-        desk:,
-        try: fn(_) { fn(_) { panic as "the model is down" } },
-        observe: trigger.unobserved,
-      ),
-    )
-  }
-  use env <- kit.run_configured(name, store, kit.delivering(), configure)
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, fn(_) { panic as "the model is down" }),
+  )
   let assert Ok(decisions.Open(_)) =
-    submit(env, triggers, desk, "k-attempt-backoff")
+    submit(env, triggers, desk, "k-attempt-backoff", tries: 20)
   let assert [#("business_failed", 3)] =
     kit.finished_jobs(env, trigger.worker_id(desk))
   assert process.receive(asked, 0) == Ok(1)
@@ -1290,6 +1069,102 @@ pub fn with_attempt_backoff_sets_the_wait_between_counted_attempts_test() {
     ..,
   )) = standing(env, desk, "k-attempt-backoff")
   kit.check(env, [desk])
+}
+
+/// What a store and its triggers start from: 20 counted attempts for each
+/// kind of job, and a delivery the store contends is tried again after 2
+/// seconds until it was snoozed 1 000 times. (The default ten lease replays
+/// are counted where a lease keeps expiring, above and in
+/// `lease_expiry_test`.)
+pub fn a_store_and_its_triggers_start_from_the_same_limits_test() {
+  let #(name, store) = kit.store()
+  let followed =
+    kit.Spec(..kit.spec("defaults_followed"), policy: kit.proceed())
+  let store = decisions_postgres.following(store, followed.name)
+  let #(port, _) = contended(store, failing_tries: always, failing_abandons: 0)
+  let awaited = kit.spec("defaults_trigger")
+  let desk = kit.desk_over(port, awaited)
+  let triggers = trigger.new(grind.named(name))
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-defaults", tries: 20)
+  let assert Ok(released) =
+    kit.tx(env, kit.recommend(
+      kit.desk(store, followed),
+      _,
+      kit.proposal(followed.name, kit.ana),
+    ))
+  let settled = decisions.key_to_string(released.id)
+  // The expectation's own wake-up, at its `recommend_by`, comes first.
+  let assert Ok(jobs) = admin.list(env.jobs, admin.query(limit: 10))
+  assert list.map(jobs, fn(job) { #(job.worker_id, job.max_attempts) })
+    == [
+      #("decisions.wake", 20),
+      #(trigger.worker_id(desk), 20),
+      #("decisions.settlement", 20),
+    ]
+  let snoozed = fn(times) {
+    grind_testing.context(job_id: 1, attempt: 1)
+    |> grind_testing.with_connection(env.db)
+    |> grind_testing.with_snooze_count(times)
+  }
+  // Before the trigger's limit: abandoning the key cancels its wake-up.
+  let wakes =
+    decisions_postgres.wake_worker(store, [
+      #(awaited.name, fn(_, _) { Error(decisions.StoreFailed(contention)) }),
+    ])
+  let wake =
+    decisions_postgres.WakeJob(
+      wake: kit.scalar(
+        env.db,
+        "SELECT id FROM decisions_wakes WHERE occurrence_id = $1",
+        [pog.text("k-defaults")],
+        decode.int,
+      ),
+      point: awaited.name,
+      occurrence: "k-defaults",
+      at_ms: 0,
+    )
+  let assert Ok(worker.Snoozed(after:, ..)) =
+    grind_testing.perform_with(wakes, snoozed(999), wake)
+  assert after == duration.seconds(2)
+  let assert Ok(worker.Discarded(_)) =
+    grind_testing.perform_with(wakes, snoozed(1000), wake)
+  let triggered =
+    trigger.worker(
+      triggers,
+      desk:,
+      try: fn(submitted) { fn(_) { failing(submitted) } },
+      observe: trigger.unobserved,
+    )
+  let submitted = trigger.Submitted(kit.key_of("k-defaults"), "")
+  let assert Ok(worker.Snoozed(after:, ..)) =
+    grind_testing.perform_with(triggered, snoozed(999), submitted)
+  assert after == duration.seconds(2)
+  let assert Ok(worker.Discarded(_)) =
+    grind_testing.perform_with(triggered, snoozed(1000), submitted)
+  let notices =
+    decisions_postgres.settlement_worker(store, [
+      #(followed.name, fn(_, _) {
+        Error(decisions.DeskRefused(decisions.StoreFailed(contention)))
+      }),
+    ])
+  let notice =
+    decisions_postgres.NoticeJob(
+      notice: kit.scalar(
+        env.db,
+        "SELECT id FROM decisions_settled WHERE occurrence_id = $1",
+        [pog.text(settled)],
+        decode.int,
+      ),
+      point: followed.name,
+      occurrence: settled,
+    )
+  let assert Ok(worker.Snoozed(after:, ..)) =
+    grind_testing.perform_with(notices, snoozed(999), notice)
+  assert after == duration.seconds(2)
+  let assert Ok(worker.Discarded(_)) =
+    grind_testing.perform_with(notices, snoozed(1000), notice)
 }
 
 /// `describe_refusal` puts each refusal in words.

@@ -28,13 +28,6 @@ fn text(value: String) -> String {
   "\"" <> value <> "\""
 }
 
-fn reads(
-  snapshot: run.Snapshot(String),
-  tools: List(decisions_fabric.Read),
-) -> Result(List(vocabulary.Ref), model.Failure) {
-  support.reads(snapshot, tools)
-}
-
 pub fn reads_are_kept_in_the_order_first_received_test() {
   let source = support.source()
   let snapshot =
@@ -67,7 +60,7 @@ pub fn reads_are_kept_in_the_order_first_received_test() {
     #("balance", beta_balance),
   ] = contents
   let assert Ok(received) =
-    reads(snapshot, [
+    support.reads(snapshot, [
       decisions_fabric.read(support.balance()),
       decisions_fabric.read(support.holder()),
     ])
@@ -98,7 +91,7 @@ pub fn a_tool_not_listed_is_not_a_read_test() {
       ),
     )
   let assert Ok([only]) =
-    reads(snapshot, [decisions_fabric.read(support.balance())])
+    support.reads(snapshot, [decisions_fabric.read(support.balance())])
   assert only.kind == "balance"
 }
 
@@ -117,7 +110,7 @@ pub fn two_spellings_of_one_question_are_one_read_test() {
   let assert [first, second] = snapshot.actions
   assert first.recalled_from == None && second.recalled_from == None
   let assert Ok(received) =
-    reads(snapshot, [decisions_fabric.read(support.balance())])
+    support.reads(snapshot, [decisions_fabric.read(support.balance())])
   assert received == [reference("balance", acme, text("100"))]
 }
 
@@ -138,7 +131,7 @@ pub fn a_recalled_read_is_its_origin_test() {
   let assert [first, second] = snapshot.actions
   assert second.recalled_from == Some(first.id)
   let assert Ok(received) =
-    reads(snapshot, [decisions_fabric.read(support.balance())])
+    support.reads(snapshot, [decisions_fabric.read(support.balance())])
   assert received == [reference("balance", acme, text("acme@0"))]
 }
 
@@ -153,7 +146,7 @@ pub fn a_bound_tool_that_answered_twice_contradicts_test() {
       ),
     )
   let assert Error(Failure(cause:, evidence: [], reads:)) =
-    reads(snapshot, [decisions_fabric.read(support.balance())])
+    support.reads(snapshot, [decisions_fabric.read(support.balance())])
   assert cause == Contradicted(read: "balance", argument: acme)
   assert reads == vocabulary.no_reads
 }
@@ -171,7 +164,7 @@ pub fn a_failed_call_is_not_a_read_test() {
       ),
     )
   let assert Ok(received) =
-    reads(snapshot, [
+    support.reads(snapshot, [
       decisions_fabric.read(support.holder()),
       decisions_fabric.read(support.balance()),
     ])
@@ -213,14 +206,16 @@ pub fn a_reconciled_read_was_received_test() {
   let assert [action] = snapshot.actions
   assert action.state == run.Reconciled(content)
   let assert Ok(received) =
-    reads(snapshot, [decisions_fabric.read(support.balance())])
+    support.reads(snapshot, [decisions_fabric.read(support.balance())])
   assert received == [reference("balance", acme, content)]
 }
 
 pub fn a_reconciliation_recorded_before_a_codec_change_is_still_a_read_test() {
   let #(snapshot, content, runs) = reconciled([Finish])
   let assert Ok(Nil) = store.stop(runs)
-  assert reads(snapshot, [decisions_fabric.read(support.balance_in_cents())])
+  assert support.reads(snapshot, [
+      decisions_fabric.read(support.balance_in_cents()),
+    ])
     == Ok([reference("balance", acme, content)])
 }
 
@@ -231,21 +226,23 @@ pub fn a_reconciled_failure_is_not_a_read_test() {
   let assert Ok(Nil) = store.stop(runs)
   let assert [action] = snapshot.actions
   assert action.state == run.Reconciled(content)
-  assert reads(snapshot, [decisions_fabric.read(support.balance())]) == Ok([])
+  assert support.reads(snapshot, [decisions_fabric.read(support.balance())])
+    == Ok([])
 }
 
 pub fn an_unconfirmed_reconciliation_is_not_a_read_test() {
   let content = tool.unconfirmed_reconciliation("finance is checking")
   let #(snapshot, _, runs) = reconciled_as(content, [Finish])
   let assert Ok(Nil) = store.stop(runs)
-  assert reads(snapshot, [decisions_fabric.read(support.balance())]) == Ok([])
+  assert support.reads(snapshot, [decisions_fabric.read(support.balance())])
+    == Ok([])
 }
 
 pub fn a_reconciled_success_replays_to_the_same_content_test() {
   let #(snapshot, content, runs) = reconciled([Finish])
   let assert Ok(Nil) = store.stop(runs)
   let assert Ok([read]) =
-    reads(snapshot, [decisions_fabric.read(support.balance())])
+    support.reads(snapshot, [decisions_fabric.read(support.balance())])
   let sources = model.recorded(context: [], reads: [#(read, content)])
   let replayed =
     support.finished(
@@ -265,7 +262,7 @@ pub fn a_reconciliation_then_a_fresh_result_contradicts_test() {
   let assert [_, fresh] = snapshot.actions
   let assert run.Succeeded(_) = fresh.state
   let assert Error(Failure(cause:, ..)) =
-    reads(snapshot, [decisions_fabric.read(support.balance())])
+    support.reads(snapshot, [decisions_fabric.read(support.balance())])
   assert cause == Contradicted(read: "balance", argument: acme)
 }
 
@@ -291,7 +288,7 @@ pub fn a_sub_agents_reads_are_its_own_test() {
   let assert run.Succeeded(own_content) = own.state
   // Listing the delegation's tool does not make it a read.
   let assert Ok(received) =
-    reads(snapshot, [
+    support.reads(snapshot, [
       decisions_fabric.read(support.balance()),
       decisions_fabric.read(support.ask()),
     ])

@@ -77,7 +77,7 @@ pub fn run() -> List(String) {
             output: Refund(fee: "fee-9", cents: 4000),
             by: Classifier(name: "refund-classifier", version: "v5"),
             explanation: Receipt(Ref("classifier", "fee-9", "1")),
-            signals: [decisions_fact()],
+            signals: [autonomy_ladder.confidence_signal(0.99)],
             reads: vocabulary.no_reads,
           ),
         ),
@@ -86,8 +86,4 @@ pub fn run() -> List(String) {
     })
   let assert Ok(back) = take_back(store, held.id)
   [occurrence.status_name(held.status), occurrence.status_name(back.status)]
-}
-
-fn decisions_fact() {
-  autonomy_ladder.confidence_signal(0.99)
 }

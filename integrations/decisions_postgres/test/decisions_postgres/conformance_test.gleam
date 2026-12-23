@@ -16,14 +16,7 @@ pub fn postgres_passes_every_conformance_check_test() {
         conformance.Adapter(
           port: decisions_postgres.port(store),
           inspect: decisions_postgres.inspection(),
-          transaction: fn(body) {
-            case kit.own(env, body) {
-              Ok(text) -> Ok(text)
-              Error(decisions_postgres.OwnFailed(reason)) -> Error(reason)
-              Error(decisions_postgres.LibraryFailed(failure)) ->
-                Error(decisions_postgres.describe(failure))
-            }
-          },
+          transaction: fn(body) { kit.own_as_text(env, body) },
           cleanup: fn() { Nil },
         ),
       )
