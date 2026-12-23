@@ -21,8 +21,8 @@ import decisions/policy.{
 import decisions/testing
 import decisions/view
 import decisions/vocabulary.{
-  type Item, type Validator, Approve, Correct, Manifest, Reason, Recommendation,
-  RuleFired, Rules, Trigger, Validator,
+  type Validator, Approve, Correct, Manifest, Reason, Recommendation, RuleFired,
+  Rules, Trigger, Validator,
 }
 import decisions/wire
 import gleam/bit_array
@@ -36,6 +36,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import json/blueprint/codec
+import support/bundles.{bundle_of as order, card, kinds, named}
 import support/held
 import support/policies
 import support/proposing
@@ -127,37 +128,52 @@ fn deny_policy() -> Policy {
   )
 }
 
+/// The tool that keeps the names of the items it was handed under "sent".
+fn name_sender(_: Bundle(Command)) -> decisions.Gated(Bundle(Command), Tx) {
+  Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
+    Ok(world.push(
+      tx,
+      "sent",
+      string.join(
+        list.map(bundle.items(decisions.output(out)), fn(item) {
+          vocabulary.item_name(item.0)
+        }),
+        ",",
+      ),
+    ))
+  })
+}
+
+/// The tool that keeps each item it was handed with its command.
+fn sender(_: Bundle(Command)) -> decisions.Gated(Bundle(Command), Tx) {
+  Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
+    Ok(world.push(
+      tx,
+      "sent",
+      string.join(
+        list.map(bundle.items(decisions.output(out)), fn(item) {
+          vocabulary.item_name(item.0) <> "=" <> show(item.1)
+        }),
+        ",",
+      ),
+    ))
+  })
+}
+
+/// The tool that keeps nothing, where no test reads what was sent.
+fn silent_sender(_: Bundle(Command)) -> decisions.Gated(Bundle(Command), Tx) {
+  Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+    Ok(Nil)
+  })
+}
+
 fn desk_under(policy: Policy) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     point(),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
-        Ok(world.push(
-          tx,
-          "sent",
-          string.join(
-            list.map(bundle.items(decisions.output(out)), fn(item) {
-              vocabulary.item_name(item.0)
-            }),
-            ",",
-          ),
-        ))
-      })
-    },
+    drives: name_sender,
     under: fn(_) { Ok(policy) },
     over: memory.port(),
   )
-}
-
-fn named(name: String) -> Item {
-  let assert Ok(item) = vocabulary.item(name:)
-  item
-}
-
-fn order(items: List(#(String, Command))) -> Bundle(Command) {
-  let assert Ok(made) =
-    bundle.new(list.map(items, fn(pair) { #(named(pair.0), pair.1) }))
-  made
 }
 
 fn proposal(
@@ -195,30 +211,6 @@ fn recommend(
       proposal: proposal(key, output),
     ))
   known
-}
-
-fn card(
-  w: World,
-  d: Desk(Bundle(Command), Bundled, Tx),
-  key: String,
-  by: Validator,
-) -> decisions.Card(Bundle(Command)) {
-  let assert Ok(card) =
-    world.in_tx(
-      w,
-      decisions.open(
-        d,
-        _,
-        occurrence: proposing.key_of(key),
-        by:,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
-  card
-}
-
-fn kinds(known: Occurrence(o)) -> List(String) {
-  list.map(known.entries, fn(e) { entry.kind(e.event) })
 }
 
 // -- Deny -------------------------------------------------------------------------
@@ -425,20 +417,7 @@ fn bundle_rules() -> Policy {
 fn itemised_desk(bundle_policy: Policy) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     itemised(),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
-        Ok(world.push(
-          tx,
-          "sent",
-          string.join(
-            list.map(bundle.items(decisions.output(out)), fn(item) {
-              vocabulary.item_name(item.0)
-            }),
-            ",",
-          ),
-        ))
-      })
-    },
+    drives: name_sender,
     under: fn(_) { Ok(bundle_policy) },
     over: memory.port(),
   )
@@ -708,20 +687,7 @@ fn order_desk_with(
     itemised()
       |> decisions.hands_to("invoice-review")
       |> decisions.valid_for(duration.hours(72)),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
-        Ok(world.push(
-          tx,
-          "sent",
-          string.join(
-            list.map(bundle.items(decisions.output(out)), fn(item) {
-              vocabulary.item_name(item.0) <> "=" <> show(item.1)
-            }),
-            ",",
-          ),
-        ))
-      })
-    },
+    drives: sender,
     under: fn(_) {
       Ok(case strict {
         True ->
@@ -1574,21 +1540,6 @@ pub fn a_judgment_answers_the_card_it_was_started_from_test() {
 
 fn credit_ok() -> Key(Bool) {
   fact.flag("credit_ok")
-}
-
-fn sender(_: Bundle(Command)) -> decisions.Gated(Bundle(Command), Tx) {
-  Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
-    Ok(world.push(
-      tx,
-      "sent",
-      string.join(
-        list.map(bundle.items(decisions.output(out)), fn(item) {
-          vocabulary.item_name(item.0) <> "=" <> show(item.1)
-        }),
-        ",",
-      ),
-    ))
-  })
 }
 
 /// The delegate point, returning to the bundle desk `target` builds.
@@ -2993,11 +2944,7 @@ const rhea = Validator(subject: "rhea", holds: ["auditors"])
 fn sampled_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     point() |> decisions.reviewed_by("auditors"),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-        Ok(Nil)
-      })
-    },
+    drives: silent_sender,
     under: fn(_) {
       Ok(policies.checked(
         version: 1,
@@ -3240,11 +3187,7 @@ fn plain_order_desk_after(
     point()
       |> decisions.hands_to("invoice-review")
       |> decisions.valid_for(duration.hours(72)),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-        Ok(Nil)
-      })
-    },
+    drives: silent_sender,
     under: fn(_) {
       Ok(policies.checked(
         version: 3,

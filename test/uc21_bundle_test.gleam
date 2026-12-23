@@ -23,8 +23,8 @@ import decisions/policy.{
 import decisions/store
 import decisions/testing
 import decisions/vocabulary.{
-  type Item, type Validator, Approve, Correct, Manifest, Reason, Recommendation,
-  Reject, RuleFired, Rules, Trigger, Validator,
+  type Item, Approve, Correct, Manifest, Reason, Recommendation, Reject,
+  RuleFired, Rules, Trigger, Validator,
 }
 import decisions/wire
 import gleam/float
@@ -37,6 +37,7 @@ import gleam/time/timestamp
 import json/blueprint/codec
 import json/blueprint/number.{type Number}
 import json/blueprint/value
+import support/bundles.{bundle_of as plan, card, kinds, named}
 import support/policies
 import support/proposing
 import support/world.{type World}
@@ -187,17 +188,6 @@ fn show(command: Command) -> String {
   }
 }
 
-fn named(name: String) -> Item {
-  let assert Ok(item) = vocabulary.item(name:)
-  item
-}
-
-fn plan(items: List(#(String, Command))) -> Bundle(Command) {
-  let assert Ok(made) =
-    bundle.new(list.map(items, fn(pair) { #(named(pair.0), pair.1) }))
-  made
-}
-
 fn amount(text: String) -> Number {
   let assert Ok(parsed) = number.parse(text, number.default_limits())
   parsed
@@ -248,26 +238,6 @@ fn recommend(w: World, d, key: String, output) -> Occurrence(Bundle(Command)) {
       proposal: proposal(key, output),
     ))
   known
-}
-
-fn card(
-  w: World,
-  d: Desk(Bundle(Command), Bundled, Tx),
-  key: String,
-  by: Validator,
-) -> decisions.Card(Bundle(Command)) {
-  let assert Ok(card) =
-    world.in_tx(
-      w,
-      decisions.open(
-        d,
-        _,
-        occurrence: proposing.key_of(key),
-        by:,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
-  card
 }
 
 fn reasons_of(
@@ -708,10 +678,6 @@ fn reply_and_bill() -> Bundle(Command) {
   ])
 }
 
-fn kinds(known: Occurrence(Bundle(Command))) -> List(String) {
-  list.map(known.entries, fn(e) { entry.kind(e.event) })
-}
-
 pub fn an_added_large_invoice_waits_for_finance_test() {
   let w = world.new()
   let first = recommend(w, desk(), "reply-1", reply_only())
@@ -843,7 +809,7 @@ pub fn a_rejection_may_carry_item_reasons_test() {
     world.in_tx(w, decisions.reject_bundle(
       desk(),
       _,
-      card(w, desk(), "deploy-24", felipe_card()),
+      card(w, desk(), "deploy-24", world.felipe),
       reason: Reason("wrong_approach", None),
       reasons: reasons_of(reasons),
     ))
@@ -855,10 +821,6 @@ pub fn a_rejection_may_carry_item_reasons_test() {
   assert occurrence.item_reasons(rejected)
     == [ItemReason("felipe", named("deploy"), Reason("the freeze is on", None))]
   assert world.all(w.db, "deployed") == []
-}
-
-fn felipe_card() -> Validator {
-  world.felipe
 }
 
 pub fn a_reviewer_correction_reaches_the_tally_test() {
