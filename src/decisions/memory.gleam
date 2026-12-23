@@ -21,17 +21,20 @@
 //// with the verdict that released them, as they would in one database.
 ////
 //// ```gleam
+//// import decisions
 //// import decisions/memory
 //// import gleam/result
 ////
-//// let store = memory.new()
-//// let desk = decisions.desk(point, drives:, under:, over: memory.port())
-//// let assert Ok(decisions.OnceRecommended(waiting)) =
-////   memory.transaction(store, fn(tx) {
-////     use key <- result.try(decisions.new_key(desk, tx))
-////     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
-////   })
-//// memory.queue(store, "finance")
+//// pub fn waiting_for_finance(point, drives, under, expectation, proposal) {
+////   let store = memory.new()
+////   let desk = decisions.desk(point, drives:, under:, over: memory.port())
+////   let assert Ok(decisions.OnceRecommended(_)) =
+////     memory.transaction(store, fn(tx) {
+////       use key <- result.try(decisions.new_key(desk, tx))
+////       decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+////     })
+////   memory.queue(store, "finance")
+//// }
 //// ```
 ////
 //// Target-independent: builds for Erlang (an ETS table) and JavaScript (a
