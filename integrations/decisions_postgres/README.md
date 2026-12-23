@@ -62,8 +62,8 @@ this order:
 6. Run `sweep(store, db)`, so that every pending wake-up and every
    undelivered notice of a followed point has a job.
 7. Run each verb through `transaction`, `transaction_with` (a body that also
-   fails with the application's own error) or `decide` (or `decide_with`, for
-   a bundle's verdict). `transaction` is also the `in:` of `decisions.work`. They take the pool and
+   fails with the application's own error). `transaction` is also the `in:` of
+   `decisions.give` and `decisions.work`. They take the pool and
    hand the body a `Tx`, the only value the port accepts: a verb never runs
    outside a transaction, and no helper can be handed a transaction, so none
    commits one early. A helper called inside another's body with the pool
@@ -93,8 +93,7 @@ names its record by one.
 `pog.transaction` (pog 4.1) checks a connection out of the pool for at most 5
 seconds and offers no other value: a transaction still open then loses its
 connection, which reaches the caller as `Unavailable` (outcome unknown).
-`transaction`, `transaction_with`, `decide`, `decide_with` and the workers use
-it. So that a long wait for a contended occurrence ends as `Contended`
+`transaction`, `transaction_with` and the workers use it. So that a long wait for a contended occurrence ends as `Contended`
 (nothing written, safe to retry) instead, the port's `load` sets the
 transaction's `lock_timeout` to 4 seconds before it locks
 (`with_lock_timeout(store, Some(timeout))` changes it, with a
@@ -130,7 +129,7 @@ that from `PUBLIC`.
 | Guarantee                                                     | Mechanism                                                                                                                          |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | Two deliveries of one trigger admit one occurrence            | `decisions_load` locks the head row, or takes an advisory lock on an id that has no row yet (the absence lock), then reads entries |
-| A tool that writes and then refuses or raises leaves nothing  | `atomically` is a savepoint                                                                                                        |
+| A tool that writes and then refuses or raises leaves nothing  | `savepoint` is a PostgreSQL savepoint, which the core goes back to                                                                 |
 | At most one release per occurrence                            | Unique index `decisions_entries_one_release`                                                                                       |
 | Entries are never changed and follow each other without a gap | Trigger `decisions_entries_append_only`; foreign key `decisions_entries_no_gap`                                                    |
 | One settlement notice per occurrence                          | Unique constraint `decisions_settled_once`                                                                                         |
@@ -146,11 +145,13 @@ delivery that finds its notice held by another delivery snoozes instead of
 waiting for it. `transaction` answers with a `decisions.Refusal`, in which a
 failure of the store is `StoreFailed`, so `decisions.disposition` says what to
 do for every error. `transaction_with` answers with the body's own error type,
-and its `lift` says what a failure of the transaction is there. `decide` and
-`decide_with` return `Refused(refusal)`, or `RefusedUnrecorded(refusal,
-detail)` when the second transaction that keeps a refused verdict on the record
-failed (one the gated tool refused, or the policy denied). In every case the
-transaction rolled back.
+and its `lift` says what a failure of the transaction is there. In both the
+transaction rolled back. A verdict given with `decisions.give` in
+`transaction(db, _)` has its refusal recorded in that same transaction.
+
+Going back to a savepoint gives back the locks taken since it was opened. A
+lock that must outlast a refused verdict is taken in the transaction before
+`give` runs its `act`.
 
 ## Delivery
 

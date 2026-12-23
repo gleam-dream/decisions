@@ -428,7 +428,7 @@ pub fn a_deadline_survives_a_restart_test() {
   assert pending.ended == Some(DeadlinePassed)
 }
 
-pub fn a_lapsed_record_refusal_is_final_test() {
+pub fn a_refusal_of_a_lapsed_record_is_final_test() {
   assert decisions.disposition(decisions.EndedBefore(ending.DeadlinePassed))
     == decisions.Drop
 }

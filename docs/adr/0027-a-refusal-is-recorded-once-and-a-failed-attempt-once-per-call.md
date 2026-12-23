@@ -2,6 +2,8 @@
 
 <a id="adr-0027"></a>
 
+`record_refusal` is replaced by `give`, which appends one entry for the same refusal ([ADR-0106](0106-a-verdict-and-its-refusal-are-one-transaction.md#adr-0106)).
+
 ## Decision
 
 - `record_refusal(rollback)` is safe to repeat. The token names one refused verdict (its validator, the verdict and the showing it was given on), and a second call with the same token appends nothing and returns the occurrence.

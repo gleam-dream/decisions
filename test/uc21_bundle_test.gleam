@@ -1466,7 +1466,7 @@ pub fn a_reask_that_makes_an_acceptance_wait_replays_test() {
 }
 
 /// A bundle point narrowed to approve and reject takes the list as shown
-/// or not at all: `decide_bundle` with a changed list is a correction, and
+/// or not at all: `with_judgment` with a changed list is a correction, and
 /// the point does not allow one.
 pub fn a_point_that_allows_no_correction_refuses_a_changed_list_test() {
   let d =

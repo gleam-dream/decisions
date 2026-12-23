@@ -2,6 +2,8 @@
 
 <a id="adr-0010"></a>
 
+The second transaction for a refused verdict and its rollback token are replaced by `give` ([ADR-0106](0106-a-verdict-and-its-refusal-are-one-transaction.md#adr-0106)).
+
 ## Decision
 
 - A model failure before anything was recommended is recorded by `record_failure(key:, trigger:, about:, failure:)` as an `attempt_failed` entry, in a transaction of its own after the attempt's transaction rolled back. Failed attempts stay at the start of the record when a later attempt recommends.

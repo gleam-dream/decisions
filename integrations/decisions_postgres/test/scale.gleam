@@ -103,7 +103,7 @@ fn h1(
       Nil
     })
   report(
-    "H1 the same without the savepoint (atomically runs the tool bare), 16 processes",
+    "H1 the same without the savepoint (the tool runs bare), 16 processes",
     wall,
     10_000,
     latencies,

@@ -307,7 +307,7 @@ reviews:
           meaning, and a constrained value buildable without its constructor.
         - Flag a transition with no stated source, trigger, guard, target and
           outcome, including its refusal and re-entry, and state assigned
-          directly instead of through a domain verb such as `open`, `decide`
+          directly instead of through a domain verb such as `open`, `give`
           or `withdraw`.
         - Flag a transition that is not a pure function of the record, the
           command and the facts it needs, the clock read after the lock

@@ -155,10 +155,9 @@ to another point are out.
 `accepted` lasts only inside a verb. The guard, the release check and the tool
 each answer `vocabulary.Stop` when they do not allow a release: `Refuse` for
 good, or `Unsure` when they could not tell, such as a lost connection. When a
-verdict completes the acceptance and one of them refuses, the verb fails with
-`ToolRefused`, your transaction rolls back, and the occurrence still waits;
-`record_refusal` keeps the refused verdict on the record in a second
-transaction. `Unsure` records nothing as refused: the verb fails with
+verdict completes the acceptance and one of them refuses, `give` undoes the
+verdict, records the refusal in the same transaction and answers
+`ToolRefused`; the occurrence still waits. `Unsure` records nothing as refused: the verb fails with
 `ToolUnsure`, and you try again. `Contended` says a lock the tool took waited
 too long, or a verb it ran was contended: nothing was written, and the verb
 fails with `StoreFailed(Contended)`, safe to send again at once. A tool that
@@ -166,7 +165,8 @@ runs a verb of another desk answers its refusal with `decisions.stop_for`.
 
 Every verb loads and locks the occurrence, reads the store clock, checks, and
 appends. A verb that returns an error has written nothing you may keep: roll
-back. `decisions.disposition(refusal)` says what to do next by one of four
+back. `give` is the exception: it undoes its own part, and a transaction that
+commits keeps the refusal it recorded. `decisions.disposition(refusal)` says what to do next by one of four
 meanings: deliver again soon for contention (`Redeliver`); deliver again after a
 backoff, counted, for what may never pass (`Backoff`); set aside for what needs
 an operator (`SetAside`); or stop, because the occurrence moved on (`Drop`).
@@ -318,23 +318,29 @@ pub fn recommend(
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs
-/// here; if the tool refused, the whole transaction would roll back.
+/// here; if the tool refused, `give` would undo it all and put the refusal
+/// on the record.
 pub fn approve(
   store: Memory,
   id: decisions.Key,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  memory.transaction(store, fn(tx) {
-    use card <- result.try(
-      decisions.open(
-        desk(),
-        tx,
-        occurrence: id,
-        by: clinic.bia,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
-    decisions.decide(desk(), tx, card, Approve)
-  })
+  decisions.give(
+    desk(),
+    in: memory.transaction(store, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(
+        decisions.open(
+          desk(),
+          tx,
+          occurrence: id,
+          by: clinic.bia,
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.with_verdict(card, Approve)
+    },
+  )
 }
 
 ```
@@ -564,15 +570,20 @@ pub fn approve(
   ticket: Ticket,
   by validator: Validator,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  memory.transaction(store, fn(tx) {
-    use card <- result.try(decisions.resume(
-      first_point.desk(),
-      tx,
-      ticket,
-      by: validator,
-    ))
-    decisions.decide(first_point.desk(), tx, card, Approve)
-  })
+  decisions.give(
+    first_point.desk(),
+    in: memory.transaction(store, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(decisions.resume(
+        first_point.desk(),
+        tx,
+        ticket,
+        by: validator,
+      ))
+      decisions.with_verdict(card, Approve)
+    },
+  )
 }
 
 ```
@@ -612,17 +623,20 @@ pub fn approve_through_agent(
   by validator: Validator,
   client client: String,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  memory.transaction(store, fn(tx) {
-    use card <- result.try(decisions.resume(
-      first_point.desk(),
-      tx,
-      ticket,
-      by: validator,
-    ))
-    card
-    |> decisions.through("mcp:" <> client)
-    |> decisions.decide(first_point.desk(), tx, _, Approve)
-  })
+  decisions.give(
+    first_point.desk(),
+    in: memory.transaction(store, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(decisions.resume(
+        first_point.desk(),
+        tx,
+        ticket,
+        by: validator,
+      ))
+      decisions.with_verdict(decisions.through(card, "mcp:" <> client), Approve)
+    },
+  )
 }
 
 /// Who gave each verdict, and through what: `None` for a verdict given on
@@ -729,14 +743,23 @@ pub fn approve(
   id: decisions.Key,
   by validator: Validator,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  memory.transaction(store, fn(tx) {
-    use card <- result.try(
-      decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
-        ref.revision
-      }),
-    )
-    decisions.decide(desk(), tx, card, Approve)
-  })
+  decisions.give(
+    desk(),
+    in: memory.transaction(store, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(
+        decisions.open(
+          desk(),
+          tx,
+          occurrence: id,
+          by: validator,
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.with_verdict(card, Approve)
+    },
+  )
 }
 
 /// The job queue's handler: deliver every wake-up that is due. One that
@@ -810,14 +833,23 @@ pub fn approve(
   id: decisions.Key,
   by validator: Validator,
 ) -> String {
-  memory.transaction(store, fn(tx) {
-    use card <- result.try(
-      decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
-        ref.revision
-      }),
-    )
-    decisions.decide(desk(), tx, card, Approve)
-  })
+  decisions.give(
+    desk(),
+    in: memory.transaction(store, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(
+        decisions.open(
+          desk(),
+          tx,
+          occurrence: id,
+          by: validator,
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.with_verdict(card, Approve)
+    },
+  )
   |> result.map(fn(known) { occurrence.status_name(known.status) })
   |> result.unwrap("refused")
 }
@@ -908,7 +940,7 @@ point's policy over facts of the whole list (`decisions.fact` reads the
 bundle), deadlines, holds, one release, assessments and replay.
 
 One operator judges the whole list in one atomic verdict with
-`decisions.decide_bundle(desk, tx, card, judgment)`. The judgment starts from
+`decisions.with_judgment(card, judgment)`, given with `decisions.give`. The judgment starts from
 the card with `decisions.judging(card)` and names what the operator did with
 each item (`bundle.keep`, `change`, `remove`, `add` at a place, `move`), or,
 for an interface that edits the whole list, `bundle.whole(judging(card),
@@ -923,14 +955,14 @@ holder the policy now asks for approves. The policy then reads only the
 facts computed from the list; the recommender's signals and a consulted
 point's answer describe the list that was replaced, so a rule that needs
 one asks the policy's default. Reject the list outright with
-`decisions.reject_bundle(desk, tx, card, reason:, reasons:)`, and review a
+`decisions.with_rejection(card, reason:, reasons:)`, and review a
 sampled release with `decisions.review_bundle` or
 `decisions.reject_reviewed_bundle`.
 
 A point has a kind in its type, and so has its desk: `Ordinary` when it is
 declared with `decisions.point`, `Bundled` with `decisions.bundle_point`.
-`decide` and `review` take an ordinary desk and the four bundle verbs a
-bundled one, so a plain `decide` on a bundle point does not compile: no
+`with_verdict` and `review` fit an ordinary desk, and the bundle's two answers
+and two reviews a bundled one, so a plain verdict on a bundle point does not compile: no
 correction of a list is recorded without its item reasons or without the
 policy asked again. Every other verb takes a desk of either kind.
 
@@ -951,7 +983,7 @@ the recommender proposed.
 | ------------------------------------- | --------------------------------------------------- | --------------------------------------------------- |
 | Approves the list as shown            | `Approve`                                           | The recommended list, once                          |
 | Changes, removes, adds or moves items | `Correct(final, "revised")`, the policy asked again | The final list, once, when the new answer allows it |
-| Rejects the approach                  | `Reject(reason)`, with `reject_bundle`              | Nothing                                             |
+| Rejects the approach                  | `Reject(reason)`, with `with_rejection`             | Nothing                                             |
 
 <!-- prettier-ignore-start -->
 
@@ -1122,28 +1154,31 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
       ),
     ))
   let assert Ok(judged) =
-    memory.transaction(store, fn(tx) {
-      use card <- result.try(
-        decisions.open(
-          plans(),
-          tx,
-          occurrence: clinic.key("deploy-9"),
-          by: rita,
-          latest: fn(ref) { ref.revision },
-        ),
-      )
-      // One atomic verdict: the final list and a reason per changed item.
-      decisions.decide_bundle(
-        plans(),
-        tx,
-        card,
-        bundle.whole(decisions.judging(card), final:, reasons: [
-          #(named("build"), Reason("needs the release flag", None)),
-          #(named("deploy"), Reason("deploys tomorrow", None)),
-          #(named("smoke"), Reason("missed the smoke test", None)),
-        ]),
-      )
-    })
+    decisions.give(
+      plans(),
+      in: memory.transaction(store, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        use card <- result.map(
+          decisions.open(
+            plans(),
+            tx,
+            occurrence: clinic.key("deploy-9"),
+            by: rita,
+            latest: fn(ref) { ref.revision },
+          ),
+        )
+        // One atomic verdict: the final list and a reason per changed item.
+        decisions.with_judgment(
+          card,
+          bundle.whole(decisions.judging(card), final:, reasons: [
+            #(named("build"), Reason("needs the release flag", None)),
+            #(named("deploy"), Reason("deploys tomorrow", None)),
+            #(named("smoke"), Reason("missed the smoke test", None)),
+          ]),
+        )
+      },
+    )
   judged
 }
 
@@ -1441,41 +1476,47 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
   // The operator judges every item that needs them in one act: the reply
   // was pre-approved, the follow-up is kept, the invoice goes to finance.
   let assert Ok(_) =
-    memory.transaction(store, fn(tx) {
-      use card <- result.try(decisions.open(
-        orders(),
-        tx,
-        occurrence: clinic.key("order-77"),
-        by: Validator("ana", ["operators"]),
-        latest:,
-      ))
-      decisions.decide_bundle(
-        orders(),
-        tx,
-        card,
-        decisions.judging(card)
-          |> bundle.keep(named("followup"), reason: None)
-          |> bundle.hand_over(named("invoice"), to: "invoice-review"),
-      )
-    })
+    decisions.give(
+      orders(),
+      in: memory.transaction(store, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        use card <- result.map(decisions.open(
+          orders(),
+          tx,
+          occurrence: clinic.key("order-77"),
+          by: Validator("ana", ["operators"]),
+          latest:,
+        ))
+        decisions.with_judgment(
+          card,
+          decisions.judging(card)
+            |> bundle.keep(named("followup"), reason: None)
+            |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+        )
+      },
+    )
   // Finance judges the invoice alone; the order is released in the same
   // transaction.
   let assert Ok(_) =
-    memory.transaction(store, fn(tx) {
-      use card <- result.try(decisions.open(
-        invoice_review(),
-        tx,
-        occurrence: clinic.key("order-77/invoice/1"),
-        by: Validator("bo", ["finance"]),
-        latest:,
-      ))
-      decisions.decide(
-        invoice_review(),
-        tx,
-        card,
-        Correct(IssueInvoice(1150), Reason("contract discount", None)),
-      )
-    })
+    decisions.give(
+      invoice_review(),
+      in: memory.transaction(store, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        use card <- result.map(decisions.open(
+          invoice_review(),
+          tx,
+          occurrence: clinic.key("order-77/invoice/1"),
+          by: Validator("bo", ["finance"]),
+          latest:,
+        ))
+        decisions.with_verdict(
+          card,
+          Correct(IssueInvoice(1150), Reason("contract discount", None)),
+        )
+      },
+    )
   // The return only recorded finance's answer. The order is due at once:
   // its next wake-up asks the policy again and releases it, outside
   // finance's transaction.
@@ -2419,7 +2460,7 @@ pub fn start(pool: pog.Config) -> Result(Wired, String) {
 <!-- prettier-ignore-end -->
 
 Run each verb through `decisions_postgres.transaction`, `transaction_with` (a
-body that also fails with your own error) or `decide`. They take
+body that also fails with your own error). They take
 the pool (`decisions_postgres.pool(name)`) and hand the body a `Tx`, the only
 value the port accepts, so a verb can never run outside a transaction, where
 its lock, the gated tool's writes and the release would commit apart; and no
@@ -2677,8 +2718,8 @@ key, then give back `ToolRan` with what the tool said), `Schedule` (the
 record's wake-ups), `NoticeSettled`, or `Consult`. It invents no id and stores
 nothing. The desk is a layer over the same function: it loads the record, runs
 the turn and performs what it owes in your transaction, running the tool before
-it appends, so a verdict the tool refuses rolls back there. Superseding across a
-subject, bundles and `record_refusal` stay with the desk. See
+it appends, so a verdict the tool refuses is undone there. Superseding across a
+subject, bundles and `give` stay with the desk. See
 [ADR 0103](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0103-a-records-rules-are-a-pure-turn-and-the-desk-is-one-host.md#adr-0103).
 
 <!-- prettier-ignore-start -->
@@ -2765,7 +2806,7 @@ fn perform(
 | The release names what it relied on                                  | The `released` entry records the evidence of the guard and of the release check                                         |
 | Two deliveries of one trigger admit one occurrence                   | `load` locks an id that does not exist yet                                                                              |
 | Nothing changes an outcome after it settles                          | The fold ignores an illegal entry; the verbs check the status; PostgreSQL refuses any change to an entry                |
-| A verdict is given on a recorded showing of the standing output      | `decide` takes a card only `open` and `resume` make, and checks the showing and later corrections                       |
+| A verdict is given on a recorded showing of the standing output      | An answer needs a card only `open` and `resume` make; `give` checks the showing and later corrections                   |
 | A deadline or a hold ends by the store clock, not by a job           | Every verb compares the clock, read after the lock, with the times on the record                                        |
 | A policy reads only declared facts                                   | `publishable`, checked on every read; typed fact keys for policies written in Gleam                                     |
 | Every wake-up the record needs is pending, one notice per settlement | The desk schedules on every change; PostgreSQL's `decisions_settled_once`                                               |

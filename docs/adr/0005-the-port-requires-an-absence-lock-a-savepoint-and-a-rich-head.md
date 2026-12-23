@@ -2,6 +2,8 @@
 
 <a id="adr-0005"></a>
 
+The port's `atomically` is replaced by `savepoint` ([ADR-0106](0106-a-verdict-and-its-refusal-are-one-transaction.md#adr-0106)).
+
 Note: the port has nine functions since [ADR-0058](0058-occurrences-proposed-together-are-a-bundle-completed-by-a-follower.md#adr-0058) added `members`; "eight functions" below describes the port when this decision was made.
 
 ## Decision

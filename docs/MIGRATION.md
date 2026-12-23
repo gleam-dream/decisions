@@ -1,5 +1,77 @@
 # Migrating to the next breaking release
 
+### decisions: `give` takes the place of `decide` and `record_refusal`
+
+`decide`, `decide_bundle`, `reject_bundle`, `record_refusal` and `Rollback`
+are removed, and in `decisions_postgres` `decide`, `decide_with`,
+`Undecided` and `describe`. Each call stops compiling. A verdict is now given
+with `decisions.give`, which also records its refusal, in one transaction, on
+every store. You open no second transaction:
+
+```gleam
+// Before
+let given =
+  decisions_postgres.decide(
+    db,
+    desk,
+    decisions.resume(desk, _, ticket, by: operator),
+    Approve,
+  )
+
+// After
+let given =
+  decisions.give(
+    desk,
+    in: decisions_postgres.transaction(db, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(decisions.resume(desk, tx, ticket, by: operator))
+      decisions.with_verdict(card, Approve)
+    },
+  )
+```
+
+| Before                                             | After, as the value `act` returns                       |
+| -------------------------------------------------- | ------------------------------------------------------- |
+| `decide(desk, tx, card, verdict)`                  | `with_verdict(card, verdict)`                           |
+| `decide_bundle(desk, tx, card, judgment)`          | `with_judgment(card, judgment)`                         |
+| `reject_bundle(desk, tx, card, reason:, reasons:)` | `with_rejection(card, reason:, reasons:)`               |
+| `record_refusal(desk, tx, rollback)`               | Nothing: delete the call and its transaction            |
+| `Error(Refused(refusal))`                          | `Error(refusal)`                                        |
+| `Error(RefusedUnrecorded(refusal:, detail:))`      | `Error(StoreFailed(_))`, whose detail names the refusal |
+
+- Write your own rows for the verdict inside `act`: a refusal undoes them, and
+  a verdict sent again does not write them twice. Work that must commit with
+  the outcome, a refusal included, goes in `in`, after the body: read
+  `decisions.turned_down`.
+- In a transaction you already hold, pass `in: fn(body) { body(tx) }`. The
+  refusal lasts only if that transaction commits. Code that ended it in the
+  error, as `result.try` does, keeps nothing.
+- On PostgreSQL a lock taken in `act` is given back when the verdict is
+  refused. Take one that must last in `in`, before the body.
+- `ToolRefused(reason:)` has no `rollback`. `PolicyDenies(reason:, version:)`
+  names the version of the policy that denied the verdict.
+- A store of your own replaces the port's `atomically` with `savepoint`. It
+  opens a savepoint and answers how to undo and release it; the core runs the
+  body, also when it raises. `decisions/conformance` checks it.
+
+```gleam
+// Before
+atomically: fn(tx, body) {
+  use mark <- result.try(open(tx))
+  case body(tx) {
+    Ok(done) -> release(mark) |> result.replace(Ok(done))
+    Error(stop) -> undo(mark) |> result.replace(Error(stop))
+  }
+}
+
+// After
+savepoint: fn(tx) {
+  use mark <- result.map(open(tx))
+  store.Savepoint(undo: fn() { undo(mark) }, release: fn() { release(mark) })
+}
+```
+
 ### decisions: `disposition` answers a `Handling`
 
 `decisions.disposition(refusal)` answers the type `decisions.handling`
@@ -180,14 +252,8 @@ set_aside: fn(tx, job, reason) {
   `trigger.SubmitRefusal` needs no mapping: lift with
   `fn(error) { trigger.Refused(decisions.StoreFailed(error)) }`.
 
-  Check matches on the answer of `decide` and `decide_with`. It is an
-  `Undecided`, `Refused` or `RefusedUnrecorded`, and `Refused(_)` now also
-  holds `StoreFailed`. A match on `Refused(_)` and `_` still compiles, and
-  would take contention for a refusal: match `Refused(StoreFailed(_))` first.
-
-- `decisions_postgres.transaction`, `transaction_with`, `decide`
-  and `decide_with` answer `Contended` when a statement in the body failed
-  and the body returned `Ok` all the same. PostgreSQL rolls such a
+- `decisions_postgres.transaction` and `transaction_with` answer
+  `Contended` when a statement in the body failed and the body returned `Ok` all the same. PostgreSQL rolls such a
   transaction back, and before, the caller heard `Ok` though nothing was
   saved. Code that ignored an error of its own now hears one. To go on after a statement that may
   fail, run it in a savepoint and go back to it. Each of these transactions
@@ -205,15 +271,6 @@ set_aside: fn(tx, job, reason) {
   tried without end. It is now set aside at the runtime's limit, as on
   PostgreSQL. `decisions_otp/stress` checks this over any `Backlog`, "a
   wake-up scheduled again is the same wake-up".
-
-- `decisions_postgres.decide_with` keeps a verdict the policy denies
-  (`PolicyDenies`) on the record, as it keeps one the gated tool refused.
-  Before, the attempt was lost and nobody was told. Two things are new to a
-  caller: the record gains a `verdict_refused` entry whose `denied_by` names
-  the policy version, and a denied verdict whose entry could not be written
-  is answered `RefusedUnrecorded` in place of `Refused`. Code that calls
-  `record_refusal` itself after such a denial can stop; a second call
-  appends nothing.
 
 - `decisions.Unreadable` says why a stored entry does not decode, as in
   `entry handed_over at 1: $["x"]: expected an integer`, where it said only

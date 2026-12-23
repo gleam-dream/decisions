@@ -2,6 +2,8 @@
 
 <a id="adr-0067"></a>
 
+The port's `atomically` is replaced by `savepoint`, which carries no answer ([ADR-0106](0106-a-verdict-and-its-refusal-are-one-transaction.md#adr-0106)).
+
 Recorded on 2026-11-27.
 
 ## Decision
