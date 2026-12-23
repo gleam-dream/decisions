@@ -146,7 +146,8 @@ read that fails returns its error; no other clock stands in. A settlement
 delivery that finds its notice held by another delivery snoozes instead of
 waiting for it. `transaction`,
 `decide` and `decide_with` return `Refused(refusal)`, `RefusedUnrecorded(refusal, detail)` when
-the second transaction that keeps a refused verdict on the record failed,
+the second transaction that keeps a refused verdict on the record failed (one
+the gated tool refused, or the policy denied),
 `Conflict`, `Contended` or `Unavailable`; in every case the transaction rolled
 back.
 
