@@ -993,7 +993,7 @@ pub fn take(
   tx: tx,
   hand_over: HandOver(o),
 ) -> Result(Occurrence(o), Refusal) {
-  run(desk, tx, hand_over.key, Taking(hand_over:), None)
+  run(desk, tx, hand_over.key, Taking(hand_over:))
   |> result.try(begun)
 }
 
@@ -1728,7 +1728,6 @@ pub fn recommend_once(
     tx,
     key,
     RecommendingOnce(expectation:, proposal:),
-    None,
   ))
   case standing_in(key, ran.record) {
     Recommended(found) -> Ok(OnceRecommended(found))
@@ -1736,13 +1735,7 @@ pub fn recommend_once(
     // Expecting it again wrote at most a nearer deadline: settle the open
     // try on what is stored now.
     Open(taken) ->
-      run(
-        desk,
-        tx,
-        key,
-        Trying(attempt: taken, outcome: Recommend(proposal)),
-        None,
-      )
+      run(desk, tx, key, Trying(attempt: taken, outcome: Recommend(proposal)))
       |> result.try(begun)
       |> result.map(OnceRecommended)
   }
@@ -2034,7 +2027,7 @@ pub fn expect(
   key key: Key,
   expectation expectation: Expectation,
 ) -> Result(Standing(o), Refusal) {
-  run(desk, tx, key, Doing(Expecting(expectation:)), None)
+  run(desk, tx, key, Doing(Expecting(expectation:)))
   |> result.map(fn(ran) { standing_in(key, ran.record) })
 }
 
@@ -2159,7 +2152,7 @@ pub fn attempt(
   tx: tx,
   key key: Key,
 ) -> Result(Standing(o), Refusal) {
-  run(desk, tx, key, Attempting, None)
+  run(desk, tx, key, Attempting)
   |> result.map(fn(ran) { standing_in(key, ran.record) })
 }
 
@@ -2223,7 +2216,7 @@ fn settled(
   outcome: Outcome(o),
 ) -> Result(#(Standing(o), Bool), Refusal) {
   let key = attempt.key
-  use ran <- result.map(run(desk, tx, key, Trying(attempt:, outcome:), None))
+  use ran <- result.map(run(desk, tx, key, Trying(attempt:, outcome:)))
   // Written here, and live unless it began expired (after a lapse, an
   // abandon or a give-up, or past its own deadline).
   let live = case ran.moved, ran.record {
@@ -2668,7 +2661,6 @@ pub fn open(
     tx,
     id,
     Doing(Opening(by: validator, latest:)),
-    None,
   ))
   use shown <- result.map(begun(ran))
   // The showing is the validator's last: the one recorded now, or the
@@ -2908,14 +2900,9 @@ fn act(
   card: Card(o),
   input: Input(o),
 ) -> Result(Card(o), Refusal) {
-  run(desk, tx, card.occurrence.id, Doing(input), None)
+  run(desk, tx, card.occurrence.id, Doing(input))
   |> result.try(begun)
   |> result.map(fn(occurrence) { Card(..card, occurrence:) })
-}
-
-/// The text of the surface a card names, as a turn's input gives it.
-fn through_text(card: Card(o)) -> String {
-  option.map(card.surface, vocabulary.surface_name) |> option.unwrap("")
 }
 
 /// The rules of `expand` and `note`: an act on a card that changes nothing
@@ -3086,19 +3073,7 @@ pub fn decide(
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
-  run(
-    desk,
-    tx,
-    card.occurrence.id,
-    Doing(Deciding(
-      ticket: ticket(card),
-      by: card.validator,
-      verdict:,
-      through: through_text(card),
-    )),
-    Some(#(card, verdict)),
-  )
-  |> result.try(begun)
+  decide_with(desk, tx, card, verdict, no_reasons, [], [])
 }
 
 /// A judgment of the bundle a card showed, naming nothing yet, to build
@@ -3503,6 +3478,11 @@ fn bundle_reasons(
   }
 }
 
+/// The item reasons of a verdict on an output with no items.
+fn no_reasons(_: Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal) {
+  Ok([])
+}
+
 fn decide_with(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -3525,7 +3505,6 @@ fn decide_with(
       judged:,
       to:,
     ),
-    Some(#(card, verdict)),
   )
   |> result.try(begun)
 }
@@ -3722,7 +3701,15 @@ fn judge(
       use #(asked, hold) <- result.try(case point.after_correction, asks_again {
         AsksAgain(_), True ->
           reask(ground, draft, fn(reason, _, version) {
-            rollback(point, card, verdict, denial_text(reason), Some(version))
+            rollback(
+              point,
+              ticket(card),
+              card.validator,
+              card.surface,
+              verdict,
+              denial_text(reason),
+              Some(version),
+            )
             |> result.try(fn(rollback) {
               Error(PolicyDenies(reason:, rollback:))
             })
@@ -3840,12 +3827,14 @@ fn denial_text(reason: Reason) -> String {
 
 /// The token `record_refusal` takes for a refused verdict: one the policy
 /// denied (`denied_by` is its version) or one whose release was refused.
-/// It is the only place a token is built, and it reads who gave the
-/// verdict, on which showing and through which surface from the card, so
-/// no refusal can leave one of them out.
+/// It is the only place a token is built, and it takes who gave the
+/// verdict, on which showing and through which surface, so no refusal can
+/// leave one of them out.
 fn rollback(
   point: Point(o, k),
-  card: Card(o),
+  ticket: Ticket,
+  by: Validator,
+  surface: Option(Surface),
   verdict: Verdict(o),
   reason: String,
   denied_by: Option(Int),
@@ -3855,13 +3844,13 @@ fn rollback(
   )
   Ok(Rollback(
     point: point.name,
-    occurrence: card.occurrence.id,
-    by: card.validator.subject,
-    seen: card.seen,
+    occurrence: ticket.occurrence,
+    by: by.subject,
+    seen: ticket.seen,
     verdict: value.to_string(encoded),
     reason:,
     denied_by:,
-    surface: card.surface,
+    surface:,
   ))
 }
 
@@ -3880,7 +3869,7 @@ pub fn record_refusal(
   tx: tx,
   rollback: Rollback,
 ) -> Result(Occurrence(o), Refusal) {
-  run(desk, tx, rollback.occurrence, RecordingRefusal(rollback:), None)
+  run(desk, tx, rollback.occurrence, RecordingRefusal(rollback:))
   |> result.try(begun)
 }
 
@@ -3934,19 +3923,7 @@ pub fn review(
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
-  run(
-    desk,
-    tx,
-    card.occurrence.id,
-    Doing(Reviewing(
-      ticket: ticket(card),
-      by: card.validator,
-      verdict:,
-      through: through_text(card),
-    )),
-    None,
-  )
-  |> result.try(begun)
+  review_with(desk, tx, card, verdict, no_reasons)
 }
 
 fn review_with(
@@ -3967,7 +3944,6 @@ fn review_with(
       verdict:,
       reasons: item_reasons,
     ),
-    None,
   )
   |> result.try(begun)
 }
@@ -4027,7 +4003,7 @@ pub fn withdraw(
   occurrence id: Key,
   by who: String,
 ) -> Result(Occurrence(o), Refusal) {
-  run(desk, tx, id, Doing(Withdrawing(by: who)), None) |> result.try(begun)
+  run(desk, tx, id, Doing(Withdrawing(by: who))) |> result.try(begun)
 }
 
 /// `withdraw` by a validator: the decider, or a holder of the set the
@@ -4039,7 +4015,7 @@ pub fn withdraw_as(
   occurrence id: Key,
   by validator: Validator,
 ) -> Result(Occurrence(o), Refusal) {
-  run(desk, tx, id, Doing(WithdrawingAs(by: validator)), None)
+  run(desk, tx, id, Doing(WithdrawingAs(by: validator)))
   |> result.try(begun)
 }
 
@@ -4192,7 +4168,7 @@ fn superseded(
   id: Key,
   event: String,
 ) -> Result(Supersession(o), Refusal) {
-  case run(desk, tx, id, Superseding(event:), None) {
+  case run(desk, tx, id, Superseding(event:)) {
     Error(StoreFailed(error)) -> Error(StoreFailed(error))
     Error(refusal) ->
       Ok(Supersession(..done, unreadable: [#(id, refusal), ..done.unreadable]))
@@ -4286,7 +4262,7 @@ pub fn inform(
   from from: String,
   facts facts: Facts,
 ) -> Result(Occurrence(o), Refusal) {
-  run(desk, tx, id, Doing(Informing(from:, facts:)), None)
+  run(desk, tx, id, Doing(Informing(from:, facts:)))
   |> result.try(begun)
 }
 
@@ -4338,7 +4314,7 @@ pub fn returned(
   tx: tx,
   return sent: Return(o),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
-  run(desk, tx, sent.bundle, Returning(apply: return_to(_, sent)), None)
+  run(desk, tx, sent.bundle, Returning(apply: return_to(_, sent)))
   |> result.try(begun)
 }
 
@@ -4458,7 +4434,7 @@ pub fn recall(
   tx: tx,
   recall: Recall,
 ) -> Result(Nil, Refusal) {
-  case run(desk, tx, recall.key, Recalling(recall:), None) {
+  case run(desk, tx, recall.key, Recalling(recall:)) {
     Error(UnknownOccurrence) | Error(NotRecommended(_)) -> Ok(Nil)
     Error(refusal) -> Error(refusal)
     Ok(_) -> Ok(Nil)
@@ -4519,7 +4495,7 @@ pub fn wake(
   tx: tx,
   occurrence id: Key,
 ) -> Result(Woken(o), Refusal) {
-  use ran <- result.map(run(desk, tx, id, Doing(Waking), None))
+  use ran <- result.map(run(desk, tx, id, Doing(Waking)))
   case ran.moved, ran.record {
     True, Begun(moved) -> Woken(moved)
     True, NotBegun(pending) -> LapsedBefore(pending)
@@ -4698,7 +4674,7 @@ pub fn report(
   occurrence id: Key,
   effect effect: Effect,
 ) -> Result(Occurrence(o), Refusal) {
-  run(desk, tx, id, Doing(Reporting(effect:)), None) |> result.try(begun)
+  run(desk, tx, id, Doing(Reporting(effect:))) |> result.try(begun)
 }
 
 /// The rules of `report`, on the loaded record.
@@ -4720,7 +4696,7 @@ pub fn assess(
   occurrence id: Key,
   finding assessment: Assessment(o),
 ) -> Result(Occurrence(o), Refusal) {
-  run(desk, tx, id, Doing(Assessing(finding: assessment)), None)
+  run(desk, tx, id, Doing(Assessing(finding: assessment)))
   |> result.try(begun)
 }
 
@@ -4963,8 +4939,8 @@ fn point_of_event(event: Event(o)) -> Result(String, Nil) {
 }
 
 /// What the rules of one record are given: a turn's input, or an act only
-/// the desk gives, because it acts between records, comes from a desk of
-/// a bundle point, or names a try a turn has no use for.
+/// the desk gives, because it acts between records, carries what only a
+/// bundle has, or names a try a turn has no use for.
 type Act(o) {
   /// A turn's input, as `turn` takes it.
   Doing(input: Input(o))
@@ -5076,7 +5052,6 @@ fn stepping(
       surface:,
     ))
   }
-  let no_reasons = fn(_) { Ok([]) }
   case act {
     Doing(Expecting(expectation:)) ->
       expect_loaded(point, key, entries, now, expectation)
@@ -5556,14 +5531,13 @@ fn begun(ran: Ran(o)) -> Result(Occurrence(o), Refusal) {
 /// verb: it runs the gated tool before it appends anything, gives the
 /// rules its answer (`ToolRan`), and appends the verdict and the release
 /// together, so it never stores `accepted`. A refusal of a verdict a
-/// validator gave (`on_refusal`) rolls the verdict back instead
+/// validator gave (`Judging`) rolls the verdict back instead
 /// (`ToolRefused`): the desk fails the call before it writes.
 fn run(
   desk: Desk(o, k, tx),
   tx: tx,
   key: Key,
   act: Act(o),
-  on_refusal: Option(#(Card(o), Verdict(o))),
 ) -> Result(Ran(o), Refusal) {
   use Nil <- result.try(admitted(desk.point, act))
   use #(entries, now) <- result.try(case by_key(act) {
@@ -5591,11 +5565,14 @@ fn run(
           by,
           parent,
         ))
-        use Nil <- result.try(case answer, on_refusal {
-          Error(Refuse(reason:)), Some(#(card, verdict)) -> {
+        use Nil <- result.try(case answer, act {
+          Error(Refuse(reason:)), Judging(ticket:, by:, surface:, verdict:, ..)
+          -> {
             use rollback <- result.try(rollback(
               desk.point,
-              card,
+              ticket,
+              by,
+              surface,
               verdict,
               reason,
               None,
