@@ -58,7 +58,7 @@ For the core edit loop, run `nix develop --command gleam test`.
 
 `scripts/test.sh` builds every package with `--warnings-as-errors` and tests it,
 in this order: the root package, `examples/usage`, `integrations/decisions_otp`,
-`integrations/decisions_fabric`, `integrations/decisions_postgres` (through `scripts/test-postgres.sh`), then
+its `bench` (built, not run), `integrations/decisions_fabric`, `integrations/decisions_postgres` (through `scripts/test-postgres.sh`), then
 `scripts/check_negative.sh` and `scripts/check_javascript.sh`. It does not run
 formatting or design validation. It runs every part and fails when one is
 missing.
