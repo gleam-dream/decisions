@@ -155,7 +155,11 @@ pub fn a_job_that_is_gone_test() {
   run("a job that is gone")
 }
 
+pub fn a_wake_up_scheduled_again_test() {
+  run("a wake-up scheduled again")
+}
+
 /// Every scenario has a test above.
 pub fn every_scenario_is_run_test() {
-  assert list.length(stress.names()) == 32
+  assert list.length(stress.names()) == 33
 }

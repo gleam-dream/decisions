@@ -116,6 +116,13 @@ set_aside: fn(tx, job, reason) {
   waker again, which released nothing twice, but it was counted by
   `deliver_due` and reported by the `wake_delivered` telemetry.
 
+- `decisions_otp`: a wake-up that is scheduled again keeps its failures and
+  its backoff. The in-memory store set both back to 0 whenever an act on the
+  record scheduled its wake-ups again, so one that kept failing could be
+  tried without end. It is now set aside at the runtime's limit, as on
+  PostgreSQL. `decisions_otp/stress` checks this over any `Backlog`, "a
+  wake-up scheduled again is the same wake-up".
+
 - `decisions_postgres.decide_with` keeps a verdict the policy denies
   (`PolicyDenies`) on the record, as it keeps one the gated tool refused.
   Before, the attempt was lost and nobody was told. Two things are new to a
