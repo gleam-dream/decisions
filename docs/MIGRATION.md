@@ -28,6 +28,19 @@ WHERE (kind = 'attempt_failed' AND event::json -> 'evidence' IS NULL)
    OR (kind = 'decided' AND event::json -> 'holds' IS NULL);
 ```
 
+### decisions: three unused functions leave `decisions/wire`
+
+`wire.verdicts`, `wire.validator` and `wire.validator_decoder` are removed.
+Nothing the library stores or sends used them. An application that did
+writes the JSON itself:
+
+```gleam
+json.object([
+  #("subject", json.string(validator.subject)),
+  #("holds", json.array(validator.holds, json.string)),
+])
+```
+
 # After decisions 0.8.0
 
 - `decisions.Unreadable` says why a stored entry does not decode, as in
