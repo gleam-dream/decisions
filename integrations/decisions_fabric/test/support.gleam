@@ -7,9 +7,7 @@ import decisions
 import decisions/ending
 import decisions/memory
 import decisions/model as decisions_model
-import decisions/policy as decisions_policy
 import decisions/vocabulary
-import decisions/wire
 import decisions_fabric
 import fabric
 import fabric/agent.{type Agent}
@@ -321,28 +319,6 @@ pub type Admitted {
   Failing(decisions_model.Failure)
 }
 
-/// A point with no signals, whose output is the run's answer.
-fn answering() -> decisions.Desk(String, decisions.Ordinary, memory.Tx) {
-  let assert Ok(policy) =
-    decisions_policy.new(
-      version: 1,
-      rules: [],
-      otherwise: decisions_policy.AnyoneHolding("tellers"),
-    )
-  decisions.desk(
-    decisions.point("support.answer", wire.codec(codec.string())),
-    drives: fn(_) {
-      decisions.Gated(
-        name: "tell",
-        guard: fn(_, _) { Ok([]) },
-        execute: fn(_, _) { Ok(Nil) },
-      )
-    },
-    under: fn(_) { Ok(policy) },
-    over: memory.port(),
-  )
-}
-
 /// What `decisions_fabric.outcome` says for `received`, keeping its
 /// evidence in a store of its own.
 pub fn admitted(
@@ -363,7 +339,7 @@ pub fn outcome_in(
   output: fn(run.Outcome(answer)) -> Result(String, decisions_model.Cause),
   keeping evidence: decisions_model.Evidence(memory.Tx),
 ) -> Result(Admitted, decisions_fabric.EvidenceFailed) {
-  let desk = answering()
+  let desk = admit_example.desk()
   let assert Ok(tries) = decisions.tries(3)
   let expectation =
     decisions.expectation(
