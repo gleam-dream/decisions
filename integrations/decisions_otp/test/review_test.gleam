@@ -1,7 +1,6 @@
 //// Restarts, whole commits, blocked wake-ups, pages and mailboxes of the
 //// store and its runtime.
 
-import decisions
 import decisions/model
 import decisions/store as port_types
 import decisions/vocabulary.{
@@ -60,7 +59,7 @@ pub fn a_restart_keeps_every_acknowledged_commit_test() {
     let assert Ok(first) = process.receive(acked, 10_000)
     let assert Ok(again) = store.restart(s, lab.config())
     list.each(writers, lab.kill)
-    let acknowledged = drain(acked, [first])
+    let acknowledged = [first, ..lab.drain(acked)]
     let kept =
       lab.within(again, store.rows(_, "acked"))
       |> list.map(fn(pair) { pair.1 })
@@ -84,13 +83,6 @@ fn write_forever(
     })
   process.send(acked, key)
   write_forever(s, writer, n + 1, acked)
-}
-
-fn drain(subject: process.Subject(a), so_far: List(a)) -> List(a) {
-  case process.receive(subject, 0) {
-    Ok(value) -> drain(subject, [value, ..so_far])
-    Error(Nil) -> so_far
-  }
 }
 
 /// A reader never sees a commit in part: a card whose due time moves in every
@@ -236,17 +228,10 @@ pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
   let s = lab.start()
   let port = store.port()
   let stuck =
-    decisions.desk(
+    lab.desk_over(
       lab.point("stuck", None),
-      drives: fn(_) {
-        decisions.Gated(
-          name: "none",
-          guard: fn(_, _) { Ok([]) },
-          execute: fn(_, _) { Ok(Nil) },
-        )
-      },
-      under: fn(_) { Ok(lab.proceeding()) },
-      over: port_types.Port(..port, load: fn(_, _) {
+      lab.proceeding(),
+      port_types.Port(..port, load: fn(_, _) {
         Error(port_types.Contended("busy for ever"))
       }),
     )
@@ -399,7 +384,7 @@ pub fn a_deadline_leaves_the_caller_s_mailbox_empty_test() {
         model.recorded(context: [], reads: []),
       )
     process.sleep(50)
-    process.send(checked, #(outcome, mailbox(process.self())))
+    process.send(checked, #(outcome, lab.mailbox()))
   })
   let assert Ok(#(outcome, waiting)) = process.receive(checked, 2000)
   assert waiting == 0
@@ -435,10 +420,10 @@ pub fn replay_workers_die_with_their_caller_test() {
 /// so instead of returning a dead subscription.
 pub fn a_slow_owner_is_not_a_stopped_one_test() {
   let s = lab.start()
-  suspend(store.owner(s))
+  lab.suspend(store.owner(s))
   let hints = process.new_subject()
   let outcome = store.subscribe(s, live.ToPoint("p"), hints)
-  resume(store.owner(s))
+  lab.resume(store.owner(s))
   assert outcome == Error(store.NoAnswerWithin(5000))
   let assert Ok(_) = store.subscribe(s, live.ToPoint("p"), hints)
   // Once the owner is seen gone, the answer is "stopped".
@@ -451,25 +436,6 @@ pub fn a_slow_owner_is_not_a_stopped_one_test() {
   assert store.subscribe(s, live.ToPoint("p"), hints)
     == Error(store.StoreStopped)
 }
-
-@external(erlang, "erlang", "suspend_process")
-fn suspend_raw(pid: process.Pid) -> Bool
-
-@external(erlang, "erlang", "resume_process")
-fn resume_raw(pid: process.Pid) -> Bool
-
-fn suspend(pid: process.Pid) -> Nil {
-  let _ = suspend_raw(pid)
-  Nil
-}
-
-fn resume(pid: process.Pid) -> Nil {
-  let _ = resume_raw(pid)
-  Nil
-}
-
-@external(erlang, "decisions_otp_ffi", "mailbox")
-fn mailbox(pid: process.Pid) -> Int
 
 /// The listing of a key still expected reads its failures from the head
 /// it is listed under, as PostgreSQL reads them from the row, so a commit

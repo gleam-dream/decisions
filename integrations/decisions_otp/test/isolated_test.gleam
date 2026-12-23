@@ -27,22 +27,6 @@ fn context() -> Manifest {
   Manifest(refs: [], renderer: "lab-1")
 }
 
-/// One delivery of `key`: `decisions.work` with the isolated try of
-/// `chosen`, given `sources`.
-fn work(s, desk, key: String, sources: model.Sources, chosen) {
-  decisions.work(
-    desk,
-    in: store.transaction(s, _),
-    key: lab.key_of(key),
-    try: isolated.try(
-      source: "isolated_test",
-      context: context(),
-      sources:,
-      model: chosen,
-    ),
-  )
-}
-
 pub fn a_model_that_raises_is_raised_and_the_caller_lives_test() {
   let raises = model.new(fn(_, _) { panic as "the model raised" })
   let assert Error(model.Failure(cause: model.Raised(_), ..)) =
@@ -322,7 +306,7 @@ pub fn a_failed_isolated_model_records_what_it_received_test() {
       about: lab.ana,
     ))
   let assert Ok(decisions.Tried(standing: decisions.Open(next), ..)) =
-    work(
+    lab.work_reading(
       s,
       desk,
       "m-reads",
@@ -363,11 +347,10 @@ pub fn a_failed_model_is_recorded_and_reported_test() {
       about: lab.ana,
     ))
   let assert Ok(decisions.Tried(standing: decisions.Open(_), ..)) =
-    work(
+    lab.work(
       s,
       desk,
       "m-1",
-      model.recorded(context: [], reads: []),
       isolated.model(hangs, within: duration.milliseconds(20), heap: lab.heap()),
     )
   let _ = sinal.detach(attachment)
@@ -460,11 +443,8 @@ pub fn a_bounded_map_keeps_order_and_reports_a_death_test() {
   let assert [Error(_)] = list.filter(results, result.is_error)
 }
 
-@external(erlang, "decisions_otp_ffi", "monotonic_us")
-fn monotonic_us() -> Int
-
 fn now_ms() -> Int {
-  monotonic_us() / 1000
+  lab.monotonic_us() / 1000
 }
 
 /// A model that allocates far more than its bound, well within its
@@ -612,8 +592,7 @@ pub fn one_try_failed_by_two_workers_is_recorded_once_test() {
     })
   list.each([1, 2], fn(_) {
     process.spawn(fn() {
-      let outcome =
-        work(s, desk, key, model.recorded(context: [], reads: []), fails)
+      let outcome = lab.work(s, desk, key, fails)
       process.send(finished, outcome)
     })
   })
@@ -654,9 +633,7 @@ pub fn a_job_delivered_again_after_its_failure_records_the_next_attempt_test() {
     model.new(fn(_, _) {
       Error(model.failure(model.ProviderFailed("llm", "timed out")))
     })
-  let deliver = fn() {
-    work(s, desk, key, model.recorded(context: [], reads: []), fails)
-  }
+  let deliver = fn() { lab.work(s, desk, key, fails) }
   let assert Ok(decisions.Tried(standing: decisions.Open(second), ..)) =
     deliver()
   assert decisions.attempt_number(second) == 2
@@ -693,7 +670,7 @@ pub fn the_failure_of_the_last_try_ends_the_key_given_up_test() {
   let assert Ok(decisions.Tried(
     standing: decisions.Ended(ending.GaveUp(gave_up)),
     ..,
-  )) = work(s, desk, key, model.recorded(context: [], reads: []), fails)
+  )) = lab.work(s, desk, key, fails)
   assert gave_up.cause == failure.cause
   assert list.map(store.entries(s, lab.key_of(key)), fn(stored) { stored.kind })
     == ["expected", "attempt_failed", "expired"]

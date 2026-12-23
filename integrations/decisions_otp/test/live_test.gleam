@@ -205,18 +205,8 @@ fn report(
   reports: process.Subject(List(live.Hint)),
 ) -> Nil {
   let assert Ok(Nil) = process.receive(asks, 5000)
-  process.send(reports, drain(hints, []))
+  process.send(reports, lab.drain(hints))
   report(hints, asks, reports)
-}
-
-fn drain(
-  hints: process.Subject(live.Hint),
-  so_far: List(live.Hint),
-) -> List(live.Hint) {
-  case process.receive(hints, 0) {
-    Ok(hint) -> drain(hints, [hint, ..so_far])
-    Error(Nil) -> list.reverse(so_far)
-  }
 }
 
 pub fn a_subscriber_that_dies_is_forgotten_test() {
