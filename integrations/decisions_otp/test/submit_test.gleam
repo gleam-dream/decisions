@@ -7,6 +7,7 @@ import decisions
 import decisions/ending
 import decisions/model
 import decisions/occurrence
+import decisions/page
 import decisions/store as port_types
 import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules, Trigger}
 import decisions_otp/backlog
@@ -350,7 +351,8 @@ pub fn expectations_lists_the_keys_still_expected_test() {
       key: lab.key_of("gone"),
       try: fn(_) { decisions.Abandon("moot") },
     )
-  let first = store.expectations(s, point: name, limit: 2, after: None)
+  let first =
+    store.expectations(s, point: name, limit: page.size(2), after: None)
   assert list.map(first, fn(listed) { decisions.key_to_string(listed.key) })
     == ["soon", "middle"]
   let assert [soon, middle] = first
@@ -362,9 +364,15 @@ pub fn expectations_lists_the_keys_still_expected_test() {
       count: 1,
       last: model.Raised("down"),
     ))
-  let next = store.expectations(s, point: name, limit: 2, after: Some(middle))
+  let next =
+    store.expectations(s, point: name, limit: page.size(2), after: Some(middle))
   assert list.map(next, fn(listed) { decisions.key_to_string(listed.key) })
     == ["late"]
-  assert store.expectations(s, point: "submit.elsewhere", limit: 5, after: None)
+  assert store.expectations(
+      s,
+      point: "submit.elsewhere",
+      limit: page.size(5),
+      after: None,
+    )
     == []
 }

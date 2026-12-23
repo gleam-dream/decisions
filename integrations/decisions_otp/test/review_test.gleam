@@ -2,6 +2,7 @@
 //// store and its runtime.
 
 import decisions/model
+import decisions/page
 import decisions/store as port_types
 import decisions/vocabulary.{
   Manifest, Person, Recommendation, RuleFired, Rules, Subject,
@@ -185,8 +186,9 @@ pub fn a_page_reader_does_not_skip_a_late_commit_test() {
         ],
       )
     })
-  let page = store.settled_since(s, "q", since:, after: None, limit: 10)
-  let points = store.occurrences_of(s, "q", after: None, limit: 10)
+  let page =
+    store.settled_since(s, "q", since:, after: None, limit: page.size(10))
+  let points = store.occurrences_of(s, "q", after: None, limit: page.size(10))
   assert page.ids == [lab.key_of("b")]
   assert points.ids == [lab.key_of("b")]
   process.send(gate, Nil)
@@ -197,14 +199,17 @@ pub fn a_page_reader_does_not_skip_a_late_commit_test() {
     |> process.selector_receive(1000)
   let cursor =
     last_cursor(fn(after) {
-      store.settled_since(s, "q", since:, after:, limit: 1)
+      store.settled_since(s, "q", since:, after:, limit: page.size(1))
     })
-  let next = store.settled_since(s, "q", since:, after: cursor, limit: 10)
+  let next =
+    store.settled_since(s, "q", since:, after: cursor, limit: page.size(10))
   assert next.ids == [lab.key_of("a")]
   let point_cursor =
-    last_cursor(fn(after) { store.occurrences_of(s, "q", after:, limit: 1) })
+    last_cursor(fn(after) {
+      store.occurrences_of(s, "q", after:, limit: page.size(1))
+    })
   assert point_cursor != None
-  let all = store.occurrences_of(s, "q", after: None, limit: 10)
+  let all = store.occurrences_of(s, "q", after: None, limit: page.size(10))
   assert all.ids == [lab.key_of("b"), lab.key_of("a")]
 }
 
@@ -335,13 +340,13 @@ pub fn a_validator_s_page_is_the_head_of_their_queue_test() {
   })
   let everything = store.queue_for(s, lab.bia)
   assert list.length(everything) == 60
-  assert store.queue_page_for(s, lab.bia, 7) == list.take(everything, 7)
-  assert store.queue_page_for(s, lab.bia, 100) == everything
+  assert store.queue_page_for(s, lab.bia, page.size(7))
+    == list.take(everything, 7)
+  assert store.queue_page_for(s, lab.bia, page.size(100)) == everything
 }
 
-/// A page of none holds nothing: only the functions without a limit
-/// answer every occurrence.
-pub fn a_page_with_a_limit_below_one_is_empty_test() {
+/// A page is never empty while rows remain: an empty one means "no more".
+pub fn a_page_of_size_zero_holds_the_first_row_test() {
   let s = lab.start()
   let asking = lab.desk(lab.point("page.asking", None), lab.asking("finance"))
   let sampling = lab.desk(lab.point("page.sampling", None), lab.scoring(100))
@@ -358,20 +363,16 @@ pub fn a_page_with_a_limit_below_one_is_empty_test() {
       ))
     Nil
   }
-  recommend(asking, "waiting")
-  recommend(sampling, "sampled")
-  assert store.queue(s, "finance") == [lab.key_of("waiting")]
-  assert store.queue_for(s, lab.bia) == [lab.key_of("waiting")]
-  assert store.review_queue(s) == [lab.key_of("sampled")]
-  let pages = fn(limit) {
-    #(
-      store.queue_page(s, "finance", limit),
-      store.queue_page_for(s, lab.bia, limit),
-      store.review_queue_of(s, "page.sampling", limit),
-    )
-  }
-  assert pages(0) == #([], [], [])
-  assert pages(-1) == #([], [], [])
+  recommend(asking, "waiting-1")
+  store.advance(s, duration.milliseconds(1))
+  recommend(asking, "waiting-2")
+  recommend(sampling, "sampled-1")
+  recommend(sampling, "sampled-2")
+  let one = page.size(0)
+  assert store.queue_page(s, "finance", one) == [lab.key_of("waiting-1")]
+  assert store.queue_page_for(s, lab.bia, one) == [lab.key_of("waiting-1")]
+  assert store.review_queue_of(s, "page.sampling", one)
+    == [lab.key_of("sampled-1")]
 }
 
 /// A wake-up still backing off is not taken by a second runtime.
@@ -539,7 +540,7 @@ pub fn an_expectation_is_listed_with_its_head_failures_test() {
       )
     })
   let assert [listed] =
-    store.expectations(s, point: "listed", limit: 5, after: None)
+    store.expectations(s, point: "listed", limit: page.size(5), after: None)
   assert listed.failures
     == option.from_result(port_types.failures(
       count: 2,

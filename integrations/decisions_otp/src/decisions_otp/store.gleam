@@ -99,6 +99,7 @@
 import decisions/entry
 import decisions/key as keys
 import decisions/model.{type Evidence, Evidence}
+import decisions/page.{type Size}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Notice, type Port,
   type StoreError, type Stored, type Wake, Conflict, Contended, Inspection,
@@ -514,16 +515,15 @@ fn scan_kind(store: Store, buffer: Buffer, probe: Key) -> List(#(Key, Row)) {
   stable(store, fn() { rows.scan_kind(store.tables.rows, buffer, probe) })
 }
 
-/// The first `limit` rows of `scan`; none when `limit` is below 1.
+/// The first `limit` rows of `scan`.
 fn scan_page(
   store: Store,
   buffer: Buffer,
   probe: Key,
-  limit: Int,
+  limit: Size,
 ) -> List(#(Key, Row)) {
-  use <- bool.guard(limit < 1, [])
   stable(store, fn() {
-    rows.scan_limit(store.tables.rows, buffer, probe, limit)
+    rows.scan_limit(store.tables.rows, buffer, probe, page.count(limit))
   })
 }
 
@@ -961,8 +961,8 @@ pub fn queue(store: Store, set: String) -> List(keys.Key) {
   |> list.map(fn(entry) { stored_key(entry.1) })
 }
 
-/// The first `limit` of `queue(store, set)`; none when `limit` is below 1.
-pub fn queue_page(store: Store, set: String, limit: Int) -> List(keys.Key) {
+/// The first `limit` of `queue(store, set)`.
+pub fn queue_page(store: Store, set: String, limit: Size) -> List(keys.Key) {
   reading(store, fn(store, open) {
     scan_page(store, open.buffer, queue_probe(set), limit)
     |> list.filter_map(queued)
@@ -1000,15 +1000,15 @@ pub fn queue_for(store: Store, validator: Validator) -> List(keys.Key) {
   |> list.map(stored_key)
 }
 
-/// The first `limit` of `queue_for(store, validator)`; none when `limit`
-/// is below 1. It walks each held set's queue index in step, in queue
+/// The first `limit` of `queue_for(store, validator)`. It walks each held set's queue index in step, in queue
 /// order, and stops once it has `limit` that the validator may decide, so
 /// a page costs about what it returns.
 pub fn queue_page_for(
   store: Store,
   validator: Validator,
-  limit: Int,
+  limit: Size,
 ) -> List(keys.Key) {
+  let limit = page.count(limit)
   reading(store, fn(store, open) {
     let chunk = int.max(16, limit)
     let streams =
@@ -1136,12 +1136,11 @@ pub fn review_queue(store: Store) -> List(keys.Key) {
   |> list.map(stored_key)
 }
 
-/// `review_queue` of one point, by id, at most `limit`; none when
-/// `limit` is below 1.
+/// `review_queue` of one point, by id, at most `limit`.
 pub fn review_queue_of(
   store: Store,
   point: String,
-  limit: Int,
+  limit: Size,
 ) -> List(keys.Key) {
   reading(store, fn(store, open) {
     scan_page(store, open.buffer, ReviewKey(point, ""), limit)
@@ -1170,7 +1169,7 @@ pub opaque type Cursor {
 }
 
 /// Every occurrence of `point`, in the order their first entries
-/// committed, `limit` at a time (at least 1): the first page with
+/// committed, `limit` at a time: the first page with
 /// `after: None`, the next with the page's `next`. The order is a number
 /// the owner gives each commit, so a reader that keeps its cursor reads
 /// each occurrence once, including one that commits while it reads. A
@@ -1181,7 +1180,7 @@ pub fn occurrences_of(
   store: Store,
   point: String,
   after after: Option(Cursor),
-  limit limit: Int,
+  limit limit: Size,
 ) -> Page {
   paged(store, PointKey(point, #(-1, "")), after, None, limit, fn(key) {
     case key {
@@ -1192,8 +1191,8 @@ pub fn occurrences_of(
 }
 
 /// The occurrences of `point` whose settlement committed at or after
-/// `since` on the store's clock, in commit order, `limit` at a time (at
-/// least 1). The time is the commit's, which the owner never lets go back;
+/// `since` on the store's clock, in commit order, `limit` at a time.
+/// The time is the commit's, which the owner never lets go back;
 /// the order is the commit's number. A reader that keeps the last page's
 /// `next` reads each settlement once, including one that commits while it
 /// reads. Committed rows only; a page costs what it returns.
@@ -1202,7 +1201,7 @@ pub fn settled_since(
   point: String,
   since since: Timestamp,
   after after: Option(Cursor),
-  limit limit: Int,
+  limit limit: Size,
 ) -> Page {
   let from = SettledKey(point, #(wire.milliseconds(since), -1, ""))
   paged(
@@ -1225,10 +1224,10 @@ fn paged(
   probe: Key,
   after: Option(Cursor),
   start: Option(Key),
-  limit: Int,
+  limit: Size,
   id_of: fn(Key) -> Result(String, Nil),
 ) -> Page {
-  let limit = int.max(1, limit)
+  let limit = page.count(limit)
   let after = case after {
     Some(Cursor(after:)) -> Some(after)
     None -> start
@@ -1263,8 +1262,8 @@ pub type Expectation {
   )
 }
 
-/// A page of the records of `point` that have not begun, at most `limit`
-/// (at least 1): the soonest `recommend_by` first, then by key, as
+/// A page of the records of `point` that have not begun, at most `limit`:
+/// the soonest `recommend_by` first, then by key, as
 /// `decisions_postgres/queue.expectations` lists them. `after` is the last
 /// row of the previous page, or `None` for the first. A record that ended
 /// before it began is not listed, nor one that has begun. Committed rows
@@ -1273,7 +1272,7 @@ pub type Expectation {
 pub fn expectations(
   store: Store,
   point point: String,
-  limit limit: Int,
+  limit limit: Size,
   after after: Option(Expectation),
 ) -> List(Expectation) {
   let after =
@@ -1284,7 +1283,7 @@ pub fn expectations(
       ))
     })
   let keys =
-    range(store, ExpectKey(point, #(-1, "")), after, int.max(1, limit))
+    range(store, ExpectKey(point, #(-1, "")), after, page.count(limit))
     |> list.filter_map(fn(pair) {
       case pair.0 {
         ExpectKey(order: #(_, key), ..) -> Ok(key)

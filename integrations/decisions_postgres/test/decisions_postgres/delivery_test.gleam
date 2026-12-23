@@ -6,6 +6,7 @@
 import decisions
 import decisions/fact
 import decisions/occurrence
+import decisions/page
 import decisions/policy
 import decisions/store.{Head, Stored}
 import decisions/vocabulary.{Approve}
@@ -353,7 +354,8 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
       waiting.id
     })
   let bia = kit.finance(kit.tag("bia"))
-  let assert Ok(page) = queue.page(env.pool, for: bia, limit: 10, after: None)
+  let assert Ok(page) =
+    queue.page(env.pool, for: bia, limit: page.size(10), after: None)
   assert list.any(page, fn(card) { card.occurrence == kit.key_of(bad) })
   // The first good one is decided; the other two expire at their deadline.
   let assert [first, ..] = good
@@ -391,9 +393,10 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
         }
       })
     })
-  let assert Ok(page) = queue.page(env.pool, for: bia, limit: 10, after: None)
+  let assert Ok(page) =
+    queue.page(env.pool, for: bia, limit: page.size(10), after: None)
   assert !list.any(page, fn(card) { card.occurrence == kit.key_of(bad) })
-  let assert Ok(set_aside) = queue.set_aside(env.pool, limit: 100)
+  let assert Ok(set_aside) = queue.set_aside(env.pool, limit: page.size(100))
   assert list.any(set_aside, fn(record) { record.occurrence == kit.key_of(bad) })
   let assert Error(decisions.Unreadable(_)) =
     kit.tx(env, decisions.read(poisoned_desk, _, occurrence: kit.key_of(bad)))
@@ -457,13 +460,23 @@ pub fn deliver_due_delivers_an_escalation_once_after_a_restart_test() {
       decode.int,
     )
   let assert Ok(1) =
-    decisions_postgres.deliver_due(later, second.pool, wakers, limit: 100)
+    decisions_postgres.deliver_due(
+      later,
+      second.pool,
+      wakers,
+      limit: page.size(100),
+    )
   let assert Ok(Some(head)) =
     kit.within(second, decisions_postgres.inspection().head(_, waiting.id))
   assert head.awaiting == ["managers"]
   // Nothing else is due, and the Grind job, when it comes, does nothing.
   let assert Ok(0) =
-    decisions_postgres.deliver_due(later, second.pool, wakers, limit: 100)
+    decisions_postgres.deliver_due(
+      later,
+      second.pool,
+      wakers,
+      limit: page.size(100),
+    )
   let worker = decisions_postgres.wake_worker(later, wakers)
   let context =
     grind_testing.context(job_id: 1, attempt: 1)
@@ -660,7 +673,12 @@ pub fn a_wake_up_delivered_meanwhile_is_not_delivered_again_test() {
       let wakers = [decisions.waker(desk)]
       process.send(
         counts,
-        decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10),
+        decisions_postgres.deliver_due(
+          store,
+          env.pool,
+          wakers,
+          limit: page.size(10),
+        ),
       )
     })
   }
@@ -703,7 +721,12 @@ pub fn a_wake_up_cancelled_meanwhile_is_not_delivered_test() {
         let wakers = [decisions.waker(desk)]
         process.send(
           counted,
-          decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10),
+          decisions_postgres.deliver_due(
+            store,
+            env.pool,
+            wakers,
+            limit: page.size(10),
+          ),
         )
       })
       kit.await_blocked(env)

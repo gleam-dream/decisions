@@ -18,6 +18,7 @@
 
 import decisions
 import decisions/conformance
+import decisions/page
 import decisions/store.{type StoreError, type Wake, Notice, Wake}
 import decisions/vocabulary.{Validator}
 import decisions/wire
@@ -127,7 +128,7 @@ fn over(
         queue.page(
           env.pool,
           for: Validator("stress-queue-reader", [set]),
-          limit:,
+          limit: page.size(limit),
           after: None,
         )
         |> result.map(list.map(_, fn(card) { card.occurrence }))

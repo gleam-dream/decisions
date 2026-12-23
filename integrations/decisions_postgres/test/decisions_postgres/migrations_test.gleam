@@ -6,6 +6,7 @@
 import decisions/ending
 import decisions/entry
 import decisions/model
+import decisions/page
 import decisions/store.{Head, Stored}
 import decisions/vocabulary
 import decisions/wire
@@ -206,7 +207,12 @@ pub fn a_first_entry_holding_a_nul_is_appended_test() {
   let assert Ok(Nil) =
     kit.tx(env, kit.expect(desk, _, key:, trigger:, about: kit.ana))
   let assert Ok([listed]) =
-    queue.expectations(env.pool, point: spec.name, limit: 10, after: None)
+    queue.expectations(
+      env.pool,
+      point: spec.name,
+      limit: page.size(10),
+      after: None,
+    )
   assert listed.key == kit.key_of(key)
   assert listed.trigger == trigger
 }

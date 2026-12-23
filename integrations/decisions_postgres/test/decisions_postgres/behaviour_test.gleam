@@ -9,6 +9,7 @@ import decisions/ending
 import decisions/entry
 import decisions/model
 import decisions/occurrence
+import decisions/page
 import decisions/store
 import decisions/vocabulary.{Approve}
 import decisions/wire
@@ -193,7 +194,7 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
   }
   let assert Ok(decisions.Open(_)) = kit.tx(env, fail(desk, _))
   let assert Ok(pending) =
-    queue.pending(env.pool, point: spec.name, limit: 10, after: None)
+    queue.pending(env.pool, point: spec.name, limit: page.size(10), after: None)
   assert list.map(pending, fn(summary) { summary.due })
     == [Some(deadline), Some(deadline)]
   // The late key's try is taken now; its model answers after the deadline.
@@ -207,11 +208,16 @@ pub fn an_expected_record_expires_at_its_own_deadline_test() {
       pg,
       env.pool,
       [decisions.waker(desk)],
-      limit: 10,
+      limit: page.size(10),
     )
   // Past the deadline on the store's clock.
   let assert Ok(2) =
-    decisions_postgres.deliver_due(later, env.pool, late_wakers, limit: 10)
+    decisions_postgres.deliver_due(
+      later,
+      env.pool,
+      late_wakers,
+      limit: page.size(10),
+    )
   let assert Ok(Some(head)) =
     kit.within(env, decisions_postgres.inspection().head(_, kit.key_of(failing)))
   assert store.status_name(head.status) == "expired"
@@ -326,7 +332,12 @@ pub fn a_store_clock_behind_the_job_queue_is_waited_for_test() {
   // (Grind's own delivery of the job, whenever it comes, is early in the
   // same way and is snoozed.)
   let assert Ok(0) =
-    decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10)
+    decisions_postgres.deliver_due(
+      store,
+      env.pool,
+      wakers,
+      limit: page.size(10),
+    )
   let assert Ok(early) = process.receive(rescheduled, 5000)
   let _ = sinal.detach(watch)
   assert early.occurrence == decisions.key_to_string(held.id)
@@ -337,7 +348,12 @@ pub fn a_store_clock_behind_the_job_queue_is_waited_for_test() {
   kit.offset_add(behind, 600_000)
   kit.wait_for_store_clock(env, until)
   let assert Ok(1) =
-    decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10)
+    decisions_postgres.deliver_due(
+      store,
+      env.pool,
+      wakers,
+      limit: page.size(10),
+    )
   assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: held.id))
@@ -346,7 +362,12 @@ pub fn a_store_clock_behind_the_job_queue_is_waited_for_test() {
   assert timestamp.compare(last.at, until) != order.Lt
   // The snoozed job, when it comes back, finds nothing pending.
   let assert Ok(0) =
-    decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10)
+    decisions_postgres.deliver_due(
+      store,
+      env.pool,
+      wakers,
+      limit: page.size(10),
+    )
   kit.check(env, [desk])
 }
 

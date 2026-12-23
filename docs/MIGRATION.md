@@ -41,12 +41,33 @@ json.object([
 ])
 ```
 
-### decisions_otp: a page with a limit below 1 is empty
+### A page takes a `page.Size`
 
-`store.queue_page`, `store.queue_page_for` and `store.review_queue_of`
-answered every occurrence for a limit of 0 or less. They now answer none.
-Nothing else tells the two apart at compile time, so look for a limit that
-can be 0 and call the function without one:
+Every function that reads a page takes `decisions/page.Size` in place of an
+`Int`, and a size below 1 is 1:
+
+```gleam
+// Before
+queue.page(db, for: bia, limit: 50, after: None)
+
+// After
+import decisions/page
+
+queue.page(db, for: bia, limit: page.size(50), after: None)
+```
+
+An empty page means that there is no more. With a limit of 0, a reader got an
+empty page, or an error from PostgreSQL below 0, and could stop before it had
+read everything.
+
+It applies to every read in `decisions_postgres/queue` that takes a `limit`,
+to `deliver_due` and `deliver_notices` of `decisions_postgres`, and to
+`queue_page`, `queue_page_for`, `review_queue_of`, `occurrences_of`,
+`settled_since` and `expectations` of `decisions_otp/store`.
+
+In `decisions_otp`, `queue_page`, `queue_page_for` and `review_queue_of`
+answered every occurrence for a limit of 0 or less. If a call relied on that,
+call the function without a limit:
 
 - `store.queue(store, set)` for `queue_page(store, set, 0)`;
 - `store.queue_for(store, validator)` for `queue_page_for(store, validator, 0)`;

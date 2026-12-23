@@ -9,6 +9,7 @@ import decisions/ending
 import decisions/entry
 import decisions/model
 import decisions/occurrence
+import decisions/page
 import decisions/store
 import decisions/vocabulary.{
   Manifest, Recommendation, RuleFired, Rules, Subject, Trigger,
@@ -295,7 +296,12 @@ pub fn s22_wake_worker_races_settles_at_recommend_by_test() {
             |> result.map(string.inspect)
             |> result.map_error(string.inspect)
           _ ->
-            decisions_postgres.deliver_due(pg, env.pool, wakers, limit: 100)
+            decisions_postgres.deliver_due(
+              pg,
+              env.pool,
+              wakers,
+              limit: page.size(100),
+            )
             |> result.map(int.to_string)
             |> result.map_error(string.inspect)
         }
@@ -490,7 +496,7 @@ pub fn s22_sweep_readmits_a_lost_expectation_wake_up_test() {
     kit.tx(env, decisions.attempt(desk, _, key: kit.key_of(b)))
   assert job_of(env, b) == []
   let assert Ok(0) =
-    decisions_postgres.deliver_due(pg, env.pool, wakers, limit: 10)
+    decisions_postgres.deliver_due(pg, env.pool, wakers, limit: page.size(10))
   let assert Ok(#(Ended(ending.DeadlinePassed), 0)) = audit(env, desk, b)
   let assert Ok(decisions.NothingDue) =
     kit.tx(env, decisions.wake(desk, _, occurrence: kit.key_of(b)))

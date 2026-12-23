@@ -7,6 +7,7 @@
 import decisions
 import decisions/key
 import decisions/occurrence
+import decisions/page
 import decisions/store.{Head, Stored}
 import decisions/vocabulary.{Approve}
 import decisions/wire
@@ -197,7 +198,13 @@ pub fn settled_since_never_skips_a_late_commit_test() {
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let read = fn(after) {
     let assert Ok(page) =
-      queue.settled_since(env.pool, point: spec.name, since:, limit: 10, after:)
+      queue.settled_since(
+        env.pool,
+        point: spec.name,
+        since:,
+        limit: page.size(10),
+        after:,
+      )
     page
   }
   // While A's transaction runs, B is held back too.
@@ -213,7 +220,7 @@ pub fn settled_since_never_skips_a_late_commit_test() {
 
 fn page_of_one(env: kit.Env, point, since, after) {
   let assert Ok(page) =
-    queue.settled_since(env.pool, point:, since:, limit: 1, after:)
+    queue.settled_since(env.pool, point:, since:, limit: page.size(1), after:)
   page
 }
 

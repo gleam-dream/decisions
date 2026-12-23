@@ -3,6 +3,7 @@
 import decisions
 import decisions/model
 import decisions/occurrence
+import decisions/page
 import decisions/policy
 import decisions/store as port_types
 import decisions/vocabulary.{Approve, Manifest, Person, Rules}
@@ -124,7 +125,9 @@ pub fn occurrences_are_read_in_pages_test() {
   recommend(s, asked, "q-1")
   let all =
     pages(
-      fn(after) { store.occurrences_of(s, "item2.auto", after:, limit: 10) },
+      fn(after) {
+        store.occurrences_of(s, "item2.auto", after:, limit: page.size(10))
+      },
       None,
       [],
     )
@@ -144,7 +147,13 @@ pub fn occurrences_are_read_in_pages_test() {
   let since =
     pages(
       fn(after) {
-        store.settled_since(s, "item2.asked", since: midway, after:, limit: 1)
+        store.settled_since(
+          s,
+          "item2.asked",
+          since: midway,
+          after:,
+          limit: page.size(1),
+        )
       },
       None,
       [],
@@ -153,7 +162,13 @@ pub fn occurrences_are_read_in_pages_test() {
   let all_settled =
     pages(
       fn(after) {
-        store.settled_since(s, "item2.auto", since: midway, after:, limit: 7)
+        store.settled_since(
+          s,
+          "item2.auto",
+          since: midway,
+          after:,
+          limit: page.size(7),
+        )
       },
       None,
       [],
@@ -402,7 +417,8 @@ pub fn the_review_queue_has_a_topic_and_an_index_test() {
   let assert Ok(live.Changed(occurrence: occurrence, ..)) =
     process.receive(hints, 500)
   assert occurrence == lab.key_of("r-1")
-  assert store.review_queue_of(s, "item11", 10) == [lab.key_of("r-1")]
+  assert store.review_queue_of(s, "item11", page.size(10))
+    == [lab.key_of("r-1")]
   assert store.review_queue(s) == [lab.key_of("r-1")]
 }
 

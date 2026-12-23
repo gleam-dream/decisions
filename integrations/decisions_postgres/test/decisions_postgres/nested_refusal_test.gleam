@@ -6,6 +6,7 @@
 import decisions.{type Bundled, type Desk, type Ordinary, DeskRefused, Gated}
 import decisions/bundle.{type Bundle}
 import decisions/item_policy
+import decisions/page
 import decisions/store
 import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules, Trigger}
 import decisions/wire
@@ -126,7 +127,7 @@ fn delivered(env: kit.Env, id: String, broken, repaired) -> #(String, String) {
         later(env),
         env.pool,
         [waker],
-        limit: 10_000,
+        limit: page.size(10_000),
       )
     status(env, id)
   }

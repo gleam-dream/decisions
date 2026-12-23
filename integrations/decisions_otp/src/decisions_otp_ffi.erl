@@ -74,7 +74,7 @@ scan_limit(Table, Buffer, Probe, Limit) ->
     Pattern = setelement(3, Probe, '_'),
     case buffered(Buffer, Pattern) of
         [] ->
-            case ets:select(Table, [{{Pattern, '_'}, [], ['$_']}], max(1, Limit)) of
+            case ets:select(Table, [{{Pattern, '_'}, [], ['$_']}], Limit) of
                 {Rows, _} -> Rows;
                 '$end_of_table' -> []
             end;

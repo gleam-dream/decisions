@@ -2,6 +2,7 @@
 //// work. What is lost, and what restarts it.
 
 import decisions
+import decisions/page
 import decisions/store as decisions_store
 import decisions/vocabulary.{Approve, Person, Rules, Trigger}
 import decisions_otp/backlog
@@ -416,7 +417,12 @@ fn answered_after_the_job_was_taken(
   #(
     jobs.aside(),
     process.receive(reported, 0),
-    store.expectations(s, point: "gone.point", limit: 10, after: None),
+    store.expectations(
+      s,
+      point: "gone.point",
+      limit: page.size(10),
+      after: None,
+    ),
   )
 }
 

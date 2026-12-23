@@ -52,6 +52,7 @@ import decisions/entry
 import decisions/fact.{type Key}
 import decisions/model
 import decisions/occurrence
+import decisions/page
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
 import decisions/store.{type Stored}
 import decisions/testing
@@ -312,7 +313,7 @@ pub fn over_store(s: memory.Store, config: memory.Config) -> Target(memory.Tx) {
     rows: fn(tx, table) {
       Ok(list.map(memory.rows(tx, table), fn(pair) { pair.1 }))
     },
-    queue: fn(set, limit) { Ok(memory.queue_page(s, set, limit)) },
+    queue: fn(set, limit) { Ok(memory.queue_page(s, set, page.size(limit))) },
     advance: fn(by) { memory.advance(s, by) },
     poison: fn(id) { Ok(memory.tamper(s, id, 1, "{not json")) },
     restart: fn() {

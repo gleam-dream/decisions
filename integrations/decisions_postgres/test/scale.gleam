@@ -4,6 +4,7 @@
 //// repository root. It prints one line per measurement.
 
 import decisions.{type Desk, type Ordinary}
+import decisions/page
 import decisions/store
 import decisions/vocabulary.{Approve, Subject}
 import decisions_postgres
@@ -186,7 +187,7 @@ fn h2(
     list.map(kit.int_range(200), fn(_) {
       let started = kit.monotonic_us()
       let assert Ok(page) =
-        queue.page(env.pool, for: viewer, limit: 50, after: None)
+        queue.page(env.pool, for: viewer, limit: page.size(50), after: None)
       let assert 50 = list.length(page)
       kit.monotonic_us() - started
     })
