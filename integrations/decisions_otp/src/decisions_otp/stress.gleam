@@ -879,6 +879,13 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
           }
         })
       use final <- result.try(read(target, desk, key))
+      // A verdict or the superseding event ends it, whoever wins.
+      use Nil <- result.try(expect(
+        occurrence.is_settled(final.status),
+        key
+          <> " still waits after the race: "
+          <> occurrence.status_name(final.status),
+      ))
       let verdicts = occurrence.verdicts(final)
       use rows <- result.try(effects(target, desk))
       let sent =
