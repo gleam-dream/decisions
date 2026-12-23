@@ -329,7 +329,7 @@ fn backlog(
     failed: fn(tx, job, _reason) {
       use present <- result.try(lock_job(tx, job))
       case present {
-        False -> Ok(0)
+        False -> Ok(None)
         True -> {
           let #(kind, key) = job_key(job)
           // Counted, and postponed by the backoff: `due`, `undelivered`
@@ -347,7 +347,7 @@ fn backlog(
           |> pog.parameter(pog.int(wire.milliseconds(now()) + retry_backoff_ms))
           |> pog.returning(decode.at([0], decode.int))
           |> rows(decisions_postgres.connection(tx))
-          |> result.map(fn(found) { list.first(found) |> result.unwrap(0) })
+          |> result.map(fn(found) { list.first(found) |> option.from_result })
         }
       }
     },

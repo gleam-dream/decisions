@@ -298,7 +298,7 @@ pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
   // Claim each and count a failure: each backs off for an hour.
   list.each(lab.numbers(1, 300), fn(_) {
     let assert Ok(Some(submitted)) = jobs.claim_trigger()
-    let assert Ok(1) =
+    let assert Ok(Some(1)) =
       store.transaction(s, fn(tx) {
         jobs.failed(tx, backlog.TriggerJob(submitted), "failed")
       })
@@ -352,7 +352,7 @@ pub fn a_wake_up_backing_off_is_not_taken_test() {
       s,
       store.port().schedule(_, "p", lab.key_of("o-1"), [wake.at]),
     )
-  let assert Ok(1) =
+  let assert Ok(Some(1)) =
     store.transaction(s, fn(tx) { jobs.failed(tx, backlog.WakeJob(wake), "x") })
   assert store.transaction(s, fn(tx) { jobs.take_wake(tx, wake) }) == Ok(False)
   assert jobs.due(store.now(s), 10) == Ok([])

@@ -26,7 +26,7 @@
 ////   its record cannot be acted on, so that it leaves every queue and
 ////   `waiting`, as in PostgreSQL.
 //// - `failed` counts a failed attempt in a transaction of its own and
-////   returns how many have failed so far.
+////   returns how many have failed so far, or `None` when the job is gone.
 //// - Reads outside a transaction (`due`, `undelivered`, `aside`) see only
 ////   committed rows.
 ////
@@ -82,7 +82,8 @@ pub type Handled {
   Acted(again: Option(Timestamp))
   /// Another delivery already took the job.
   Gone
-  /// A failed attempt was counted; `attempts` have failed so far.
+  /// A failed attempt was counted; `attempts` have failed so far, at
+  /// least 1.
   Counted(attempts: Int)
 }
 
@@ -121,13 +122,14 @@ pub type Backlog(tx) {
     /// claims a trigger whose fate is not yet committed.
     release: fn(Submitted) -> Nil,
     /// Count a failed attempt at a job; returns the attempts failed so
-    /// far, or 0 when the job is gone. Two transactions counting one job
-    /// must not both see the same count: lock the job. It also **postpones
+    /// far, this one included, or `None` when the job is gone. Two
+    /// transactions counting one job must not both see the same count: lock
+    /// the job. It also **postpones
     /// the job**: `due`, `undelivered` and `claim_trigger` leave it out
     /// until a backoff the store chooses has passed (the in-memory store
     /// waits `Config.retry_backoff`, doubled after each failure, at most
     /// 64 times).
-    failed: fn(tx, Job, String) -> Result(Int, StoreError),
+    failed: fn(tx, Job, String) -> Result(Option(Int), StoreError),
     /// Postpone a job without counting a failed attempt: `due`,
     /// `undelivered` and `claim_trigger` leave it out until the backoff the
     /// store chooses after the given number of failures has passed (the

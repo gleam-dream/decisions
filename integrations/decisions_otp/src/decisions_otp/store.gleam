@@ -1629,7 +1629,6 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
       put_back(store, open, job, fn(attempts) {
         #(attempts + 1, later(store, attempts + 1))
       })
-      |> result.map(option.unwrap(_, 0))
     },
     postpone: fn(tx, job, failures) {
       use store, open <- within(tx)

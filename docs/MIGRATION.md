@@ -1,3 +1,30 @@
+# Migrating to the next breaking release of decisions_otp
+
+### decisions_otp: `Backlog.failed` answers `Option(Int)`
+
+An application that implements `decisions_otp/backlog.Backlog` over its own
+store answers `Some(attempts)` from `failed`, the count with this failure
+included, and `None` when the job is gone, where it answered `0`. A store
+that this repository supplies needs no change.
+
+```gleam
+// Before
+failed: fn(tx, job, _reason) {
+  case locked(tx, job) {
+    False -> Ok(0)
+    True -> count(tx, job)
+  }
+}
+
+// After
+failed: fn(tx, job, _reason) {
+  case locked(tx, job) {
+    False -> Ok(None)
+    True -> count(tx, job) |> result.map(Some)
+  }
+}
+```
+
 # Migrating to decisions 0.7
 
 decisions 0.7.0 is a breaking release, and the integrations that ship with

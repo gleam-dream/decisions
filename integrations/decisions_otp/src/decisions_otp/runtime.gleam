@@ -941,28 +941,29 @@ fn fail(config: Config(tx), job: Job, fault: Fault, started: Int) -> Bool {
 }
 
 /// Count a failed attempt; set the job aside once it has failed
-/// `attempts` times.
+/// `attempts` times. A job another delivery already took has nothing to
+/// count.
 fn count(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
   let backlog = config.backlog
   let counted =
     run(config, fn(tx) {
-      use attempts <- result.try(
+      use failed <- result.try(
         backlog.failed(tx, job, reason) |> result.map_error(store_fault),
       )
-      case attempts >= config.attempts {
-        True -> {
+      case failed {
+        None -> Ok(Gone)
+        Some(attempts) if attempts >= config.attempts -> {
           use Nil <- result.try(
             backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
           )
           abandon_set_aside(config, tx, job, reason)
           |> result.replace(Counted(attempts))
         }
-        False -> Ok(Counted(attempts))
+        Some(attempts) -> Ok(Counted(attempts))
       }
     })
   case counted {
-    // Another delivery already took the job.
-    Ok(Counted(0)) -> True
+    Ok(Gone) -> True
     Ok(Counted(attempts)) -> {
       report(
         config,
@@ -1012,7 +1013,7 @@ fn set_aside_with(
       use Nil <- result.try(
         backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
       )
-      also(tx) |> result.replace(Counted(0))
+      also(tx) |> result.replace(Acted(None))
     })
   case done {
     Ok(_) -> {
