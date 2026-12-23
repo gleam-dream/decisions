@@ -259,6 +259,7 @@ fn orders(
   decisions.desk(
     decisions.bundle_point(point, of: wire.text())
       |> decisions.hands_to(review_point)
+      |> decisions.superseded_by("closed")
       |> decisions.item_fact(kind(), fn(command) {
         string.split(command, " ") |> list.first |> result.unwrap("")
       }),
@@ -757,4 +758,52 @@ pub fn a_denied_verdict_that_cannot_be_kept_is_said_test() {
       use card <- result.try(open_by_finance(desk, tx, id))
       add_an_item(desk, tx, card)
     })
+}
+
+/// `happened` ends a bundle with an item out. Its recall fails on a
+/// statement and says so as an `ApplicationFailed`, which `happened`
+/// reports beside its other records in an `Ok`. PostgreSQL has aborted the
+/// transaction by then: the caller hears a failure, and the bundle and its
+/// delegate still wait.
+pub fn an_event_whose_recall_fails_on_a_statement_is_no_success_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let point = kit.tag("orders")
+  let review_point = kit.tag("refund_review")
+  let finance = review(env, review_point, point)
+  let desk = orders(env, point, review_point)
+  let id = kit.tag("order")
+  let assert Ok(_) =
+    kit.tx(env, kit.recommend_once(
+      desk,
+      _,
+      key: id,
+      proposal: proposal(plan([#("refund", "refund 80")])),
+    ))
+  let failing =
+    decisions.handing_over(desk, hand: fn(_, _) { Ok(Nil) }, recall: fn(tx, _) {
+      let assert Error(error) =
+        pog.query("SELECT 1 / 0")
+        |> pog.execute(decisions_postgres.connection(tx))
+      Error(decisions.ApplicationFailed(string.inspect(error)))
+    })
+  let happened = fn(desk) {
+    decisions_postgres.transaction(env.pool, fn(tx) {
+      decisions.happened(desk, tx, "closed", about: kit.ana)
+    })
+  }
+  let status = fn(key) {
+    let assert Ok(Some(head)) =
+      decisions_postgres.head(env.pool, occurrence: kit.key_of(key))
+    head.status
+  }
+  let out = id <> "/refund/1"
+  let before = #(status(id), status(out))
+  let assert Error(decisions_postgres.Contended(_)) = happened(failing)
+  assert #(status(id), status(out)) == before
+  let assert Ok(done) = happened(desk)
+  assert list.map(done.expired, fn(known) { known.id }) == [kit.key_of(id)]
+  let assert Ok(recalled) =
+    kit.tx(env, decisions.read(finance, _, occurrence: kit.key_of(out)))
+  assert recalled.status == occurrence.Expired(ending.Recalled)
 }

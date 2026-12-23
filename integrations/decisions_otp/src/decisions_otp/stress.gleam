@@ -13,7 +13,7 @@
 //// | A1 | forty verdicts, eight wake-ups and a superseding event on one occurrence: one verdict stands, the tool runs at most once, every loser gets a typed refusal |
 //// | A2 | sixteen validators drain a queue: each occurrence is decided once and nobody blocks |
 //// | A3 | a withdrawal, a wake-up and the clock passing the hold race: each trial ends withdrawn with no send or released with one, and both endings occur |
-//// | A4 | a random walk of eight processes over fifty occurrences: every invariant, and every earlier record is a prefix of the later |
+//// | A4 | one occurrence released, one rejected, one withdrawn and one superseded, each by its own steps, then a random walk of eight processes over fifty occurrences, those four among them: the four keep their endings, every invariant holds, and every earlier record is a prefix of the later |
 //// | held superseded | a held occurrence whose hold has ended, raced by its wake-up and a superseding event: each trial ends released (the wake-up came first) or superseded with nothing released, never both |
 //// | admissions | eight transactions about one subject, each `happened` then `expect` of its own key, all open before any commits: the subject lock orders them, so exactly one key is left pending, every other key was superseded before it began, and the lock's id holds nothing |
 //// | expect | a key expected with `decisions.expect`, raced by a slow model's recommendation and a superseding event: never a stale occurrence left waiting; the same sequence without `expect` leaves one, which is why the verb exists |
@@ -246,6 +246,10 @@ pub fn scenarios() -> List(Scenario(tx)) {
       queue_order,
     ),
     Scenario("a job that is gone is gone for every verb", gone_for_every_verb),
+    Scenario(
+      "a wake-up scheduled again is the same wake-up",
+      scheduled_again_keeps_failures,
+    ),
   ]
 }
 
@@ -1113,7 +1117,22 @@ fn a4(target: Target(tx), load: Load) -> Result(Nil, String) {
       asking("finance"),
     )
   let prefix = unique(target, "walk")
-  let key = fn() { prefix <> "-" <> int.to_string(int.random(50)) }
+  let numbered = fn(number) { prefix <> "-" <> int.to_string(number) }
+  let key = fn() { numbered(int.random(50)) }
+  // How far a random walk gets is chance, so each ending it is meant to
+  // cover is reached first, on keys the walk then meets again.
+  let endings = [
+    #(numbered(0), "released"),
+    #(numbered(1), "rejected"),
+    #(numbered(2), "withdrawn"),
+    #(numbered(3), "expired"),
+  ]
+  use Nil <- result.try(
+    list.try_each(endings, fn(pair) { end_as(target, desk, pair.0, pair.1) }),
+  )
+  use ended <- result.try(
+    list.try_map(endings, fn(pair) { load_snapshot(target, pair.0) }),
+  )
   let who = fn() {
     Validator(subject: "v" <> int.to_string(int.random(6)), holds: ["finance"])
   }
@@ -1192,7 +1211,7 @@ fn a4(target: Target(tx), load: Load) -> Result(Nil, String) {
     })
   use snapshots <- result.try(result.all(walked) |> result.map(list.flatten))
   use Nil <- result.try(
-    list.try_each(snapshots, fn(snapshot) {
+    list.try_each(list.append(ended, snapshots), fn(snapshot) {
       use now <- result.try(load_entries(target, snapshot.0))
       expect(
         list.take(now, list.length(snapshot.1)) == snapshot.1,
@@ -1202,21 +1221,79 @@ fn a4(target: Target(tx), load: Load) -> Result(Nil, String) {
       )
     }),
   )
-  use ids <- result.try(
-    transaction(target, fn(tx) {
-      target.adapter.inspect.occurrences(
+  use Nil <- result.try(
+    list.try_each(endings, fn(pair) { stands_as(target, pair.0, pair.1) }),
+  )
+  invariants(target, [desk])
+}
+
+/// Take a new occurrence under `id` to the ending `status`, by the verbs
+/// that lead there.
+fn end_as(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  id: String,
+  status: String,
+) -> Result(Nil, String) {
+  let key = to_key(id)
+  let judge = Validator(subject: "judge", holds: ["finance"])
+  let run = fn(verb: fn(tx) -> Result(Nil, Refusal)) {
+    within(target, verb)
+    |> result.map_error(fn(why) {
+      "no occurrence ends " <> status <> ": " <> said(why)
+    })
+  }
+  let decide = fn(verdict) {
+    use tx <- run
+    open_and_decide(desk, tx, id, judge, verdict) |> result.replace(Nil)
+  }
+  use Nil <- result.try(
+    run(fn(tx) {
+      recommend(
+        desk,
         tx,
-        decisions.name(decisions.point_of(desk)),
+        id,
+        about: ana,
+        output: "draft",
+        by: Rules("rules", "1"),
+        score: 0.5,
       )
-      |> store_text
+      |> result.replace(Nil)
     }),
   )
-  use statuses <- result.try(list.try_map(ids, status_of(target, _)))
-  use Nil <- result.try(expect(
-    list.length(list.unique(statuses)) >= 3,
-    "the walk reached only " <> string.join(list.unique(statuses), ", "),
-  ))
-  invariants(target, [desk])
+  use Nil <- result.try(case status {
+    // An approved draft is held for a minute, and its wake-up releases it.
+    "released" -> {
+      use Nil <- result.try(decide(Approve))
+      target.advance(duration.minutes(1))
+      use tx <- run
+      decisions.wake(desk, tx, occurrence: key) |> result.replace(Nil)
+    }
+    "rejected" -> decide(Reject(Reason("no", None)))
+    "withdrawn" -> {
+      use Nil <- result.try(decide(Approve))
+      use tx <- run
+      decisions.withdraw(desk, tx, occurrence: key, by: judge.subject)
+      |> result.replace(Nil)
+    }
+    "expired" -> {
+      use tx <- run
+      decisions.happened(desk, tx, "superseded", about: ana)
+      |> result.replace(Nil)
+    }
+    _ -> Error("no steps lead to " <> status)
+  })
+  stands_as(target, id, status)
+}
+
+/// The occurrence under `id` ended as `status`, and still is.
+fn stands_as(
+  target: Target(tx),
+  id: String,
+  status: String,
+) -> Result(Nil, String) {
+  use found <- result.try(status_of(target, id))
+  expect(found == status, id <> " is " <> found <> " where it ended " <> status)
 }
 
 fn load_snapshot(
@@ -4887,6 +4964,52 @@ fn gone_for_every_verb(target: Target(tx), _load: Load) -> Result(Nil, String) {
     use Nil <- result.try(expect(found, "gone before it was set aside"))
     stays_gone(target, job, ["set aside first"])
   })
+}
+
+/// An act on the record schedules its wake-ups again, also the ones that
+/// stay. One that keeps failing must still reach its last attempt, however
+/// often that happens.
+fn scheduled_again_keeps_failures(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let jobs = target.backlog
+  let port = target.adapter.port
+  let id = unique(target, "again")
+  let at = fn(seconds) {
+    timestamp.add(jobs.now(), duration.seconds(seconds))
+    |> wire.milliseconds
+    |> wire.from_milliseconds
+  }
+  let first = at(-1)
+  let wake = store.Wake(point: id, occurrence: id, at: first)
+  let schedule = fn(at) {
+    transaction(target, fn(tx) {
+      port.schedule(tx, id, to_key(id), at) |> store_text
+    })
+  }
+  let fails = fn(count) {
+    use counted <- result.try(
+      transaction(target, fn(tx) {
+        jobs.failed(tx, backlog.WakeJob(wake)) |> store_text
+      }),
+    )
+    expect(
+      counted == Some(count),
+      "failure "
+        <> int.to_string(count)
+        <> " was counted as "
+        <> string.inspect(counted),
+    )
+  }
+  use Nil <- result.try(schedule([first]))
+  use Nil <- result.try(fails(1))
+  use Nil <- result.try(schedule([first, at(60)]))
+  use Nil <- result.try(fails(2))
+  use Nil <- result.try(
+    transaction(target, fn(tx) { jobs.add_wake(tx, wake) |> store_text }),
+  )
+  fails(3)
 }
 
 /// Run `check` on a new wake-up, a new notice and a new trigger.

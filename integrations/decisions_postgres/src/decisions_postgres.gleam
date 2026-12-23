@@ -311,13 +311,31 @@ pub fn connection(tx: Tx) -> pog.Connection {
 }
 
 /// Run `body` in a transaction of its own on the pool.
+///
+/// A statement that fails aborts the transaction, and PostgreSQL then answers
+/// `COMMIT` with a rollback, which `pog` does not report. So when `body`
+/// returns `Ok`, one more statement runs before the commit: it fails in an
+/// aborted transaction, and that is the answer.
 fn in_transaction(
   pool: Pool,
   body: fn(Tx) -> Result(a, error),
 ) -> Result(a, pog.TransactionError(error)) {
-  pog.transaction(sql.pool_connection(pool), fn(connection) {
-    body(Tx(connection))
-  })
+  let ended =
+    pog.transaction(sql.pool_connection(pool), fn(connection) {
+      use value <- result.try(
+        body(Tx(connection)) |> result.map_error(pog.TransactionRolledBack),
+      )
+      pog.query("SELECT 1")
+      |> pog.execute(connection)
+      |> result.replace(value)
+      |> result.map_error(pog.TransactionQueryError)
+    })
+  case ended {
+    Ok(value) -> Ok(value)
+    Error(pog.TransactionRolledBack(error)) -> Error(error)
+    Error(pog.TransactionQueryError(error)) ->
+      Error(pog.TransactionQueryError(error))
+  }
 }
 
 // -- The port --------------------------------------------------------------------
@@ -917,6 +935,13 @@ pub fn describe(failure: Failure) -> String {
 /// `decisions.recommend_once(desk, _, key:, expectation:, proposal:)`, with any writes of the
 /// application's own that must commit with it (run them on
 /// `connection(tx)`).
+///
+/// A failed statement aborts the whole transaction, also when `body` ignores
+/// its error and returns `Ok`: the answer is then `Contended`, and nothing
+/// was written. Run a statement that may fail in a savepoint of its own, and
+/// go back to it. `body` must not send `COMMIT` or `ROLLBACK` for the whole
+/// transaction, which this cannot notice. `transaction_with`, `refusing`,
+/// `decide` and `decide_with` do the same.
 pub fn transaction(
   db: Pool,
   body: fn(Tx) -> Result(a, Refusal),
@@ -1143,6 +1168,12 @@ pub type WakeJob {
 }
 
 /// One point's wake handler, as `decisions.waker(desk)` returns it.
+///
+/// It runs under the occurrence's lock. A waker of your own that locks a row
+/// of yours before it calls the desk's can deadlock with a verb whose
+/// transaction locks that row first. PostgreSQL then ends one of the two
+/// (`40P01`, after about a second); when that is the delivery, the wake-up
+/// stays pending and is delivered again.
 pub type Waker =
   #(String, fn(Tx, Key) -> Result(Option(Timestamp), Refusal))
 
@@ -1471,7 +1502,12 @@ fn deliver_one(
         pog.transaction(db, fn(tx) {
           use Nil <- result.try(
             lock_occurrence(store, tx, input.occurrence)
-            |> result.map_error(WakeStore),
+            |> result.map_error(fn(error) {
+              // A refusal, as the waker's own `load` would answer it: a
+              // transaction at the wrong isolation level fails each time,
+              // so it is counted, and contention is not.
+              WakeRefused(decisions.StoreFailed(error))
+            }),
           )
           use pending <- result.try(
             pog.query(

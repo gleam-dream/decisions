@@ -1,8 +1,11 @@
 //// The reusable stress suite against the process-safe store, one test per
 //// scenario so that a failure names its scenario.
 
+import decisions/conformance
+import decisions/store
 import decisions_otp/stress
 import gleam/list
+import gleam/result
 import gleam/string
 import support/lab
 
@@ -35,6 +38,44 @@ pub fn a3_test() {
 
 pub fn a4_test() {
   run("A4 ")
+}
+
+/// The walk is wide enough only when it reaches every ending it is meant
+/// to cover. A store that refuses to write one of them does not pass, and
+/// the scenario names the ending, whichever way the walk goes.
+pub fn a4_names_an_ending_the_store_cannot_write_test() {
+  lab.quiet()
+  let assert [walk] =
+    list.filter(stress.scenarios(), fn(scenario) {
+      string.starts_with(scenario.name, "A4 ")
+    })
+  use ending <- list.each(["released", "rejected", "withdrawn", "expired"])
+  let outcome =
+    stress.run_scenario(
+      walk,
+      fn() { stress.in_memory(lab.config()) |> result.map(without(_, ending)) },
+      stress.light_load(),
+    )
+  let assert Error(stress.Failed(saw:, ..)) = outcome as ending
+  assert string.contains(saw, ending)
+}
+
+/// The target over a store that refuses to write a record with this status.
+fn without(target: stress.Target(tx), status: String) -> stress.Target(tx) {
+  let port = target.adapter.port
+  let append = fn(tx, id, head: store.Head, entries) {
+    case store.status_name(head.status) == status {
+      True -> Error(store.Unavailable("no " <> status))
+      False -> port.append(tx, id, head, entries)
+    }
+  }
+  stress.Target(
+    ..target,
+    adapter: conformance.Adapter(
+      ..target.adapter,
+      port: store.Port(..port, append:),
+    ),
+  )
 }
 
 pub fn held_superseded_test() {
@@ -155,7 +196,11 @@ pub fn a_job_that_is_gone_test() {
   run("a job that is gone")
 }
 
+pub fn a_wake_up_scheduled_again_test() {
+  run("a wake-up scheduled again")
+}
+
 /// Every scenario has a test above.
 pub fn every_scenario_is_run_test() {
-  assert list.length(stress.names()) == 32
+  assert list.length(stress.names()) == 33
 }

@@ -147,11 +147,31 @@ Nothing changes in the wiring, and there is no migration. What to check:
 
 # After decisions 0.8.0
 
+- `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
+  each ending it covers: released, rejected, withdrawn and expired. It names
+  the one a store cannot reach. Before, any three statuses were enough, so a
+  store that could never release passed, and a sound store failed by chance.
+
+- `decisions_postgres.transaction`, `transaction_with`, `refusing`, `decide`
+  and `decide_with` answer `Contended` when a statement in the body failed
+  and the body returned `Ok` all the same. PostgreSQL rolls such a
+  transaction back, and before, the caller heard `Ok` though nothing was
+  saved. Code that ignored an error of its own now hears one. To go on after a statement that may
+  fail, run it in a savepoint and go back to it. Each of these transactions
+  sends one more short statement.
+
 - `decisions_postgres` delivers and counts a wake-up once when two deliveries
   of it meet, or when a verb cancels it while a delivery waits for the
   occurrence. The later one now finds nothing pending. Before, it ran the
   waker again, which released nothing twice, but it was counted by
   `deliver_due` and reported by the `wake_delivered` telemetry.
+
+- `decisions_otp`: a wake-up that is scheduled again keeps its failures and
+  its backoff. The in-memory store set both back to 0 whenever an act on the
+  record scheduled its wake-ups again, so one that kept failing could be
+  tried without end. It is now set aside at the runtime's limit, as on
+  PostgreSQL. `decisions_otp/stress` checks this over any `Backlog`, "a
+  wake-up scheduled again is the same wake-up".
 
 - `decisions_postgres.decide_with` keeps a verdict the policy denies
   (`PolicyDenies`) on the record, as it keeps one the gated tool refused.

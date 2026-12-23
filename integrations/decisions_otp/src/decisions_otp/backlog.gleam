@@ -106,7 +106,8 @@ pub type Backlog(tx) {
     due: fn(Timestamp, Int) -> Result(List(Wake), StoreError),
     /// Take a wake-up off the queue. `False` when it is gone.
     take_wake: fn(tx, Wake) -> Result(Bool, StoreError),
-    /// Add one wake-up, leaving the occurrence's others in place.
+    /// Add one wake-up, leaving the occurrence's others in place. One that
+    /// is there already stays as it is, with its failures.
     add_wake: fn(tx, Wake) -> Result(Nil, StoreError),
     /// Committed notices not yet delivered, oldest first, at most the
     /// given number.
