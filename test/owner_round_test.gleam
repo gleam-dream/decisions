@@ -1,10 +1,10 @@
 //// The undo window in the policy, a held occurrence superseded, and work in
 //// flight expected.
 
-import decisions.{type Desk, type Ordinary, Gated}
+import decisions
 import decisions/ending.{Superseded}
 import decisions/learning
-import decisions/memory.{type Memory, type Tx}
+import decisions/memory.{type Memory}
 import decisions/model
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding, Ask, Never, Proceed}
@@ -24,31 +24,16 @@ import gleam/time/timestamp
 import support/expecting
 import support/policies
 import support/proposing
+import support/text_desk
 import support/world
 
 const ana = Validator("ana", ["finance"])
 
 const subject = Subject("company", "clinica-x")
 
-fn tool() {
-  Gated(name: "pay", guard: fn(_, _) { Ok([]) }, execute: fn(tx, released) {
-    world.push(tx, "paid", decisions.output(released))
-    Ok(Nil)
-  })
-}
-
 fn point() {
   decisions.point("owner.payout", wire.text())
   |> decisions.superseded_by("newer_request")
-}
-
-fn desk(point, p) -> Desk(String, Ordinary, Tx) {
-  decisions.desk(
-    point,
-    drives: fn(_) { tool() },
-    under: fn(_) { Ok(p) },
-    over: memory.port(),
-  )
 }
 
 fn proposal(output: String) {
@@ -122,7 +107,7 @@ pub fn a_proceed_hold_is_stored_with_the_policy_and_checked_test() {
 pub fn a_policy_hold_holds_only_what_the_policy_lets_proceed_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       point(),
       policies.checked(
         1,
@@ -161,7 +146,8 @@ pub fn a_policy_hold_holds_only_what_the_policy_lets_proceed_test() {
 
 pub fn a_held_policy_proceed_is_superseded_and_releases_nothing_test() {
   let db = world.new().db
-  let d = desk(point() |> decisions.withdrawn_by("finance"), undo_window())
+  let d =
+    text_desk.over(point() |> decisions.withdrawn_by("finance"), undo_window())
   let assert Ok(held) =
     memory.transaction(db, proposing.recommend(d, _, proposal("80")))
   let assert occurrence.Held(..) = held.status
@@ -190,7 +176,7 @@ pub fn a_held_policy_proceed_is_superseded_and_releases_nothing_test() {
 pub fn a_held_human_approval_is_superseded_and_released_never_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       point() |> decisions.with_hold(duration.minutes(10)),
       policies.checked(1, [], AnyoneHolding("finance")),
     )
@@ -217,7 +203,7 @@ pub fn a_held_human_approval_is_superseded_and_released_never_test() {
 pub fn a_released_occurrence_is_not_superseded_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       point(),
       policies.checked(
         1,
@@ -265,7 +251,7 @@ fn commit(db: Memory, d, key: String) {
 pub fn an_expected_key_superseded_while_the_model_runs_is_refused_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       point(),
       policies.checked(
         1,
@@ -299,7 +285,7 @@ pub fn an_expected_key_superseded_while_the_model_runs_is_refused_test() {
 pub fn a_failed_attempt_in_between_changes_nothing_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       point(),
       policies.checked(
         1,
@@ -332,7 +318,8 @@ pub fn a_failed_attempt_in_between_changes_nothing_test() {
 
 pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
   let db = world.new().db
-  let d = desk(point(), policies.checked(1, [], AnyoneHolding("finance")))
+  let d =
+    text_desk.over(point(), policies.checked(1, [], AnyoneHolding("finance")))
   let assert Ok(Nil) = admit(db, d, "owner:req-4")
   let assert Ok(Nil) = admit(db, d, "owner:req-4")
   assert list.length(memory.entries(db, proposing.key_of("owner:req-4"))) == 1
@@ -373,7 +360,8 @@ pub fn expect_is_safe_to_repeat_and_then_recommends_test() {
 
 pub fn a_candidate_is_judged_under_a_candidate_policy_test() {
   let db = world.new().db
-  let d = desk(point(), policies.checked(1, [], AnyoneHolding("finance")))
+  let d =
+    text_desk.over(point(), policies.checked(1, [], AnyoneHolding("finance")))
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(d, _, proposal("80")))
   let assert Ok(done) =
@@ -415,7 +403,8 @@ pub fn a_candidate_is_judged_under_a_candidate_policy_test() {
 
 pub fn a_model_failure_carries_its_evidence_onto_the_attempt_test() {
   let db = world.new().db
-  let d = desk(point(), policies.checked(1, [], AnyoneHolding("finance")))
+  let d =
+    text_desk.over(point(), policies.checked(1, [], AnyoneHolding("finance")))
   let exchange = Ref("llm_exchange", "call-1", "abc")
   let failure =
     model.Failure(

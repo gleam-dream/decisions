@@ -4,182 +4,28 @@
 //// by cell in expectation_rule_table_test, and what it could break in
 //// expectation_late_test.
 
-import decisions.{
-  type Attempt, type Standing, Ended, Failed, Gated, GaveUp, Open, Recommend,
-  Recommended,
-}
+import decisions.{type Attempt, Ended, Gated, Open, Recommend, Recommended}
 import decisions/ending.{DeadlinePassed}
-import decisions/key.{type Key}
 import decisions/memory
-import decisions/model
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding}
 import decisions/store
 import decisions/testing
-import decisions/vocabulary.{
-  type Subject, Agent, Manifest, Recommendation, RuleFired, Subject, Trigger,
-}
+import decisions/vocabulary.{Agent, Manifest, Recommendation, RuleFired, Trigger}
 import decisions/wire
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
-import gleam/time/duration.{type Duration}
+import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
+import support/expecting.{
+  abandon, ana, attempt, bob, deliver, desk, desk_for, expect, expectation,
+  failed, gave_up, gave_up_failure, head, invariants, key, kinds, m1, minutes,
+  notices, open15, opened, point, proposal, read, settle, t, wake_times,
+}
 import support/policies
 import support/proposing
 import support/world.{type World}
-
-const ana = Subject("party", "ana")
-
-const bob = Subject("party", "bob")
-
-const key = "exp:k1"
-
-const m1 = Trigger("message", "m1")
-
-fn point() {
-  decisions.point("exp.reply", wire.text())
-  |> decisions.superseded_by("newer_message")
-}
-
-fn desk_for(point) {
-  decisions.desk(
-    point,
-    drives: fn(_) {
-      Gated(name: "send", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-        Ok(Nil)
-      })
-    },
-    under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("support"))) },
-    over: memory.port(),
-  )
-}
-
-fn desk() {
-  desk_for(point())
-}
-
-fn proposal_about(subject: Subject) {
-  proposing.proposal(
-    trigger: m1,
-    about: subject,
-    context: Manifest([], "r"),
-    recommending: Recommendation(
-      "Olá",
-      Agent("reply", "1"),
-      RuleFired("r"),
-      [],
-      vocabulary.no_reads,
-    ),
-  )
-}
-
-fn proposal() {
-  proposal_about(ana)
-}
-
-fn minutes(n: Int) -> Duration {
-  duration.minutes(n)
-}
-
-fn t(offset: Duration) -> Timestamp {
-  timestamp.add(world.t0(), offset)
-}
-
-fn expectation(by: decisions.Deadline) {
-  decisions.expectation(
-    trigger: m1,
-    about: ana,
-    recommend_by: by,
-    tries: proposing.tries(20),
-  )
-}
-
-fn expect(w: World, e) -> Result(Standing(String), decisions.Refusal) {
-  world.in_tx(w, decisions.expect(
-    desk(),
-    _,
-    key: proposing.key_of(key),
-    expectation: e,
-  ))
-}
-
-fn attempt(w: World) -> Result(Standing(String), decisions.Refusal) {
-  world.in_tx(w, decisions.attempt(desk(), _, key: proposing.key_of(key)))
-}
-
-fn settle(
-  w: World,
-  a: Attempt,
-  outcome,
-) -> Result(Standing(String), decisions.Refusal) {
-  world.in_tx(w, decisions.settle(desk(), _, attempt: a, with: outcome))
-}
-
-fn abandon(w: World, reason: String) {
-  world.in_tx(w, decisions.abandon(
-    desk(),
-    _,
-    key: proposing.key_of(key),
-    reason:,
-  ))
-}
-
-fn failed() {
-  Failed(model.failure(model.Raised("provider timed out")))
-}
-
-fn gave_up_failure() -> model.Failure {
-  model.failure(model.Raised("provider gone"))
-}
-
-fn gave_up() {
-  GaveUp(gave_up_failure())
-}
-
-fn opened(standing: Result(Standing(String), decisions.Refusal)) -> Attempt {
-  let assert Ok(Open(a)) = standing
-  a
-}
-
-fn open15(w: World) -> Attempt {
-  opened(expect(w, expectation(decisions.Within(minutes(15)))))
-}
-
-fn kinds_of(w: World, id: Key) -> List(String) {
-  memory.entries(w.db, id) |> list.map(fn(stored) { stored.kind })
-}
-
-fn kinds(w: World) -> List(String) {
-  kinds_of(w, proposing.key_of(key))
-}
-
-fn notices(w: World) -> Int {
-  list.count(memory.notices(w.db), fn(notice) { notice.occurrence == key })
-}
-
-fn wake_times(w: World) -> List(Timestamp) {
-  memory.wakes(w.db)
-  |> list.filter(fn(wake) { wake.occurrence == key })
-  |> list.map(fn(wake) { wake.at })
-}
-
-fn head(w: World) -> store.Head {
-  let assert Ok(head) = list.key_find(memory.heads(w.db), proposing.key_of(key))
-  head
-}
-
-fn invariants(w: World) -> Nil {
-  world.invariants_hold(w, [testing.audit_record(desk())])
-}
-
-fn deliver(w: World) -> Int {
-  world.deliver_due(w, [decisions.waker(desk())])
-}
-
-fn read(w: World) {
-  world.in_tx(w, decisions.read_record(desk(), _, key: proposing.key_of(key)))
-}
 
 // -- S01: see fixtures/negative/build_an_expectation.gleam and ---------------
 // -- build_an_attempt.gleam; the controls show the library way compiles. ------
