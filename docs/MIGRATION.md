@@ -228,7 +228,8 @@ set_aside: fn(tx, job, reason) {
   case decisions_postgres.transaction(db, body) {
     Error(decisions_postgres.Contended(_)) -> try_again()
     Error(decisions_postgres.Refused(refusal)) -> refused(refusal)
-    ..
+    Error(_) -> outcome_unknown()
+    Ok(standing) -> show(standing)
   }
   decisions_postgres.transaction_with(db, fn(tx) {
     use made <- result.try(verb(tx) |> decisions_postgres.desk)
@@ -237,9 +238,15 @@ set_aside: fn(tx, job, reason) {
 
   // After, with an error type of your own: Desk(Refusal), NotSaved(..)
   case decisions_postgres.transaction(db, body) {
-    Error(decisions.StoreFailed(store.Contended(_))) -> try_again()
-    Error(refusal) -> refused(refusal)
-    ..
+    Ok(standing) -> show(standing)
+    Error(refusal) ->
+      case decisions.disposition(refusal) {
+        // Every `StoreFailed` is here. After `store.Unavailable` the commit
+        // may have happened, so do not tell the person it was refused.
+        decisions.Redeliver | decisions.Backoff -> try_again()
+        decisions.SetAside -> call_an_operator(refusal)
+        decisions.Drop -> refused(refusal)
+      }
   }
   decisions_postgres.transaction_with(
     db,
@@ -254,6 +261,10 @@ set_aside: fn(tx, job, reason) {
   `transaction` takes the place of `refusing`. A body whose error is
   `trigger.SubmitRefusal` needs no mapping: lift with
   `fn(error) { trigger.Refused(decisions.StoreFailed(error)) }`.
+
+  Running a verb again after a store failure is safe: `recommend_once` finds
+  what it made, and the same verdict on the same card stands. For work of
+  your own, read what is there first.
 
 - `decisions_postgres.transaction` and `transaction_with` answer
   `Contended` when a statement in the body failed and the body returned `Ok` all the same. PostgreSQL rolls such a

@@ -898,8 +898,8 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
 /// So `decisions.disposition` answers what to do for every error.
 ///
 /// A failed statement aborts the whole transaction, also when `body` ignores
-/// its error and returns `Ok`: the answer is then `Contended`, and nothing
-/// was written. Run a statement that may fail in a savepoint of its own, and
+/// its error and returns `Ok`: the answer is then `store.Contended`, and
+/// nothing was written. Run a statement that may fail in a savepoint of its own, and
 /// go back to it. `body` must not send `COMMIT` or `ROLLBACK` for the whole
 /// transaction, which this cannot notice. `transaction_with` does the
 /// same.
@@ -912,8 +912,9 @@ pub fn transaction(
 
 /// `transaction` for a body that also does the application's own work, such
 /// as writing its own rows, and fails with the application's own error type.
-/// `lift` says what a failure of the transaction itself is in that type; the
-/// body's own errors are returned as they are.
+/// `lift` says what a failure of the transaction itself is in that type. The
+/// body's own errors are returned as they are, unless the connection is lost
+/// while they roll back: the answer is then `lift(store.Unavailable(_))`.
 ///
 /// ```gleam
 /// type RequestError {

@@ -146,7 +146,8 @@ waiting for it. `transaction` answers with a `decisions.Refusal`, in which a
 failure of the store is `StoreFailed`, so `decisions.disposition` says what to
 do for every error. `transaction_with` answers with the body's own error type,
 and its `lift` says what a failure of the transaction is there. In both the
-transaction rolled back. A verdict given with `decisions.give` in
+transaction rolled back, except after `StoreFailed(Unavailable)`: then the
+commit may have happened, and only its reply was lost. A verdict given with `decisions.give` in
 `transaction(db, _)` has its refusal recorded in that same transaction.
 
 Going back to a savepoint gives back the locks taken since it was opened. A

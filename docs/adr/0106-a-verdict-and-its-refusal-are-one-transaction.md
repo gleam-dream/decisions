@@ -17,7 +17,7 @@ Recorded on 2026-12-23. Replaces the second transaction and the rollback token o
 - A second transaction for the refusal was the caller's to remember, and each store or application that had no helper for it lost refusals without a word. A caller in a transaction of its own could not use the helper at all.
 - Committing the refusal by returning `Ok` from the transaction, with no savepoint, was rejected: the host's rows would commit beside a verdict that was not taken.
 - Leaving the savepoint's body to the port was rejected: its type fixed the body's answer to the tool's, so `give` could not use it, and each adapter wrote the same handling of an error and a raise.
-- Going back to a savepoint gives back its locks on PostgreSQL, so another transaction can come between the undo and the entry. Holding the lock before the savepoint would need the occurrence's id before `act` runs, which a host that opens its card there does not give.
+- Going back to a savepoint gives back its locks on PostgreSQL, so another transaction can come between the undo and the entry. Holding the lock before the savepoint would need the occurrence's id before `act` runs, which a host that opens its card there does not give. A host that knows the id closes the gap itself: it reads the record in `in`, before the body.
 
 ## Verification
 
