@@ -24,6 +24,8 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import grind
+import grind/admin
+import grind/testing as grind_testing
 import grind/worker
 import kit
 import pog
@@ -1067,6 +1069,88 @@ pub fn with_attempt_backoff_sets_the_wait_between_counted_attempts_test() {
     ..,
   )) = standing(env, desk, "k-attempt-backoff")
   kit.check(env, [desk])
+}
+
+/// What a store and its triggers start from: 20 counted attempts for each
+/// kind of job, and a delivery the store contends is tried again after 2
+/// seconds until it was snoozed 1 000 times. (The default ten lease replays
+/// are counted where a lease keeps expiring, above and in
+/// `lease_expiry_test`.)
+pub fn a_store_and_its_triggers_start_from_the_same_limits_test() {
+  let #(name, store) = kit.store()
+  let held =
+    kit.Spec(
+      ..kit.spec("defaults_held"),
+      policy: kit.proceed(),
+      hold: Some(duration.hours(1)),
+    )
+  let followed =
+    kit.Spec(..kit.spec("defaults_followed"), policy: kit.proceed())
+  let store = decisions_postgres.following(store, followed.name)
+  let #(port, _) = contended(store, failing_tries: always, failing_abandons: 0)
+  let desk = kit.desk_over(port, kit.spec("defaults_trigger"))
+  let triggers = trigger.new(grind.named(name))
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let made = fn(spec: kit.Spec) {
+    let assert Ok(made) =
+      kit.tx(env, kit.recommend(
+        kit.desk(store, spec),
+        _,
+        kit.proposal(spec.name, kit.ana),
+      ))
+    decisions.key_to_string(made.id)
+  }
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-defaults", tries: 20)
+  let _ = made(held)
+  let settled = made(followed)
+  let assert Ok(jobs) = admin.list(env.jobs, admin.query(limit: 10))
+  assert list.map(jobs, fn(job) { #(job.worker_id, job.max_attempts) })
+    == [
+      #(trigger.worker_id(desk), 20),
+      #("decisions.wake", 20),
+      #("decisions.settlement", 20),
+    ]
+  let snoozed = fn(times) {
+    grind_testing.context(job_id: 1, attempt: 1)
+    |> grind_testing.with_connection(env.db)
+    |> grind_testing.with_snooze_count(times)
+  }
+  let triggered =
+    trigger.worker(
+      triggers,
+      desk:,
+      try: fn(submitted) { fn(_) { failing(submitted) } },
+      observe: trigger.unobserved,
+    )
+  let submitted = trigger.Submitted(kit.key_of("k-defaults"), "")
+  let assert Ok(worker.Snoozed(after:, ..)) =
+    grind_testing.perform_with(triggered, snoozed(999), submitted)
+  assert after == duration.seconds(2)
+  let assert Ok(worker.Discarded(_)) =
+    grind_testing.perform_with(triggered, snoozed(1000), submitted)
+  let notices =
+    decisions_postgres.settlement_worker(store, [
+      #(followed.name, fn(_, _) {
+        Error(decisions.DeskRefused(decisions.StoreFailed(contention)))
+      }),
+    ])
+  let notice =
+    decisions_postgres.NoticeJob(
+      notice: kit.scalar(
+        env.db,
+        "SELECT id FROM decisions_settled WHERE occurrence_id = $1",
+        [pog.text(settled)],
+        decode.int,
+      ),
+      point: followed.name,
+      occurrence: settled,
+    )
+  let assert Ok(worker.Snoozed(after:, ..)) =
+    grind_testing.perform_with(notices, snoozed(999), notice)
+  assert after == duration.seconds(2)
+  let assert Ok(worker.Discarded(_)) =
+    grind_testing.perform_with(notices, snoozed(1000), notice)
 }
 
 /// `describe_refusal` puts each refusal in words.
