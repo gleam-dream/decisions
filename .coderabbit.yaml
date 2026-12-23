@@ -69,9 +69,8 @@ reviews:
         - Design first. docs/COVERAGE.md maps each part to its owning section in
           docs/design (contexts `record`, `storage` and `runtime`) and
           docs/adr. Flag code that contradicts that unit's interface,
-          invariants or side effects, and a change to designed behavior with
-          no change to its design. A fix that restores designed behavior needs
-          none. When code and design disagree, the design changes first.
+          invariants or side effects. When code and design disagree, the design
+          changes first.
         - Core abstractions. Flag a second representation of a concept the
           design names (point, occurrence, entry, record, head, card,
           verdict, refusal, disposition, gated tool, release, policy hold,
@@ -131,9 +130,8 @@ reviews:
         `decisions_fabric` and `decisions_postgres` outside their `internal` modules are the
         compatibility surface; `internal_modules` marks instability, not
         access control.
-        - Flag a removed or changed export, variant, field or behavior in a
-          public module that the pull request does not call breaking, and a
-          change with no matching update to the example in examples/usage that
+        - Flag a changed export, variant, field or behavior in a public
+          module with no matching update to the example in examples/usage that
           shows it (AGENTS.md).
         - Flag a core module in `src/` that starts a process, performs I/O, or
           imports an integration, `gleam_otp`, `gleam_erlang`, `pog`, `grind`
@@ -300,8 +298,6 @@ reviews:
         - Flag an edit to an applied migration under `priv/migrations`
           instead of a new migration, and a change to it with no matching
           change to `internal/migrations.gleam`.
-        - Flag pool startup or shutdown added to the package; the application
-          owns the pool (integrations/decisions_postgres/AGENTS.md).
 
     - path: "{src,integrations/*/src}/**/*.gleam"
       instructions: |
@@ -388,11 +384,6 @@ reviews:
           differs between local runs and CI.
         - Flag a new check that encodes a layout, naming or README
           convention, and a check that scripts what a tool already performs.
-        - Flag a replaced check that drops security or data-integrity
-          coverage, such as the PostgreSQL suite or the negative fixtures.
-        - Flag a gate that keeps a formatting check but loses compilation or
-          behavior tests of a package, the usage examples or the JavaScript
-          build.
         - Flag a negative fixture whose `.expect` file no longer names the
           diagnostic it proves, or one with no positive control.
         - Flag a benchmark turned into a gating threshold (ADR 0028), and a

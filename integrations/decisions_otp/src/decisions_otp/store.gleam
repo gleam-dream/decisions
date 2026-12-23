@@ -80,11 +80,12 @@
 //// with `store.transaction(s, decisions.read(desk, _, occurrence: id))`.
 ////
 //// ```gleam
+//// import decisions
 //// import decisions_otp/store
 ////
-//// let assert Ok(s) = store.start(store.defaults())
-//// let desk = decisions.desk(point, drives:, under:, over: store.port())
-//// let assert Ok(once) =
+//// pub fn recommend(point, drives, under, key, expectation, proposal) {
+////   let assert Ok(s) = store.start(store.defaults())
+////   let desk = decisions.desk(point, drives:, under:, over: store.port())
 ////   store.transaction(s, decisions.recommend_once(
 ////     desk,
 ////     _,
@@ -92,6 +93,7 @@
 ////     expectation:,
 ////     proposal:,
 ////   ))
+//// }
 //// ```
 
 import decisions/entry
