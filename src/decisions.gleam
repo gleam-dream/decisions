@@ -1499,7 +1499,7 @@ pub type Disposition {
 /// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
 /// | `NoPolicy`, `ConsultFailed`, `HandOverFailed`, `ReturnFailed`, `RecallFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
 /// | `NotExpected` | `Retry` | The expectation's transaction may not have committed yet; a key that is never expected is set aside once the attempts are used |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec or the key; the occurrence or its trigger still waits |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken`, `ReservedParent` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec or the key; the occurrence or its trigger still waits |
 /// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
 pub fn disposition(refusal: Refusal) -> Disposition {
   case refusal {

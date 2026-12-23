@@ -3,6 +3,8 @@
 //// classifies a refusal.
 
 import decisions.{Gated}
+import decisions/bundle
+import decisions/ending
 import decisions/key.{type Key}
 import decisions/memory.{type Memory, type Tx}
 import decisions/policy.{
@@ -232,6 +234,14 @@ pub fn every_refusal_is_classified_test() {
       Validator("bia", ["finance"]),
       Approve,
     ))
+  let assert decisions.ToolRefused(rollback:, ..) = tool_refused
+  let two =
+    vocabulary.TwoContents(
+      name: "m",
+      argument: "1",
+      first: Ref("m", "1", "1"),
+      second: Ref("m", "1", "2"),
+    )
   let expected = [
     #(decisions.StoreFailed(store.Contended("x")), decisions.Transient),
     #(decisions.StoreFailed(store.Unavailable("x")), decisions.Transient),
@@ -239,11 +249,17 @@ pub fn every_refusal_is_classified_test() {
     #(decisions.NoPolicy("x"), decisions.Retry),
     #(decisions.ConsultFailed("risk", "x"), decisions.Retry),
     #(decisions.ToolUnsure("x"), decisions.Retry),
+    #(decisions.HandOverFailed("risk", "x"), decisions.Retry),
+    #(decisions.ReturnFailed("x"), decisions.Retry),
+    #(decisions.RecallFailed("risk", "x"), decisions.Retry),
+    #(decisions.NotExpected, decisions.Retry),
     #(decisions.Unreadable("x"), decisions.Poisoned),
     #(decisions.Unpublishable([]), decisions.Poisoned),
     #(decisions.InvalidFacts([]), decisions.Poisoned),
     #(decisions.Unencodable("x"), decisions.Poisoned),
     #(decisions.KeyTaken("other"), decisions.Poisoned),
+    #(decisions.ContradictoryReads(two), decisions.Poisoned),
+    #(decisions.ReservedParent(w.id), decisions.Poisoned),
     #(decisions.UnknownOccurrence, decisions.Final),
     #(decisions.NotRecommended([]), decisions.Final),
     #(decisions.NotAwaiting, decisions.Final),
@@ -260,12 +276,29 @@ pub fn every_refusal_is_classified_test() {
     #(decisions.NotSampled, decisions.Final),
     #(decisions.NotSettled, decisions.Final),
     #(decisions.NotConsulting, decisions.Final),
+    #(decisions.UnknownItem("a"), decisions.Final),
+    #(decisions.ReasonGivenTwice("a"), decisions.Final),
+    #(decisions.ReasonMissing("a"), decisions.Final),
+    #(decisions.EndedBefore(ending.DeadlinePassed), decisions.Final),
+    #(
+      decisions.ExpectedOtherwise(Trigger("t", "1"), Subject("company", "x")),
+      decisions.Final,
+    ),
+    #(decisions.BadDeadline, decisions.Final),
+    #(
+      decisions.PolicyDenies(vocabulary.Reason("r", None), rollback),
+      decisions.Final,
+    ),
+    #(decisions.ItemUnjudged("a"), decisions.Final),
+    #(decisions.BadJudgment(bundle.NotInList("a")), decisions.Final),
+    #(decisions.NothingLeft, decisions.Final),
+    #(decisions.ItemHandedOver("a"), decisions.Final),
+    #(decisions.NotHandedOver(w.id), decisions.Final),
     #(tool_refused, decisions.Final),
   ]
   list.each(expected, fn(pair) {
     assert decisions.disposition(pair.0) == pair.1
   })
-  // Twenty-six refusal variants, one of them in three store errors.
-  assert list.length(expected) == 28
-  let assert decisions.ToolRefused(..) = tool_refused
+  // Forty-four refusal variants, one of them in three store errors.
+  assert list.length(expected) == 46
 }
