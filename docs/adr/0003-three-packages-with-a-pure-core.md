@@ -17,5 +17,5 @@
 
 ## Evidence and history
 
-- `/code/gleam-dream/decision-point-lab/FINDINGS-2.md`, "The answer" point 1 and "The recommended shape, revised". The pure half compiling for JavaScript was checked by building in round two; the core now runs one scenario there (`scripts/check_javascript.sh`).
+- `/code/gleam-dream/decision-point-lab/FINDINGS-2.md`, "The answer" point 1 and "The recommended shape, revised". The pure half compiling for JavaScript was checked by building in round two; `scripts/test.sh` now runs `examples/usage` there.
 - Owner decision 2 of the build brief, 2026-11-15.
