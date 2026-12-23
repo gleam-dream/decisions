@@ -243,9 +243,7 @@ pub fn bundle_point(
   name: String,
   of codec: Codec(o),
 ) -> Point(Bundle(o), Bundled) {
-  let names = fn(list: Bundle(o)) {
-    list.map(bundle.items(list), fn(one) { vocabulary.item_name(one.0) })
-  }
+  let names = fn(list: Bundle(o)) { bundle.names(bundle.items(list)) }
   let without = fn(list: Bundle(o), left_out: List(String)) {
     bundle.items(list)
     |> list.filter(fn(one) {
@@ -281,9 +279,8 @@ pub fn item_fact(
 ) -> Point(Bundle(o), Bundled) {
   let name = fact.name(key)
   let compute = fn(list: Bundle(o), item: String) {
-    bundle.items(list)
-    |> list.find(fn(one) { vocabulary.item_name(one.0) == item })
-    |> result.map(fn(one) { fact.wrap(key, from(one.1)) })
+    bundle.named(bundle.items(list), item)
+    |> result.map(fn(command) { fact.wrap(key, from(command)) })
   }
   case point.after_correction {
     KeepsTheAnswer -> point
@@ -924,14 +921,10 @@ pub fn handing_over(
 ) -> Desk(Bundle(o), Bundled, tx) {
   let handing = fn(tx, current: Occurrence(Bundle(o)), name: String, point) {
     let standing = occurrence.standing(current).0
-    case
-      list.find(bundle.items(standing), fn(one) {
-        vocabulary.item_name(one.0) == name
-      })
-    {
+    case bundle.named(bundle.items(standing), name) {
       Error(Nil) ->
         Error(ApplicationFailed("the bundle holds no item " <> name))
-      Ok(#(_, command)) ->
+      Ok(command) ->
         hand(
           tx,
           HandOver(
@@ -3141,7 +3134,7 @@ fn applied(
       }
     })
   let recommended = bundle.items(card.occurrence.recommendation.output)
-  let names = list.map(recommended, fn(one) { vocabulary.item_name(one.0) })
+  let names = bundle.names(recommended)
   let set_aside =
     list.index_fold(recommended, [], fn(set_aside, one, index) {
       case list.contains(denied, vocabulary.item_name(one.0)) {
@@ -3287,24 +3280,21 @@ fn judgment_verdict(
   let verdict = bundle_verdict(shown, final)
   // An item they kept with another command than the card showed is
   // changed: on a pre-approved item that overrides the pre-judgment.
-  let command_in = fn(list: Bundle(o), name: String) {
-    list.find(bundle.items(list), fn(one) {
-      vocabulary.item_name(one.0) == name
-    })
-    |> result.map(fn(one) { one.1 })
-  }
   let judged =
     list.map(bundle.judged_items(judgment), fn(pair) {
       let #(name, kept) = pair
-      entry.JudgedItem(item: name, how: case kept, command_in(shown, name) {
-        False, _ -> entry.Removed
-        True, Ok(was) ->
-          case command_in(final, name) == Ok(was) {
-            True -> entry.Kept
-            False -> entry.Changed
-          }
-        True, Error(Nil) -> entry.Kept
-      })
+      entry.JudgedItem(
+        item: name,
+        how: case kept, bundle.named(bundle.items(shown), name) {
+          False, _ -> entry.Removed
+          True, Ok(was) ->
+            case bundle.named(bundle.items(final), name) == Ok(was) {
+              True -> entry.Kept
+              False -> entry.Changed
+            }
+          True, Error(Nil) -> entry.Kept
+        },
+      )
     })
   let reasons = bundle.reasons(judgment)
   let reasons_checked =
@@ -3352,9 +3342,7 @@ fn judgment_verdict(
           Ok(occurrence.PreJudged(item_policy.PreDeny(_))) -> True
           _ -> False
         }
-        && !list.any(given, fn(pair) {
-          vocabulary.item_name(pair.0) == one.item
-        })
+        && result.is_error(bundle.named(given, one.item))
       })
     case overridden {
       Ok(one) -> Error(ReasonMissing(one.item))
@@ -3481,16 +3469,13 @@ fn bundle_reasons(
   required required: Bool,
 ) -> fn(Occurrence(Bundle(o))) -> Result(List(#(Item, Reason)), Refusal) {
   fn(current) {
-    let named = fn(items) {
-      list.map(bundle.items(items), fn(item) { vocabulary.item_name(item.0) })
-    }
-    let known = list.append(named(shown), named(final))
+    let known = list.append(bundle.items(shown), bundle.items(final))
     use given <- result.try(
       list.try_fold(reasons, [], fn(given, pair) {
         let #(item, reason) = pair
         let name = vocabulary.item_name(item)
         use Nil <- result.try(check(
-          list.contains(known, name),
+          result.is_ok(list.key_find(known, item)),
           UnknownItem(name),
         ))
         use Nil <- result.try(check(
@@ -4402,23 +4387,15 @@ fn return_to(
     }
     |> result.replace_error(NotHandedOver(sent.key)),
   )
-  let name = vocabulary.item_name(item)
   let #(result, items) = case sent.outcome {
     ReturnApproved -> #(entry.DelegateApproved, bundle.items(standing))
     ReturnCorrected(command:, reason:) -> #(
       entry.DelegateCorrected(reason),
-      list.map(bundle.items(standing), fn(one) {
-        case vocabulary.item_name(one.0) == name {
-          True -> #(one.0, command)
-          False -> one
-        }
-      }),
+      list.key_set(bundle.items(standing), item, command),
     )
     ReturnRejected(reason:) -> #(
       entry.DelegateRejected(reason),
-      list.filter(bundle.items(standing), fn(one) {
-        vocabulary.item_name(one.0) != name
-      }),
+      list.filter(bundle.items(standing), fn(one) { one.0 != item }),
     )
     ReturnUnjudged(cause:) -> #(
       entry.DelegateUnjudged(cause),

@@ -260,10 +260,7 @@ fn bundle_score(
     | occurrence.Refused(_), Some(final)
     -> {
       let verified = verified_items(known)
-      let recommended =
-        list.map(bundle.items(known.recommendation.output), fn(item) {
-          vocabulary.item_name(item.0)
-        })
+      let recommended = bundle.names(bundle.items(known.recommendation.output))
       let #(changes, unchecked) =
         bundle.diff(proposed, final)
         |> list.partition(fn(one) {
