@@ -1025,9 +1025,9 @@ pub fn decide(
 }
 
 /// `decide` for any verdict verb of the desk: `give` runs in a transaction
-/// of its own, and a refusal by the gated tool or its guard is kept on the
-/// record in a second one, as `decide` keeps it. It is how a bundle's
-/// verdict is given:
+/// of its own, and a refusal by the gated tool or its guard, or a verdict the
+/// policy denies (`PolicyDenies`), is kept on the record in a second one, as
+/// `decide` keeps it. It is how a bundle's verdict is given:
 ///
 /// ```gleam
 /// decisions_postgres.decide_with(db, desk, fn(tx) {
@@ -1042,7 +1042,8 @@ pub fn decide_with(
 ) -> Result(Occurrence(o), Failure) {
   case refusing(db, give) {
     Ok(decided) -> Ok(decided)
-    Error(decisions.ToolRefused(rollback:, ..) as refusal) ->
+    Error(decisions.ToolRefused(rollback:, ..) as refusal)
+    | Error(decisions.PolicyDenies(rollback:, ..) as refusal) ->
       case transaction(db, decisions.record_refusal(desk, _, rollback)) {
         Ok(_) -> Error(Refused(refusal:))
         Error(failure) ->

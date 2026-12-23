@@ -55,6 +55,15 @@ can be 0 and call the function without one:
 
 # After decisions 0.8.0
 
+- `decisions_postgres.decide_with` keeps a verdict the policy denies
+  (`PolicyDenies`) on the record, as it keeps one the gated tool refused.
+  Before, the attempt was lost and nobody was told. Two things are new to a
+  caller: the record gains a `verdict_refused` entry whose `denied_by` names
+  the policy version, and a denied verdict whose entry could not be written
+  is answered `RefusedUnrecorded` in place of `Refused`. Code that calls
+  `record_refusal` itself after such a denial can stop; a second call
+  appends nothing.
+
 - `decisions.Unreadable` says why a stored entry does not decode, as in
   `entry handed_over at 1: $["x"]: expected an integer`, where it said only
   that the entry does not decode. The reason reaches refusals, set-aside

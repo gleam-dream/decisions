@@ -26,6 +26,7 @@ import gleam/result
 import gleam/string
 import kit
 import pog
+import support/policies
 
 fn named(name: String) -> vocabulary.Item {
   let assert Ok(item) = vocabulary.item(name:)
@@ -635,4 +636,125 @@ pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
   let assert occurrence.Released(final:, ..) = known.status
   assert final == plan([#("reply", "reply thanks"), #("refund", "refund 80")])
   invariants(env, desk)
+}
+
+fn several() -> fact.Key(Bool) {
+  fact.flag("several")
+}
+
+/// A bundle point whose policy denies every list of more than one item,
+/// and asks finance about the others.
+fn one_item_only(
+  env: kit.Env,
+  name: String,
+) -> Desk(Bundle(String), Bundled, Tx) {
+  let policy =
+    policies.checked(
+      version: 1,
+      rules: [
+        policy.When(
+          policy.is(several(), True),
+          policy.Deny(Reason("one_at_a_time", None)),
+        ),
+      ],
+      otherwise: policy.AnyoneHolding("finance"),
+    )
+  decisions.desk(
+    decisions.bundle_point(name, of: wire.text())
+      |> decisions.fact(several(), fn(output) {
+        list.length(bundle.items(output)) > 1
+      }),
+    drives: fn(_) {
+      Gated(name: "deployer", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+        Ok(Nil)
+      })
+    },
+    under: fn(_) { Ok(policy) },
+    over: decisions_postgres.port(env.store),
+  )
+}
+
+/// The verdict that adds a second item to the list on `card`.
+fn add_an_item(desk, tx, card) {
+  decisions.decide_bundle(
+    desk,
+    tx,
+    card,
+    bundle.whole(
+      decisions.judging(card),
+      final: plan([#("api", "deploy api"), #("web", "deploy web")]),
+      reasons: [#(named("web"), Reason("ships with it", None))],
+    ),
+  )
+}
+
+fn open_by_finance(desk, tx, id: String) {
+  decisions.open(
+    desk,
+    tx,
+    occurrence: kit.key_of(id),
+    by: kit.finance("bia"),
+    latest: fn(ref) { ref.revision },
+  )
+}
+
+/// A verdict the policy denies rolls back, and a second transaction keeps
+/// it on the record, as it keeps one the gated tool refused.
+pub fn a_denied_verdict_is_kept_on_the_record_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let desk = one_item_only(env, kit.tag("denied"))
+  let id = kit.tag("denied")
+  let assert Ok(_) =
+    kit.tx(env, kit.recommend_once(
+      desk,
+      _,
+      key: id,
+      proposal: proposal(plan([#("api", "deploy api")])),
+    ))
+  // The card is opened in one request and decided in another.
+  let assert Ok(ticket) =
+    kit.tx(env, fn(tx) {
+      open_by_finance(desk, tx, id) |> result.map(decisions.ticket)
+    })
+  let refused =
+    decisions_postgres.decide_with(env.pool, desk, fn(tx) {
+      use card <- result.try(decisions.resume(
+        desk,
+        tx,
+        ticket,
+        by: kit.finance("bia"),
+      ))
+      add_an_item(desk, tx, card)
+    })
+  let assert Error(decisions_postgres.Refused(decisions.PolicyDenies(..))) =
+    refused
+  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
+  let assert occurrence.Awaiting(_) = known.status
+  let assert Ok(last) = list.last(known.entries)
+  let assert entry.VerdictRefused(denied_by: Some(1), ..) = last.event
+  invariants(env, desk)
+}
+
+/// When the denied verdict cannot be kept, here because its record rolled
+/// back with it, the caller is told so.
+pub fn a_denied_verdict_that_cannot_be_kept_is_said_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let desk = one_item_only(env, kit.tag("denied"))
+  let id = kit.tag("denied")
+  let assert Error(decisions_postgres.RefusedUnrecorded(
+    refusal: decisions.PolicyDenies(..),
+    ..,
+  )) =
+    decisions_postgres.decide_with(env.pool, desk, fn(tx) {
+      use _ <- result.try(kit.recommend_once(
+        desk,
+        tx,
+        key: id,
+        proposal: proposal(plan([#("api", "deploy api")])),
+      ))
+      use card <- result.try(open_by_finance(desk, tx, id))
+      add_an_item(desk, tx, card)
+    })
 }
