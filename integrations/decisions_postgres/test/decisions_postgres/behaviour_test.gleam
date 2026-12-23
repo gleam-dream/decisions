@@ -279,17 +279,6 @@ fn kinds(known: occurrence.Occurrence(o)) -> List(String) {
   list.map(known.entries, fn(e) { entry.kind(e.event) })
 }
 
-type Offset
-
-@external(erlang, "kit_ffi", "offset_new")
-fn offset_new() -> Offset
-
-@external(erlang, "kit_ffi", "offset_get")
-fn offset_get(offset: Offset) -> Int
-
-@external(erlang, "kit_ffi", "offset_add")
-fn offset_add(offset: Offset, ms: Int) -> Nil
-
 /// The application's port reads a store clock behind the database's,
 /// which Grind delivers by. The hold's job arrives before the hold ends on
 /// the store's clock: the wake-up says when to come back, the worker
@@ -307,12 +296,15 @@ pub fn a_store_clock_behind_the_job_queue_is_waited_for_test() {
       hold: Some(duration.milliseconds(300)),
     )
   let base = decisions_postgres.port(store)
-  let behind = offset_new()
-  offset_add(behind, -600_000)
+  let behind = kit.offset_new()
+  kit.offset_add(behind, -600_000)
   let skewed =
     store.Port(..base, now: fn(tx) {
       base.now(tx)
-      |> result.map(timestamp.add(_, duration.milliseconds(offset_get(behind))))
+      |> result.map(timestamp.add(
+        _,
+        duration.milliseconds(kit.offset_get(behind)),
+      ))
     })
   let desk = kit.desk_over(skewed, spec)
   let rescheduled = process.new_subject()
@@ -342,7 +334,7 @@ pub fn a_store_clock_behind_the_job_queue_is_waited_for_test() {
   assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 0
   // The store's clock catches up; the wake-up, delivered now through the
   // worker's code path, releases it once.
-  offset_add(behind, 600_000)
+  kit.offset_add(behind, 600_000)
   kit.wait_for_store_clock(env, until)
   let assert Ok(1) =
     decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10)

@@ -122,7 +122,7 @@ pub fn a_recommender_killed_mid_transaction_leaves_nothing_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let key = kit.tag("key")
-  let blocked = proposal_with(spec.name, spec.name <> "@block")
+  let blocked = proposal_with(spec.name <> "@block")
   let victim =
     process.spawn_unlinked(fn() {
       kit.tx(env, kit.recommend_once(desk, _, key:, proposal: blocked))
@@ -134,7 +134,7 @@ pub fn a_recommender_killed_mid_transaction_leaves_nothing_test() {
   let assert Error(decisions_postgres.Refused(decisions.UnknownOccurrence)) =
     kit.tx(env, decisions.read(desk, _, occurrence: kit.key_of(key)))
   assert kit.effects_of(env.db, key) == 0
-  let again = proposal_with(spec.name, spec.name <> "@again")
+  let again = proposal_with(spec.name <> "@again")
   let results =
     kit.race(3, 30_000, fn(_) {
       kit.tx(env, kit.recommend_once(desk, _, key:, proposal: again))
@@ -149,8 +149,7 @@ pub fn a_recommender_killed_mid_transaction_leaves_nothing_test() {
   kit.check(env, [desk])
 }
 
-fn proposal_with(point: String, output: String) -> kit.Proposed(String) {
-  let _ = point
+fn proposal_with(output: String) -> kit.Proposed(String) {
   kit.propose(
     trigger: vocabulary.Trigger("test", kit.tag("t")),
     about: kit.ana,

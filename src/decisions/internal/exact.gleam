@@ -30,6 +30,39 @@ pub fn members(raw: Value) -> Result(List(#(String, Value)), String) {
   }
 }
 
+/// Why a `gleam/json` decoder refused a text, written as json_blueprint
+/// writes its own errors, such as `$["seen"]: expected Int, found String`.
+/// It repeats nothing of a text that is not JSON.
+pub fn describe(error: json.DecodeError) -> String {
+  case error {
+    json.UnexpectedEndOfInput -> "invalid JSON: unexpected end of input"
+    json.UnexpectedByte(_) | json.UnexpectedSequence(_) ->
+      "invalid JSON: unexpected character"
+    json.UnableToDecode([decode.DecodeError(expected:, found:, path:), ..]) ->
+      list.fold(path, "$", fn(text, segment) {
+        text <> "[" <> json.to_string(json.string(segment)) <> "]"
+      })
+      <> ": expected "
+      <> expected
+      <> ", found "
+      <> found
+    json.UnableToDecode([]) -> "the value does not decode"
+  }
+}
+
+/// The error of a member's own value, with the member first in its path.
+fn within(name: String, error: json.DecodeError) -> json.DecodeError {
+  case error {
+    json.UnableToDecode(errors) ->
+      json.UnableToDecode(
+        list.map(errors, fn(error) {
+          decode.DecodeError(..error, path: [name, ..error.path])
+        }),
+      )
+    _ -> error
+  }
+}
+
 /// A member that holds no output, read with its `gleam/json` decoder.
 pub fn member(
   members: List(#(String, Value)),
@@ -39,7 +72,7 @@ pub fn member(
   case list.key_find(members, name) {
     Ok(found) ->
       json.parse(value.to_string(found), decoder)
-      |> result.replace_error("\"" <> name <> "\" does not decode")
+      |> result.map_error(fn(error) { describe(within(name, error)) })
     Error(Nil) -> Error("\"" <> name <> "\" is missing")
   }
 }

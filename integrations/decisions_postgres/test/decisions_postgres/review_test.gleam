@@ -13,7 +13,6 @@ import decisions/wire
 import decisions_postgres.{Contended}
 import decisions_postgres/internal/sql
 import decisions_postgres/queue
-import decisions_postgres/telemetry
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -26,30 +25,6 @@ import kit
 import pog
 import sinal
 
-fn watch_aside(
-  point: String,
-) -> #(process.Subject(telemetry.SetAside), sinal.Attachment) {
-  let aside = process.new_subject()
-  let attachment =
-    sinal.observe(telemetry.set_aside(), fn(_, record) {
-      case record.point == point {
-        True -> process.send(aside, record)
-        False -> Nil
-      }
-    })
-  #(aside, attachment)
-}
-
-fn attempts_of(env: kit.Env, worker_id: String) -> Int {
-  kit.scalar(
-    env.db,
-    "SELECT attempt_count FROM \"" <> env.schema <> "\".grind_jobs
-     WHERE worker_id = $1",
-    [pog.text(worker_id)],
-    decode.int,
-  )
-}
-
 /// A follower that raises is an application failure: counted, and the notice
 /// is set aside after the last attempt. Without the catch, the raise crashed
 /// the attempt and Grind held the job uncertain.
@@ -61,7 +36,7 @@ pub fn a_follower_that_raises_is_counted_and_set_aside_test() {
     |> decisions_postgres.with_settlement_attempts(2)
   let desk = kit.desk(store, spec)
   let follower = #(spec.name, fn(_tx, _id) { panic as "the follower broke" })
-  let #(aside, watch) = watch_aside(spec.name)
+  let #(aside, watch) = kit.watch_aside(spec.name)
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
@@ -74,7 +49,7 @@ pub fn a_follower_that_raises_is_counted_and_set_aside_test() {
       kit.jobs(env, "decisions.settlement") |> list.map(fn(j) { j.0 })
       == ["discarded"]
     })
-  assert attempts_of(env, "decisions.settlement") == 2
+  assert kit.attempts_of(env, "decisions.settlement") == 2
 }
 
 /// A notice delivered again and again without an outcome (the store stays
@@ -94,7 +69,7 @@ pub fn a_notice_snoozed_to_its_limit_is_set_aside_test() {
       ),
     )
   })
-  let #(aside, watch) = watch_aside(spec.name)
+  let #(aside, watch) = kit.watch_aside(spec.name)
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
@@ -102,7 +77,7 @@ pub fn a_notice_snoozed_to_its_limit_is_set_aside_test() {
   let _ = sinal.detach(watch)
   assert record.occurrence == decisions.key_to_string(released.id)
   assert string.contains(record.reason, "delivered again 2 times")
-  assert attempts_of(env, "decisions.settlement") <= 1
+  assert kit.attempts_of(env, "decisions.settlement") <= 1
 }
 
 /// A point added to `following` after its occurrences settled has notices
@@ -133,14 +108,7 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
   let followed = decisions_postgres.following(store, spec.name)
   let held_desk = kit.desk(followed, held)
   let follower = #(spec.name, fn(tx, id) {
-    pog.query(
-      "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'swept')",
-    )
-    |> pog.parameter(pog.text("follow:" <> spec.name))
-    |> pog.parameter(pog.text(decisions.key_to_string(id)))
-    |> pog.execute(decisions_postgres.connection(tx))
-    |> result.replace(Nil)
-    |> result.map_error(fn(_) { decisions.ApplicationFailed("insert failed") })
+    kit.record_followed(tx, spec.name, id)
   })
   use env <- kit.run(
     name,
@@ -183,7 +151,7 @@ pub fn sweep_admits_a_job_for_pending_rows_that_have_none_test() {
   assert list.all(settled, fn(id) {
     kit.scalar(
       env.db,
-      "SELECT count(*) FROM test_effects WHERE occurrence = $1 AND key = 'swept'",
+      "SELECT count(*) FROM test_effects WHERE occurrence = $1 AND key = 'followed'",
       [pog.text(decisions.key_to_string(id))],
       decode.int,
     )

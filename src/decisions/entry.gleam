@@ -341,27 +341,30 @@ fn exact_object(
 
 /// The entry back from the store. An error means the text does not decode
 /// with this point's codec: the record belongs to another point, or the
-/// codec changed in a way the stored text does not survive.
+/// codec changed in a way the stored text does not survive. It names the
+/// entry and the cause, as in
+/// `entry handed_over at 1: $["x"]: expected an integer`.
 pub fn from_stored(
   stored: Stored,
   output: Codec(o),
 ) -> Result(Entry(o), String) {
+  let members = fn() {
+    value.parse(stored.event, value.unlimited())
+    |> result.map_error(value.describe_parse_error)
+    |> result.try(exact.members)
+  }
   // An event that holds an output is read in two parts: the member that
   // holds it exactly, from a `Value`, and its other members with their
   // `gleam/json` decoders, which would read the output's numbers as floats.
   let split = fn(name: String, read: fn(Value) -> Result(a, String)) {
-    use raw <- result.try(
-      value.parse(stored.event, value.unlimited())
-      |> result.replace_error("the entry does not parse"),
-    )
-    use members <- result.try(exact.members(raw))
+    use members <- result.try(members())
     use part <- result.map(exact.output_member(members, name, read))
     let others = list.filter(members, fn(member) { member.0 != name })
     #(part, value.to_string(value.Object(others)))
   }
   let rest = fn(text: String, decoder: Decoder(Event(o))) {
     json.parse(text, decoder)
-    |> result.replace_error("the entry does not decode")
+    |> result.map_error(exact.describe)
   }
   let with_verdict = fn(decoder: fn(Verdict(o)) -> Decoder(Event(o))) {
     use #(verdict, others) <- result.try(
@@ -379,23 +382,18 @@ pub fn from_stored(
     "decided" -> with_verdict(decided_decoder)
     // The list as it would be released is kept exactly, and only on the
     // first answer of a bundle with an item policy.
-    "policy_applied" ->
-      case
-        value.parse(stored.event, value.unlimited())
-        |> result.replace_error(Nil)
-        |> result.try(fn(raw) {
-          exact.members(raw) |> result.replace_error(Nil)
-        })
-        |> result.try(list.key_find(_, "standing"))
-      {
+    "policy_applied" -> {
+      use found <- result.try(members())
+      case list.key_find(found, "standing") {
         Ok(_) -> {
           use #(standing, others) <- result.try(
             split("standing", wire.decode(output, _)),
           )
           rest(others, policy_applied_decoder(Some(standing)))
         }
-        _ -> rest(stored.event, policy_applied_decoder(None))
+        Error(Nil) -> rest(stored.event, policy_applied_decoder(None))
       }
+    }
     "handed_over" -> {
       use #(standing, others) <- result.try(
         split("standing", wire.decode(output, _)),
@@ -416,13 +414,14 @@ pub fn from_stored(
     kind -> rest(stored.event, event_decoder(kind))
   }
   |> result.map(Entry(seq: stored.seq, at: stored.at, event: _))
-  |> result.replace_error(
+  |> result.map_error(fn(cause) {
     "entry "
     <> stored.kind
     <> " at "
     <> int.to_string(stored.seq)
-    <> " does not decode with this point's codec",
-  )
+    <> ": "
+    <> cause
+  })
 }
 
 /// The first millisecond of the year 10000: a deadline in a member of its

@@ -1384,7 +1384,8 @@ pub type Refusal {
   NoPolicy(reason: String)
   /// The policy read for this point fails `publishable`.
   Unpublishable(faults: List(Fault))
-  /// The stored record does not decode with this point's codec.
+  /// The stored record does not decode with this point's codec. `reason`
+  /// names the entry and the cause the codec gave.
   Unreadable(reason: String)
   /// The point's codec cannot encode an output to be stored.
   Unencodable(reason: String)

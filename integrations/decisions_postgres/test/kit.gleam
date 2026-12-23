@@ -17,6 +17,7 @@ import decisions/wire
 import decisions_postgres.{
   type Follower, type Pool, type Store, type Tx, type Waker,
 }
+import decisions_postgres/telemetry
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -28,11 +29,13 @@ import gleam/string
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp
 import grind
+import grind/admin
 import grind/queue
 import grind/worker
 import json/blueprint/codec
 import json/blueprint/number.{type Number}
 import pog
+import sinal
 import support/policies
 
 @external(erlang, "kit_ffi", "getenv")
@@ -66,6 +69,19 @@ fn quiet_pool_shutdown() -> Nil
 
 @external(erlang, "kit_ffi", "rescue")
 pub fn rescue(body: fn() -> a) -> Result(a, String)
+
+/// Milliseconds a test moves its store's clock by, shared between
+/// processes.
+pub type Offset
+
+@external(erlang, "kit_ffi", "offset_new")
+pub fn offset_new() -> Offset
+
+@external(erlang, "kit_ffi", "offset_get")
+pub fn offset_get(offset: Offset) -> Int
+
+@external(erlang, "kit_ffi", "offset_add")
+pub fn offset_add(offset: Offset, ms: Int) -> Nil
 
 /// The throwaway cluster's URL. These tests run only through
 /// `scripts/test-postgres.sh`, which sets it; without it they fail rather
@@ -325,6 +341,59 @@ pub fn jobs(env: Env, worker_id: String) -> List(#(String, Int)) {
   returned.rows
 }
 
+/// Claim `job` for a node that never runs it, with its lease already
+/// expired, and let Grind move the attempt to its abandonment outcome.
+pub fn expire_lease(env: Env, job: Int) -> Nil {
+  let schema = "\"" <> env.schema <> "\""
+  let assert Ok(pog.Returned(count: 1, ..)) =
+    pog.query("UPDATE " <> schema <> ".grind_jobs
+       SET state = 'executing',
+           attempt_id = nextval('" <> schema <> ".grind_attempts_id_seq'),
+           attempt_epoch = attempt_epoch + 1,
+           attempt_owner = 'a node that died',
+           lease_expires_at = clock_timestamp() - interval '1 millisecond',
+           attempt_count = attempt_count + 1,
+           delivery_count = delivery_count + 1
+       WHERE id = $1 AND state IN ('queued', 'scheduled', 'retryable')")
+    |> pog.parameter(pog.int(job))
+    |> pog.execute(env.db)
+  let assert Ok(_) = admin.quarantine_expired(env.jobs, limit: 100)
+  Nil
+}
+
+/// One settlement try for each due job of the store's queue.
+pub fn settle_due(env: Env) -> Nil {
+  let assert Ok(_) =
+    admin.settle_due(
+      env.jobs,
+      queue: decisions_postgres.default_queue,
+      limit: 100,
+    )
+  Nil
+}
+
+/// The counted attempts of a worker's one job.
+pub fn attempts_of(env: Env, worker_id: String) -> Int {
+  scalar(env.db, "SELECT attempt_count FROM \"" <> env.schema <> "\".grind_jobs
+     WHERE worker_id = $1", [pog.text(worker_id)], decode.int)
+}
+
+/// Every `set_aside` event about `point`, sent to the returned subject
+/// until the attachment is detached.
+pub fn watch_aside(
+  point: String,
+) -> #(process.Subject(telemetry.SetAside), sinal.Attachment) {
+  let aside = process.new_subject()
+  let attachment =
+    sinal.observe(telemetry.set_aside(), fn(_, record) {
+      case record.point == point {
+        True -> process.send(aside, record)
+        False -> Nil
+      }
+    })
+  #(aside, attachment)
+}
+
 pub fn stop(env: Env) -> Nil {
   let _ = grind.stop(env.jobs)
   Nil
@@ -520,6 +589,23 @@ pub fn own_act(
   )
 }
 
+/// What a follower does in most tests: one row in `test_effects`, filed
+/// under `"follow:" <> point`, beside the released tool's own.
+pub fn record_followed(
+  tx: Tx,
+  point: String,
+  id: decisions.Key,
+) -> Result(Nil, decisions.HandlerFailure) {
+  pog.query(
+    "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'followed')",
+  )
+  |> pog.parameter(pog.text("follow:" <> point))
+  |> pog.parameter(pog.text(decisions.key_to_string(id)))
+  |> pog.execute(decisions_postgres.connection(tx))
+  |> result.replace(Nil)
+  |> result.map_error(fn(_) { decisions.ApplicationFailed("insert failed") })
+}
+
 /// How many effect rows a point's tool wrote.
 pub fn effects(db: pog.Connection, point: String) -> Int {
   let assert Ok(pog.Returned(rows: [count], ..)) =
@@ -672,6 +758,40 @@ pub fn finished_jobs(env: Env, worker_id: String) -> List(#(String, Int)) {
   jobs(env, worker_id)
 }
 
+/// Hold the row `id` of `table` locked for `seconds` in one statement on
+/// the pool (a `pog.transaction` would itself lose its connection after
+/// 5 s), and return once the holder is seen sleeping with the lock.
+pub fn hold_row(
+  env: Env,
+  table: String,
+  id: pog.Value,
+  seconds seconds: Int,
+) -> Nil {
+  let tag = tag("hold")
+  process.spawn_unlinked(fn() {
+    let _ =
+      pog.query("SELECT pg_sleep($2)::text /* " <> tag <> " */ FROM (
+           SELECT 1 FROM " <> table <> " WHERE id = $1 FOR UPDATE) AS l")
+      |> pog.parameter(id)
+      |> pog.parameter(pog.int(seconds))
+      |> pog.timeout({ seconds + 5 } * 1000)
+      |> pog.execute(env.db)
+    Nil
+  })
+  let assert True =
+    eventually(5000, fn() {
+      scalar(
+        env.db,
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE wait_event = 'PgSleep' AND query LIKE $1",
+        [pog.text("%" <> tag <> "%")],
+        decode.int,
+      )
+      == 1
+    })
+  Nil
+}
+
 /// One scalar from a query.
 pub fn scalar(
   db: pog.Connection,
@@ -718,6 +838,20 @@ pub fn own(
   decisions_postgres.transaction_with(env.pool, fn(tx) {
     body(tx) |> result.map_error(decisions_postgres.Own)
   })
+}
+
+/// `own` with every failure as text, as `decisions/conformance` wants its
+/// adapter's transaction.
+pub fn own_as_text(
+  env: Env,
+  body: fn(Tx) -> Result(a, String),
+) -> Result(a, String) {
+  case own(env, body) {
+    Ok(value) -> Ok(value)
+    Error(decisions_postgres.OwnFailed(reason)) -> Error(reason)
+    Error(decisions_postgres.LibraryFailed(failure)) ->
+      Error(decisions_postgres.describe(failure))
+  }
 }
 
 /// `decisions.expect`, due within a day; nothing is decided by it.
