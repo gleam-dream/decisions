@@ -140,8 +140,7 @@ pub opaque type Store {
     owner: Subject(Message),
     pid: Pid,
     tables: owner.Tables,
-    lock_timeout: Int,
-    backoff: Int,
+    settings: owner.Settings,
   )
 }
 
@@ -259,14 +258,8 @@ pub fn named(name: Name) -> Result(Store, OwnerError) {
     process.named(name.name) |> result.replace_error(StoreStopped),
   )
   let subject = process.named_subject(name.name)
-  use #(tables, settings) <- result.try(ask_owner(
-    subject,
-    pid,
-    owner.Describe,
-    5000,
-  ))
-  let #(lock_timeout, backoff) = settings
-  Ok(Store(owner: subject, pid:, tables:, lock_timeout:, backoff:))
+  use #(tables, settings) <- result.try(ask_owner(subject, pid, owner.Describe))
+  Ok(Store(owner: subject, pid:, tables:, settings:))
 }
 
 fn start_loaded(
@@ -286,33 +279,23 @@ fn start_loaded(
       _, _ -> Nil
     }
   }
-  let lock_timeout = port_types.lock_timeout_milliseconds(config.lock_timeout)
-  let backoff = int.max(1, duration.to_milliseconds(config.retry_backoff))
-  use started <- result.map(owner.start(
-    capacity,
-    name,
-    #(lock_timeout, backoff),
-    load,
-  ))
+  let settings =
+    owner.Settings(
+      lock_timeout: port_types.lock_timeout_milliseconds(config.lock_timeout),
+      backoff: int.max(1, duration.to_milliseconds(config.retry_backoff)),
+    )
+  use started <- result.map(owner.start(capacity, name, settings, load))
   let #(subject, tables) = started.data
-  Store(owner: subject, pid: started.pid, tables:, lock_timeout:, backoff:)
+  Store(owner: subject, pid: started.pid, tables:, settings:)
 }
 
-/// When a job that has failed `attempts` times is due again.
+/// When a job that has failed `attempts` times is due again: the backoff
+/// doubles after each failure, up to 64 times it.
 fn later(store: Store, attempts: Int) -> Int {
-  let factor = case attempts {
-    a if a <= 1 -> 1
-    a if a >= 7 -> 64
-    a -> pow2(a - 1)
-  }
-  wire.milliseconds(now(store)) + store.backoff * factor
-}
-
-fn pow2(n: Int) -> Int {
-  case n <= 0 {
-    True -> 1
-    False -> 2 * pow2(n - 1)
-  }
+  let doublings = int.clamp(attempts - 1, min: 0, max: 6)
+  wire.milliseconds(now(store))
+  + store.settings.backoff
+  * int.bitwise_shift_left(1, doublings)
 }
 
 /// Stop the store. Everything in it is lost, and a transaction in
@@ -378,12 +361,16 @@ pub fn transaction(store: Store, body: fn(Tx) -> Result(a, e)) -> Result(a, e) {
 }
 
 fn begin(store: Store) -> Open {
-  case ask(store, owner.Begin(process.self(), _), 5000) {
+  case ask(store, owner.Begin(process.self(), _)) {
     Ok(id) -> Open(id:, buffer: rows.new_buffer())
     Error(StoreStopped) | Error(NoSubscriber) ->
       panic as "decisions_otp/store: the store has stopped"
-    Error(NoAnswerWithin(_)) ->
-      panic as "decisions_otp/store: the owner did not answer within 5000 ms; no transaction was begun"
+    Error(NoAnswerWithin(milliseconds:)) ->
+      panic as {
+        "decisions_otp/store: the owner did not answer within "
+        <> int.to_string(milliseconds)
+        <> " ms; no transaction was begun"
+      }
   }
 }
 
@@ -444,46 +431,31 @@ fn changes(store: Store, open: Open) -> List(Change) {
 fn ask(
   store: Store,
   make: fn(Subject(reply)) -> Message,
-  timeout: Int,
 ) -> Result(reply, OwnerError) {
-  ask_owner(store.owner, store.pid, make, timeout)
+  ask_owner(store.owner, store.pid, make)
 }
 
 fn ask_owner(
-  owner: Subject(Message),
+  subject: Subject(Message),
   pid: Pid,
   make: fn(Subject(reply)) -> Message,
-  timeout: Int,
 ) -> Result(reply, OwnerError) {
-  let reply = process.new_subject()
-  let monitor = process.monitor(pid)
-  process.send(owner, make(reply))
-  let answer =
-    process.new_selector()
-    |> process.select_map(reply, Ok)
-    |> process.select_specific_monitor(monitor, fn(_) { Error(StoreStopped) })
-    |> process.selector_receive(timeout)
-  process.demonitor_process(monitor)
-  case answer {
-    Ok(outcome) -> outcome
-    Error(Nil) -> Error(NoAnswerWithin(timeout))
-  }
+  owner.request(subject, pid, make, Some(owner.reply_timeout))
+  |> result.map_error(fn(error) {
+    case error {
+      owner.Stopped -> StoreStopped
+      owner.NotWithin(milliseconds:) -> NoAnswerWithin(milliseconds:)
+    }
+  })
 }
 
+/// `Error(Nil)` when the owner stopped before it replied.
 fn ask_forever(
   store: Store,
   make: fn(Subject(reply)) -> Message,
 ) -> Result(reply, Nil) {
-  let reply = process.new_subject()
-  let monitor = process.monitor(store.pid)
-  process.send(store.owner, make(reply))
-  let answer =
-    process.new_selector()
-    |> process.select_map(reply, Ok)
-    |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-    |> process.selector_receive_forever
-  process.demonitor_process(monitor)
-  answer
+  owner.request(store.owner, store.pid, make, None)
+  |> result.replace_error(Nil)
 }
 
 /// Run `body` with the transaction's store and buffer.
@@ -540,12 +512,14 @@ fn scan_kind(store: Store, buffer: Buffer, probe: Key) -> List(#(Key, Row)) {
   stable(store, fn() { rows.scan_kind(store.tables.rows, buffer, probe) })
 }
 
-fn scan_limit(
+/// The first `limit` rows of `scan`; every one when `limit` is 0.
+fn scan_page(
   store: Store,
   buffer: Buffer,
   probe: Key,
   limit: Int,
 ) -> List(#(Key, Row)) {
+  use <- bool.lazy_guard(limit <= 0, fn() { scan(store, buffer, probe) })
   stable(store, fn() {
     rows.scan_limit(store.tables.rows, buffer, probe, limit)
   })
@@ -589,7 +563,9 @@ fn take(store: Store, open: Open, lock: Lock) -> Result(Nil, StoreError) {
         process.new_selector()
         |> process.select_map(reply, Answered)
         |> process.select_specific_monitor(monitor, fn(_) { OwnerStopped })
-      let answer = case process.selector_receive(selector, store.lock_timeout) {
+      let answer = case
+        process.selector_receive(selector, store.settings.lock_timeout)
+      {
         Ok(answer) -> answer
         // Too long: withdraw the request. The owner answers the
         // withdrawal exactly once, on a subject of its own, and after any
@@ -620,7 +596,7 @@ fn take(store: Store, open: Open, lock: Lock) -> Result(Nil, StoreError) {
         Answered(owner.Withdrawn) ->
           Error(Contended(
             "lock wait longer than "
-            <> int.to_string(store.lock_timeout)
+            <> int.to_string(store.settings.lock_timeout)
             <> " ms",
           ))
         OwnerStopped -> Error(Unavailable("the store has stopped"))
@@ -838,6 +814,13 @@ fn queue_probe(set: String) -> Key {
   QueueKey(set, #(DueAt(0), 0, ""))
 }
 
+fn head_in(store: Store, open: Open, id: String) -> Option(Head) {
+  case rows.read(store.tables.rows, open.buffer, HeadKey(id, 0)) {
+    Ok(HeadRow(head:, ..)) -> Some(head)
+    _ -> None
+  }
+}
+
 fn heads_in(store: Store, open: Open) -> List(#(String, Head)) {
   scan_kind(store, open.buffer, HeadKey("", 0))
   |> list.filter_map(head_pair)
@@ -920,16 +903,7 @@ pub fn inspection() -> Inspection(Tx) {
     },
     head: fn(tx, id) {
       use store, open <- within(tx)
-      case
-        rows.read(
-          store.tables.rows,
-          open.buffer,
-          HeadKey(keys.to_string(id), 0),
-        )
-      {
-        Ok(HeadRow(head:, ..)) -> Ok(Some(head))
-        _ -> Ok(None)
-      }
+      Ok(head_in(store, open, keys.to_string(id)))
     },
     wakes: fn(tx) { Ok(within(tx, wakes_in)) },
     notices: fn(tx) { Ok(within(tx, notices_in)) },
@@ -970,13 +944,7 @@ pub fn entries(store: Store, id: keys.Key) -> List(Stored) {
 /// moment later. A verb reads the record again under its lock, and no verb
 /// takes a head, so a decision is never made on what this returned.
 pub fn head(store: Store, id: keys.Key) -> Option(Head) {
-  reading(store, fn(store, open) {
-    let row = HeadKey(keys.to_string(id), 0)
-    case rows.read(store.tables.rows, open.buffer, row) {
-      Ok(HeadRow(head:, ..)) -> Some(head)
-      _ -> None
-    }
-  })
+  reading(store, fn(store, open) { head_in(store, open, keys.to_string(id)) })
 }
 
 /// Every committed record's head, by id.
@@ -1004,17 +972,16 @@ fn indexed(
   set: String,
   limit: Int,
 ) -> List(#(QueueOrder, String)) {
-  let probe = queue_probe(set)
-  case limit > 0 {
-    True -> scan_limit(store, open.buffer, probe, limit)
-    False -> scan(store, open.buffer, probe)
+  scan_page(store, open.buffer, queue_probe(set), limit)
+  |> list.filter_map(queued)
+}
+
+/// The place and the id a queue's row holds.
+fn queued(pair: #(Key, Row)) -> Result(#(QueueOrder, String), Nil) {
+  case pair.0 {
+    QueueKey(order:, ..) -> Ok(#(order, order.2))
+    _ -> Error(Nil)
   }
-  |> list.filter_map(fn(pair) {
-    case pair.0 {
-      QueueKey(order:, ..) -> Ok(#(order, order.2))
-      _ -> Error(Nil)
-    }
-  })
 }
 
 /// The occurrences a validator may decide, in queue order: waiting for a
@@ -1051,7 +1018,7 @@ pub fn queue_page_for(
         |> list.sort(fn(a, b) { compare_order(a.0, b.0) })
         |> list.map(fn(entry) { entry.1 })
         |> list.unique
-        |> take_allowed(store, open, validator, limit, [])
+        |> list.filter(allowed(store, open, validator, _))
     }
   })
   |> list.map(stored_key)
@@ -1071,16 +1038,9 @@ fn fill(store: Store, stream: Stream, chunk: Int) -> Stream {
   case stream.ahead, stream.done {
     [], False -> {
       let found = range(store, queue_probe(stream.set), stream.last, chunk)
-      let ahead =
-        list.filter_map(found, fn(pair) {
-          case pair.0 {
-            QueueKey(order:, ..) -> Ok(#(order, order.2))
-            _ -> Error(Nil)
-          }
-        })
       Stream(
         ..stream,
-        ahead:,
+        ahead: list.filter_map(found, queued),
         last: case list.last(found) {
           Ok(#(key, _)) -> Some(key)
           Error(Nil) -> stream.last
@@ -1146,37 +1106,11 @@ fn merge(
 }
 
 fn allowed(store: Store, open: Open, validator: Validator, id: String) -> Bool {
-  case rows.read(store.tables.rows, open.buffer, HeadKey(id, 0)) {
-    Ok(HeadRow(head:, ..)) ->
+  case head_in(store, open, id) {
+    Some(head) ->
       !list.contains(head.approved, validator.subject)
       && !list.contains(head.may_not_decide, validator.subject)
-    _ -> False
-  }
-}
-
-fn take_allowed(
-  ids: List(String),
-  store: Store,
-  open: Open,
-  validator: Validator,
-  limit: Int,
-  so_far: List(String),
-) -> List(String) {
-  case ids, limit > 0 && list.length(so_far) >= limit {
-    [], _ | _, True -> list.reverse(so_far)
-    [id, ..rest], False -> {
-      take_allowed(
-        rest,
-        store,
-        open,
-        validator,
-        limit,
-        case allowed(store, open, validator, id) {
-          True -> [id, ..so_far]
-          False -> so_far
-        },
-      )
-    }
+    None -> False
   }
 }
 
@@ -1202,12 +1136,7 @@ fn compare_order(a: QueueOrder, b: QueueOrder) -> order.Order {
 pub fn review_queue(store: Store) -> List(keys.Key) {
   reading(store, fn(store, open) {
     scan_kind(store, open.buffer, ReviewKey("", ""))
-    |> list.filter_map(fn(pair) {
-      case pair.0 {
-        ReviewKey(id:, ..) -> Ok(id)
-        _ -> Error(Nil)
-      }
-    })
+    |> list.filter_map(to_review)
   })
   |> list.map(stored_key)
 }
@@ -1220,19 +1149,18 @@ pub fn review_queue_of(
   limit: Int,
 ) -> List(keys.Key) {
   reading(store, fn(store, open) {
-    let probe = ReviewKey(point, "")
-    case limit > 0 {
-      True -> scan_limit(store, open.buffer, probe, limit)
-      False -> scan(store, open.buffer, probe)
-    }
-    |> list.filter_map(fn(pair) {
-      case pair.0 {
-        ReviewKey(id:, ..) -> Ok(id)
-        _ -> Error(Nil)
-      }
-    })
+    scan_page(store, open.buffer, ReviewKey(point, ""), limit)
+    |> list.filter_map(to_review)
   })
   |> list.map(stored_key)
+}
+
+/// The id a review queue's row holds.
+fn to_review(pair: #(Key, Row)) -> Result(String, Nil) {
+  case pair.0 {
+    ReviewKey(id:, ..) -> Ok(id)
+    _ -> Error(Nil)
+  }
 }
 
 /// One page of occurrence ids, and where the next page starts.
@@ -1523,12 +1451,7 @@ pub fn count(tx: Tx, table: String) -> Int {
 /// The store's clock: the system clock plus whatever `advance` added. It
 /// is shared by every process using the store.
 pub fn now(store: Store) -> Timestamp {
-  let counters = store.tables.counters
-  let base = case rows.peek(counters, "clock_stopped") {
-    0 -> rows.system_ms()
-    _ -> 0
-  }
-  wire.from_milliseconds(base + rows.peek(counters, "clock_offset"))
+  wire.from_milliseconds(rows.clock_ms(store.tables.counters))
 }
 
 /// Move the store's clock forward, as time passing would.
@@ -1560,7 +1483,7 @@ pub fn subscribe(
   to topic: Topic,
   hints subscriber: Subject(Hint),
 ) -> Result(Subscription, OwnerError) {
-  case ask(store, owner.Subscribe(topic, subscriber, _), 5000) {
+  case ask(store, owner.Subscribe(topic, subscriber, _)) {
     Ok(Ok(id)) -> Ok(Subscription(id))
     Ok(Error(Nil)) -> Error(NoSubscriber)
     Error(error) -> Error(error)
@@ -1703,11 +1626,17 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
     },
     failed: fn(tx, job, _reason) {
       use store, open <- within(tx)
-      failed(store, open, job)
+      put_back(store, open, job, fn(attempts) {
+        #(attempts + 1, later(store, attempts + 1))
+      })
+      |> result.map(option.unwrap(_, 0))
     },
     postpone: fn(tx, job, failures) {
       use store, open <- within(tx)
-      postpone(store, open, job, failures)
+      // The backoff starts now, not once the job's lock is taken.
+      let until = later(store, failures)
+      put_back(store, open, job, fn(attempts) { #(attempts, until) })
+      |> result.map(option.is_some)
     },
     set_aside: fn(tx, job, reason) {
       use store, open <- within(tx)
@@ -1775,47 +1704,44 @@ fn wake_at_key(key: Key, row: Row) -> Result(Key, Nil) {
   }
 }
 
-fn failed(store: Store, open: Open, job: Job) -> Result(Int, StoreError) {
+/// Put a job back in its queue, under its lock. `next` is given how many
+/// attempts have failed and answers how many to keep and when the job is
+/// due again. The attempts kept, `None` when the job is gone.
+fn put_back(
+  store: Store,
+  open: Open,
+  job: Job,
+  next: fn(Int) -> #(Int, Int),
+) -> Result(Option(Int), StoreError) {
   case job {
     WakeJob(wake:) -> {
       use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
       let key = wake_key(wake)
       case rows.read(store.tables.rows, open.buffer, key) {
         Ok(WakeRow(attempts:, ..)) -> {
-          put_wake(
-            store,
-            open,
-            key,
-            WakeRow(attempts + 1, later(store, attempts + 1)),
-          )
-          Ok(attempts + 1)
+          let #(attempts, not_before) = next(attempts)
+          put_wake(store, open, key, WakeRow(attempts:, not_before:))
+          Ok(Some(attempts))
         }
-        _ -> Ok(0)
+        _ -> Ok(None)
       }
     }
     NoticeJob(pending:) -> {
       use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
-      case rows.read(store.tables.rows, open.buffer, NoticeKey(pending.id, 0)) {
+      let key = NoticeKey(pending.id, 0)
+      case rows.read(store.tables.rows, open.buffer, key) {
         Ok(NoticeRow(attempts:, ..) as row) -> {
-          rows.put(
-            open.buffer,
-            NoticeKey(pending.id, 0),
-            NoticeRow(..row, attempts: attempts + 1),
-          )
-          case
-            rows.read(store.tables.rows, open.buffer, PendingKey(pending.id, 0))
-          {
-            Ok(_) ->
-              rows.put(
-                open.buffer,
-                PendingKey(pending.id, 0),
-                PendingRow(later(store, attempts + 1)),
-              )
+          let #(attempts, not_before) = next(attempts)
+          rows.put(open.buffer, key, NoticeRow(..row, attempts:))
+          // A notice already delivered stays delivered.
+          let waiting = PendingKey(pending.id, 0)
+          case rows.read(store.tables.rows, open.buffer, waiting) {
+            Ok(_) -> rows.put(open.buffer, waiting, PendingRow(not_before:))
             Error(Nil) -> Nil
           }
-          Ok(attempts + 1)
+          Ok(Some(attempts))
         }
-        _ -> Ok(0)
+        _ -> Ok(None)
       }
     }
     TriggerJob(submitted:) -> {
@@ -1823,73 +1749,11 @@ fn failed(store: Store, open: Open, job: Job) -> Result(Int, StoreError) {
       let key = TriggerKey(submitted.id, 0)
       case rows.read(store.tables.rows, open.buffer, key) {
         Ok(TriggerRow(attempts:, ..) as row) -> {
-          rows.put(
-            open.buffer,
-            key,
-            TriggerRow(
-              ..row,
-              attempts: attempts + 1,
-              not_before: later(store, attempts + 1),
-            ),
-          )
-          Ok(attempts + 1)
+          let #(attempts, not_before) = next(attempts)
+          rows.put(open.buffer, key, TriggerRow(..row, attempts:, not_before:))
+          Ok(Some(attempts))
         }
-        _ -> Ok(0)
-      }
-    }
-  }
-}
-
-/// Postpone a job as `failed` does after `failures` failures, without
-/// counting one.
-fn postpone(
-  store: Store,
-  open: Open,
-  job: Job,
-  failures: Int,
-) -> Result(Bool, StoreError) {
-  let until = later(store, failures)
-  case job {
-    WakeJob(wake:) -> {
-      use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
-      let key = wake_key(wake)
-      case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(WakeRow(attempts:, ..)) -> {
-          put_wake(store, open, key, WakeRow(attempts, until))
-          Ok(True)
-        }
-        _ -> Ok(False)
-      }
-    }
-    NoticeJob(pending:) -> {
-      use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
-      case rows.read(store.tables.rows, open.buffer, NoticeKey(pending.id, 0)) {
-        Ok(NoticeRow(..)) -> {
-          case
-            rows.read(store.tables.rows, open.buffer, PendingKey(pending.id, 0))
-          {
-            Ok(_) ->
-              rows.put(
-                open.buffer,
-                PendingKey(pending.id, 0),
-                PendingRow(until),
-              )
-            Error(Nil) -> Nil
-          }
-          Ok(True)
-        }
-        _ -> Ok(False)
-      }
-    }
-    TriggerJob(submitted:) -> {
-      use Nil <- result.try(take(store, open, rows.TriggerLock(submitted.id)))
-      let key = TriggerKey(submitted.id, 0)
-      case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(TriggerRow(..) as row) -> {
-          rows.put(open.buffer, key, TriggerRow(..row, not_before: until))
-          Ok(True)
-        }
-        _ -> Ok(False)
+        _ -> Ok(None)
       }
     }
   }

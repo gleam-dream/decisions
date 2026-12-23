@@ -56,9 +56,8 @@ pub type Message {
   )
   Unsubscribe(id: Int)
   Exited(process.Down)
-  /// The tables and the settings `#(lock_timeout, backoff)`,
-  /// for a handle taken by name.
-  Describe(reply: Subject(#(Tables, #(Int, Int))))
+  /// The tables and the settings, for a handle taken by name.
+  Describe(reply: Subject(#(Tables, Settings)))
   /// Tell subscribers that missed hints, once their mailboxes have room.
   Flush
   /// Run a read between two commits, for a reader that could not find
@@ -69,6 +68,55 @@ pub type Message {
   /// and its caller learns that its outcome is unknown.
   Snapshot(reply: Subject(#(List(#(rows.Key, rows.Row)), List(#(String, Int)))))
   Stop
+}
+
+/// What every handle of the store needs to know of its configuration, in
+/// milliseconds. The owner only keeps it, for `Describe`.
+pub type Settings {
+  Settings(
+    /// How long a transaction waits for a lock.
+    lock_timeout: Int,
+    /// How long a job waits after its first failure.
+    backoff: Int,
+  )
+}
+
+/// How many milliseconds a request waits for its reply, unless it must
+/// wait for as long as it takes.
+pub const reply_timeout = 5000
+
+/// Why a request got no reply.
+pub type NoReply {
+  /// The process is not running, or stopped before it replied.
+  Stopped
+  /// It is running and did not reply within this many milliseconds.
+  NotWithin(milliseconds: Int)
+}
+
+/// Send a request to the process `pid`, which owns `subject`, and wait for
+/// its reply or its end: at most `timeout` milliseconds, or for as long as
+/// it takes when `None`.
+pub fn request(
+  subject: Subject(message),
+  pid: Pid,
+  make: fn(Subject(reply)) -> message,
+  timeout: Option(Int),
+) -> Result(reply, NoReply) {
+  let reply = process.new_subject()
+  let monitor = process.monitor(pid)
+  process.send(subject, make(reply))
+  let selector =
+    process.new_selector()
+    |> process.select_map(reply, Ok)
+    |> process.select_specific_monitor(monitor, fn(_) { Error(Stopped) })
+  let answer = case timeout {
+    Some(timeout) ->
+      process.selector_receive(selector, timeout)
+      |> result.unwrap(Error(NotWithin(timeout)))
+    None -> process.selector_receive_forever(selector)
+  }
+  process.demonitor_process(monitor)
+  answer
 }
 
 /// The tables the owner creates and owns.
@@ -105,7 +153,7 @@ type State {
     queues: Dict(Lock, List(Int)),
     subscribers: Dict(Int, Subscriber),
     by_topic: Dict(Topic, List(Int)),
-    settings: #(Int, Int),
+    settings: Settings,
     self: Subject(Message),
     /// Whether a `Flush` is on its way.
     flushing: Bool,
@@ -118,7 +166,7 @@ type State {
 pub fn start(
   capacity: Int,
   name: Option(process.Name(Message)),
-  settings: #(Int, Int),
+  settings: Settings,
   load: fn(Tables) -> Nil,
 ) -> Result(actor.Started(#(Subject(Message), Tables)), actor.StartError) {
   let builder =
