@@ -322,6 +322,55 @@ pub fn the_runtime_reports_through_sinal_test() {
   assert reason == "no model today"
 }
 
+/// A failure for a trigger another delivery already finished counts nothing:
+/// the job is gone, so it is neither set aside nor reported, even by a
+/// runtime that allows no failed attempt.
+pub fn a_failure_of_a_job_already_gone_is_not_set_aside_test() {
+  let s = lab.start()
+  let jobs = store.backlog(s)
+  let reported = process.new_subject()
+  let report = fn(_, metadata) { process.send(reported, metadata) }
+  let attachments = [
+    sinal.observe(telemetry.job_set_aside(), report),
+    sinal.observe(telemetry.job_failed(), report),
+  ]
+  let worked = process.new_subject()
+  let gone = lab.key_of("gone")
+  let assert Ok(Nil) =
+    store.transaction(s, fn(tx) {
+      use Nil <- result.try(jobs.submit(tx, gone, ""))
+      jobs.submit(tx, lab.key_of("next"), "")
+    })
+  let tree =
+    lab.start_runtime(
+      runtime.Config(
+        ..runtime.config(jobs, points: [], work: fn(submitted) {
+          case submitted.key == gone {
+            // Another delivery finishes the trigger while this one works it.
+            True -> {
+              let assert Ok(True) =
+                store.transaction(s, jobs.finish_trigger(_, submitted))
+              Error(decisions.ApplicationFailed("no model today"))
+            }
+            False -> {
+              process.send(worked, Nil)
+              Ok(runtime.Done)
+            }
+          }
+        }),
+        workers: 1,
+        attempts: 0,
+      )
+      |> lab.quick,
+    )
+  // The one worker takes the next trigger once it is done with the first.
+  let assert Ok(Nil) = process.receive(worked, 5000)
+  lab.stop_runtime(tree)
+  list.each(attachments, sinal.detach)
+  assert jobs.aside() == Ok([])
+  assert process.receive(reported, 0) == Error(Nil)
+}
+
 /// A transient store failure is delivered again without counting toward
 /// setting the job aside: five contended reads, three attempts allowed,
 /// and the settlement is still delivered.
