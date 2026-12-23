@@ -109,26 +109,16 @@ pub opaque type Surface {
 /// keeps for a name.
 pub const max_surface_bytes = 255
 
-/// The surface named `name`. An empty name names no surface, so there is
-/// none; a name longer than `max_surface_bytes` is cut to that length on a
-/// character boundary, so an entry that carries it cannot grow without
-/// limit. It never fails: a surface decides nothing, and a name the
-/// application spelled badly must not cost a person their verdict.
+/// The surface named `name`, cut to `max_surface_bytes` on a character
+/// boundary, so an entry that carries it cannot grow without limit. An empty
+/// name names no surface, so there is none, and neither is there one for a
+/// name whose first character alone is longer than that. It never fails: a
+/// surface decides nothing, and a name the application spelled badly must
+/// not cost a person their verdict.
 pub fn surface(name name: String) -> Option(Surface) {
-  case
-    name,
-    bit_array.byte_size(bit_array.from_string(name)) <= max_surface_bytes
-  {
-    "", _ -> None
-    _, True -> Some(Surface(name:))
-    _, False ->
-      Some(
-        Surface(name: first_bytes(
-          string.to_graphemes(name),
-          max_surface_bytes,
-          "",
-        )),
-      )
+  case first_bytes(string.to_graphemes(name), max_surface_bytes, "") {
+    "" -> None
+    name -> Some(Surface(name:))
   }
 }
 

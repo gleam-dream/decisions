@@ -208,6 +208,24 @@ pub fn a_long_surface_is_cut_test() {
   assert name(surface) == Some(string.repeat("x", 255))
 }
 
+/// A name whose first character alone is longer than a surface holds is cut
+/// to nothing, so it names no surface, and the verdict is stored without
+/// one.
+pub fn a_surface_cut_to_nothing_is_no_surface_test() {
+  // One character: an "e" under 200 combining accents, 401 bytes.
+  let long = "e" <> string.repeat("\u{0301}", 200)
+  assert string.length(long) == 1
+  assert name(vocabulary.surface(long)) == None
+  let db = world.new().db
+  let d = desk(ok_tool, asking())
+  let w = propose(db, d, "a")
+  let assert Ok(card) = memory.transaction(db, world.open(d, _, w.id, bia))
+  assert name(decisions.surface(decisions.through(card, long))) == None
+  let assert Ok(decided) =
+    give(db, d, w.id, Some(long), Approve, decisions.decide)
+  assert !string.contains(stored_text(last_decided(decided)), "surface")
+}
+
 /// A stored surface is a name `vocabulary.surface` gives back unchanged:
 /// an empty one and one longer than a surface holds do not decode.
 pub fn a_malformed_stored_surface_does_not_decode_test() {
