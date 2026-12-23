@@ -11,6 +11,7 @@ import decisions/fact
 import decisions/item_policy
 import decisions/occurrence
 import decisions/policy
+import decisions/store
 import decisions/testing
 import decisions/vocabulary.{
   Manifest, Reason, Recommendation, RuleFired, Rules, Trigger,
@@ -125,15 +126,15 @@ fn judge(
 
 fn invariants(env: kit.Env, desk: Desk(Bundle(String), Bundled, Tx)) -> Nil {
   let checked =
-    decisions_postgres.transaction_with(env.pool, fn(tx) {
+    kit.own_as_text(env, fn(tx) {
       testing.check(tx, decisions_postgres.inspection(), [
         testing.audit_record(desk),
       ])
-      |> result.map_error(decisions_postgres.Own)
+      |> result.map_error(string.inspect)
     })
   case checked {
     Ok(_) -> Nil
-    Error(failed) -> panic as string.inspect(failed)
+    Error(failed) -> panic as failed
   }
 }
 
@@ -428,11 +429,11 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
   invariants(env, desk)
 }
 
-fn outcome(result: Result(a, decisions_postgres.Failure)) -> String {
+fn outcome(result: Result(a, decisions.Refusal)) -> String {
   case result {
     Ok(_) -> "committed"
-    Error(decisions_postgres.Contended(_)) -> "contended"
-    Error(failure) -> decisions_postgres.describe(failure)
+    Error(decisions.StoreFailed(store.Contended(_))) -> "contended"
+    Error(refusal) -> decisions.describe(refusal)
   }
 }
 
@@ -545,7 +546,7 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
     }
   }
   // The one that lost is safe to run again: it finds the other's result.
-  let assert Error(decisions_postgres.Refused(_)) = case order.status {
+  let assert Error(refusal) = case order.status {
     occurrence.Rejected(..) ->
       kit.tx(env, fn(tx) {
         use card <- result.try(
@@ -581,6 +582,12 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
         |> result.replace(Nil)
       })
   }
+  // The one that lost was refused; the store did not fail.
+  let store_failed = case refusal {
+    decisions.StoreFailed(_) -> True
+    _ -> False
+  }
+  assert !store_failed
   invariants(env, desk)
 }
 
@@ -797,8 +804,7 @@ pub fn an_event_whose_recall_fails_on_a_statement_is_no_success_test() {
   }
   let out = id <> "/refund/1"
   let before = #(status(id), status(out))
-  let assert Error(decisions_postgres.Refused(decisions.RecallFailed(..))) =
-    happened(failing)
+  let assert Error(decisions.RecallFailed(..)) = happened(failing)
   assert #(status(id), status(out)) == before
   let assert Ok(done) = happened(desk)
   assert list.map(done.expired, fn(known) { known.id }) == [kit.key_of(id)]

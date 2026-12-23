@@ -20,7 +20,7 @@ fn read_with(
   id: String,
   caller_timeout: option.Option(String),
 ) {
-  decisions_postgres.refusing(env.pool, fn(tx) {
+  decisions_postgres.transaction(env.pool, fn(tx) {
     case caller_timeout {
       Some(value) -> {
         let assert Ok(_) =
