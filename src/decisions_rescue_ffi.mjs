@@ -9,3 +9,13 @@ export function rescue(body) {
     return new Error(String(error && error.message ? error.message : error));
   }
 }
+
+// Run body; when it throws, run cleanup and throw the same again.
+export function on_raise(body, cleanup) {
+  try {
+    return body();
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}

@@ -28,7 +28,7 @@
 //// `Contended("lock wait ...")`. Either way nothing was written; the
 //// caller rolls back and may retry. `Unavailable` means the store has
 //// stopped. A
-//// savepoint (`atomically`) that rolls back undoes its writes and keeps
+//// savepoint that rolls back undoes its writes and keeps
 //// its locks until the transaction ends.
 ////
 //// **The owner.** One process owns the tables, grants the locks and
@@ -105,7 +105,7 @@ import decisions/store.{
   Notice, Port, Stored, Unavailable, Wake,
 } as port_types
 import decisions/vocabulary.{
-  type Ref, type Stop, type Subject as About, type Trigger, type Validator,
+  type Ref, type Subject as About, type Trigger, type Validator,
 }
 import decisions/wire
 import decisions_otp/backlog.{
@@ -623,7 +623,7 @@ pub fn port() -> Port(Tx) {
     settled: fn(tx, point, occurrence) {
       settled(tx, point, keys.to_string(occurrence))
     },
-    atomically: atomically,
+    savepoint:,
     now: fn(tx: Tx) { Ok(now(tx.store)) },
     new_id: fn(_) { new_id() },
   )
@@ -869,25 +869,15 @@ fn settled(
   Ok(Nil)
 }
 
-fn atomically(
-  tx: Tx,
-  body: fn(Tx) -> Result(List(Ref), Stop),
-) -> Result(Result(List(Ref), Stop), StoreError) {
-  use store, open <- within(tx)
+fn savepoint(tx: Tx) -> Result(port_types.Savepoint, StoreError) {
+  use _, open <- within(tx)
   let before = rows.snapshot(open.buffer)
-  case rows.attempt(fn() { body(Tx(store:, open:)) }) {
-    Ok(Ok(refs)) -> Ok(Ok(refs))
-    Ok(Error(reason)) -> {
-      rows.restore(open.buffer, before)
-      Ok(Error(reason))
-    }
-    // A body that raises leaves nothing of its own behind either; the
-    // exception goes on to the caller.
-    Error(crash) -> {
-      rows.restore(open.buffer, before)
-      rows.reraise(crash)
-    }
-  }
+  Ok(
+    port_types.Savepoint(
+      undo: fn() { Ok(rows.restore(open.buffer, before)) },
+      release: fn() { Ok(Nil) },
+    ),
+  )
 }
 
 /// What `decisions/conformance` and `decisions/testing` read: committed

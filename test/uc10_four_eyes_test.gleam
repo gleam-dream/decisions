@@ -11,6 +11,7 @@ import gleam/list
 import gleam/option.{None}
 import support/payout.{Payout}
 import support/policies
+import support/verdicts
 import support/world
 
 /// At or above 10 000.00, two different holders of `finance` who did not
@@ -60,7 +61,7 @@ pub fn a_large_payout_needs_two_different_approvers_test() {
     world.in_tx(w, fn(tx) {
       let desk = payout.desk(policy())
       let assert Ok(card) = decisions.resume(desk, tx, ticket, by: world.bia)
-      decisions.decide(desk, tx, card, verdict)
+      verdicts.decide(desk, tx, card, verdict)
     })
   }
   let assert Ok(after_bia) = on_ticket(Approve)

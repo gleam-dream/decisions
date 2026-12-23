@@ -10,7 +10,12 @@ pub fn unasked(
   desk: decisions.Desk(Bundle(Command), decisions.Ordinary, Tx),
   tx,
   card,
-  final,
+  judgment,
 ) {
-  decisions.decide_bundle(desk, tx, card, final:, reasons: [])
+  decisions.give(
+    desk,
+    in: fn(body) { body(tx) },
+    lift: fn(refusal) { refusal },
+    act: fn(_) { Ok(decisions.with_judgment(card, judgment)) },
+  )
 }

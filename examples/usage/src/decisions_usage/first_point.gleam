@@ -73,23 +73,29 @@ pub fn recommend(
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs
-/// here; if the tool refused, the whole transaction would roll back.
+/// here; if the tool refused, `give` would undo it all and put the refusal
+/// on the record.
 pub fn approve(
   store: Memory,
   id: decisions.Key,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  memory.transaction(store, fn(tx) {
-    use card <- result.try(
-      decisions.open(
-        desk(),
-        tx,
-        occurrence: id,
-        by: clinic.bia,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
-    decisions.decide(desk(), tx, card, Approve)
-  })
+  decisions.give(
+    desk(),
+    in: memory.transaction(store, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(
+        decisions.open(
+          desk(),
+          tx,
+          occurrence: id,
+          by: clinic.bia,
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.with_verdict(card, Approve)
+    },
+  )
 }
 
 // snips-end: first-point

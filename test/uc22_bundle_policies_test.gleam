@@ -41,6 +41,7 @@ import support/bundles.{bundle_of as order, card, kinds, named}
 import support/held
 import support/policies
 import support/proposing
+import support/verdicts
 import support/world.{type World}
 
 /// What an order desk can be told to do.
@@ -258,8 +259,7 @@ pub fn a_verdict_the_policy_denies_is_refused_and_kept_test() {
       #("invoice", IssueInvoice(1200)),
       #("refund", Refund(80)),
     ])
-  let assert Error(decisions.PolicyDenies(reason:, rollback:)) =
-    world.in_tx(w, decisions.decide_bundle(
+  assert verdicts.kept(world.in_tx(w, _), verdicts.judge(
       d,
       _,
       c,
@@ -267,14 +267,17 @@ pub fn a_verdict_the_policy_denies_is_refused_and_kept_test() {
         #(named("refund"), Reason("customer overpaid", None)),
       ]),
     ))
-  assert reason == denial
-  // Nothing was written by the refused verdict.
-  let before = world.read(w, d, proposing.key_of("order-82"))
-  assert kinds(before)
-    == ["expected", "recommended", "policy_applied", "opened"]
-  let assert occurrence.Awaiting(_) = before.status
-  // The attempt is kept on the record.
-  let assert Ok(kept) = world.in_tx(w, decisions.record_refusal(d, _, rollback))
+    == Error(decisions.PolicyDenies(reason: denial, version: 1))
+  // The refused verdict left the attempt on the record, and nothing else.
+  let kept = world.read(w, d, proposing.key_of("order-82"))
+  assert kinds(kept)
+    == [
+      "expected",
+      "recommended",
+      "policy_applied",
+      "opened",
+      "verdict_refused",
+    ]
   let assert [refused] =
     list.filter_map(kept.entries, fn(e) {
       case e.event {
@@ -290,7 +293,7 @@ pub fn a_verdict_the_policy_denies_is_refused_and_kept_test() {
   assert world.all(w.db, "sent") == []
   // A list the policy allows still passes.
   let assert Ok(released) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -497,10 +500,9 @@ pub fn approving_the_last_item_that_needs_a_person_releases_test() {
   assert kinds(world.read(w, d, proposing.key_of("order-91")))
     == ["expected", "recommended", "policy_applied", "opened"]
   // Approving without judging the invoice is refused.
-  assert world.in_tx(w, decisions.decide_bundle(d, _, c, decisions.judging(c)))
+  assert world.in_tx(w, verdicts.judge(d, _, c, decisions.judging(c)))
     == Error(decisions.ItemUnjudged("invoice"))
-  let assert Ok(released) =
-    world.in_tx(w, decisions.decide_bundle(d, _, c, kept))
+  let assert Ok(released) = world.in_tx(w, verdicts.judge(d, _, c, kept))
   let assert occurrence.Released(..) = released.status
   assert kinds(released)
     == [
@@ -539,7 +541,7 @@ pub fn a_pre_denied_item_is_left_out_unless_kept_with_a_reason_test() {
     == Ok(decisions.WouldRelease(order([#("reply", Reply("thanks"))])))
   let no_reason =
     decisions.judging(c) |> bundle.keep(named("refund"), reason: None)
-  assert world.in_tx(w, decisions.decide_bundle(d, _, c, no_reason))
+  assert world.in_tx(w, verdicts.judge(d, _, c, no_reason))
     == Error(decisions.ReasonMissing("refund"))
   let with_reason =
     decisions.judging(c)
@@ -547,8 +549,7 @@ pub fn a_pre_denied_item_is_left_out_unless_kept_with_a_reason_test() {
       named("refund"),
       reason: Some(Reason("ticket 5512 in the old tracker", None)),
     )
-  let assert Ok(kept) =
-    world.in_tx(w, decisions.decide_bundle(d, _, c, with_reason))
+  let assert Ok(kept) = world.in_tx(w, verdicts.judge(d, _, c, with_reason))
   // The policy asked again on the corrected list asks the operators, and
   // the corrector's own approval meets it: the refund is back, in place.
   let assert occurrence.Released(final:, ..) = kept.status
@@ -767,8 +768,7 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
     |> bundle.hand_over(named("invoice"), to: "invoice-review")
   let assert Ok(decisions.WouldWaitForReturns) =
     world.in_tx(w, decisions.preview(d, _, c, judgment))
-  let assert Ok(handed) =
-    world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  let assert Ok(handed) = world.in_tx(w, verdicts.judge(d, _, c, judgment))
   assert handed.status == occurrence.WaitingForReturns
   // A head keeps it as `recommended`: undecided, and nobody is asked.
   assert occurrence.status_name(handed.status) == "recommended"
@@ -795,7 +795,7 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
     ref.kind == "occurrence" && ref.id == "order-77"
   })
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide(
+    world.in_tx(w, verdicts.decide(
       review_desk(False),
       _,
       review,
@@ -884,7 +884,7 @@ pub fn the_operator_judges_the_rest_while_an_item_is_out_test() {
       view.ItemMark("followup", "needs_you", None, None, None),
     ]
   // The invoice is finance's.
-  assert world.in_tx(w, decisions.decide_bundle(
+  assert world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -894,7 +894,7 @@ pub fn the_operator_judges_the_rest_while_an_item_is_out_test() {
     ))
     == Error(decisions.ItemHandedOver("invoice"))
   let assert Ok(judged) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -905,7 +905,7 @@ pub fn the_operator_judges_the_rest_while_an_item_is_out_test() {
   // Finance approves; the policy, asked again, releases the list.
   let review = open_review(w, True, "order-78/invoice/1")
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide(
+    world.in_tx(w, verdicts.decide(
       review_desk(True),
       _,
       review,
@@ -950,7 +950,7 @@ pub fn a_hand_over_nobody_judged_comes_back_test() {
     ),
   )
   // The returned invoice needs the operator's judgment like any other.
-  assert world.in_tx(w, decisions.decide_bundle(
+  assert world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -968,7 +968,7 @@ pub fn a_bundle_that_settles_first_recalls_its_delegate_test() {
   let assert Ok(rejected) =
     world.in_tx(
       w,
-      decisions.reject_bundle(
+      verdicts.reject(
         d,
         _,
         c,
@@ -1009,7 +1009,7 @@ pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test()
     )
   let c = card(w, asks, "order-101", ana)
   let assert Ok(kept) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       asks,
       _,
       c,
@@ -1021,7 +1021,7 @@ pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test()
   let _ = recommend(w, d, "order-102", order_77())
   let c = card(w, d, "order-102", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -1031,7 +1031,7 @@ pub fn the_measurement_tells_model_policy_automation_and_escalation_apart_test()
     ))
   let review = open_review(w, False, "order-102/invoice/1")
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide(
+    world.in_tx(w, verdicts.decide(
       review_desk(False),
       _,
       review,
@@ -1117,7 +1117,7 @@ fn review_by_bo(
       by: bo,
       latest: world.unchanged,
     ))
-  world.in_tx(w, decisions.decide(desk, _, c, verdict))
+  world.in_tx(w, verdicts.decide(desk, _, c, verdict))
 }
 
 pub fn a_card_shown_before_a_return_is_stale_test() {
@@ -1138,7 +1138,7 @@ pub fn a_card_shown_before_a_return_is_stale_test() {
   let back = world.read(w, d, proposing.key_of("order-110"))
   let assert occurrence.Awaiting(_) = back.status
   // The old card would put the rejected invoice back: refused.
-  assert world.in_tx(w, decisions.decide_bundle(
+  assert world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -1148,7 +1148,7 @@ pub fn a_card_shown_before_a_return_is_stale_test() {
   // A fresh card judges the list as it stands, and releases it.
   let fresh = card(w, d, "order-110", ana)
   let assert Ok(released) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       fresh,
@@ -1174,7 +1174,7 @@ pub fn an_item_handed_over_again_gets_a_new_delegate_test() {
   wake_bundle(w, d, "order-113")
   let c = card(w, d, "order-113", ana)
   let assert Ok(handed) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -1235,9 +1235,9 @@ pub fn a_hand_over_sent_again_differently_is_not_swallowed_test() {
     decisions.judging(c)
     |> bundle.keep(named("followup"), reason: None)
     |> bundle.hand_over(named("invoice"), to: "invoice-review")
-  let assert Ok(_) = world.in_tx(w, decisions.decide_bundle(d, _, c, first))
+  let assert Ok(_) = world.in_tx(w, verdicts.judge(d, _, c, first))
   // The same act again stands.
-  let assert Ok(_) = world.in_tx(w, decisions.decide_bundle(d, _, c, first))
+  let assert Ok(_) = world.in_tx(w, verdicts.judge(d, _, c, first))
   // Another act on the same card is not the same act.
   let other =
     decisions.judging(c)
@@ -1247,7 +1247,7 @@ pub fn a_hand_over_sent_again_differently_is_not_swallowed_test() {
       reason: Reason("sooner", None),
     )
     |> bundle.hand_over(named("invoice"), to: "invoice-review")
-  assert world.in_tx(w, decisions.decide_bundle(d, _, c, other))
+  assert world.in_tx(w, verdicts.judge(d, _, c, other))
     == Error(decisions.NotAwaiting)
 }
 
@@ -1259,7 +1259,7 @@ pub fn a_hand_over_that_leaves_another_list_is_not_a_retry_test() {
   let _ = recommend(w, d, "order-156", order_77())
   let c = card(w, d, "order-156", ana)
   let handing = fn(days) {
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -1303,7 +1303,7 @@ pub fn a_hand_over_of_a_list_the_policy_now_denies_is_refused_test() {
     })
   let c = card(w, denying, "order-157", ana)
   let assert Error(decisions.PolicyDenies(reason:, ..)) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       denying,
       _,
       c,
@@ -1335,7 +1335,7 @@ pub fn a_whole_list_judgment_leaves_out_items_alone_test() {
   let _ = recommend(w, d, "order-117", order_77())
   let c = card(w, d, "order-117", ana)
   let assert Ok(judged) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -1346,7 +1346,7 @@ pub fn a_whole_list_judgment_leaves_out_items_alone_test() {
   let w2 = world.new()
   let _ = recommend(w2, d, "order-118", order_77())
   let c2 = card(w2, d, "order-118", ana)
-  assert world.in_tx(w2, decisions.decide_bundle(
+  assert world.in_tx(w2, verdicts.judge(
       d,
       _,
       c2,
@@ -1369,7 +1369,7 @@ pub fn a_deny_after_a_return_is_recorded_and_sends_the_bundle_back_test() {
   let _ = recommend(w, d, "order-119", order_77())
   let c = card(w, d, "order-119", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -1420,7 +1420,7 @@ pub fn an_approval_before_a_return_does_not_count_after_it_test() {
   let c = card(w, d, "order-120", ana)
   let judgment =
     decisions.judging(c) |> bundle.keep(named("followup"), reason: None)
-  let assert Ok(_) = world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  let assert Ok(_) = world.in_tx(w, verdicts.judge(d, _, c, judgment))
   // Finance raises the invoice to 2500: the total asks the operators again.
   let assert Ok(_) =
     review_by_bo(
@@ -1435,7 +1435,7 @@ pub fn an_approval_before_a_return_does_not_count_after_it_test() {
   assert world.all(w.db, "sent") == []
   // The operator's act before the return, sent again, is refused: the list
   // changed since.
-  assert world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  assert world.in_tx(w, verdicts.judge(d, _, c, judgment))
     == Error(decisions.OutputChanged)
   world.invariants_hold(w, [testing.audit_record(d)])
 }
@@ -1447,11 +1447,9 @@ pub fn a_retry_stands_until_a_return_changes_the_judgments_test() {
   let c = card(w, d, "order-122", ana)
   let judgment =
     decisions.judging(c) |> bundle.keep(named("followup"), reason: None)
-  let assert Ok(first) =
-    world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  let assert Ok(first) = world.in_tx(w, verdicts.judge(d, _, c, judgment))
   // Sent again while the invoice is out, the same act stands.
-  let assert Ok(again) =
-    world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  let assert Ok(again) = world.in_tx(w, verdicts.judge(d, _, c, judgment))
   assert again.entries == first.entries
   let assert Ok(_) =
     review_by_bo(
@@ -1470,7 +1468,7 @@ pub fn a_retry_stands_until_a_return_changes_the_judgments_test() {
     world.read(w, d, proposing.key_of("order-122")).status
   // After the return the card no longer shows the judgments that stand:
   // it is refused as any stale card is, whatever the bundle has become.
-  assert world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  assert world.in_tx(w, verdicts.judge(d, _, c, judgment))
     == Error(decisions.OutputChanged)
 }
 
@@ -1488,7 +1486,7 @@ pub fn an_earlier_delegates_return_is_refused_test() {
   wake_bundle(w, d, "order-123")
   let c = card(w, d, "order-123", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -1571,7 +1569,7 @@ pub fn a_judgment_answers_the_card_it_was_started_from_test() {
     decisions.judging(first) |> bundle.keep(named("invoice"), reason: None)
   assert world.in_tx(w, decisions.preview(d, _, second, judgment))
     == Error(decisions.OutputChanged)
-  assert world.in_tx(w, decisions.decide_bundle(d, _, second, judgment))
+  assert world.in_tx(w, verdicts.judge(d, _, second, judgment))
     == Error(decisions.OutputChanged)
   // Applied to a list of the caller's making, it shows what it would do
   // there and decides nothing.
@@ -1581,7 +1579,7 @@ pub fn a_judgment_answers_the_card_it_was_started_from_test() {
   assert bundle.outcome(applied) == Ok(elsewhere)
   assert bundle.faults(applied) == []
   let assert Ok(released) =
-    world.in_tx(w, decisions.decide_bundle(d, _, first, judgment))
+    world.in_tx(w, verdicts.judge(d, _, first, judgment))
   let assert occurrence.Released(final:, ..) = released.status
   assert final
     == order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(400))])
@@ -1796,7 +1794,7 @@ pub fn several_approvals_are_counted_afresh_after_a_return_test() {
   let _ = recommend(w, d, "order-134", order_77())
   let keep_followup = fn(by: Validator) {
     let c = card(w, d, "order-134", by)
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -1853,7 +1851,7 @@ pub fn a_pre_approved_item_a_person_changed_is_overridden_test() {
   // The reply was pre-approved; Ana rewrites it.
   let c = card(w, d, "order-141", ana)
   let assert Ok(changed) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -1881,7 +1879,7 @@ pub fn a_pre_approved_item_a_person_changed_is_overridden_test() {
   // Cy keeps both as Ana left them: the reply still stands changed.
   let c2 = card(w, d, "order-141", cy)
   let assert Ok(released) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c2,
@@ -1970,7 +1968,7 @@ pub fn a_handed_over_command_is_released_once_by_the_bundle_test() {
   let _ = recommend(w, d, "order-139", order_77())
   let c = card(w, d, "order-139", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -2102,13 +2100,7 @@ pub fn a_nested_refusal_is_the_handler_s_failure_test() {
     let assert Error(answer) =
       world.in_tx(
         w,
-        decisions.reject_bundle(
-          d,
-          _,
-          c,
-          reason: Reason("no", None),
-          reasons: [],
-        ),
+        verdicts.reject(d, _, c, reason: Reason("no", None), reasons: []),
       )
     answer
   }
@@ -2201,7 +2193,7 @@ pub fn an_item_is_handed_only_to_a_declared_delegate_point_test() {
     |> bundle.hand_over(named("invoice"), to: "legal-review")
   assert world.in_tx(w, decisions.preview(d, _, c, judgment))
     == Error(decisions.BadJudgment(bundle.NotADelegate("legal-review")))
-  assert world.in_tx(w, decisions.decide_bundle(d, _, c, judgment))
+  assert world.in_tx(w, verdicts.judge(d, _, c, judgment))
     == Error(decisions.BadJudgment(bundle.NotADelegate("legal-review")))
   // Nothing was written, and no delegate occurrence exists.
   assert kinds(world.read(w, d, proposing.key_of("order-140")))
@@ -2320,7 +2312,7 @@ pub fn an_approval_of_a_list_a_return_left_denied_is_refused_test() {
   let _ = recommend(w, d, "order-152", order_77())
   let c = card(w, d, "order-152", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -2341,17 +2333,12 @@ pub fn an_approval_of_a_list_a_return_left_denied_is_refused_test() {
   // Approving the list as it stands would release what the policy denies.
   let again = card(w, d, "order-152", ana)
   let assert Error(decisions.PolicyDenies(reason: Reason("too small", None), ..)) =
-    world.in_tx(w, decisions.decide_bundle(
-      d,
-      _,
-      again,
-      decisions.judging(again),
-    ))
+    world.in_tx(w, verdicts.judge(d, _, again, decisions.judging(again)))
   assert world.all(w.db, "sent") == []
   // Changing the list lifts the deny.
   let fresh = card(w, d, "order-152", ana)
   let assert Ok(released) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       fresh,
@@ -2484,7 +2471,7 @@ pub fn an_answer_is_read_with_the_output_the_consulted_point_was_sent_test() {
       latest: world.unchanged,
     ))
   let assert Ok(corrected) =
-    world.in_tx(w, decisions.decide(
+    world.in_tx(w, verdicts.decide(
       d,
       _,
       c,
@@ -2575,7 +2562,7 @@ pub fn the_fold_accepts_nothing_while_an_item_is_out_test() {
   let c = card(w, d, "order-156", ana)
   // Ana judges the rest while the invoice is out: her approval stands.
   let assert Ok(waiting) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -2634,7 +2621,7 @@ pub fn an_item_handed_over_stays_counted_after_an_operator_judges_it_test() {
   // An operator judges it on the bundle.
   let c = card(w, d, "order-157", ana)
   let assert Ok(released) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -2687,7 +2674,7 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
     ))
   let c = card(w, d, "order-150", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -2808,7 +2795,7 @@ fn corrected_order(w: World) -> Occurrence(Bundle(Command)) {
     )
   let c = card(w, asks, "order-130", ana)
   let assert Ok(judged) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       asks,
       _,
       c,
@@ -2897,7 +2884,7 @@ pub fn a_candidate_that_repeats_the_record_scores_what_the_record_scores_test() 
     )
   let c = card(w, asks, "order-132", ana)
   let assert Ok(kept) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       asks,
       _,
       c,
@@ -2908,7 +2895,7 @@ pub fn a_candidate_that_repeats_the_record_scores_what_the_record_scores_test() 
   let _ = recommend(w, d, "order-133", order_77())
   let c = card(w, d, "order-133", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -3025,7 +3012,7 @@ pub fn leaving_out_an_item_nobody_judged_keeps_the_recall_test() {
     )
   let c = card(w, asks, "order-138", ana)
   let assert Ok(kept) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       asks,
       _,
       c,
@@ -3113,7 +3100,7 @@ pub fn the_export_keeps_the_item_supervision_test() {
   let _ = recommend(w, d, "order-136", order_77())
   let c = card(w, d, "order-136", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -3228,7 +3215,7 @@ pub fn a_list_judged_whole_has_every_member_and_says_no_item_policy_test() {
   let _ = recommend(w, asks, "order-137", order([#("reply", Reply("thanks"))]))
   let c = card(w, asks, "order-137", ana)
   let assert Ok(approved) =
-    world.in_tx(w, decisions.decide_bundle(asks, _, c, decisions.judging(c)))
+    world.in_tx(w, verdicts.judge(asks, _, c, decisions.judging(c)))
   let text = document(exported(w, approved))
   assert member_names(text) == list.sort(members, string.compare)
   // No item policy pre-judged the list, and there is nothing to say about
@@ -3366,7 +3353,7 @@ fn handed_plain_order(
   let _ = recommend(w, d, key, order_77())
   let c = card(w, d, key, ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -3468,7 +3455,7 @@ pub fn a_bundle_with_only_a_hand_over_exports_the_same_members_test() {
   let _ = recommend(w, d, "order-144", order_77())
   let c = card(w, d, "order-144", ana)
   let assert Ok(handed) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -3509,7 +3496,7 @@ pub fn an_item_a_person_added_stays_added_when_a_policy_judged_it_since_test() {
   let _ = recommend(w, d, "order-146", order_77())
   let c = card(w, d, "order-146", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -3525,7 +3512,7 @@ pub fn an_item_a_person_added_stays_added_when_a_policy_judged_it_since_test() {
   wake_bundle(w, d, "order-146")
   let c = card(w, d, "order-146", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -3586,7 +3573,7 @@ pub fn an_extra_item_counts_against_a_candidate_where_the_whole_list_was_judged_
     )
   let c = card(w, asks, "order-147", ana)
   let assert Ok(kept) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       asks,
       _,
       c,
@@ -3631,7 +3618,7 @@ pub fn a_candidate_item_in_another_place_is_moved_test() {
   let _ = recommend(w, asks, "order-148", order_77())
   let c = card(w, asks, "order-148", ana)
   let assert Ok(approved) =
-    world.in_tx(w, decisions.decide_bundle(asks, _, c, decisions.judging(c)))
+    world.in_tx(w, verdicts.judge(asks, _, c, decisions.judging(c)))
   // The candidate puts the follow-up first and proposes another invoice
   // amount: every item's slot is right, one command is not, and one item
   // is out of place.
@@ -3715,7 +3702,7 @@ pub fn a_bundle_verdict_keeps_its_surface_test() {
     world.in_tx(w, decisions.preview(asks, _, c, decisions.judging(c)))
   assert world.read(w, asks, proposing.key_of("order-160")) == before
   let assert Ok(approved) =
-    world.in_tx(w, decisions.decide_bundle(asks, _, c, decisions.judging(c)))
+    world.in_tx(w, verdicts.judge(asks, _, c, decisions.judging(c)))
   assert surfaces(approved, "decided") == [Some(agent)]
 }
 
@@ -3741,11 +3728,9 @@ pub fn a_denied_verdict_keeps_its_surface_test() {
     )
   }
   let refuse = fn(c) {
-    let assert Error(decisions.PolicyDenies(rollback:, ..)) =
-      world.in_tx(w, decisions.decide_bundle(d, _, c, with_refund(c)))
-    let assert Ok(kept) =
-      world.in_tx(w, decisions.record_refusal(d, _, rollback))
-    kept
+    let assert Error(decisions.PolicyDenies(..)) =
+      verdicts.kept(world.in_tx(w, _), verdicts.judge(d, _, c, with_refund(c)))
+    world.read(w, d, proposing.key_of("order-161"))
   }
   let kept = refuse(decisions.through(c, agent))
   assert surfaces(kept, "verdict_refused") == [Some(agent)]
@@ -3770,7 +3755,7 @@ pub fn an_approval_a_return_left_denied_keeps_its_surface_test() {
   let _ = recommend(w, d, "order-162", order_77())
   let c = card(w, d, "order-162", ana)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -3786,14 +3771,14 @@ pub fn an_approval_a_return_left_denied_keeps_its_surface_test() {
     )
   wake_bundle(w, d, "order-162")
   let again = card(w, d, "order-162", ana) |> decisions.through(agent)
-  let assert Error(decisions.PolicyDenies(rollback:, ..)) =
-    world.in_tx(w, decisions.decide_bundle(
+  let assert Error(decisions.PolicyDenies(..)) =
+    verdicts.kept(world.in_tx(w, _), verdicts.judge(
       d,
       _,
       again,
       decisions.judging(again),
     ))
-  let assert Ok(kept) = world.in_tx(w, decisions.record_refusal(d, _, rollback))
+  let kept = world.read(w, d, proposing.key_of("order-162"))
   assert surfaces(kept, "verdict_refused") == [Some(agent)]
 }
 
@@ -3822,23 +3807,18 @@ pub fn a_hand_over_and_the_delegates_verdict_keep_their_surfaces_test() {
     ))
   assert world.read(w, d, proposing.key_of("order-163")) == before
   let assert Ok(handed) =
-    world.in_tx(w, decisions.decide_bundle(
-      d,
-      _,
-      through_agent,
-      judgment(through_agent),
-    ))
+    world.in_tx(w, verdicts.judge(d, _, through_agent, judgment(through_agent)))
   assert surfaces(handed, "handed_over") == [Some(agent)]
   // Sent again from the desk screen: the same act, which stands.
   let at_desk = decisions.through(c, "desk")
   let assert Ok(again) =
-    world.in_tx(w, decisions.decide_bundle(d, _, at_desk, judgment(at_desk)))
+    world.in_tx(w, verdicts.judge(d, _, at_desk, judgment(at_desk)))
   assert again.entries == handed.entries
   // Finance judges at its own desk screen.
   let review =
     open_review(w, False, "order-163/invoice/1") |> decisions.through("desk")
   let assert Ok(judged) =
-    world.in_tx(w, decisions.decide(review_desk(False), _, review, Approve))
+    world.in_tx(w, verdicts.decide(review_desk(False), _, review, Approve))
   assert surfaces(judged, "decided") == [Some("desk")]
   // The bundle's `returned` entry names who judged and repeats no surface.
   let returned = world.read(w, d, proposing.key_of("order-163"))
@@ -3900,7 +3880,7 @@ pub fn the_export_always_names_the_surface_test() {
   let _ = recommend(w, d, "order-165", order_77())
   let c = card(w, d, "order-165", ana) |> decisions.through(agent)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       c,
@@ -3926,7 +3906,7 @@ pub fn the_export_always_names_the_surface_test() {
   let _ = recommend(w, d, "order-166", order_77())
   let plain = card(w, d, "order-166", ana)
   let assert Ok(handed) =
-    world.in_tx(w, decisions.decide_bundle(
+    world.in_tx(w, verdicts.judge(
       d,
       _,
       plain,
@@ -4127,4 +4107,83 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
       point: "invoice-review",
       reason: "the key is taken by a record of order.reply",
     ))
+}
+
+// -- Through `give` ---------------------------------------------------------------
+
+fn give_bundle(w: World, d, answer) {
+  world.in_tx(w, fn(tx) {
+    // The host goes on after an error, in the same transaction.
+    Ok(
+      decisions.give(
+        d,
+        in: fn(body) { body(tx) },
+        lift: fn(e) { e },
+        act: fn(tx) {
+          world.push(tx, "rows", "x")
+          Ok(answer)
+        },
+      ),
+    )
+  })
+}
+
+pub fn give_undoes_a_hand_over_that_fails_test() {
+  let w = world.new()
+  let failing =
+    order_desk_handing(fn(_, _) {
+      Error(decisions.ApplicationFailed("no desk today"))
+    })
+  let _ = recommend(w, order_desk(False), "order-170", order_77())
+  let c = card(w, failing, "order-170", ana)
+  let before = world.read(w, failing, proposing.key_of("order-170"))
+  let judgment =
+    decisions.judging(c)
+    |> bundle.change(
+      named("followup"),
+      to: ScheduleFollowup(3),
+      reason: Reason("sooner", None),
+    )
+    |> bundle.hand_over(named("invoice"), to: "invoice-review")
+  let assert Ok(Error(decisions.HandOverFailed(..))) =
+    give_bundle(w, failing, decisions.with_judgment(c, judgment))
+  assert world.read(w, failing, proposing.key_of("order-170")) == before
+  assert world.all(w.db, "rows") == []
+  // Handed over by a desk that can, and then sent again.
+  let d = order_desk_handing(fn(_, _) { Ok(Nil) })
+  let assert Ok(Ok(_)) = give_bundle(w, d, decisions.with_judgment(c, judgment))
+  let assert Ok(Ok(_)) = give_bundle(w, d, decisions.with_judgment(c, judgment))
+  assert world.all(w.db, "rows") == ["x"]
+}
+
+pub fn give_records_a_judgment_the_policy_denies_test() {
+  let w = world.new()
+  let d = desk_under(deny_policy())
+  let shown =
+    order([#("reply", Reply("thanks")), #("invoice", IssueInvoice(1200))])
+  let _ = recommend(w, d, "order-171", shown)
+  let c = card(w, d, "order-171", ana)
+  let with_refund =
+    order([
+      #("reply", Reply("thanks")),
+      #("invoice", IssueInvoice(1200)),
+      #("refund", Refund(80)),
+    ])
+  let judgment =
+    bundle.whole(decisions.judging(c), final: with_refund, reasons: [
+      #(named("refund"), Reason("customer overpaid", None)),
+    ])
+  let assert Ok(Error(decisions.PolicyDenies(..))) =
+    give_bundle(w, d, decisions.with_judgment(c, judgment))
+  assert world.all(w.db, "rows") == []
+  let kept = world.read(w, d, proposing.key_of("order-171"))
+  assert list.last(kinds(kept)) == Ok("verdict_refused")
+  let assert Ok(Ok(rejected)) =
+    give_bundle(
+      w,
+      d,
+      decisions.with_rejection(c, reason: Reason("wrong", None), reasons: []),
+    )
+  let assert occurrence.Rejected(..) = rejected.status
+  assert world.all(w.db, "rows") == ["x"]
 }

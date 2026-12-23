@@ -757,7 +757,23 @@ pub fn open_and_decide(
       latest: fn(ref) { ref.revision },
     ),
   )
-  decisions.decide(desk, tx, card, verdict)
+  answer(desk, tx, decisions.with_verdict(card, verdict))
+}
+
+/// Give `answer` in `tx`. A caller that ends the transaction in the error
+/// keeps nothing, the refusal included.
+@internal
+pub fn answer(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  answer: decisions.Answer(o, k),
+) -> Result(occurrence.Occurrence(o), Refusal) {
+  decisions.give(
+    desk,
+    in: fn(body) { body(tx) },
+    lift: fn(refusal) { refusal },
+    act: fn(_) { Ok(answer) },
+  )
 }
 
 fn read(
@@ -2035,7 +2051,7 @@ fn killed_in_tx(target: Target(tx), _load: Load) -> Result(Nil, String) {
 
 fn killed_in_savepoint(target: Target(tx), _load: Load) -> Result(Nil, String) {
   killed(target, fn(tx, id, name, hold) {
-    target.adapter.port.atomically(tx, fn(tx) {
+    store.atomically(target.adapter.port, tx, fn(tx) {
       case write_everything(target, tx, id, name) {
         Ok(Nil) -> Ok(hold()) |> result.replace([])
         Error(reason) -> Error(vocabulary.Unsure(reason))

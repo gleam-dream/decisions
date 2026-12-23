@@ -16,6 +16,7 @@ import gleam/string
 import json/blueprint/codec
 import json/blueprint/number.{type Number}
 import support/proposing
+import support/verdicts
 import support/world
 
 const exact = "12345678901234567.89"
@@ -107,7 +108,7 @@ pub fn an_exact_correction_reaches_the_tool_unchanged_test() {
         by: Validator("bia", ["finance"]),
         latest: world.unchanged,
       ))
-      decisions.decide(desk, tx, card, verdict)
+      verdicts.decide(desk, tx, card, verdict)
     })
   let assert occurrence.Released(final:, ..) = decided.status
   assert number.compare(final, amount(exact)) == order.Eq

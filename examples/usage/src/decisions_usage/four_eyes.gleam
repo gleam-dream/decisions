@@ -84,14 +84,23 @@ pub fn approve(
   id: decisions.Key,
   by validator: Validator,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  memory.transaction(store, fn(tx) {
-    use card <- result.try(
-      decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
-        ref.revision
-      }),
-    )
-    decisions.decide(desk(), tx, card, Approve)
-  })
+  decisions.give(
+    desk(),
+    in: memory.transaction(store, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(
+        decisions.open(
+          desk(),
+          tx,
+          occurrence: id,
+          by: validator,
+          latest: fn(ref) { ref.revision },
+        ),
+      )
+      decisions.with_verdict(card, Approve)
+    },
+  )
 }
 
 /// The job queue's handler: deliver every wake-up that is due. One that

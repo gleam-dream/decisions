@@ -8,6 +8,7 @@ import decisions/store.{Conflict, Stored}
 import decisions/vocabulary
 import gleam/list
 import gleam/option.{None}
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
@@ -103,7 +104,11 @@ pub fn each_check_catches_its_broken_adapter_test() {
       })
     })
   let no_savepoint =
-    port(fn(p) { store.Port(..p, atomically: fn(tx, body) { Ok(body(tx)) }) })
+    port(fn(p) {
+      store.Port(..p, savepoint: fn(_) {
+        Ok(store.Savepoint(undo: fn() { Ok(Nil) }, release: fn() { Ok(Nil) }))
+      })
+    })
   let broken = [
     #(
       "an absent id loads empty",
@@ -135,13 +140,11 @@ pub fn each_check_catches_its_broken_adapter_test() {
     #("a savepoint rolls back alone", no_savepoint),
     #(
       "a savepoint keeps what succeeded",
-      on_store(fn(db, p) {
-        store.Port(..p, atomically: fn(_, body) {
-          // Everything the body wrote is undone, whatever it returned.
-          case memory.transaction(db, fn(t) { Error(body(t)) }) {
-            Error(ran) -> Ok(ran)
-            Ok(ran) -> Ok(ran)
-          }
+      port(fn(p) {
+        // Everything the body wrote is undone, whatever it returned.
+        store.Port(..p, savepoint: fn(tx) {
+          use mark <- result.map(p.savepoint(tx))
+          store.Savepoint(..mark, release: mark.undo)
         })
       }),
     ),

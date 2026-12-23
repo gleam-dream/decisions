@@ -639,7 +639,7 @@ pub fn head(occurrence: Occurrence(o)) -> store.Head {
 /// every alternative of `eligible` bars by identity (`SomeoneElseHolding`
 /// bars the requester and a `Person` recommender; `Either` bars only who
 /// all its alternatives bar). Someone barred under the one alternative
-/// they qualify for is not listed: `admits`, which `open` and `decide`
+/// they qualify for is not listed: `admits`, which `open` and `give`
 /// apply, refuses them.
 fn barred(occurrence: Occurrence(o), eligible: Eligible) -> List(String) {
   // Nobody gives a second verdict on the output that stands.
@@ -1236,8 +1236,8 @@ pub type ItemReason {
 }
 
 /// Every reason given per item of a bundle, with who gave it, in the order
-/// of the record: from each `decided` entry (`decisions.decide_bundle`,
-/// `decisions.reject_bundle`) and then each `reviewed` entry
+/// of the record: from each `decided` entry (`decisions.with_judgment`,
+/// `decisions.with_rejection`) and then each `reviewed` entry
 /// (`decisions.review_bundle`, `decisions.reject_reviewed_bundle`) as they were appended. So the reasons of a
 /// correction that a later verdict corrected again stay visible beside the
 /// later ones. Empty for an occurrence whose verdicts carried none, as for

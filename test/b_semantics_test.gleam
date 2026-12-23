@@ -10,6 +10,7 @@ import decisions/vocabulary.{Approve}
 import support/payout.{Payout}
 import support/policies
 import support/proposing
+import support/verdicts
 import support/world
 
 fn policy() {
@@ -58,7 +59,7 @@ pub fn a_verdict_sent_again_stands_and_another_is_told_who_decided_test() {
   let send = fn() {
     world.in_tx(w, fn(tx) {
       let assert Ok(card) = decisions.resume(desk, tx, ticket, by: world.bia)
-      decisions.decide(desk, tx, card, Approve)
+      verdicts.decide(desk, tx, card, Approve)
     })
   }
   let assert Ok(released) = send()

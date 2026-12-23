@@ -1,7 +1,7 @@
 %% The few things decisions_postgres needs below pog: ids, a unique
 %% savepoint suffix, and a `pgo_notifications` listener for `LISTEN`.
 -module(decisions_postgres_ffi).
--export([rescue/1, listener_connected/1, on_raise/2, new_id/0, unique/0, listen/7, stop_listener/1]).
+-export([rescue/1, listener_connected/1, new_id/0, unique/0, listen/7, stop_listener/1]).
 
 %% A UUID version 7: 48 bits of Unix milliseconds, then random bits. Ids made
 %% later sort later, which keeps the primary key's inserts at one end.
@@ -12,14 +12,6 @@ new_id() ->
         <<Ms:48, 7:4, RandA:12, 2:2, RandB:62>>,
     iolist_to_binary(io_lib:format("~8.16.0b-~4.16.0b-~4.16.0b-~4.16.0b-~12.16.0b",
                                    [A, B, C, D, E])).
-
-%% Run Body; when it raises, run Cleanup and raise the same again.
-on_raise(Body, Cleanup) ->
-    try Body()
-    catch Class:Reason:Stack ->
-        _ = Cleanup(),
-        erlang:raise(Class, Reason, Stack)
-    end.
 
 unique() -> erlang:unique_integer([positive]).
 

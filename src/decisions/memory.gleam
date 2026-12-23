@@ -146,7 +146,15 @@ pub fn port() -> Port(Tx) {
       )
       Ok(Nil)
     },
-    atomically: fn(tx: Tx, body) { Ok(guarded(tx.memory, fn() { body(tx) })) },
+    savepoint: fn(tx: Tx) {
+      let before = rows(tx.memory)
+      Ok(
+        store.Savepoint(
+          undo: fn() { Ok(restore(tx.memory, before)) },
+          release: fn() { Ok(Nil) },
+        ),
+      )
+    },
     now: fn(tx: Tx) { Ok(now(tx.memory)) },
     new_id: fn(tx: Tx) {
       let next =

@@ -142,21 +142,30 @@ pub fn a_verdict_whose_transaction_rolled_back_is_no_success_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = made(env, desk, spec)
   let give = fn(then) {
-    decisions_postgres.decide_with(env.pool, desk, fn(tx) {
-      use decided <- result.map(kit.open_and_decide(
-        desk,
-        tx,
-        id,
-        kit.finance("bia"),
-        Approve,
-      ))
-      then(tx)
-      decided
-    })
+    decisions.give(
+      desk,
+      // The verdict is taken, and what follows it in the transaction fails.
+      in: fn(body) {
+        decisions_postgres.transaction(env.pool, fn(tx) {
+          use given <- result.map(body(tx))
+          then(tx)
+          given
+        })
+      },
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        decisions.open(
+          desk,
+          tx,
+          occurrence: kit.key_of(id),
+          by: kit.finance("bia"),
+          latest: fn(ref) { ref.revision },
+        )
+        |> result.map(decisions.with_verdict(_, Approve))
+      },
+    )
   }
-  let assert Error(decisions_postgres.Refused(decisions.StoreFailed(store.Contended(
-    _,
-  )))) = give(fails)
+  let assert Error(decisions.StoreFailed(store.Contended(_))) = give(fails)
   let effects = fn() { kit.effects_of(env.db, id) }
   assert effects() == 0
   let assert Ok(decided) = give(fn(_) { Nil })

@@ -540,7 +540,7 @@ pub fn moderation(
             ref.revision
           }),
         )
-        decisions.decide(desk, tx, card, Approve)
+        stress.answer(desk, tx, decisions.with_verdict(card, Approve))
       })
     }),
   )

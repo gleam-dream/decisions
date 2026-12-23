@@ -1,3 +1,0 @@
-Type mismatch
-decisions.Desk(bundle.Bundle(plan.Command), decisions.Ordinary, a)
-decisions.Desk(bundle.Bundle(plan.Command), decisions.Bundled, memory.Tx)

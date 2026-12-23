@@ -90,30 +90,31 @@ pub fn a_refusal_in_the_verdicts_transaction_rolls_both_back_and_is_recorded_tes
     world.in_tx(w, world.open(invoice.desk(), _, recommended.id, world.felipe))
   let ticket = decisions.ticket(card)
 
-  // Second request: the tax context refuses. Felipe sees why, and the
-  // verdict and the release roll back together.
+  // Second request: the tax context refuses. Felipe sees why, the verdict
+  // and the release are undone together, and the refusal is on the record.
+  // It changes no status: the occurrence still waits.
   let refused =
-    world.in_tx(w, fn(tx) {
-      use card <- result.try(decisions.resume(
-        invoice.desk(),
-        tx,
-        ticket,
-        by: world.felipe,
-      ))
-      decisions.decide(invoice.desk(), tx, card, corrected())
-    })
-  let assert Error(decisions.ToolRefused(reason:, rollback:)) = refused
-  assert reason == "the taker's tax id is held by another party"
-  let still = world.read(w, invoice.desk(), recommended.id)
-  let assert occurrence.Awaiting(_) = still.status
-  assert occurrence.verdict(still) == None
-  assert occurrence.refusals(still) == []
+    decisions.give(
+      invoice.desk(),
+      in: world.in_tx(w, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        use card <- result.map(decisions.resume(
+          invoice.desk(),
+          tx,
+          ticket,
+          by: world.felipe,
+        ))
+        decisions.with_verdict(card, corrected())
+      },
+    )
+  assert refused
+    == Error(decisions.ToolRefused(
+      "the taker's tax id is held by another party",
+    ))
+  let kept = world.read(w, invoice.desk(), recommended.id)
+  assert occurrence.verdict(kept) == None
   assert world.all(w.db, "effects") == []
-
-  // In a transaction of its own, the refusal is kept on the record. It
-  // changes no status: the occurrence still waits.
-  let assert Ok(kept) =
-    world.in_tx(w, decisions.record_refusal(invoice.desk(), _, rollback))
   let assert [
     #("felipe", Correct(..), "the taker's tax id is held by another party"),
   ] = occurrence.refusals(kept)

@@ -13,7 +13,7 @@
 //// | `waiting` | Finds the undecided occurrences of a point about a subject, for superseding, in a stable order |
 //// | `schedule` | Replaces an occurrence's pending wake-ups; an empty list cancels them |
 //// | `settled` | Admits one durable notice that an occurrence settled, so what follows can start |
-//// | `atomically` | A savepoint around the guard and the gated tool, so a tool that writes and then refuses leaves nothing behind |
+//// | `savepoint` | A mark the desk can go back to, around the guard and the gated tool, so a tool that writes and then refuses leaves nothing behind |
 //// | `now` | The store's clock, read after the lock |
 //// | `new_id` | A fresh id, for a key no trigger names (`decisions.new_key`) |
 ////
@@ -32,10 +32,12 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/ending.{type Ending}
+import decisions/internal/rescue
 import decisions/key.{type Key}
 import decisions/model.{type Cause}
-import decisions/vocabulary.{type Ref, type Stop, type Subject}
+import decisions/vocabulary.{type Subject}
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/time/timestamp.{type Timestamp}
 
 /// An entry as the store keeps it. `kind` is the entry's kind (see
@@ -339,14 +341,11 @@ pub type Port(tx) {
     /// Admit a durable notice that a point's occurrence settled. The desk
     /// calls it once per occurrence.
     settled: fn(tx, String, Key) -> Result(Nil, StoreError),
-    /// Run `body` inside a savepoint. When it returns `Error`, everything
-    /// it wrote is undone and the transaction stays usable; when it
-    /// returns `Ok`, its writes stay. The outer `Result` is the savepoint's
-    /// own failure. The body's `Stop` belongs to the desk: pass it back
-    /// as it is. When the body raises, undo its writes and let the raise
-    /// continue.
-    atomically: fn(tx, fn(tx) -> Result(List(Ref), Stop)) ->
-      Result(Result(List(Ref), Stop), StoreError),
+    /// Mark this point of the transaction. `undo` takes back everything
+    /// written since and leaves the transaction usable, also after a
+    /// statement of it failed; `release` keeps what was written. The desk
+    /// calls one of the two, once. Marks nest.
+    savepoint: fn(tx) -> Result(Savepoint, StoreError),
     /// The wall clock at the moment of the call, at any resolution: the
     /// desk keeps whole milliseconds (rounded down), and every time it
     /// stores, schedules or puts on a head is a whole millisecond. It is
@@ -386,4 +385,29 @@ pub fn describe(error: StoreError) -> String {
     Contended(detail:) -> "contention, nothing written: " <> detail
     Unavailable(detail:) -> "store unavailable: " <> detail
   }
+}
+
+/// A mark in a transaction (`Port.savepoint`).
+pub type Savepoint {
+  Savepoint(
+    undo: fn() -> Result(Nil, StoreError),
+    release: fn() -> Result(Nil, StoreError),
+  )
+}
+
+/// Run `body` inside a savepoint. When it returns `Error`, or raises,
+/// everything it wrote is undone and the transaction stays usable. The
+/// outer `Result` is the savepoint's own failure.
+pub fn atomically(
+  port: Port(tx),
+  tx: tx,
+  body: fn(tx) -> Result(a, e),
+) -> Result(Result(a, e), StoreError) {
+  use mark <- result.try(port.savepoint(tx))
+  let ran = rescue.on_raise(fn() { body(tx) }, mark.undo)
+  case ran {
+    Ok(_) -> mark.release()
+    Error(_) -> mark.undo()
+  }
+  |> result.replace(ran)
 }

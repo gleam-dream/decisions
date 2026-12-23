@@ -1,2 +1,3 @@
 Type mismatch
-decisions.Card(clinic.Refund)
+decisions.Card(a)
+    String

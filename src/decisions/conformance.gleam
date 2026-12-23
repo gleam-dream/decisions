@@ -361,7 +361,7 @@ fn savepoint_rolls_back(adapter: Adapter(tx)) -> Result(Nil, String) {
         ]),
       )
       use ran <- result.try(
-        adapter.port.atomically(tx, fn(tx) {
+        store.atomically(adapter.port, tx, fn(tx) {
           case
             adapter.port.append(tx, key_of(inner), head("p"), [
               stored(1, "recommended"),
@@ -403,7 +403,7 @@ fn savepoint_keeps(adapter: Adapter(tx)) -> Result(Nil, String) {
   use Nil <- result.try(
     within(adapter, fn(tx) {
       use ran <- result.try(
-        adapter.port.atomically(tx, fn(tx) {
+        store.atomically(adapter.port, tx, fn(tx) {
           append(adapter, tx, inner, head("p"), [
             stored(1, "recommended"),
           ])
@@ -434,7 +434,7 @@ fn savepoint_raises(adapter: Adapter(tx)) -> Result(Nil, String) {
       )
       let raised =
         rescue.rescue(fn() {
-          adapter.port.atomically(tx, fn(tx) {
+          store.atomically(adapter.port, tx, fn(tx) {
             let _ =
               adapter.port.append(tx, key_of(inner), head("p"), [
                 stored(1, "recommended"),
@@ -467,7 +467,7 @@ fn savepoint_in_rollback(adapter: Adapter(tx)) -> Result(Nil, String) {
   let rolled =
     within(adapter, fn(tx) {
       use _ <- result.try(
-        adapter.port.atomically(tx, fn(tx) {
+        store.atomically(adapter.port, tx, fn(tx) {
           append(adapter, tx, inner, head("p"), [
             stored(1, "recommended"),
           ])
@@ -806,20 +806,7 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
       |> result.map_error(decisions.describe)
     }),
   )
-  use Nil <- result.try(
-    within(adapter, fn(tx) {
-      {
-        use card <- result.try(
-          decisions.open(desk, tx, occurrence: key, by: bia, latest: fn(ref) {
-            ref.revision
-          }),
-        )
-        decisions.decide(desk, tx, card, Approve)
-      }
-      |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
-    }),
-  )
+  use Nil <- result.try(approve(adapter, desk, key, bia))
   use Nil <- result.try({
     use known <- read_occurrence(adapter, desk, key)
     case known.status {
@@ -1035,24 +1022,12 @@ fn desk_wakes(adapter: Adapter(tx)) -> Result(Nil, String) {
         <> string.inspect(pending),
     )
   })
-  use Nil <- result.try(
-    within(adapter, fn(tx) {
-      {
-        use card <- result.try(
-          decisions.open(
-            desk,
-            tx,
-            occurrence: key,
-            by: Validator("bia", ["finance"]),
-            latest: fn(ref) { ref.revision },
-          ),
-        )
-        decisions.decide(desk, tx, card, Approve)
-      }
-      |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
-    }),
-  )
+  use Nil <- result.try(approve(
+    adapter,
+    desk,
+    key,
+    Validator("bia", ["finance"]),
+  ))
   use Nil <- result.try({
     use tx <- within(adapter)
     use pending <- result.try(mine(tx))
@@ -1456,4 +1431,27 @@ fn expect(holds: Bool, otherwise: String) -> Result(Nil, String) {
 /// Every check's name, for an adapter's report.
 pub fn names() -> List(String) {
   list.map(checks(), fn(check) { check.name })
+}
+
+/// Open `key` and approve it, in one transaction of the adapter's.
+fn approve(
+  adapter: Adapter(tx),
+  desk: Desk(o, Ordinary, tx),
+  key: Key,
+  by: vocabulary.Validator,
+) -> Result(Nil, String) {
+  use tx <- within(adapter)
+  decisions.give(
+    desk,
+    in: fn(body) { body(tx) },
+    lift: decisions.describe,
+    act: fn(tx) {
+      decisions.open(desk, tx, occurrence: key, by:, latest: fn(ref) {
+        ref.revision
+      })
+      |> result.map(decisions.with_verdict(_, Approve))
+      |> result.map_error(decisions.describe)
+    },
+  )
+  |> result.replace(Nil)
 }

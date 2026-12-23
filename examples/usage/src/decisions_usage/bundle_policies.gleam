@@ -206,41 +206,47 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
   // The operator judges every item that needs them in one act: the reply
   // was pre-approved, the follow-up is kept, the invoice goes to finance.
   let assert Ok(_) =
-    memory.transaction(store, fn(tx) {
-      use card <- result.try(decisions.open(
-        orders(),
-        tx,
-        occurrence: clinic.key("order-77"),
-        by: Validator("ana", ["operators"]),
-        latest:,
-      ))
-      decisions.decide_bundle(
-        orders(),
-        tx,
-        card,
-        decisions.judging(card)
-          |> bundle.keep(named("followup"), reason: None)
-          |> bundle.hand_over(named("invoice"), to: "invoice-review"),
-      )
-    })
+    decisions.give(
+      orders(),
+      in: memory.transaction(store, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        use card <- result.map(decisions.open(
+          orders(),
+          tx,
+          occurrence: clinic.key("order-77"),
+          by: Validator("ana", ["operators"]),
+          latest:,
+        ))
+        decisions.with_judgment(
+          card,
+          decisions.judging(card)
+            |> bundle.keep(named("followup"), reason: None)
+            |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+        )
+      },
+    )
   // Finance judges the invoice alone; the order is released in the same
   // transaction.
   let assert Ok(_) =
-    memory.transaction(store, fn(tx) {
-      use card <- result.try(decisions.open(
-        invoice_review(),
-        tx,
-        occurrence: clinic.key("order-77/invoice/1"),
-        by: Validator("bo", ["finance"]),
-        latest:,
-      ))
-      decisions.decide(
-        invoice_review(),
-        tx,
-        card,
-        Correct(IssueInvoice(1150), Reason("contract discount", None)),
-      )
-    })
+    decisions.give(
+      invoice_review(),
+      in: memory.transaction(store, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        use card <- result.map(decisions.open(
+          invoice_review(),
+          tx,
+          occurrence: clinic.key("order-77/invoice/1"),
+          by: Validator("bo", ["finance"]),
+          latest:,
+        ))
+        decisions.with_verdict(
+          card,
+          Correct(IssueInvoice(1150), Reason("contract discount", None)),
+        )
+      },
+    )
   // The return only recorded finance's answer. The order is due at once:
   // its next wake-up asks the policy again and releases it, outside
   // finance's transaction.

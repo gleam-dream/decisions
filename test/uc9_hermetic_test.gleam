@@ -19,6 +19,7 @@ import gleam/time/timestamp
 import support/held
 import support/invoice.{type Invoice, Invoice}
 import support/proposing
+import support/verdicts
 import support/world.{type World}
 
 const cnpj = "12.345.678/0001-90"
@@ -157,7 +158,7 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
       Invoice(taker: "clinica-x", cents: 80_000, service_code: "17.01"),
       Reason(decisions.missing_context, None),
     )
-  assert world.in_tx(w, decisions.decide(desk, _, card, correction))
+  assert world.in_tx(w, verdicts.decide(desk, _, card, correction))
     == Error(decisions.NoteRequired)
   let assert Ok(released) =
     world.in_tx(w, fn(tx) {
@@ -168,7 +169,7 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
           card,
           "A empresa mudou de regime tributário na semana passada.",
         )
-      decisions.decide(desk, tx, card, correction)
+      verdicts.decide(desk, tx, card, correction)
     })
   let assert occurrence.Released(..) = released.status
 

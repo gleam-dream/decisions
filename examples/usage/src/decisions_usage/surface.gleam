@@ -22,17 +22,20 @@ pub fn approve_through_agent(
   by validator: Validator,
   client client: String,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  memory.transaction(store, fn(tx) {
-    use card <- result.try(decisions.resume(
-      first_point.desk(),
-      tx,
-      ticket,
-      by: validator,
-    ))
-    card
-    |> decisions.through("mcp:" <> client)
-    |> decisions.decide(first_point.desk(), tx, _, Approve)
-  })
+  decisions.give(
+    first_point.desk(),
+    in: memory.transaction(store, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(decisions.resume(
+        first_point.desk(),
+        tx,
+        ticket,
+        by: validator,
+      ))
+      decisions.with_verdict(decisions.through(card, "mcp:" <> client), Approve)
+    },
+  )
 }
 
 /// Who gave each verdict, and through what: `None` for a verdict given on

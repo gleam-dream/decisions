@@ -2,8 +2,7 @@
 // ever opened.
 import decisions
 import decisions/vocabulary.{Approve}
-import decisions_usage/first_point
 
-pub fn rubber_stamp(tx) {
-  decisions.decide(first_point.desk(), tx, "occ-1", Approve)
+pub fn rubber_stamp() {
+  decisions.with_verdict("occ-1", Approve)
 }

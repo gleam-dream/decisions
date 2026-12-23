@@ -11,6 +11,7 @@ import gleam/option.{None, Some}
 import gleam/time/duration
 import gleam/time/timestamp
 import support/reply
+import support/verdicts
 import support/world
 
 const corrected = "O DAS vence no dia 20 deste mês."
@@ -130,7 +131,7 @@ pub fn a_newer_message_supersedes_a_waiting_draft_test() {
   assert expired.status == occurrence.Expired(Superseded("customer.message"))
   assert memory.queue(w.db, "operators") == []
 
-  assert world.in_tx(w, decisions.decide(
+  assert world.in_tx(w, verdicts.decide(
       reply.desk(),
       _,
       card,

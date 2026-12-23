@@ -112,23 +112,30 @@ pub fn run() -> #(Replay, Replay) {
           )
           |> result.try(decisions.once_occurrence),
         )
-        use card <- result.try(
-          decisions.open(
-            first_point.desk(),
-            tx,
-            occurrence: waiting.id,
-            by: clinic.bia,
-            latest: fn(r) { r.revision },
-          ),
-        )
-        decisions.decide(first_point.desk(), tx, card, case halve {
-          True ->
-            Correct(
-              Refund(fee:, cents: recommendation.output.cents / 2),
-              Reason("too_much", None),
+        decisions.give(
+          first_point.desk(),
+          in: fn(body) { body(tx) },
+          lift: fn(refusal) { refusal },
+          act: fn(tx) {
+            use card <- result.map(
+              decisions.open(
+                first_point.desk(),
+                tx,
+                occurrence: waiting.id,
+                by: clinic.bia,
+                latest: fn(r) { r.revision },
+              ),
             )
-          False -> Approve
-        })
+            decisions.with_verdict(card, case halve {
+              True ->
+                Correct(
+                  Refund(fee:, cents: recommendation.output.cents / 2),
+                  Reason("too_much", None),
+                )
+              False -> Approve
+            })
+          },
+        )
       })
     decided
   }

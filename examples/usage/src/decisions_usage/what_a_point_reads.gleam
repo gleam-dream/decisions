@@ -132,18 +132,23 @@ pub fn run() -> List(#(String, ReadTally)) {
   let assert Ok(Nil) = attempt(store, "fee-b", True)
   let decide = fn(fee: String, verdict) {
     let assert Ok(decided) =
-      memory.transaction(store, fn(tx) {
-        use card <- result.try(
-          decisions.open(
-            first_point.desk(),
-            tx,
-            occurrence: clinic.key(fee),
-            by: clinic.bia,
-            latest: fn(r) { r.revision },
-          ),
-        )
-        decisions.decide(first_point.desk(), tx, card, verdict)
-      })
+      decisions.give(
+        first_point.desk(),
+        in: memory.transaction(store, _),
+        lift: fn(refusal) { refusal },
+        act: fn(tx) {
+          use card <- result.map(
+            decisions.open(
+              first_point.desk(),
+              tx,
+              occurrence: clinic.key(fee),
+              by: clinic.bia,
+              latest: fn(r) { r.revision },
+            ),
+          )
+          decisions.with_verdict(card, verdict)
+        },
+      )
     decided
   }
   let recorded = [

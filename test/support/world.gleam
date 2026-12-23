@@ -25,6 +25,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
+import support/verdicts
 
 pub type World {
   World(db: Memory, fabric: Memory, outside: Memory)
@@ -253,7 +254,7 @@ pub fn open_and_decide(
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
   use card <- result.try(open(desk, tx, id, validator))
-  decisions.decide(desk, tx, card, verdict)
+  verdicts.decide(desk, tx, card, verdict)
 }
 
 pub fn read(world: World, desk: Desk(o, k, Tx), id: Key) -> Occurrence(o) {

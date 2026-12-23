@@ -25,6 +25,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/policies
 import support/proposing
+import support/verdicts
 import support/world.{type World}
 
 /// What the accountant needs to pick a service code.
@@ -334,7 +335,7 @@ pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
   let assert Ok(decided) =
     world.in_tx(w, fn(tx) {
       let assert Ok(card) = decisions.resume(desk(), tx, ticket, by: world.bia)
-      decisions.decide(
+      verdicts.decide(
         desk(),
         tx,
         card,

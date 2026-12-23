@@ -134,14 +134,14 @@ pub type Event(output) {
   /// the card the verdict was given on; `holds` the decision sets the
   /// validator held then, which decide which alternative of an `Either`
   /// their approval counts toward. `reasons` holds the item reasons the
-  /// validator supplied on a bundle (`decisions.decide_bundle` or
-  /// `decisions.reject_bundle`), by item: one for every item a
-  /// correction changed, which `decide_bundle` requires, and any others
+  /// validator supplied on a bundle (`decisions.with_judgment` or
+  /// `decisions.with_rejection`), by item: one for every item a
+  /// correction changed, which `with_judgment` requires, and any others
   /// they gave, for unchanged items or, on a rejection, for items of the
   /// list shown. It is empty for every other verdict.
   ///
   /// `judged` holds the items of a bundle the validator judged explicitly
-  /// (`decisions.decide_bundle`): kept, changed, added or moved items are
+  /// (`decisions.with_judgment`): kept, changed, added or moved items are
   /// kept, removed ones are not. An item they leave out stands as the item
   /// policy pre-judged it. It is empty for every other verdict.
   ///
@@ -157,10 +157,9 @@ pub type Event(output) {
     judged: List(JudgedItem),
     surface: Option(Surface),
   )
-  /// A verdict whose release the guard or the gated tool refused, so the
-  /// verdict's transaction rolled back. Appended afterwards by
-  /// `decisions.record_refusal`, in a transaction of its own. It changes
-  /// no status.
+  /// A verdict that the guard, the gated tool or the policy refused.
+  /// `decisions.give` undid the verdict and appended this in the same
+  /// transaction. It changes no status.
   VerdictRefused(
     by: String,
     verdict: Verdict(output),
@@ -198,7 +197,7 @@ pub type Event(output) {
   Expired(cause: ExpiryCause)
   Assessed(assessment: Assessment(output))
   /// An operator's act on a bundle that hands at least one item to a
-  /// delegate point (`decisions.decide_bundle` with `bundle.hand_over`):
+  /// delegate point (`decisions.with_judgment` with `bundle.hand_over`):
   /// the showing it was given on, the sets they held, the reasons and the
   /// items judged, as on `Decided`, where each handed-over item went
   /// (`to`, item name to point), and the list as it stands after their

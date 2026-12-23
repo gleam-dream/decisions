@@ -37,15 +37,20 @@ pub fn approve(
   ticket: Ticket,
   by validator: Validator,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  memory.transaction(store, fn(tx) {
-    use card <- result.try(decisions.resume(
-      first_point.desk(),
-      tx,
-      ticket,
-      by: validator,
-    ))
-    decisions.decide(first_point.desk(), tx, card, Approve)
-  })
+  decisions.give(
+    first_point.desk(),
+    in: memory.transaction(store, _),
+    lift: fn(refusal) { refusal },
+    act: fn(tx) {
+      use card <- result.map(decisions.resume(
+        first_point.desk(),
+        tx,
+        ticket,
+        by: validator,
+      ))
+      decisions.with_verdict(card, Approve)
+    },
+  )
 }
 
 // snips-end: ticket

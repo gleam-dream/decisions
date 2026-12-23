@@ -209,7 +209,6 @@ pub fn contention_is_its_own_store_error_test() {
 
 /// Every refusal has a disposition a runtime can act on.
 pub fn every_refusal_is_classified_test() {
-  // A real `ToolRefused`, with the token only the desk makes.
   let db = world.new().db
   let refusing =
     decisions.desk(
@@ -234,7 +233,7 @@ pub fn every_refusal_is_classified_test() {
       Validator("bia", ["finance"]),
       Approve,
     ))
-  let assert decisions.ToolRefused(rollback:, ..) = tool_refused
+  let assert decisions.ToolRefused(reason: "closed") = tool_refused
   let two =
     vocabulary.TwoContents(
       name: "m",
@@ -286,7 +285,7 @@ pub fn every_refusal_is_classified_test() {
     ),
     #(decisions.BadDeadline, decisions.Drop),
     #(
-      decisions.PolicyDenies(vocabulary.Reason("r", None), rollback),
+      decisions.PolicyDenies(vocabulary.Reason("r", None), version: 1),
       decisions.Drop,
     ),
     #(decisions.ItemUnjudged("a"), decisions.Drop),

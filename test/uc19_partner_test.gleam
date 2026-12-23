@@ -18,6 +18,7 @@ import gleam/time/duration
 import support/payout.{Payout}
 import support/policies
 import support/proposing
+import support/verdicts
 import support/world.{type World}
 
 const risk_service = Validator(subject: "risk-service", holds: ["partner-risk"])
@@ -93,7 +94,7 @@ fn callback(
       decisions.resume(desk(), tx, ticket, by: risk_service)
       |> result.map_error(decisions.describe),
     )
-    decisions.decide(desk(), tx, card, verdict)
+    verdicts.decide(desk(), tx, card, verdict)
     |> result.map(fn(decided) { occurrence.status_name(decided.status) })
     |> result.map_error(decisions.describe)
   })

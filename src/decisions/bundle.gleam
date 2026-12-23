@@ -7,7 +7,7 @@
 //// ordinary occurrence of a point declared with `decisions.bundle_point`:
 //// one card, one verdict, the point's policy over facts of the whole list,
 //// and one release that hands the approved list, as proposed or as
-//// modified, to the gated tool. `decisions.decide_bundle` gives that
+//// modified, to the gated tool. `decisions.with_judgment` gives that
 //// verdict with a reason per changed item (a bundle point's desk takes no
 //// plain `decisions.decide`), and `diff` and
 //// `decisions/learning.bundle_tally` measure what changed.
@@ -314,7 +314,7 @@ fn pick(
 
 /// One operator's judgment of a bundle, item by item, started from a card
 /// (`decisions.judging(card)`) and given in one atomic act with
-/// `decisions.decide_bundle` (ADR 0078). Each function names one item and
+/// `decisions.with_judgment` (ADR 0078). Each function names one item and
 /// says what the operator did with it; an item the judgment never names
 /// stands as the item policy pre-judged it.
 ///
@@ -476,7 +476,7 @@ pub fn whole(
 /// recommended items before it, so keeping one puts it back where it was
 /// recommended; `out` names the items out with a delegate point, which a
 /// judgment may not name; `delegates` names the points an item may be
-/// handed to. `decisions.decide_bundle` and `decisions.preview` read the
+/// handed to. `decisions.with_judgment` and `decisions.preview` read the
 /// first three from the record and the last from the point; a caller that
 /// supplies its own learns what the judgment would do to that list, and
 /// decides nothing.

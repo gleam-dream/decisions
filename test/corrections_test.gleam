@@ -33,6 +33,7 @@ import support/held
 import support/policies
 import support/proposing
 import support/text_desk.{at, effects, proposal}
+import support/verdicts
 import support/world
 
 const ana = Validator("ana", ["finance"])
@@ -64,7 +65,7 @@ fn open(db, desk, id, who) {
 }
 
 fn decide(db, desk, card, verdict) {
-  memory.transaction(db, decisions.decide(desk, _, card, verdict))
+  memory.transaction(db, verdicts.decide(desk, _, card, verdict))
 }
 
 /// A card shown before someone else's correction cannot approve the corrected
@@ -203,9 +204,9 @@ pub fn c4_nothing_is_shown_or_written_after_the_deadline_test() {
   assert memory.entries(db, w.id) == before
 }
 
-/// A refusal is recorded only from the token the desk made, with the
-/// validator, the verdict and the showing it was given on.
-pub fn c5_a_refusal_is_recorded_only_from_its_token_test() {
+/// A refusal is recorded with the validator, the verdict and the showing it
+/// was given on, and only by the desk of the card's point.
+pub fn c5_a_refusal_is_recorded_as_it_was_given_test() {
   let db = world.new().db
   let refusing =
     decisions.desk(
@@ -221,10 +222,6 @@ pub fn c5_a_refusal_is_recorded_only_from_its_token_test() {
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(refusing, _, proposal("100")))
   let assert Ok(card) = open(db, refusing, w.id, ana)
-  let assert Error(decisions.ToolRefused(
-    reason: "the ledger is closed",
-    rollback:,
-  )) = decide(db, refusing, card, Approve)
   // Another point's desk does not accept it.
   let other =
     text_desk.over(
@@ -235,11 +232,24 @@ pub fn c5_a_refusal_is_recorded_only_from_its_token_test() {
         policy.AnyoneHolding("nobody"),
       ),
     )
-  assert memory.transaction(db, decisions.record_refusal(other, _, rollback))
-    |> result.replace(Nil)
+  let before = memory.entries(db, w.id)
+  assert verdicts.kept(memory.transaction(db, _), verdicts.decide(
+      other,
+      _,
+      card,
+      Approve,
+    ))
     == Error(decisions.UnknownOccurrence)
+  assert memory.entries(db, w.id) == before
+  assert verdicts.kept(memory.transaction(db, _), verdicts.decide(
+      refusing,
+      _,
+      card,
+      Approve,
+    ))
+    == Error(decisions.ToolRefused("the ledger is closed"))
   let assert Ok(kept) =
-    memory.transaction(db, decisions.record_refusal(refusing, _, rollback))
+    memory.transaction(db, decisions.read(refusing, _, w.id))
   assert occurrence.refusals(kept)
     == [#("ana", Approve, "the ledger is closed")]
   let assert Ok(last) = list.last(kept.entries)

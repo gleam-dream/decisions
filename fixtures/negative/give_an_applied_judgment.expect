@@ -1,4 +1,4 @@
 Type mismatch
-bundle.Judgment(plan.Command)
-bundle.Applied(plan.Command)
+bundle.Judgment(a)
+bundle.Applied(a)
 !Incorrect arity

@@ -28,6 +28,7 @@ import gleam/option.{None, Some}
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
 import support/policies
+import support/verdicts
 import support/world
 
 const ana = Subject(kind: "person", id: "ana")
@@ -695,7 +696,7 @@ pub fn the_desk_and_the_turn_keep_the_same_record_for_a_verdict_and_a_hold_test(
     ))
   memory.set_clock(db, at(duration.minutes(2)))
   let assert Ok(_) =
-    memory.transaction(db, decisions.decide(desk, _, card, correction))
+    memory.transaction(db, verdicts.decide(desk, _, card, correction))
   memory.set_clock(db, at(duration.minutes(3)))
   let assert Ok(decisions.Woken(_)) =
     memory.transaction(db, decisions.wake(desk, _, occurrence: k1()))

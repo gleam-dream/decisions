@@ -8,6 +8,7 @@ import decisions/vocabulary.{type Manifest, type Ref, Approve, Manifest, Ref}
 import gleam/result
 import gleam/time/duration
 import support/reply
+import support/verdicts
 import support/world
 
 /// The context builder of `reply.draft`: it reads the current world.
@@ -62,7 +63,7 @@ pub fn a_stale_draft_is_refused_and_the_follow_on_reads_the_current_world_test()
       // The card marks the input that changed since the model read it.
       assert occurrence.drift(decisions.shown(card))
         == [Ref("profile", "ana", "2")]
-      decisions.decide(reply.desk(), tx, card, Approve)
+      verdicts.decide(reply.desk(), tx, card, Approve)
     })
   let assert occurrence.Held(..) = held.status
 

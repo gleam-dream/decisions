@@ -171,28 +171,31 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
       ),
     ))
   let assert Ok(judged) =
-    memory.transaction(store, fn(tx) {
-      use card <- result.try(
-        decisions.open(
-          plans(),
-          tx,
-          occurrence: clinic.key("deploy-9"),
-          by: rita,
-          latest: fn(ref) { ref.revision },
-        ),
-      )
-      // One atomic verdict: the final list and a reason per changed item.
-      decisions.decide_bundle(
-        plans(),
-        tx,
-        card,
-        bundle.whole(decisions.judging(card), final:, reasons: [
-          #(named("build"), Reason("needs the release flag", None)),
-          #(named("deploy"), Reason("deploys tomorrow", None)),
-          #(named("smoke"), Reason("missed the smoke test", None)),
-        ]),
-      )
-    })
+    decisions.give(
+      plans(),
+      in: memory.transaction(store, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        use card <- result.map(
+          decisions.open(
+            plans(),
+            tx,
+            occurrence: clinic.key("deploy-9"),
+            by: rita,
+            latest: fn(ref) { ref.revision },
+          ),
+        )
+        // One atomic verdict: the final list and a reason per changed item.
+        decisions.with_judgment(
+          card,
+          bundle.whole(decisions.judging(card), final:, reasons: [
+            #(named("build"), Reason("needs the release flag", None)),
+            #(named("deploy"), Reason("deploys tomorrow", None)),
+            #(named("smoke"), Reason("missed the smoke test", None)),
+          ]),
+        )
+      },
+    )
   judged
 }
 

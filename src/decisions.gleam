@@ -59,10 +59,11 @@
 ////   nothing; or, on an expected key, `work` (one delivery: `attempt`, the
 ////   try outside any transaction, `settle`), and `Abandon` to end it.
 //// - A validator: `open`, `resume` (with a `Ticket`), `expand`, `note`,
-////   `decide`, `review`, `withdraw`, `record_refusal`. On a bundle point
-////   (`bundle_point`), `decide_bundle`, `reject_bundle`, `review_bundle`
-////   and `reject_reviewed_bundle` take the place of `decide` and `review`;
-////   the point's kind (`Ordinary` or `Bundled`) decides which compile.
+////   `give` (a verdict, `with_verdict`), `review`, `withdraw`. On a bundle
+////   point (`bundle_point`), the answers are `with_judgment` and
+////   `with_rejection`, and `review_bundle` and `reject_reviewed_bundle`
+////   take the place of `review`; the point's kind (`Ordinary` or
+////   `Bundled`) decides which compile.
 //// - The world and the system: `happened`, `inform`, `wake` (or `waker`),
 ////   `report`, `assess`, `read`, `read_record`.
 //// - A runtime that owns its storage, its clock and its effects: `turn`,
@@ -86,8 +87,8 @@
 //// `Error` has written nothing the caller must keep: roll the transaction
 //// back. A try's failure is kept by `settle`, which runs in whatever
 //// transaction the caller gives it, apart from the one the try ran in; a
-//// refused verdict is kept by `record_refusal`, in a transaction of its
-//// own after the refused one rolled back.
+//// refused verdict is kept by `give`, which undoes the verdict and records
+//// its refusal in one transaction.
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
@@ -120,7 +121,6 @@ import gleam/result
 import gleam/string
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
-import json/blueprint/value
 
 // -- The declaration ----------------------------------------------------------
 
@@ -130,12 +130,12 @@ import json/blueprint/value
 /// policy's.
 ///
 /// `kind` says which verdict verbs apply, at compile time: `Ordinary` for a
-/// point declared with `point` (`decide`, `review`), `Bundled` for one
-/// declared with `bundle_point` (`decide_bundle`, `reject_bundle`,
+/// point declared with `point` (`with_verdict`, `review`), `Bundled` for one
+/// declared with `bundle_point` (`with_judgment`, `with_rejection`,
 /// `review_bundle`, `reject_reviewed_bundle`). Only those two functions
 /// build a point, and nothing changes a point's kind, so a bundle verb
 /// cannot be given a point that does not ask the policy again, and
-/// `decide` cannot correct a bundle without its item reasons. Every other
+/// `with_verdict` cannot correct a bundle without its item reasons. Every other
 /// verb takes a point of either kind.
 pub opaque type Point(output, kind) {
   Point(
@@ -181,7 +181,7 @@ type AfterCorrection(output) {
 }
 
 /// The kind of a point declared with `point`: its occurrences are decided
-/// with `decide` and reviewed with `review`. It has no value; it only
+/// with `with_verdict` and reviewed with `review`. It has no value; it only
 /// appears in types.
 pub type Ordinary
 
@@ -217,14 +217,15 @@ pub fn allowing(point: Point(o, k), verdicts: Verdicts) -> Point(o, k) {
 /// A point whose output is a bundle (`decisions/bundle`): an ordered list
 /// of named commands of the application's type, written with `codec`. It
 /// allows approve, reject and correct, so one operator judges the whole
-/// list in one atomic verdict (`decide_bundle`); the facts, hold, validity and
+/// list in one atomic verdict (`with_judgment`); the facts, hold, validity and
 /// policy of any point apply.
 ///
 /// Its kind is `Bundled`, and two things differ from an ordinary point.
-/// Its verdicts are given with the bundle verbs only (`decide_bundle`,
-/// `reject_bundle`, `review_bundle`, `reject_reviewed_bundle`), which keep
-/// a reason per changed item; `decide` and `review` do not accept its desk.
-/// And a verdict that changes the standing list (`decide_bundle` giving a
+/// Its verdicts are given with the bundle's own answers and verbs only
+/// (`with_judgment`, `with_rejection`, `review_bundle`,
+/// `reject_reviewed_bundle`), which keep a reason per changed item;
+/// `with_verdict` and `review` do not fit its desk.
+/// And a verdict that changes the standing list (`with_judgment` giving a
 /// correction) asks the policy again on the facts of the new list, in the
 /// same verb, and records the answer as a `policy_applied` entry. Only the
 /// output facts, computed from the new list, are read: the recommender's
@@ -694,7 +695,7 @@ pub fn decider(released: Released(o)) -> Decider {
 /// A gated tool: a guard, and an executor that accepts nothing but a
 /// released output. Its `name` is recorded on the release. The guard, the
 /// desk's release check and the executor run in that order inside one
-/// savepoint (`store.Port.atomically`), so an executor that writes and
+/// savepoint (`store.atomically`), so an executor that writes and
 /// then returns `Error` leaves nothing behind, and the release records the
 /// evidence of both the guard and the check. `drives` picks the tool from
 /// the output; see `Guard` for what a guard should and should not read.
@@ -1292,7 +1293,7 @@ pub type Refusal {
   UnknownItem(item: String)
   /// A bundle verb was given two reasons for this item.
   ReasonGivenTwice(item: String)
-  /// `decide_bundle` or `review_bundle` changed this item (corrected,
+  /// `with_judgment` or `review_bundle` changed this item (corrected,
   /// removed or added it) without a reason for it.
   ReasonMissing(item: String)
   /// A recommendation's signals, or a consulted point's answer, hold facts
@@ -1300,17 +1301,14 @@ pub type Refusal {
   /// signal must be declared with `signal`, an answer with `answer` from
   /// the point that gives it.
   InvalidFacts(faults: List(Fault))
-  /// The guard or the gated tool refused in the verdict's own
-  /// transaction. Roll the transaction back, then pass `rollback` to
-  /// `record_refusal` in a transaction of its own to keep the attempt on
-  /// the record.
-  ToolRefused(reason: String, rollback: Rollback)
+  /// The guard or the gated tool refused the release. `give` undid the
+  /// verdict, and the refusal is on the record in the same transaction.
+  ToolRefused(reason: String)
   /// The policy, asked again on the list this verdict would leave, denies
-  /// it (`policy.Deny`); nothing was written. A deny is never passed: change
-  /// the list or reject it. Roll the transaction back, then pass `rollback`
-  /// to `record_refusal` in a transaction of its own to keep the attempt on
-  /// the record.
-  PolicyDenies(reason: Reason, rollback: Rollback)
+  /// it (`policy.Deny`); `version` is that policy's. A deny is never passed:
+  /// change the list or reject it. `give` put the refusal on the record in
+  /// the same transaction; `preview` writes nothing.
+  PolicyDenies(reason: Reason, version: Int)
   /// The guard, the release check or the tool could not tell (`Unsure`).
   /// Nothing was recorded; roll back and try again later.
   ToolUnsure(reason: String)
@@ -1322,16 +1320,16 @@ pub type Refusal {
   /// redeliver: that one is returned as it is. `ReturnFailed` and
   /// `RecallFailed` hold the same.
   HandOverFailed(point: String, reason: String)
-  /// `decide_bundle` leaves out an item the item policy left to a person:
+  /// `with_judgment` leaves out an item the item policy left to a person:
   /// every such item is judged explicitly.
   ItemUnjudged(item: String)
-  /// The judgment given to `decide_bundle` names an item the list does not
+  /// The judgment given to `with_judgment` names an item the list does not
   /// hold, or adds one it already holds.
   BadJudgment(fault: bundle.JudgmentFault)
-  /// The judgment given to `decide_bundle` removes every item: a bundle is
+  /// The judgment given to `with_judgment` removes every item: a bundle is
   /// never empty, so reject the list instead.
   NothingLeft
-  /// The judgment given to `decide_bundle` names an item that is out with
+  /// The judgment given to `with_judgment` names an item that is out with
   /// a delegate point: only its delegate judges it.
   ItemHandedOver(item: String)
   /// `returned` with a return no item of the bundle is out for: `key` is
@@ -1394,25 +1392,6 @@ pub type Refusal {
   Unencodable(reason: String)
   /// The store refused or failed.
   StoreFailed(error: StoreError)
-}
-
-/// What a verdict refused at release leaves behind once its transaction
-/// rolled back: who gave it, on which showing, the verdict and why it was
-/// refused. Only the desk makes one, inside `ToolRefused`, and
-/// `record_refusal` accepts nothing else, so the record can only show a
-/// refusal that happened.
-pub opaque type Rollback {
-  Rollback(
-    point: String,
-    occurrence: Key,
-    by: String,
-    seen: Int,
-    verdict: String,
-    reason: String,
-    /// The policy version whose deny refused the verdict.
-    denied_by: Option(Int),
-    surface: Option(Surface),
-  )
 }
 
 /// Why a handler the application wrote (a settlement follower, a wake-up
@@ -1544,7 +1523,7 @@ pub fn stop_for(refusal: Refusal) -> Stop {
 pub const missing_context = "missing_context"
 
 /// The reason category of every correction a bundle verb records
-/// (`decide_bundle`, `review_bundle`), with no note: the verdict says only
+/// (`with_judgment`, `review_bundle`), with no note: the verdict says only
 /// that the list was revised, and the reason for each change is the item
 /// reason beside it (`occurrence.item_reasons`). An application that
 /// counts verdict reasons reads this category as "see the item reasons".
@@ -1579,7 +1558,7 @@ pub fn describe(refusal: Refusal) -> String {
     InvalidFacts(faults:) ->
       "the facts are not declared from their source: "
       <> string.join(list.map(faults, policy.describe), "; ")
-    ToolRefused(reason:, ..) -> reason
+    ToolRefused(reason:) -> reason
     PolicyDenies(reason:, ..) -> denial_text(reason)
     ToolUnsure(reason:) -> "the tool could not tell: " <> reason
     ConsultFailed(point:, reason:) ->
@@ -2769,7 +2748,7 @@ pub fn resume(
     !is_stale(current, validator, ticket.seen),
     OutputChanged,
   ))
-  // Admitted as `decide` would admit them. A holder whose verdict on this
+  // Admitted as `give` would admit them. A holder whose verdict on this
   // showing still counts (they approve, or corrected to, the output that
   // stands) may resume it whatever the eligibility now asks, so that the
   // same verdict sent again on it stands: a correction on a bundle point
@@ -2973,7 +2952,7 @@ fn may_look(
   validator: Validator,
 ) -> Result(Nil, Refusal) {
   case current.status, point.reviewers {
-    // The same rule `decide` applies: admitted, and not already an
+    // The same rule `give` applies: admitted, and not already an
     // approver of the output that stands.
     occurrence.Awaiting(eligible:), _ ->
       check(is_eligible(eligible, validator, current), NotEligible)
@@ -3021,45 +3000,9 @@ fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
 
 // -- Verdicts -------------------------------------------------------------------------
 
-/// The verdict an occurrence waits for. An accepted output is held when
-/// the point has a hold, and released otherwise, in this transaction: the
-/// guard and the gated tool run here. A refusal at release is
-/// `Error(ToolRefused(reason, rollback))`: roll the transaction back, then
-/// keep the attempt with `record_refusal(rollback)`.
-///
-/// The card must be a recorded showing to its holder (`NeverShown`), shown
-/// after the last correction by anyone else (`OutputChanged`), and the
-/// validity must not have passed (`NotAwaiting`), whether or not the
-/// wake-up that expires it was delivered.
-///
-/// The same verdict sent again on the same card returns the occurrence and
-/// runs nothing, unless someone else corrected the output since, by a
-/// verdict or a review: the card is then refused with `OutputChanged`, as
-/// `resume` refuses its ticket, whatever the occurrence has become. Under
-/// `Several`, a validator gives one verdict per output
-/// that stands: after approving, they may not reject or correct the same
-/// output (`NotEligible`); after someone else corrects it, they decide
-/// again on the new output.
-///
-/// The entry keeps the card's surface (`through`). A verdict sent again
-/// through another surface still stands and keeps the surface it was
-/// first recorded with.
-///
-/// It takes the desk of an ordinary point. A bundle point's desk does not
-/// type-check here: a bundle is judged with `decide_bundle` and
-/// `reject_bundle`, which keep a reason per changed item.
-pub fn decide(
-  desk: Desk(o, Ordinary, tx),
-  tx: tx,
-  card: Card(o),
-  verdict: Verdict(o),
-) -> Result(Occurrence(o), Refusal) {
-  rule(desk, tx, card, plain(verdict))
-}
-
 /// A judgment of the bundle a card showed, naming nothing yet, to build
 /// with `bundle.keep`, `change`, `remove`, `add`, `move` and `hand_over`
-/// (or `bundle.whole`) and give with `decide_bundle` (ADR 0078). It answers
+/// (or `bundle.whole`) and give as `with_judgment` (ADR 0078). It answers
 /// this card's showing: given with another card it is refused
 /// `OutputChanged`. Keeping an item the item policy pre-denied puts it back
 /// where it was recommended.
@@ -3072,7 +3015,7 @@ pub fn judging(card: Card(Bundle(o))) -> bundle.Judgment(o) {
 /// pre-denied, each with the recommended items before it, and the items
 /// out with a delegate point. The judgment supplies none of them.
 fn applied(
-  desk: Desk(Bundle(o), Bundled, tx),
+  point: Point(Bundle(o), Bundled),
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
 ) -> bundle.Applied(o) {
@@ -3099,48 +3042,14 @@ fn applied(
     to: shown_at(card),
     set_aside:,
     out: list.map(occurrence.outstanding(at_showing), fn(pair) { pair.0 }),
-    delegates: delegates(desk.point),
+    delegates: delegates(point),
   )
 }
 
-/// One operator's judgment of a bundle, in one atomic act (ADR 0078):
-/// the judgment built from the card with `judging`, approving the list it
-/// leaves. It is `Approve` when that list equals the list the card showed,
-/// and otherwise `Correct(output: list, reason: Reason(revised, None))`,
-/// given with all the checks and refusals; the item
-/// reasons and the items judged are kept on the `decided` entry. On a
-/// bundle the item policy pre-judged, and after any correction, the policy
-/// is asked again on the list as it stands.
-///
-/// Refused, writing nothing: a judgment with a mistake (`BadJudgment`), or
-/// one started from another card (`OutputChanged`); one that removes
-/// every item (`NothingLeft`); one that leaves out an item the item policy
-/// left to a person (`ItemUnjudged`); a corrected, removed or added item,
-/// or a pre-judgment overridden (a pre-denied item kept), without a reason
-/// (`ReasonMissing`); a reason for an item in neither list
-/// (`UnknownItem`), two for one item (`ReasonGivenTwice`), or an item
-/// reason with no category (`ReasonRequired`) or on missing context
-/// without a note (`NoteRequired`); and a list the policy denies
-/// (`PolicyDenies`).
-///
-/// This and `reject_bundle` are the only verdicts a bundle point's desk
-/// accepts: `decide` takes an ordinary point's desk, so no correction of a
-/// bundle is recorded without its item reasons or without asking the
-/// policy again. To reject the list outright, call `reject_bundle`.
-pub fn decide_bundle(
-  desk: Desk(Bundle(o), Bundled, tx),
-  tx: tx,
-  card: Card(Bundle(o)),
-  judgment: bundle.Judgment(o),
-) -> Result(Occurrence(Bundle(o)), Refusal) {
-  use ruling <- result.try(ruling(desk, card, judgment))
-  rule(desk, tx, card, ruling)
-}
-
 /// What submitting a judgment would do, without writing anything (ADR
-/// 0078): it runs every check `decide_bundle` runs, in the caller's
-/// transaction, and asks the policy as `decide_bundle` would. A refusal is
-/// what `decide_bundle` would refuse, such as `ItemUnjudged` naming an item
+/// 0078): it runs every check that giving it runs, in the caller's
+/// transaction, and asks the policy as `give` would. A refusal is
+/// what `give` would refuse, such as `ItemUnjudged` naming an item
 /// still to judge, or `PolicyDenies`.
 pub fn preview(
   desk: Desk(Bundle(o), Bundled, tx),
@@ -3148,7 +3057,7 @@ pub fn preview(
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
 ) -> Result(Preview(Bundle(o)), Refusal) {
-  use ruling <- result.try(ruling(desk, card, judgment))
+  use ruling <- result.try(ruling(desk.point, card, judgment))
   use draft <- result.try(load(desk, tx, card.occurrence.id))
   use given <- result.try(judge(ground(desk, tx), draft, card, ruling))
   Ok(case given {
@@ -3179,7 +3088,7 @@ pub type Preview(output) {
 /// an item to a delegate point, otherwise a verdict; or a refusal its
 /// mistakes earn before anything is loaded.
 fn ruling(
-  desk: Desk(Bundle(o), Bundled, tx),
+  point: Point(Bundle(o), Bundled),
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
 ) -> Result(Ruling(Bundle(o)), Refusal) {
@@ -3190,7 +3099,7 @@ fn ruling(
     bundle.showing(judgment) == #(card.occurrence.id, card.seen),
     OutputChanged,
   ))
-  let judgment = applied(desk, card, judgment)
+  let judgment = applied(point, card, judgment)
   use Nil <- result.try(case bundle.faults(judgment) {
     // Only its delegate judges an item that is out.
     [bundle.ItemIsOut(item:), ..] -> Error(ItemHandedOver(item))
@@ -3291,44 +3200,263 @@ fn ruling(
   })
 }
 
-/// The rejection outright of a bundle, with a reason per item when the
-/// operator gives some: `Reject(reason)` with all the checks and refusals
-/// of `decide`, the item reasons kept on the `decided` entry. Each reason must name an item of
-/// the list shown (`UnknownItem`), once (`ReasonGivenTwice`), with the
-/// category and note rules of `decide_bundle`. No item reason is required.
-pub fn reject_bundle(
-  desk: Desk(Bundle(o), Bundled, tx),
-  tx: tx,
-  card: Card(Bundle(o)),
-  reason reason: Reason,
-  reasons reasons: List(#(Item, Reason)),
-) -> Result(Occurrence(Bundle(o)), Refusal) {
-  let shown = shown_at(card)
-  rule(
-    desk,
-    tx,
-    card,
-    Rules(
-      verdict: Reject(reason),
-      reasons: bundle_reasons(
-        shown,
-        shown,
-        reasons,
-        card.validator,
-        required: False,
-      ),
-      judged: [],
-    ),
+/// A verdict on a card, not yet given. `give` gives it.
+pub opaque type Answer(output, kind) {
+  Answer(
+    card: Card(output),
+    ruling: fn(Point(output, kind)) -> Result(Ruling(output), Refusal),
   )
 }
 
-/// The review counterpart of `decide_bundle`, on a sampled and released
+/// This verdict on this card.
+///
+/// The card must be a recorded showing to its holder (`NeverShown`), shown
+/// after the last correction by anyone else (`OutputChanged`), and the
+/// validity must not have passed (`NotAwaiting`), whether or not the
+/// wake-up that expires it was delivered. Under `Several`, a validator
+/// gives one verdict per output that stands: after approving, they may not
+/// reject or correct the same output (`NotEligible`); after someone else
+/// corrects it, they decide again on the new output.
+///
+/// The entry keeps the card's surface (`through`).
+///
+/// It is for an ordinary point. A bundle is judged with `with_judgment` and
+/// `with_rejection`, which keep a reason per changed item.
+pub fn with_verdict(card: Card(o), verdict: Verdict(o)) -> Answer(o, Ordinary) {
+  Answer(card:, ruling: fn(_) { Ok(plain(verdict)) })
+}
+
+/// One operator's judgment of a bundle, in one atomic act (ADR 0078):
+/// the judgment built from the card with `judging`, approving the list it
+/// leaves. It is `Approve` when that list equals the list the card showed,
+/// and otherwise `Correct(output: list, reason: Reason(revised, None))`,
+/// given with all the checks and refusals; the item
+/// reasons and the items judged are kept on the `decided` entry. On a
+/// bundle the item policy pre-judged, and after any correction, the policy
+/// is asked again on the list as it stands.
+///
+/// Refused, writing nothing: a judgment with a mistake (`BadJudgment`), or
+/// one started from another card (`OutputChanged`); one that removes
+/// every item (`NothingLeft`); one that leaves out an item the item policy
+/// left to a person (`ItemUnjudged`); a corrected, removed or added item,
+/// or a pre-judgment overridden (a pre-denied item kept), without a reason
+/// (`ReasonMissing`); a reason for an item in neither list
+/// (`UnknownItem`), two for one item (`ReasonGivenTwice`), or an item
+/// reason with no category (`ReasonRequired`) or on missing context
+/// without a note (`NoteRequired`). A list the policy denies
+/// (`PolicyDenies`) is refused on the record.
+///
+/// This and `with_rejection` are the only answers to a bundle's card, so no
+/// correction of a bundle is recorded without its item reasons or without
+/// asking the policy again.
+pub fn with_judgment(
+  card: Card(Bundle(o)),
+  judgment: bundle.Judgment(o),
+) -> Answer(Bundle(o), Bundled) {
+  Answer(card:, ruling: ruling(_, card, judgment))
+}
+
+/// The rejection outright of a bundle, with a reason per item when the
+/// operator gives some: `Reject(reason)`, the item reasons kept on the
+/// `decided` entry. Each reason must name an item of the list the card
+/// showed, once, under the category and note rules of `with_judgment`. No
+/// item reason is required.
+pub fn with_rejection(
+  card: Card(Bundle(o)),
+  reason reason: Reason,
+  reasons reasons: List(#(Item, Reason)),
+) -> Answer(Bundle(o), Bundled) {
+  Answer(card:, ruling: fn(_) { Ok(rejecting(card, reason, reasons)) })
+}
+
+/// What became of an answer, inside its transaction: taken, or refused by
+/// the policy or the tool. A runner (`in:`) passes it on as it is, and
+/// commits either; `turned_down` tells it which.
+pub opaque type Answered(output) {
+  /// The record took it: a release, a rejection, a first approval, a hold.
+  Taken(occurrence: Occurrence(output))
+  /// What `act` wrote is undone and the refusal is on the record.
+  TurnedDown(refusal: Refusal)
+}
+
+/// The refusal that is now on the record, for work of the host's that
+/// commits with it. `None` when the record took the answer.
+pub fn turned_down(answered: Answered(o)) -> Option(Refusal) {
+  case answered {
+    Taken(..) -> None
+    TurnedDown(refusal:) -> Some(refusal)
+  }
+}
+
+/// Why `act` was undone.
+type Undone(o, e) {
+  /// The verdict was given before and stands.
+  Repeated(Occurrence(o))
+  /// A refusal to put on the record, of this verdict on this card, by this
+  /// policy version when the policy denied it.
+  ToRecord(
+    refusal: Refusal,
+    reason: String,
+    card: Card(o),
+    verdict: Verdict(o),
+    denied_by: Option(Int),
+  )
+  NothingStays(e)
+}
+
+/// Give a verdict. `act` opens or resumes the card, writes what the host
+/// writes for the verdict, and returns the answer (`with_verdict`,
+/// `with_judgment` or `with_rejection`); `in` runs it in a transaction, and
+/// `lift` puts a refusal in the host's own error type:
+///
+/// ```gleam
+/// decisions.give(desk, in: transaction(db, _), lift: fn(e) { e }, act: fn(tx) {
+///   use Nil <- result.try(store_the_parameters(tx))
+///   use card <- result.map(decisions.resume(desk, tx, ticket, by: operator))
+///   decisions.with_verdict(card, Approve)
+/// })
+/// ```
+///
+/// An accepted output is held when the point has a hold, and released
+/// otherwise, in this transaction: the guard and the gated tool run here.
+///
+/// | The record's answer | What `act` wrote | On the record | `give` returns |
+/// |---|---|---|---|
+/// | Takes the verdict | Stays | The verdict | `Ok` |
+/// | The same verdict on the same card, given before | Undone, since the first call kept it | Nothing new | `Ok` |
+/// | The policy denies, or the tool refuses | Undone | The refusal | `PolicyDenies`, `ToolRefused` |
+/// | The refusal cannot be written | Undone | Nothing | `StoreFailed`, whose detail names the refusal |
+/// | Any other error, the host's own included | Undone | Nothing | That error |
+///
+/// - `Ok` does not mean released. It is also a rejection, a first of two
+///   approvals, a hold, and a bundle that waits for its delegates. After a
+///   hold the tool can still refuse. A row that needs the release belongs in
+///   the gated tool or in the settlement follower.
+/// - Everything is written in the transaction `in` runs, so a refusal lasts
+///   only when that transaction commits. `in` passes the answer on as it is.
+///   Work that must commit with the outcome goes there, after the body; read
+///   `turned_down`.
+/// - Several verdicts in one transaction use `in: fn(body) { body(tx) }`. A
+///   refused one leaves the others as they are. To keep them, go on after
+///   its error: a transaction that ends in the error keeps nothing.
+/// - Take locks first in `act`. PostgreSQL gives back the locks taken there
+///   when `act` is undone. One that must outlast a refusal is taken in `in`,
+///   before the body.
+/// - A card opened in `act` is undone with it, so its showing is
+///   recorded again with the refusal. When someone else changed the record
+///   in between, the refusal cannot be written: `StoreFailed`.
+/// - The record itself must exist before `act`. One made there is undone
+///   with it, and there is no record left to put a refusal on: `StoreFailed`.
+///
+/// The same verdict sent again on the same card runs nothing, unless someone
+/// else corrected the output since, by a verdict or a review: the card is
+/// then refused with `OutputChanged`, as `resume` refuses its ticket,
+/// whatever the occurrence has become. Sent again through another surface
+/// it still stands, and keeps the surface it was first recorded with.
+pub fn give(
+  desk: Desk(o, k, tx),
+  in run: fn(fn(tx) -> Result(Answered(o), e)) -> Result(Answered(o), e),
+  lift lift: fn(Refusal) -> e,
+  act act: fn(tx) -> Result(Answer(o, k), e),
+) -> Result(Occurrence(o), e) {
+  use given <- result.try(run(giving(desk, _, lift, act)))
+  case given {
+    Taken(occurrence:) -> Ok(occurrence)
+    TurnedDown(refusal:) -> Error(lift(refusal))
+  }
+}
+
+fn giving(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  lift: fn(Refusal) -> e,
+  act: fn(tx) -> Result(Answer(o, k), e),
+) -> Result(Answered(o), e) {
+  use answered <- result.try(
+    store.atomically(desk.port, tx, fn(tx) {
+      use Answer(card:, ruling:) <- result.try(
+        act(tx) |> result.map_error(NothingStays),
+      )
+      use ruling <- result.try(
+        ruling(desk.point)
+        |> result.map_error(fn(refusal) { NothingStays(lift(refusal)) }),
+      )
+      let to_record = fn(refusal, reason, denied_by) {
+        let verdict = verdict_of(ruling)
+        Error(ToRecord(refusal:, reason:, card:, verdict:, denied_by:))
+      }
+      case judge_card(desk, tx, card, ruling) {
+        Ok(#(found, True)) -> Ok(found)
+        Ok(#(found, False)) -> Error(Repeated(found))
+        Error(ToolRefused(reason:) as refusal) ->
+          to_record(refusal, reason, None)
+        Error(PolicyDenies(reason:, version:) as refusal) ->
+          to_record(refusal, denial_text(reason), Some(version))
+        Error(refusal) -> Error(NothingStays(lift(refusal)))
+      }
+    })
+    |> result.map_error(fn(error) { lift(StoreFailed(error)) }),
+  )
+  case answered {
+    Ok(found) | Error(Repeated(found)) -> Ok(Taken(found))
+    Error(ToRecord(refusal:, reason:, card:, verdict:, denied_by:)) -> {
+      // The undo gave back the record's lock, so this write can fail too. In
+      // a savepoint of its own it harms nothing else in the transaction.
+      let act = RecordingRefusal(card:, verdict:, reason:, denied_by:)
+      let recorded =
+        store.atomically(desk.port, tx, run(desk, _, card.occurrence.id, act))
+        |> result.map_error(StoreFailed)
+        |> result.flatten
+      case recorded {
+        Ok(_) -> Ok(TurnedDown(refusal))
+        Error(why) -> Error(lift(StoreFailed(not_recorded(refusal, why))))
+      }
+    }
+    Error(NothingStays(error)) -> Error(error)
+  }
+}
+
+/// The store failure that kept a refusal off the record. It stays a store
+/// failure, since nothing about the answer is kept and it can be given
+/// again; its detail also names the refusal.
+fn not_recorded(refusal: Refusal, why: Refusal) -> StoreError {
+  let detail = fn(said) { said <> "; not recorded: " <> describe(refusal) }
+  case why {
+    StoreFailed(store.Contended(detail: said)) -> store.Contended(detail(said))
+    StoreFailed(store.Unavailable(detail: said)) ->
+      store.Unavailable(detail(said))
+    StoreFailed(store.Conflict(detail: said)) -> store.Conflict(detail(said))
+    // The record was made in `act`, so it is gone.
+    _ -> store.Conflict(detail(describe(why)))
+  }
+}
+
+fn rejecting(
+  card: Card(Bundle(o)),
+  reason: Reason,
+  reasons: List(#(Item, Reason)),
+) -> Ruling(Bundle(o)) {
+  let shown = shown_at(card)
+  Rules(
+    verdict: Reject(reason),
+    reasons: bundle_reasons(
+      shown,
+      shown,
+      reasons,
+      card.validator,
+      required: False,
+    ),
+    judged: [],
+  )
+}
+
+/// The review counterpart of `with_judgment`, on a sampled and released
 /// bundle: `Approve` when `final` equals the list the card showed (the
 /// released list, or the list an earlier review's correction left:
 /// `occurrence.reviewed`), otherwise a
 /// correction to `final` with the category `revised`, with all the
 /// checks and refusals of `review`. The same reasons are required and
-/// refused as for `decide_bundle`, and they are kept on the `reviewed`
+/// refused as for `with_judgment`, and they are kept on the `reviewed`
 /// entry. A review releases nothing and asks no policy; it is what
 /// `learning.bundle_tally` reads as the final list. To reject the released
 /// list on review, call `reject_reviewed_bundle`.
@@ -3351,9 +3479,9 @@ pub fn review_bundle(
 }
 
 /// The rejection, on review, of a sampled and released bundle: the review
-/// counterpart of `reject_bundle`, a `Reject(reason)` with all the checks
+/// counterpart of `with_rejection`, a `Reject(reason)` with all the checks
 /// and refusals of `review`, the optional item reasons kept on the
-/// `reviewed` entry under the rules of `reject_bundle`. It changes no
+/// `reviewed` entry under the rules of `with_rejection`. It changes no
 /// outcome; `learning.bundle_tally` then counts the proposal as rejected.
 pub fn reject_reviewed_bundle(
   desk: Desk(Bundle(o), Bundled, tx),
@@ -3468,24 +3596,25 @@ fn plain(verdict: Verdict(o)) -> Ruling(o) {
   Rules(verdict:, reasons: no_reasons, judged: [])
 }
 
-fn rule(
+/// Give a card's ruling to its record: the occurrence as it stands, and
+/// whether the verdict changed it. One given before stands and changes
+/// nothing.
+fn judge_card(
   desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
   ruling: Ruling(o),
-) -> Result(Occurrence(o), Refusal) {
-  run(
-    desk,
-    tx,
-    card.occurrence.id,
+) -> Result(#(Occurrence(o), Bool), Refusal) {
+  let judging =
     Judging(
       ticket: ticket(card),
       by: card.validator,
       surface: card.surface,
       ruling:,
-    ),
-  )
-  |> result.try(begun)
+    )
+  use ran <- result.try(run(desk, tx, card.occurrence.id, judging))
+  use found <- result.map(begun(ran))
+  #(found, ran.moved)
 }
 
 /// A judged verdict's draft: an accepted output is held or released;
@@ -3547,7 +3676,7 @@ fn left(list: Left(o), current: Occurrence(o), seen: Int) -> o {
 
 /// A verdict checked and appended to the loaded record, with the policy's
 /// answer on a bundle point, before anything is accepted, held, released
-/// or saved: what `decide` commits and what `preview` reads.
+/// or saved: what `give` commits and what `preview` reads.
 type Given(o) {
   /// The same verdict on the same card was given already, and stands.
   Stands(occurrence: Occurrence(o))
@@ -3678,18 +3807,7 @@ fn judge(
       use #(asked, hold) <- result.try(case point.after_correction, asks_again {
         AsksAgain(_), True ->
           reask(ground, draft, fn(reason, _, version) {
-            rollback(
-              point,
-              ticket(card),
-              card.validator,
-              card.surface,
-              verdict,
-              denial_text(reason),
-              Some(version),
-            )
-            |> result.try(fn(rollback) {
-              Error(PolicyDenies(reason:, rollback:))
-            })
+            Error(PolicyDenies(reason:, version:))
           })
         AsksAgain(_), False | KeepsTheAnswer, _ -> Ok(#(draft, None))
       })
@@ -3802,87 +3920,71 @@ fn denial_text(reason: Reason) -> String {
   }
 }
 
-/// The token `record_refusal` takes for a refused verdict: one the policy
-/// denied (`denied_by` is its version) or one whose release was refused.
-/// It is the only place a token is built, and it takes who gave the
-/// verdict, on which showing and through which surface, so no refusal can
-/// leave one of them out.
-fn rollback(
-  point: Point(o, k),
-  ticket: Ticket,
-  by: Validator,
-  surface: Option(Surface),
+/// Put a refused verdict on the loaded record. It changes no status. The
+/// same verdict refused again on the same showing, for the same reason, is
+/// that refusal: nothing is appended, and the entry keeps the surface it was
+/// first given through, as a verdict does.
+///
+/// A showing recorded in the act that was undone is recorded again first,
+/// so the refusal names a showing the record holds.
+fn recording_refusal(
+  draft: Draft(o),
+  card: Card(o),
   verdict: Verdict(o),
   reason: String,
   denied_by: Option(Int),
-) -> Result(Rollback, Refusal) {
-  use encoded <- result.try(
-    wire.verdict(verdict, point.output) |> result.map_error(Unencodable),
-  )
-  Ok(Rollback(
-    point: point.name,
-    occurrence: ticket.occurrence,
-    by: by.subject,
-    seen: ticket.seen,
-    verdict: value.to_string(encoded),
-    reason:,
-    denied_by:,
-    surface:,
-  ))
-}
-
-/// Keep on the record a verdict whose release was refused. Call it in a
-/// transaction of its own, after `decide` returned
-/// `ToolRefused(reason, rollback)` and its transaction rolled back. It
-/// changes no status. Only the desk makes a `Rollback`, so nothing else can
-/// be recorded this way. It is safe to repeat: the token names one refused
-/// verdict (its validator, the verdict and the showing it was given on),
-/// and a second call with the same token appends nothing and returns the
-/// occurrence. The same verdict refused again for the same reason through
-/// another surface is that refusal too: nothing is appended, and the entry
-/// keeps the surface it was first given through, as a verdict does.
-pub fn record_refusal(
-  desk: Desk(o, k, tx),
-  tx: tx,
-  rollback: Rollback,
-) -> Result(Occurrence(o), Refusal) {
-  run(desk, tx, rollback.occurrence, RecordingRefusal(rollback:))
-  |> result.try(begun)
-}
-
-/// The rules of `record_refusal`, on the loaded record.
-fn recording_refusal(
-  point: Point(o, k),
-  draft: Draft(o),
-  rollback: Rollback,
 ) -> Result(Change(o), Refusal) {
-  use verdict <- result.try(
-    value.parse(rollback.verdict, value.unlimited())
-    |> result.replace_error("the refused verdict does not parse")
-    |> result.try(wire.decode_verdict(_, point.output))
-    |> result.map_error(Unreadable),
+  let by = card.validator.subject
+  use #(draft, seen) <- result.map(
+    case was_shown(draft.occurrence, card.validator, card.seen) {
+      True -> Ok(#(draft, card.seen))
+      False -> {
+        // Written again only on the record the card showed. Another entry
+        // since could be one this validator never saw.
+        use Nil <- result.map(check(
+          list.all(draft.occurrence.entries, list.contains(
+            card.occurrence.entries,
+            _,
+          )),
+          StoreFailed(store.Contended("the record changed since its showing")),
+        ))
+        let shown = add(draft, entry.Opened(by:, drifted: drift_shown(card)))
+        #(shown, list.length(shown.occurrence.entries))
+      }
+    },
   )
   let refused =
     entry.VerdictRefused(
-      by: rollback.by,
+      by:,
       verdict:,
-      seen: rollback.seen,
-      reason: rollback.reason,
-      denied_by: rollback.denied_by,
-      surface: rollback.surface,
+      seen:,
+      reason:,
+      denied_by:,
+      surface: card.surface,
     )
   let recorded =
     list.any(draft.occurrence.entries, fn(e) {
       case e.event {
         entry.VerdictRefused(..) as was ->
-          entry.VerdictRefused(..was, surface: rollback.surface) == refused
+          entry.VerdictRefused(..was, surface: card.surface) == refused
         _ -> False
       }
     })
   case recorded {
-    True -> Ok(Unchanged)
-    False -> Ok(grew(add(draft, refused)))
+    True -> Unchanged
+    False -> grew(add(draft, refused))
   }
+}
+
+/// What had drifted when this card was shown.
+fn drift_shown(card: Card(o)) {
+  list.find_map(card.occurrence.entries, fn(one) {
+    case one.event {
+      entry.Opened(drifted:, ..) if one.seq == card.seen -> Ok(drifted)
+      _ -> Error(Nil)
+    }
+  })
+  |> result.unwrap([])
 }
 
 /// A verdict after the fact, on a sampled and released occurrence, given
@@ -4764,7 +4866,7 @@ pub type Input(output) {
   Expanding(ticket: Ticket, by: Validator, read: String, result: Ref)
   /// `note`, on the showing `ticket` names.
   Noting(ticket: Ticket, by: Validator, note: String)
-  /// `decide`, on the showing `ticket` names, through the surface
+  /// A verdict (`with_verdict`), on the showing `ticket` names, through the surface
   /// `through` names (`""` for none).
   Deciding(
     ticket: Ticket,
@@ -4857,8 +4959,7 @@ pub type Turned(output) {
 /// desk performs the release before it stores anything, and rolls the
 /// verdict back instead.
 ///
-/// Superseding (`happened`), bundles and refusals kept after a rollback
-/// (`record_refusal`) stay with the desk. An occurrence a bundle handed
+/// Superseding (`happened`), bundles and refused verdicts (`give`) stay with the desk. An occurrence a bundle handed
 /// over is refused `ReservedParent`.
 pub fn turn(
   point: Point(o, Ordinary),
@@ -4996,9 +5097,13 @@ type Act(o) {
   Returning(apply: fn(Draft(o)) -> Result(Draft(o), Refusal))
   /// A delegate occurrence its bundle no longer needs.
   Recalling(recall: Recall)
-  /// A verdict whose release was refused, after its transaction rolled
-  /// back.
-  RecordingRefusal(rollback: Rollback)
+  /// A verdict the policy or the tool refused, after it was undone.
+  RecordingRefusal(
+    card: Card(o),
+    verdict: Verdict(o),
+    reason: String,
+    denied_by: Option(Int),
+  )
 }
 
 /// The checks an act passes before its record is read.
@@ -5022,8 +5127,6 @@ fn admitted(point: Point(o, k), act: Act(o)) -> Result(Nil, Refusal) {
           reason: "the hand-over was given to the desk of " <> point.name,
         ),
       )
-    RecordingRefusal(rollback:) ->
-      check(rollback.point == point.name, UnknownOccurrence)
     _ -> Ok(Nil)
   }
 }
@@ -5219,9 +5322,9 @@ fn stepping(
       use draft <- result.map(loaded())
       recalling(draft, recall)
     }
-    RecordingRefusal(rollback:) -> {
+    RecordingRefusal(card:, verdict:, reason:, denied_by:) -> {
       use draft <- result.try(loaded())
-      recording_refusal(point, draft, rollback)
+      recording_refusal(draft, card, verdict, reason, denied_by)
     }
   }
 }
@@ -5588,18 +5691,7 @@ fn prepare(
           parent,
         ))
         use Nil <- result.try(case answer, act {
-          Error(Refuse(reason:)), Judging(ticket:, by:, surface:, ruling:) -> {
-            use rollback <- result.try(rollback(
-              desk.point,
-              ticket,
-              by,
-              surface,
-              verdict_of(ruling),
-              reason,
-              None,
-            ))
-            Error(ToolRefused(reason:, rollback:))
-          }
+          Error(Refuse(reason:)), Judging(..) -> Error(ToolRefused(reason:))
           _, _ -> Ok(Nil)
         })
         let #(after, owed) = case change {
@@ -6230,7 +6322,7 @@ fn perform_release(
   parent: Option(Parent),
 ) -> Result(#(String, Result(List(Ref), Stop)), Refusal) {
   let tool = desk.tool(release.output)
-  desk.port.atomically(tx, fn(tx) {
+  store.atomically(desk.port, tx, fn(tx) {
     use relied <- result.try(tool.guard(tx, release.subject))
     use checked <- result.try(desk.check(tx, release))
     // Built for this release attempt only, after the guard and the check

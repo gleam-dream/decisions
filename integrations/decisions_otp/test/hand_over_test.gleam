@@ -159,11 +159,13 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
           latest: fn(ref) { ref.revision },
         ),
       )
-      decisions.decide(
+      lab.answer(
         review(),
         tx,
-        card,
-        vocabulary.Reject(Reason("billed already", None)),
+        decisions.with_verdict(
+          card,
+          vocabulary.Reject(Reason("billed already", None)),
+        ),
       )
     })
   // The return only recorded; the bundle's next wake-up asks and releases.

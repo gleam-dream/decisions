@@ -6,5 +6,10 @@ import decisions_usage/clinic.{type Refund}
 import decisions_usage/first_point
 
 pub fn approve(tx: Tx, card: Card(Refund)) {
-  decisions.decide(first_point.desk(), tx, card, Approve)
+  decisions.give(
+    first_point.desk(),
+    in: fn(body) { body(tx) },
+    lift: fn(refusal) { refusal },
+    act: fn(_) { Ok(decisions.with_verdict(card, Approve)) },
+  )
 }

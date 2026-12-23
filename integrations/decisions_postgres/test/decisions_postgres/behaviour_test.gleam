@@ -12,7 +12,7 @@ import decisions/occurrence
 import decisions/store
 import decisions/vocabulary.{Approve}
 import decisions/wire
-import decisions_postgres.{Refused}
+import decisions_postgres
 import decisions_postgres/queue
 import decisions_postgres/telemetry
 import gleam/dynamic/decode
@@ -36,8 +36,8 @@ fn writes_then_refuses(
   Error(vocabulary.Refuse("the registry refuses"))
 }
 
-/// The verdict's transaction rolls back with the tool's write, and a
-/// second transaction keeps the refused verdict on the record.
+/// The verdict and the tool's write are undone, and the refused verdict is
+/// on the record in the same transaction.
 pub fn a_tool_that_writes_then_refuses_a_verdict_leaves_nothing_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("refuses"), execute: writes_then_refuses)
@@ -54,12 +54,15 @@ pub fn a_tool_that_writes_then_refuses_a_verdict_leaves_nothing_test() {
       })
       |> result.map(decisions.ticket)
     })
-  let assert Error(Refused(decisions.ToolRefused(..))) =
-    decisions_postgres.decide(
-      env.pool,
+  let assert Error(decisions.ToolRefused(..)) =
+    decisions.give(
       desk,
-      decisions.resume(desk, _, ticket, by: bia),
-      Approve,
+      in: decisions_postgres.transaction(env.pool, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        decisions.resume(desk, tx, ticket, by: bia)
+        |> result.map(decisions.with_verdict(_, Approve))
+      },
     )
   assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 0
   let assert Ok(known) =

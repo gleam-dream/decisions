@@ -21,6 +21,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/policies
 import support/proposing
+import support/verdicts
 import support/world
 
 const bia = Validator("bia", ["finance"])
@@ -89,18 +90,27 @@ fn decide(db: Memory, desk, id: Key, verdict) {
   memory.transaction(db, world.open_and_decide(desk, _, id, bia, verdict))
 }
 
-/// A recorded refusal, sent again with the same token, appends nothing; a
-/// failed try, settled again with the same attempt, is recorded once.
-pub fn record_refusal_is_safe_to_repeat_test() {
+/// A verdict refused again on the same card appends nothing; a failed try, settled again with the same attempt, is recorded once.
+pub fn a_refusal_is_safe_to_repeat_test() {
   let db = world.new().db
   let refusing = desk(fn(_, _) { Error(vocabulary.Refuse("closed")) })
   let w = propose(db, refusing, "a", Rules("echo", "1"))
-  let assert Error(decisions.ToolRefused(rollback:, ..)) =
-    decide(db, refusing, w.id, Approve)
-  let assert Ok(once) =
-    memory.transaction(db, decisions.record_refusal(refusing, _, rollback))
-  let assert Ok(twice) =
-    memory.transaction(db, decisions.record_refusal(refusing, _, rollback))
+  let assert Ok(card) =
+    memory.transaction(db, world.open(refusing, _, w.id, bia))
+  let refuse = fn() {
+    let assert Error(decisions.ToolRefused(..)) =
+      verdicts.kept(memory.transaction(db, _), verdicts.decide(
+        refusing,
+        _,
+        card,
+        Approve,
+      ))
+    let assert Ok(kept) =
+      memory.transaction(db, decisions.read(refusing, _, w.id))
+    kept
+  }
+  let once = refuse()
+  let twice = refuse()
   assert list.length(occurrence.refusals(twice)) == 1
   assert twice.entries == once.entries
 

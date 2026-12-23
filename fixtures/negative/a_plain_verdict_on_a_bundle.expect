@@ -1,0 +1,3 @@
+Type mismatch
+decisions.Answer(bundle.Bundle(plan.Command), decisions.Bundled)
+decisions.Answer(bundle.Bundle(plan.Command), decisions.Ordinary)

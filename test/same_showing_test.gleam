@@ -8,6 +8,7 @@ import decisions/vocabulary.{type Manifest, type Ref, Approve, Manifest, Ref}
 import gleam/option.{None, Some}
 import gleam/result
 import support/reply
+import support/verdicts
 import support/world
 
 fn context(message: String) -> Manifest {
@@ -90,7 +91,7 @@ pub fn a_verdict_ends_the_showing_test() {
   let drafted = reply.draft(w, "m4", "run-4", context("m4"))
   let assert Ok(card) = open(w, drafted.id, world.felipe)
   let assert Ok(_) =
-    world.in_tx(w, decisions.decide(reply.desk(), _, card, Approve))
+    world.in_tx(w, verdicts.decide(reply.desk(), _, card, Approve))
   assert showing(w, drafted.id, world.felipe) == None
   assert open(w, drafted.id, world.felipe)
     |> result.replace(Nil)

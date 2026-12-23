@@ -109,16 +109,18 @@ fn judge(
         latest: fn(ref) { ref.revision },
       ),
     )
-    decisions.decide_bundle(
+    kit.answer(
       desk,
       tx,
-      card,
-      bundle.whole(
-        decisions.judging(card),
-        final:,
-        reasons: list.map(reasons, fn(pair) {
-          #(named(pair.0), Reason(pair.1, None))
-        }),
+      decisions.with_judgment(
+        card,
+        bundle.whole(
+          decisions.judging(card),
+          final:,
+          reasons: list.map(reasons, fn(pair) {
+            #(named(pair.0), Reason(pair.1, None))
+          }),
+        ),
       ),
     )
   })
@@ -326,12 +328,14 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
           latest: fn(ref) { ref.revision },
         ),
       )
-      decisions.decide_bundle(
+      kit.answer(
         desk,
         tx,
-        card,
-        decisions.judging(card)
-          |> bundle.hand_over(named("invoice"), to: review_point),
+        decisions.with_judgment(
+          card,
+          decisions.judging(card)
+            |> bundle.hand_over(named("invoice"), to: review_point),
+        ),
       )
     })
   let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
@@ -348,11 +352,13 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
           latest: fn(ref) { ref.revision },
         ),
       )
-      decisions.decide(
+      kit.answer(
         review(env, review_point, point),
         tx,
-        card,
-        vocabulary.Correct("invoice 1150", Reason("contract discount", None)),
+        decisions.with_verdict(
+          card,
+          vocabulary.Correct("invoice 1150", Reason("contract discount", None)),
+        ),
       )
     })
   // The return only recorded; the bundle's next wake-up asks and releases.
@@ -410,12 +416,14 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
           latest: fn(ref) { ref.revision },
         ),
       )
-      decisions.reject_bundle(
+      kit.answer(
         desk,
         tx,
-        card,
-        reason: Reason("wrong customer", None),
-        reasons: [],
+        decisions.with_rejection(
+          card,
+          reason: Reason("wrong customer", None),
+          reasons: [],
+        ),
       )
     })
   let assert Ok(recalled) =
@@ -492,7 +500,11 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
           ),
         )
         meet()
-        decisions.decide(finance, tx, card, vocabulary.Approve)
+        kit.answer(
+          finance,
+          tx,
+          decisions.with_verdict(card, vocabulary.Approve),
+        )
       }),
     )
   })
@@ -510,12 +522,14 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
           ),
         )
         meet()
-        decisions.reject_bundle(
+        kit.answer(
           desk,
           tx,
-          card,
-          reason: Reason("wrong customer", None),
-          reasons: [],
+          decisions.with_rejection(
+            card,
+            reason: Reason("wrong customer", None),
+            reasons: [],
+          ),
         )
       }),
     )
@@ -558,7 +572,11 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
             latest: fn(ref) { ref.revision },
           ),
         )
-        decisions.decide(finance, tx, card, vocabulary.Approve)
+        kit.answer(
+          finance,
+          tx,
+          decisions.with_verdict(card, vocabulary.Approve),
+        )
         |> result.replace(Nil)
       })
     _ ->
@@ -572,17 +590,19 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
             latest: fn(ref) { ref.revision },
           ),
         )
-        decisions.reject_bundle(
+        kit.answer(
           desk,
           tx,
-          card,
-          reason: Reason("wrong customer", None),
-          reasons: [],
+          decisions.with_rejection(
+            card,
+            reason: Reason("wrong customer", None),
+            reasons: [],
+          ),
         )
         |> result.replace(Nil)
       })
   }
-  assert decisions.disposition(refusal) == decisions.Final
+  assert decisions.disposition(refusal) == decisions.Drop
   invariants(env, desk)
 }
 
@@ -631,7 +651,7 @@ pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
           latest: fn(ref) { ref.revision },
         ),
       )
-      decisions.decide(finance, tx, card, vocabulary.Approve)
+      kit.answer(finance, tx, decisions.with_verdict(card, vocabulary.Approve))
     })
   let assert Ok(_) =
     kit.tx(env, decisions.wake(desk, _, occurrence: kit.key_of(id)))
@@ -678,10 +698,8 @@ fn one_item_only(
 }
 
 /// The verdict that adds a second item to the list on `card`.
-fn add_an_item(desk, tx, card) {
-  decisions.decide_bundle(
-    desk,
-    tx,
+fn add_an_item(card) {
+  decisions.with_judgment(
     card,
     bundle.whole(
       decisions.judging(card),
@@ -701,8 +719,8 @@ fn open_by_finance(desk, tx, id: String) {
   )
 }
 
-/// A verdict the policy denies rolls back, and a second transaction keeps
-/// it on the record, as it keeps one the gated tool refused.
+/// A verdict the policy denies is undone and put on the record in the same
+/// transaction, as one the gated tool refused is.
 pub fn a_denied_verdict_is_kept_on_the_record_test() {
   let #(name, store) = kit.store()
   use env <- kit.run(name, store, kit.options(), [], [])
@@ -720,18 +738,16 @@ pub fn a_denied_verdict_is_kept_on_the_record_test() {
     kit.tx(env, fn(tx) {
       open_by_finance(desk, tx, id) |> result.map(decisions.ticket)
     })
-  let refused =
-    decisions_postgres.decide_with(env.pool, desk, fn(tx) {
-      use card <- result.try(decisions.resume(
-        desk,
-        tx,
-        ticket,
-        by: kit.finance("bia"),
-      ))
-      add_an_item(desk, tx, card)
-    })
-  let assert Error(decisions_postgres.Refused(decisions.PolicyDenies(..))) =
-    refused
+  let assert Error(decisions.PolicyDenies(..)) =
+    decisions.give(
+      desk,
+      in: decisions_postgres.transaction(env.pool, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        decisions.resume(desk, tx, ticket, by: kit.finance("bia"))
+        |> result.map(add_an_item)
+      },
+    )
   let assert Ok(known) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
   let assert occurrence.Awaiting(_) = known.status
   let assert Ok(last) = list.last(known.entries)
@@ -739,27 +755,31 @@ pub fn a_denied_verdict_is_kept_on_the_record_test() {
   invariants(env, desk)
 }
 
-/// When the denied verdict cannot be kept, here because its record rolled
-/// back with it, the caller is told so.
+/// When the denied verdict cannot be kept, here because its record was made
+/// in the act that is undone, the caller is told so, and why it was denied.
 pub fn a_denied_verdict_that_cannot_be_kept_is_said_test() {
   let #(name, store) = kit.store()
   use env <- kit.run(name, store, kit.options(), [], [])
   let desk = one_item_only(env, kit.tag("denied"))
   let id = kit.tag("denied")
-  let assert Error(decisions_postgres.RefusedUnrecorded(
-    refusal: decisions.PolicyDenies(..),
-    ..,
-  )) =
-    decisions_postgres.decide_with(env.pool, desk, fn(tx) {
-      use _ <- result.try(kit.recommend_once(
-        desk,
-        tx,
-        key: id,
-        proposal: proposal(plan([#("api", "deploy api")])),
-      ))
-      use card <- result.try(open_by_finance(desk, tx, id))
-      add_an_item(desk, tx, card)
-    })
+  let assert Error(decisions.StoreFailed(store.Conflict(detail:))) =
+    decisions.give(
+      desk,
+      in: decisions_postgres.transaction(env.pool, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        use _ <- result.try(kit.recommend_once(
+          desk,
+          tx,
+          key: id,
+          proposal: proposal(plan([#("api", "deploy api")])),
+        ))
+        open_by_finance(desk, tx, id) |> result.map(add_an_item)
+      },
+    )
+  assert string.contains(detail, "not recorded: the policy denies")
+  assert decisions_postgres.head(env.pool, occurrence: kit.key_of(id))
+    == Ok(None)
 }
 
 /// `happened` ends a bundle with an item out. Its recall fails on a
@@ -806,4 +826,333 @@ pub fn an_event_whose_recall_fails_on_a_statement_is_no_success_test() {
   let assert Ok(recalled) =
     kit.tx(env, decisions.read(finance, _, occurrence: kit.key_of(out)))
   assert recalled.status == occurrence.Expired(ending.Recalled)
+}
+
+// -- Through `give` ------------------------------------------------------------------
+
+/// Every row the store holds about a bundle and its delegates, as text.
+fn rows_about(env: kit.Env, id: String) -> String {
+  let of = fn(table, column) {
+    "SELECT '"
+    <> table
+    <> " ' || t::text AS line FROM "
+    <> table
+    <> " t WHERE "
+    <> column
+    <> " = $1 OR starts_with("
+    <> column
+    <> ", $1 || '/')"
+  }
+  kit.scalar(
+    env.db,
+    "SELECT coalesce(string_agg(line, chr(10) ORDER BY line), '') FROM ("
+      <> string.join(
+      [
+        of("decisions_occurrences", "id"),
+        of("decisions_entries", "occurrence_id"),
+        of("decisions_awaiting", "occurrence_id"),
+        of("decisions_wakes", "occurrence_id"),
+        of("decisions_settled", "occurrence_id"),
+        of("give_bundle_rows", "note"),
+      ],
+      " UNION ALL ",
+    )
+      <> ") lines",
+    [pog.text(id)],
+    decode.string,
+  )
+}
+
+fn delegates_of(env: kit.Env, id: String) -> Int {
+  kit.scalar(
+    env.db,
+    "SELECT count(*) FROM decisions_occurrences
+     WHERE starts_with(id, $1 || '/')",
+    [pog.text(id)],
+    decode.int,
+  )
+}
+
+fn host_rows(env: kit.Env, id: String) -> Int {
+  kit.scalar(
+    env.db,
+    "SELECT count(*) FROM give_bundle_rows WHERE note = $1",
+    [pog.text(id)],
+    decode.int,
+  )
+}
+
+fn host_row(tx: Tx, id: String) -> Nil {
+  let assert Ok(_) =
+    pog.query("INSERT INTO give_bundle_rows (note) VALUES ($1)")
+    |> pog.parameter(pog.text(id))
+    |> pog.execute(decisions_postgres.connection(tx))
+  Nil
+}
+
+/// A statement that fails, which aborts the transaction up to the last
+/// savepoint, and what a handler then says.
+fn broken(tx: Tx) -> decisions.HandlerFailure {
+  let assert Error(error) =
+    pog.query("SELECT 1/0") |> pog.execute(decisions_postgres.connection(tx))
+  decisions.ApplicationFailed(string.inspect(error))
+}
+
+/// `run` over a database that holds the host's own table.
+fn with_host_table(run: fn(kit.Env) -> Nil) -> Nil {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let assert Ok(_) =
+    pog.query("CREATE TABLE IF NOT EXISTS give_bundle_rows (note text)")
+    |> pog.execute(env.db)
+  run(env)
+}
+
+/// A bundle waiting for `by`, and the ticket of the card they saw.
+fn ticketed(env: kit.Env, desk, id: String, items, by) {
+  let assert Ok(_) =
+    kit.tx(env, kit.recommend_once(
+      desk,
+      _,
+      key: id,
+      proposal: proposal(plan(items)),
+    ))
+  let assert Ok(ticket) =
+    kit.tx(env, fn(tx) {
+      decisions.open(desk, tx, occurrence: kit.key_of(id), by:, latest: fn(ref) {
+        ref.revision
+      })
+      |> result.map(decisions.ticket)
+    })
+  ticket
+}
+
+/// Give what `answer` makes of the card, beside a row of the host's own, in
+/// the transaction `run` brings.
+fn give_in(run, desk, id: String, ticket, by, answer) {
+  decisions.give(desk, in: run, lift: fn(refusal) { refusal }, act: fn(tx) {
+    host_row(tx, id)
+    use card <- result.map(decisions.resume(desk, tx, ticket, by:))
+    answer(card)
+  })
+}
+
+/// A transaction of the answer's own.
+fn alone(env: kit.Env) {
+  decisions_postgres.transaction(env.pool, _)
+}
+
+/// The caller's transaction.
+fn within(tx: Tx) {
+  fn(body) { body(tx) }
+}
+
+/// A judgment hands two items over. The first delegate is written, and the
+/// second hand-over fails on a statement, after the verdict was appended.
+/// The host goes on in the same transaction with another bundle. Nothing of
+/// the first bundle's verdict stays: no entry, no delegate, no row of the
+/// host's. The other bundle's hand-overs commit. The same ticket then
+/// hands both items over once, however often it is given.
+pub fn give_undoes_a_bundle_whose_second_hand_over_fails_test() {
+  use env <- with_host_table
+  let point = kit.tag("orders")
+  let review_point = kit.tag("invoice_review")
+  let finance = review(env, review_point, point)
+  let desk = orders(env, point, review_point)
+  let oscar = vocabulary.Validator("oscar", ["ops"])
+  let items = [#("one", "invoice 1200"), #("two", "invoice 80")]
+  let failed = kit.tag("order")
+  let other = kit.tag("order")
+  let failed_ticket = ticketed(env, desk, failed, items, oscar)
+  let other_ticket = ticketed(env, desk, other, items, oscar)
+  let handed = process.new_subject()
+  let breaking =
+    decisions.handing_over(
+      desk,
+      hand: fn(tx, h) {
+        use _ <- result.try(
+          decisions.take(finance, tx, h)
+          |> result.map_error(decisions.DeskRefused),
+        )
+        process.send(handed, Nil)
+        case process.receive(handed, 0), process.receive(handed, 0) {
+          Ok(Nil), Ok(Nil) -> Error(broken(tx))
+          // The first: remember it for the second.
+          _, _ -> {
+            process.send(handed, Nil)
+            Ok(Nil)
+          }
+        }
+      },
+      recall: fn(_, _) { Ok(Nil) },
+    )
+  let hand_both = fn(card) {
+    decisions.with_judgment(
+      card,
+      decisions.judging(card)
+        |> bundle.hand_over(named("one"), to: review_point)
+        |> bundle.hand_over(named("two"), to: review_point),
+    )
+  }
+  let before = rows_about(env, failed)
+  let assert Ok(#(first, second)) =
+    decisions_postgres.transaction(env.pool, fn(tx) {
+      let run = within(tx)
+      let first =
+        give_in(run, breaking, failed, failed_ticket, oscar, hand_both)
+      let run = within(tx)
+      Ok(#(first, give_in(run, desk, other, other_ticket, oscar, hand_both)))
+    })
+  let assert Error(decisions.HandOverFailed(..)) = first
+  let assert Ok(_) = second
+  assert rows_about(env, failed) == before
+  assert #(delegates_of(env, other), host_rows(env, other)) == #(2, 1)
+  // The same ticket, with a hand-over that works, twice.
+  let again = fn() {
+    give_in(alone(env), desk, failed, failed_ticket, oscar, hand_both)
+  }
+  let assert Ok(waiting) = again()
+  assert waiting.status == occurrence.WaitingForReturns
+  let taken = rows_about(env, failed)
+  let assert Ok(_) = again()
+  assert rows_about(env, failed) == taken
+  assert #(delegates_of(env, failed), host_rows(env, failed)) == #(2, 1)
+  invariants(env, desk)
+}
+
+/// A bundle verdict the policy denies: the refusal is on the record once,
+/// also when it is given again, and nothing else stays. A rejection given
+/// on the same ticket then settles the bundle.
+pub fn give_records_a_denied_bundle_verdict_test() {
+  use env <- with_host_table
+  let desk = one_item_only(env, kit.tag("denied"))
+  let id = kit.tag("denied")
+  let bia = kit.finance("bia")
+  let ticket = ticketed(env, desk, id, [#("api", "deploy api")], bia)
+  // The transaction commits beside a row of its own.
+  let deny = fn() {
+    use tx <- kit.within(env)
+    host_row(tx, id <> "-beside")
+    give_in(within(tx), desk, id, ticket, bia, fn(card) {
+      decisions.with_judgment(
+        card,
+        bundle.whole(
+          decisions.judging(card),
+          final: plan([#("api", "deploy api"), #("web", "deploy web")]),
+          reasons: [#(named("web"), Reason("ships with it", None))],
+        ),
+      )
+    })
+  }
+  let assert Error(decisions.PolicyDenies(..)) = deny()
+  let assert Error(decisions.PolicyDenies(..)) = deny()
+  assert #(host_rows(env, id), host_rows(env, id <> "-beside")) == #(0, 2)
+  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
+  assert list.count(known.entries, fn(e) {
+      entry.kind(e.event) == "verdict_refused"
+    })
+    == 1
+  let assert Ok(rejected) =
+    give_in(alone(env), desk, id, ticket, bia, fn(card) {
+      decisions.with_rejection(card, reason: Reason("wrong", None), reasons: [])
+    })
+  let assert occurrence.Rejected(..) = rejected.status
+  assert host_rows(env, id) == 1
+  invariants(env, desk)
+}
+
+/// A rejection recalls an item that is out. The recall ends the delegate and
+/// then fails, without a failed statement, so the transaction could commit
+/// what was written: the bundle and its delegate are as they were. The same
+/// ticket then rejects both.
+pub fn give_undoes_a_rejection_whose_recall_fails_test() {
+  use env <- with_host_table
+  let point = kit.tag("orders")
+  let review_point = kit.tag("refund_review")
+  let finance = review(env, review_point, point)
+  let desk = orders(env, point, review_point)
+  let oscar = vocabulary.Validator("oscar", ["ops"])
+  let id = kit.tag("order")
+  let items = [#("refund", "refund 80"), #("invoice", "invoice 1200")]
+  let ticket = ticketed(env, desk, id, items, oscar)
+  let breaking =
+    decisions.handing_over(desk, hand: fn(_, _) { Ok(Nil) }, recall: fn(tx, r) {
+      use _ <- result.try(
+        decisions.recall(finance, tx, r)
+        |> result.map_error(decisions.DeskRefused),
+      )
+      Error(decisions.ApplicationFailed("the ledger is closed"))
+    })
+  let reject = fn(card) {
+    decisions.with_rejection(
+      card,
+      reason: Reason("wrong customer", None),
+      reasons: [],
+    )
+  }
+  let before = rows_about(env, id)
+  let assert Ok(Error(decisions.RecallFailed(..))) =
+    decisions_postgres.transaction(env.pool, fn(tx) {
+      Ok(give_in(within(tx), breaking, id, ticket, oscar, reject))
+    })
+  assert rows_about(env, id) == before
+  let assert Ok(_) = give_in(alone(env), desk, id, ticket, oscar, reject)
+  let assert Ok(recalled) =
+    kit.tx(env, decisions.read(finance, _, kit.key_of(id <> "/refund/1")))
+  assert recalled.status == occurrence.Expired(ending.Recalled)
+  assert host_rows(env, id) == 1
+  invariants(env, desk)
+}
+
+/// A delegate's verdict is released, and its return to the bundle then fails
+/// on a statement. The host goes on: the delegate, its bundle and the host's
+/// row are as before, and the same ticket returns the item later.
+pub fn give_undoes_a_verdict_whose_return_fails_test() {
+  use env <- with_host_table
+  let point = kit.tag("orders")
+  let review_point = kit.tag("refund_review")
+  let finance = review(env, review_point, point)
+  let desk = orders(env, point, review_point)
+  let id = kit.tag("order")
+  let assert Ok(_) =
+    kit.tx(env, kit.recommend_once(
+      desk,
+      _,
+      key: id,
+      proposal: proposal(plan([#("refund", "refund 80")])),
+    ))
+  let out = id <> "/refund/1"
+  let bia = kit.finance("bia")
+  let assert Ok(ticket) =
+    kit.tx(env, fn(tx) {
+      decisions.open(
+        finance,
+        tx,
+        occurrence: kit.key_of(out),
+        by: bia,
+        latest: fn(ref) { ref.revision },
+      )
+      |> result.map(decisions.ticket)
+    })
+  let breaking =
+    decisions.returning(finance, with: fn(tx, sent) {
+      use _ <- result.try(
+        decisions.returned(desk, tx, sent)
+        |> result.map_error(decisions.DeskRefused),
+      )
+      Error(broken(tx))
+    })
+  let approve = decisions.with_verdict(_, vocabulary.Approve)
+  let before = rows_about(env, id)
+  let assert Ok(Error(decisions.ReturnFailed(_))) =
+    decisions_postgres.transaction(env.pool, fn(tx) {
+      host_row(tx, id <> "-beside")
+      Ok(give_in(within(tx), breaking, id, ticket, bia, approve))
+    })
+  assert rows_about(env, id) == before
+  assert host_rows(env, id <> "-beside") == 1
+  let assert Ok(_) = give_in(alone(env), finance, id, ticket, bia, approve)
+  assert rows_about(env, id) != before
+  assert host_rows(env, id) == 1
+  invariants(env, desk)
 }

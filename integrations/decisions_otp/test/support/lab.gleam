@@ -286,7 +286,22 @@ pub fn open_and_decide(
       ref.revision
     }),
   )
-  decisions.decide(desk, tx, card, verdict)
+  answer(desk, tx, decisions.with_verdict(card, verdict))
+}
+
+/// Give `answer` in `tx`. A caller that ends the transaction in the error
+/// keeps nothing, the refusal included.
+pub fn answer(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  answer: decisions.Answer(o, k),
+) -> Result(Occurrence(o), decisions.Refusal) {
+  decisions.give(
+    desk,
+    in: fn(body) { body(tx) },
+    lift: fn(refusal) { refusal },
+    act: fn(_) { Ok(answer) },
+  )
 }
 
 pub fn wait_until(condition: fn() -> Bool, within ms: Int) -> Bool {

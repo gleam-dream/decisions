@@ -8,5 +8,10 @@ import decisions/vocabulary.{Approve}
 import decisions_usage/clinic.{type Refund}
 
 pub fn elsewhere(desk: Desk(Refund, Ordinary, Tx), tx: Tx, card: Card(String)) {
-  decisions.decide(desk, tx, card, Approve)
+  decisions.give(
+    desk,
+    in: fn(body) { body(tx) },
+    lift: fn(refusal) { refusal },
+    act: fn(_) { Ok(decisions.with_verdict(card, Approve)) },
+  )
 }

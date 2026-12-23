@@ -33,8 +33,8 @@ pub fn main() -> Nil {
   let proceeding_desk = kit.desk(store, proceeding)
   let no_savepoint_desk =
     kit.desk_over(
-      store.Port(..decisions_postgres.port(store), atomically: fn(tx, body) {
-        Ok(body(tx))
+      store.Port(..decisions_postgres.port(store), savepoint: fn(_) {
+        Ok(store.Savepoint(undo: fn() { Ok(Nil) }, release: fn() { Ok(Nil) }))
       }),
       kit.Spec(..proceeding, name: kit.tag("h1_no_savepoint")),
     )
@@ -125,7 +125,10 @@ fn h1_decomposed(point: String) -> Nil {
   let base = decisions_postgres.port(store)
   let node_clock =
     store.Port(..base, now: fn(_) { Ok(timestamp.system_time()) })
-  let bare = store.Port(..node_clock, atomically: fn(tx, body) { Ok(body(tx)) })
+  let bare =
+    store.Port(..node_clock, savepoint: fn(_) {
+      Ok(store.Savepoint(undo: fn() { Ok(Nil) }, release: fn() { Ok(Nil) }))
+    })
   let run = fn(what: String, port: store.Port(decisions_postgres.Tx)) {
     let desk = kit.desk_over(port, spec)
     let #(wall, latencies) =

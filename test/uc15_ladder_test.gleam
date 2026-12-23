@@ -22,6 +22,7 @@ import gleam/time/timestamp
 import support/classify
 import support/policies
 import support/proposing
+import support/verdicts
 import support/world.{type World}
 
 /// What a careful person writes. The cascade differs from it exactly when
@@ -115,7 +116,7 @@ fn caio(w: World, policy: Policy, id: String, n: Int) -> Occurrence(String) {
       let desk = classify.desk(policy)
       let assert Ok(card) =
         world.open(desk, tx, proposing.key_of(id), world.caio)
-      decisions.decide(
+      verdicts.decide(
         desk,
         tx,
         card,

@@ -9,10 +9,12 @@ pub type Invoice {
 }
 
 pub fn wrong_shape(tx, card) {
-  decisions.decide(
+  let invoice = Invoice("clinica-x", 80_000)
+  let verdict = Correct(output: invoice, reason: Reason("amount", None))
+  decisions.give(
     first_point.desk(),
-    tx,
-    card,
-    Correct(output: Invoice("clinica-x", 80_000), reason: Reason("amount", None)),
+    in: fn(body) { body(tx) },
+    lift: fn(refusal) { refusal },
+    act: fn(_) { Ok(decisions.with_verdict(card, verdict)) },
   )
 }

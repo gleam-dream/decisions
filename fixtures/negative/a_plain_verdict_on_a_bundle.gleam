@@ -6,10 +6,11 @@ import decisions_usage/bundle as plan
 import gleam/option.{None}
 
 pub fn bypass(tx, card, final) {
-  decisions.decide(
+  let verdict = Correct(output: final, reason: Reason("revised", None))
+  decisions.give(
     plan.plans(),
-    tx,
-    card,
-    Correct(output: final, reason: Reason("revised", None)),
+    in: fn(body) { body(tx) },
+    lift: fn(refusal) { refusal },
+    act: fn(_) { Ok(decisions.with_verdict(card, verdict)) },
   )
 }

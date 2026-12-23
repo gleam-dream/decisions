@@ -24,6 +24,7 @@ import gleam/time/timestamp.{type Timestamp}
 import support/expecting
 import support/policies
 import support/proposing
+import support/verdicts
 import support/world.{type World}
 
 const ana = Subject("party", "ana")
@@ -228,7 +229,7 @@ pub fn a_verdict_one_second_after_the_deadline_is_refused_test() {
       latest: world.unchanged,
     ))
   at_seconds(w, day + 1)
-  assert world.in_tx(w, decisions.decide(desk(), _, card, Approve))
+  assert world.in_tx(w, verdicts.decide(desk(), _, card, Approve))
     == Error(decisions.NotAwaiting)
 }
 

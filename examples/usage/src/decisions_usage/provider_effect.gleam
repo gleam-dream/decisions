@@ -95,18 +95,23 @@ pub fn run() -> List(String) {
       )
     })
   let assert Ok(released) =
-    memory.transaction(store, fn(tx) {
-      use card <- result.try(
-        decisions.open(
-          desk(),
-          tx,
-          occurrence: waiting.id,
-          by: clinic.bia,
-          latest: fn(r) { r.revision },
-        ),
-      )
-      decisions.decide(desk(), tx, card, Approve)
-    })
+    decisions.give(
+      desk(),
+      in: memory.transaction(store, _),
+      lift: fn(refusal) { refusal },
+      act: fn(tx) {
+        use card <- result.map(
+          decisions.open(
+            desk(),
+            tx,
+            occurrence: waiting.id,
+            by: clinic.bia,
+            latest: fn(r) { r.revision },
+          ),
+        )
+        decisions.with_verdict(card, Approve)
+      },
+    )
   let assert occurrence.Released(key:, ..) = released.status
   let assert Ok(_) =
     memory.transaction(store, memory.get(_, "instruction:" <> key))

@@ -19,6 +19,7 @@ import gleam/time/duration
 import support/policies
 import support/proposing
 import support/text_desk.{at, effects, proposal}
+import support/verdicts
 import support/world
 
 const ana = Validator("ana", ["finance"])
@@ -43,7 +44,7 @@ fn approve(db: Memory, desk, id, v) {
       by: v,
       latest: world.unchanged,
     ))
-    decisions.decide(desk, tx, card, Approve)
+    verdicts.decide(desk, tx, card, Approve)
   })
 }
 

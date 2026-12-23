@@ -40,6 +40,7 @@ import json/blueprint/value
 import support/bundles.{bundle_of as plan, card, kinds, named}
 import support/policies
 import support/proposing
+import support/verdicts
 import support/world.{type World}
 
 /// What the deployment tool can be told to do. A command describes an
@@ -255,7 +256,7 @@ fn decide_on(
   final: Bundle(Command),
   reasons: List(#(String, String)),
 ) -> Result(Occurrence(Bundle(Command)), decisions.Refusal) {
-  world.in_tx(w, decisions.decide_bundle(
+  world.in_tx(w, verdicts.judge(
     d,
     _,
     card,
@@ -282,7 +283,7 @@ fn reject(w: World, key: String) -> Occurrence(Bundle(Command)) {
         by: world.felipe,
         latest: world.unchanged,
       ))
-      decisions.reject_bundle(
+      verdicts.reject(
         desk(),
         tx,
         card,
@@ -804,7 +805,7 @@ pub fn a_rejection_may_carry_item_reasons_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-24", deploy_9())
   let reject_with = fn(reasons) {
-    world.in_tx(w, decisions.reject_bundle(
+    world.in_tx(w, verdicts.reject(
       desk(),
       _,
       card(w, desk(), "deploy-24", world.felipe),

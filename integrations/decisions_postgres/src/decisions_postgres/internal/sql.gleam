@@ -96,10 +96,6 @@ pub fn store_error(error: pog.QueryError) -> StoreError {
   }
 }
 
-/// Run `body`; when it raises, run `cleanup` and raise again.
-@external(erlang, "decisions_postgres_ffi", "on_raise")
-pub fn on_raise(body: fn() -> a, cleanup: fn() -> b) -> a
-
 /// Run a query, reporting a failure as a `StoreError`.
 pub fn run(
   query: pog.Query(a),

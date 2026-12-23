@@ -271,7 +271,6 @@ pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
     == decisions.Redeliver
   assert decisions.handling(decisions.DeskRefused(decisions.NotAwaiting))
     == decisions.Drop
-  // `ToolRefused` needs the desk's token: take one from a refused verdict.
   let db = world.new().db
   let refusing =
     decisions.desk(
