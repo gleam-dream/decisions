@@ -56,9 +56,8 @@ pub type Message {
   )
   Unsubscribe(id: Int)
   Exited(process.Down)
-  /// The tables and the settings `#(lock_timeout, backoff)`,
-  /// for a handle taken by name.
-  Describe(reply: Subject(#(Tables, #(Int, Int))))
+  /// The tables and the settings, for a handle taken by name.
+  Describe(reply: Subject(#(Tables, Settings)))
   /// Tell subscribers that missed hints, once their mailboxes have room.
   Flush
   /// Run a read between two commits, for a reader that could not find
@@ -69,6 +68,17 @@ pub type Message {
   /// and its caller learns that its outcome is unknown.
   Snapshot(reply: Subject(#(List(#(rows.Key, rows.Row)), List(#(String, Int)))))
   Stop
+}
+
+/// What every handle of the store needs to know of its configuration, in
+/// milliseconds. The owner only keeps it, for `Describe`.
+pub type Settings {
+  Settings(
+    /// How long a transaction waits for a lock.
+    lock_timeout: Int,
+    /// How long a job waits after its first failure.
+    backoff: Int,
+  )
 }
 
 /// Why a request got no reply.
@@ -139,7 +149,7 @@ type State {
     queues: Dict(Lock, List(Int)),
     subscribers: Dict(Int, Subscriber),
     by_topic: Dict(Topic, List(Int)),
-    settings: #(Int, Int),
+    settings: Settings,
     self: Subject(Message),
     /// Whether a `Flush` is on its way.
     flushing: Bool,
@@ -152,7 +162,7 @@ type State {
 pub fn start(
   capacity: Int,
   name: Option(process.Name(Message)),
-  settings: #(Int, Int),
+  settings: Settings,
   load: fn(Tables) -> Nil,
 ) -> Result(actor.Started(#(Subject(Message), Tables)), actor.StartError) {
   let builder =

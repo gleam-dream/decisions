@@ -134,8 +134,7 @@ pub opaque type Store {
     owner: Subject(Message),
     pid: Pid,
     tables: owner.Tables,
-    lock_timeout: Int,
-    backoff: Int,
+    settings: owner.Settings,
   )
 }
 
@@ -259,8 +258,7 @@ pub fn named(name: Name) -> Result(Store, OwnerError) {
     owner.Describe,
     5000,
   ))
-  let #(lock_timeout, backoff) = settings
-  Ok(Store(owner: subject, pid:, tables:, lock_timeout:, backoff:))
+  Ok(Store(owner: subject, pid:, tables:, settings:))
 }
 
 fn start_loaded(
@@ -280,16 +278,14 @@ fn start_loaded(
       _, _ -> Nil
     }
   }
-  let lock_timeout = port_types.lock_timeout_milliseconds(config.lock_timeout)
-  let backoff = int.max(1, duration.to_milliseconds(config.retry_backoff))
-  use started <- result.map(owner.start(
-    capacity,
-    name,
-    #(lock_timeout, backoff),
-    load,
-  ))
+  let settings =
+    owner.Settings(
+      lock_timeout: port_types.lock_timeout_milliseconds(config.lock_timeout),
+      backoff: int.max(1, duration.to_milliseconds(config.retry_backoff)),
+    )
+  use started <- result.map(owner.start(capacity, name, settings, load))
   let #(subject, tables) = started.data
-  Store(owner: subject, pid: started.pid, tables:, lock_timeout:, backoff:)
+  Store(owner: subject, pid: started.pid, tables:, settings:)
 }
 
 /// When a job that has failed `attempts` times is due again: the backoff
@@ -297,7 +293,7 @@ fn start_loaded(
 fn later(store: Store, attempts: Int) -> Int {
   let doublings = int.clamp(attempts - 1, min: 0, max: 6)
   wire.milliseconds(now(store))
-  + store.backoff
+  + store.settings.backoff
   * int.bitwise_shift_left(1, doublings)
 }
 
@@ -564,7 +560,9 @@ fn take(store: Store, open: Open, lock: Lock) -> Result(Nil, StoreError) {
         process.new_selector()
         |> process.select_map(reply, Answered)
         |> process.select_specific_monitor(monitor, fn(_) { OwnerStopped })
-      let answer = case process.selector_receive(selector, store.lock_timeout) {
+      let answer = case
+        process.selector_receive(selector, store.settings.lock_timeout)
+      {
         Ok(answer) -> answer
         // Too long: withdraw the request. The owner answers the
         // withdrawal exactly once, on a subject of its own, and after any
@@ -595,7 +593,7 @@ fn take(store: Store, open: Open, lock: Lock) -> Result(Nil, StoreError) {
         Answered(owner.Withdrawn) ->
           Error(Contended(
             "lock wait longer than "
-            <> int.to_string(store.lock_timeout)
+            <> int.to_string(store.settings.lock_timeout)
             <> " ms",
           ))
         OwnerStopped -> Error(Unavailable("the store has stopped"))
