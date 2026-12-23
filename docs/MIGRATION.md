@@ -1,3 +1,20 @@
+# Migrating to the next breaking release of decisions
+
+### decisions: `evidence` and `holds` are read strictly
+
+A stored `attempt_failed` entry without `evidence`, and a stored `decided`
+entry without `holds`, no longer decode: the record is refused as
+`Unreadable`, where each was read as an empty list. Every release since 0.1
+writes both, also when they are empty, so only entries written or edited
+outside the library can lack one. To find them on PostgreSQL:
+
+```sql
+SELECT occurrence_id, seq, kind
+FROM decisions_entries
+WHERE (kind = 'attempt_failed' AND event::json -> 'evidence' IS NULL)
+   OR (kind = 'decided' AND event::json -> 'holds' IS NULL);
+```
+
 # After decisions 0.8.0
 
 - `decisions.Unreadable` says why a stored entry does not decode, as in
