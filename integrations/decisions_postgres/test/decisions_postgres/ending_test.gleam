@@ -208,6 +208,64 @@ pub fn a_record_whose_set_aside_is_refused_once_still_leaves_its_queue_test() {
   assert page == []
 }
 
+/// The ending is tried again with the answer of a delivery that is over. A
+/// node that could not read the record found it unusable; before the second
+/// try, one that can read it delivers the wake-up. The record it released
+/// is sound and stays so, and nothing is reported.
+pub fn a_record_delivered_before_the_second_try_is_not_set_aside_test() {
+  let #(name, store) = kit.store()
+  let spec =
+    kit.Spec(
+      ..kit.spec("delivered_between"),
+      policy: kit.proceed(),
+      hold: Some(duration.milliseconds(200)),
+    )
+  let desk = kit.desk(store, spec)
+  let older_node = #(spec.name, fn(_tx, _id) {
+    Error(decisions.Unreadable("an entry of a newer release"))
+  })
+  let #(aside, watch) = kit.watch_aside(spec.name)
+  // `deliver_due` takes every due wake-up of the schema.
+  let env =
+    kit.start_with(
+      name,
+      store,
+      "tables_" <> int.to_string(kit.unique()),
+      quick(),
+      [older_node],
+      [],
+    )
+  let sequence = refuse_once(env, "decisions_occurrences", spec.name)
+  let assert Ok(held) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  let assert True =
+    kit.eventually(5000, fn() {
+      kit.scalar(env.db, "SELECT is_called FROM " <> sequence, [], decode.bool)
+    })
+  assert decisions_postgres.deliver_due(
+      store,
+      env.pool,
+      [decisions.waker(desk)],
+      limit: 10,
+    )
+    == Ok(1)
+  assert kit.finished_jobs(env, "decisions.wake") == [#("discarded", 1)]
+  let reported = process.receive(aside, 500)
+  let set_aside =
+    kit.scalar(
+      env.db,
+      "SELECT set_aside_reason FROM decisions_occurrences WHERE id = $1",
+      [pog.text(decisions.key_to_string(held.id))],
+      decode.optional(decode.string),
+    )
+  let effects = kit.effects(env.db, spec.name)
+  let _ = sinal.detach(watch)
+  kit.stop(env)
+  assert effects == 1
+  assert set_aside == None
+  assert reported == Error(Nil)
+}
+
 /// A follower that waits until the test has cancelled its job, then finds
 /// the record unusable.
 fn cancelled_midway(
