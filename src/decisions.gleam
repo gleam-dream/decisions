@@ -4037,8 +4037,8 @@ pub type Supersession(output) {
     /// already passed: it expired as `DeadlinePassed`, and a later
     /// recommendation is recorded expired.
     not_begun: List(Key),
-    /// The occurrences about the subject that could not be read, with why.
-    /// The others were still superseded.
+    /// The occurrences about the subject that could not be read, with why:
+    /// nothing was written about them. The others were still superseded.
     unreadable: List(#(Key, Refusal)),
     /// The ids `waiting` returned that are not keys, as the store holds
     /// them: corrupt records, which nothing supersedes. The others were
@@ -4077,6 +4077,14 @@ pub type Supersession(output) {
 /// point does not declare takes no lock. A store error while waiting for
 /// the lock is `StoreFailed` (`Contended` after a long wait), so the
 /// delivery is tried again.
+///
+/// **A handler that refuses.** A bundle that ends recalls the items it
+/// handed over, and a delegate that ends returns to its bundle. When that
+/// handler refuses, `happened` answers its refusal, as every verb does
+/// (`RecallFailed`, `ReturnFailed`, or the refusal of the nested verb). Roll
+/// the transaction back, with everything the event did to the subject's
+/// other records, and deliver the event again: committing after it would
+/// keep an ending whose other half is missing.
 ///
 /// Locks are taken in one order: the subject lock, then the records in the
 /// order `waiting` returns. In a transaction that also expects a key, call
@@ -4131,7 +4139,9 @@ pub fn happened(
 }
 
 /// `done` with the record under `id` superseded by `event`, or reported
-/// unreadable. A store error stops `happened`.
+/// unreadable when nothing was written about it. A store error stops
+/// `happened`, and so does any refusal after the ending was written: the
+/// ending and its recall, or its return, stay together or not at all.
 fn superseded(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -4139,15 +4149,20 @@ fn superseded(
   id: Key,
   event: String,
 ) -> Result(Supersession(o), Refusal) {
-  case run(desk, tx, id, Superseding(event:)) {
+  case prepare(desk, tx, id, Superseding(event:)) {
     Error(StoreFailed(error)) -> Error(StoreFailed(error))
     Error(refusal) ->
       Ok(Supersession(..done, unreadable: [#(id, refusal), ..done.unreadable]))
-    Ok(Ran(moved: False, ..)) -> Ok(done)
-    Ok(Ran(record: Begun(expired), ..)) ->
-      Ok(Supersession(..done, expired: [expired, ..done.expired]))
-    Ok(Ran(record: NotBegun(_), ..)) ->
-      Ok(Supersession(..done, not_begun: [id, ..done.not_begun]))
+    Ok(ready) -> {
+      use ran <- result.map(carry_out(desk, tx, id, ready))
+      case ran {
+        Ran(moved: False, ..) -> done
+        Ran(record: Begun(expired), ..) ->
+          Supersession(..done, expired: [expired, ..done.expired])
+        Ran(record: NotBegun(_), ..) ->
+          Supersession(..done, not_begun: [id, ..done.not_begun])
+      }
+    }
   }
 }
 
@@ -5518,6 +5533,28 @@ fn run(
   key: Key,
   act: Act(o),
 ) -> Result(Ran(o), Refusal) {
+  use ready <- result.try(prepare(desk, tx, key, act))
+  carry_out(desk, tx, key, ready)
+}
+
+/// An act that was not refused, with nothing appended yet.
+type Ready(o) {
+  Ready(
+    turned: Turned(o),
+    hand_overs: List(List(#(String, String))),
+    moved: Bool,
+    now: Timestamp,
+  )
+}
+
+/// The first half of `run`, up to the append: a refusal here appended
+/// nothing.
+fn prepare(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key: Key,
+  act: Act(o),
+) -> Result(Ready(o), Refusal) {
   use Nil <- result.try(admitted(desk.point, act))
   use #(entries, now) <- result.try(case by_key(act) {
     True -> fetch(desk, tx, key)
@@ -5571,7 +5608,7 @@ fn run(
       _ -> Ok(change)
     },
   )
-  use turned <- result.try(turned_of(desk.point, key, entries, change))
+  use turned <- result.map(turned_of(desk.point, key, entries, change))
   let hand_overs = case change {
     Grew(owed:, ..) ->
       list.filter_map(owed, fn(owing) {
@@ -5582,8 +5619,21 @@ fn run(
       })
     Unchanged -> []
   }
+  Ready(turned:, hand_overs:, moved: change != Unchanged, now:)
+}
+
+/// The second half of `run`: append, and perform what is owed. A refusal
+/// here can leave part of the act in the transaction, so the verb must
+/// refuse with it: only the caller's rollback takes that part back.
+fn carry_out(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key: Key,
+  ready: Ready(o),
+) -> Result(Ran(o), Refusal) {
+  let Ready(turned:, hand_overs:, moved:, now:) = ready
   use record <- result.map(perform(desk, tx, key, turned, hand_overs))
-  Ran(record:, moved: change != Unchanged, now:)
+  Ran(record:, moved:, now:)
 }
 
 /// Perform a turn in the caller's transaction: append its entries under

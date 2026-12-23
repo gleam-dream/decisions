@@ -110,6 +110,16 @@ set_aside: fn(tx, job, reason) {
 
 # After decisions 0.8.0
 
+- `decisions.happened` answers `Error` when the handler that recalls a
+  bundle's items (`handing_over`) or returns a delegate's result
+  (`returning`) refuses, as every other verb does. Before, it answered `Ok`
+  with the record under `unreadable`, and the ending stayed without its
+  other half: a bundle ended while its delegate still waited, or a delegate
+  ended while its bundle still waited for it. Roll the transaction back and
+  deliver the event again. A handler that always fails now stops the event
+  for every record about that subject until it is repaired. `unreadable`
+  holds only records that could not be read. No type changed.
+
 - `decisions_postgres.transaction`, `transaction_with`, `refusing`, `decide`
   and `decide_with` answer `Contended` when a statement in the body failed
   and the body returned `Ok` all the same. PostgreSQL rolls such a
