@@ -126,6 +126,7 @@ import decisions_postgres/internal/migrations
 import decisions_postgres/internal/sql
 import decisions_postgres/telemetry
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -2034,8 +2035,10 @@ fn retry_later(reason: String) -> worker.Response(String, String) {
 }
 
 /// Set a wake-up aside, and with `record` its occurrence too; the kinds it
-/// set aside, none when neither was still pending. The occurrence is locked
-/// first, as every verb locks it before its wake-ups.
+/// set aside, none when the wake-up was no longer pending. The occurrence is
+/// then left alone: another delivery has acted on it since `reason` was
+/// given, up to two leases ago. It is locked first, as every verb locks it
+/// before its wake-ups.
 fn aside_wake(
   tx: pog.Connection,
   input: WakeJob,
@@ -2056,11 +2059,12 @@ fn aside_wake(
         |> sql.run(tx),
       )
       use pending <- result.try(wake_aside(tx, input.wake, reason))
+      use <- bool.guard(when: !pending, return: Ok([]))
       use point <- result.map(occurrence_aside(tx, input.occurrence, reason))
-      list.append(
-        kind_when(pending, telemetry.WakeUp),
-        kind_when(option.is_some(point), telemetry.Occurrence),
-      )
+      [
+        telemetry.WakeUp,
+        ..kind_when(option.is_some(point), telemetry.Occurrence)
+      ]
     }
   }
 }

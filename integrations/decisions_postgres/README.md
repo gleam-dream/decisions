@@ -312,9 +312,11 @@ lists it. A record of another point under the key is left as it is. A job delive
 last delivery's own (`"delivered again 1000 times without an outcome; the
 last: " <> reason`). When the store refuses an abandon, the job does not end
 either: Grind tries both again without running the try, and after one to two
-leases of refusals treats the delivery as one whose lease expired. That runs the
-try again, so each replay can pay for another model call, at most
-`with_lease_replays` of them. A job
+leases of refusals treats the delivery as one whose lease expired. Each
+replay runs the try again and can pay for another model call. A database that
+keeps refusing the abandon costs up to `with_lease_replays` more calls (10
+unless set). `tries` does not limit them when the try raises, since a raised try
+is not recorded. A job
 cancelled in Grind while it runs leaves its key open, to lapse at its
 `recommend_by`. `submit`
 refuses an expectation whose tries exceed that limit by more than one (the

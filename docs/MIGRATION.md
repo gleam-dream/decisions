@@ -8,15 +8,17 @@
     attempt). Change a query, alert or dashboard that counts discarded
     `decisions.wake`, `decisions.settlement` or trigger jobs.
   - `telemetry.set_aside` is emitted by a second job of the same worker, so
-    it comes a little later and may repeat. The queue has one more job,
+    it comes a little later, may repeat, and in rare cases is lost. The queue has one more job,
     succeeded, for each row set aside.
   - The reason of a wake-up or a notice at its snooze limit also gives the
     last delivery's own.
   - The job of a trigger, wake-up or notice whose final write the database
     refuses no longer ends. Grind tries again and reports
-    `[grind, diagnostic, ending_failed]`; after one to two leases the
-    delivery is replayed, which runs a trigger's try again and can pay for
-    another model call.
+    `[grind, diagnostic, ending_failed]`. After one to two leases the
+    delivery is replayed, up to `with_lease_replays` times (10 unless
+    set). Each replay runs a trigger's try again and can pay for another
+    model call, so a database that keeps refusing the write can cost 10
+    more calls, where it cost none before.
   - A trigger whose record no longer decodes sets that record aside, with
     its wake-ups. Before, its job ended and the record stayed in its
     queues; after an expired lease the job even ended succeeded.

@@ -413,7 +413,7 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 ///   failed otherwise.
 /// - When the store refuses the abandon, neither happens, and Grind tries
 ///   both again without running the try. If it refuses them for one to two
-///   leases, the delivery counts as one whose lease expired, below. The
+///   leases, the delivery counts as one whose lease expired, below. Each
 ///   replay does run the try again, which can pay for another model call.
 /// - A job cancelled in Grind while it runs leaves its key open, to lapse
 ///   at its `recommend_by`.
