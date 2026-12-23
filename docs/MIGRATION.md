@@ -41,6 +41,18 @@ json.object([
 ])
 ```
 
+### decisions_otp: a page with a limit below 1 is empty
+
+`store.queue_page`, `store.queue_page_for` and `store.review_queue_of`
+answered every occurrence for a limit of 0 or less. They now answer none.
+Nothing else tells the two apart at compile time, so look for a limit that
+can be 0 and call the function without one:
+
+- `store.queue(store, set)` for `queue_page(store, set, 0)`;
+- `store.queue_for(store, validator)` for `queue_page_for(store, validator, 0)`;
+- for `review_queue_of(store, point, 0)`, pass the most you want to read.
+  `store.review_queue(store)` lists every point.
+
 # After decisions 0.8.0
 
 - `decisions.Unreadable` says why a stored entry does not decode, as in
