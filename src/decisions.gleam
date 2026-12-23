@@ -5674,16 +5674,25 @@ fn consultation(
   )
 }
 
-/// A handler's failure as the verb's refusal: a refusal of the nested verb
-/// keeps its own disposition, so contention there is retried as
-/// contention; the application's own failure becomes `failed`.
+/// A handler's failure as the verb's refusal. A refusal of the nested verb
+/// is about another record, and `disposition` speaks about the verb's own,
+/// so it becomes `failed`, with its description as the reason. One keeps its
+/// meaning: `Redeliver`, since trying again is the right answer whichever
+/// record was busy.
 fn handler_refusal(
   failure: HandlerFailure,
   failed: fn(String) -> Refusal,
 ) -> Refusal {
   case failure {
-    DeskRefused(refusal) -> refusal
     ApplicationFailed(reason) -> failed(reason)
+    // `take` refused the hand-over itself, and no other record: it is
+    // already this verb's failure, and is not described twice.
+    DeskRefused(HandOverFailed(reason:, ..)) -> failed(reason)
+    DeskRefused(refusal) ->
+      case disposition(refusal) {
+        Redeliver -> refusal
+        Backoff | SetAside | Drop -> failed(describe(refusal))
+      }
   }
 }
 
