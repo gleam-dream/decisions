@@ -72,12 +72,12 @@ pub fn new(jobs: grind.Grind) -> Triggers {
   Triggers(
     jobs:,
     queue: decisions_postgres.default_queue,
-    attempts: 20,
-    snooze_limit: 1000,
+    attempts: decisions_postgres.default_attempts,
+    snooze_limit: decisions_postgres.default_snooze_limit,
     backoff: default_backoff,
     attempt_backoff: None,
-    redeliver_after: duration.seconds(2),
-    lease_replays: 10,
+    redeliver_after: duration.milliseconds(decisions_postgres.retry_after_ms),
+    lease_replays: decisions_postgres.replays,
   )
 }
 

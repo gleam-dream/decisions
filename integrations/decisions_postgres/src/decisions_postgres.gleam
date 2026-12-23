@@ -169,6 +169,16 @@ pub opaque type Store {
 /// The Grind queue the jobs run in unless `with_queue` names another.
 pub const default_queue = "decisions"
 
+/// The counted attempts a job gets unless its store or its triggers set
+/// another number.
+@internal
+pub const default_attempts = 20
+
+/// The snoozes a job gets unless its store or its triggers set another
+/// limit.
+@internal
+pub const default_snooze_limit = 1000
+
 /// A store that admits its jobs through `jobs`, in the queue `"decisions"`,
 /// and whose settlements have no follower yet.
 pub fn new(jobs: grind.Grind) -> Store {
@@ -178,9 +188,9 @@ pub fn new(jobs: grind.Grind) -> Store {
     followed: [],
     name: default_name,
     offset: duration.milliseconds(0),
-    settlement_attempts: 20,
-    wake_attempts: 20,
-    snooze_limit: 1000,
+    settlement_attempts: default_attempts,
+    wake_attempts: default_attempts,
+    snooze_limit: default_snooze_limit,
     lock_timeout: Some(store.default_lock_timeout),
   )
 }
@@ -1247,7 +1257,8 @@ type WakeFailure {
 
 /// How long a delivery whose store was contended or unavailable waits
 /// before it is tried again. It is a Grind snooze, which uses no attempt.
-const retry_after_ms = 2000
+@internal
+pub const retry_after_ms = 2000
 
 fn deliver_wake(
   store: Store,
@@ -1965,9 +1976,11 @@ fn emit_set_aside(
 
 // -- Abandoned deliveries ------------------------------------------------------------
 
-/// The lease-expiry replays Grind gives a wake-up or notice job before it
-/// holds the job uncertain (`worker.ReplayAfterLeaseExpiry`).
-const replays = 10
+/// The lease-expiry replays Grind gives a wake-up or notice job, and a
+/// trigger's unless set, before it holds the job uncertain
+/// (`worker.ReplayAfterLeaseExpiry`).
+@internal
+pub const replays = 10
 
 /// How many replays the workers' declared settlement authorises for one
 /// abandoned wake-up or notice job once Grind's own replays are used up,
