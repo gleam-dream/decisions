@@ -514,14 +514,14 @@ fn scan_kind(store: Store, buffer: Buffer, probe: Key) -> List(#(Key, Row)) {
   stable(store, fn() { rows.scan_kind(store.tables.rows, buffer, probe) })
 }
 
-/// The first `limit` rows of `scan`; every one when `limit` is 0.
+/// The first `limit` rows of `scan`; none when `limit` is below 1.
 fn scan_page(
   store: Store,
   buffer: Buffer,
   probe: Key,
   limit: Int,
 ) -> List(#(Key, Row)) {
-  use <- bool.lazy_guard(limit <= 0, fn() { scan(store, buffer, probe) })
+  use <- bool.guard(limit < 1, [])
   stable(store, fn() {
     rows.scan_limit(store.tables.rows, buffer, probe, limit)
   })
@@ -959,23 +959,25 @@ pub fn heads(store: Store) -> List(#(keys.Key, Head)) {
 /// those with no due time last, then in arrival order. Read from an
 /// index kept in queue order, so its cost grows with what it returns.
 pub fn queue(store: Store, set: String) -> List(keys.Key) {
-  queue_page(store, set, 0)
-}
-
-/// The first `limit` of `queue(store, set)`; every one when `limit` is 0.
-pub fn queue_page(store: Store, set: String, limit: Int) -> List(keys.Key) {
-  reading(store, fn(store, open) { indexed(store, open, set, limit) })
+  reading(store, fn(store, open) { waiting_for(store, open, set) })
   |> list.map(fn(entry) { stored_key(entry.1) })
 }
 
-fn indexed(
+/// The first `limit` of `queue(store, set)`; none when `limit` is below 1.
+pub fn queue_page(store: Store, set: String, limit: Int) -> List(keys.Key) {
+  reading(store, fn(store, open) {
+    scan_page(store, open.buffer, queue_probe(set), limit)
+    |> list.filter_map(queued)
+  })
+  |> list.map(fn(entry) { stored_key(entry.1) })
+}
+
+fn waiting_for(
   store: Store,
   open: Open,
   set: String,
-  limit: Int,
 ) -> List(#(QueueOrder, String)) {
-  scan_page(store, open.buffer, queue_probe(set), limit)
-  |> list.filter_map(queued)
+  scan(store, open.buffer, queue_probe(set)) |> list.filter_map(queued)
 }
 
 /// The place and the id a queue's row holds.
@@ -990,38 +992,31 @@ fn queued(pair: #(Key, Row)) -> Result(#(QueueOrder, String), Nil) {
 /// set they hold, not already approved by them, and not barred from them
 /// (`Head.may_not_decide`, such as the person who asked).
 pub fn queue_for(store: Store, validator: Validator) -> List(keys.Key) {
-  queue_page_for(store, validator, 0)
+  reading(store, fn(store, open) {
+    list.flat_map(list.unique(validator.holds), waiting_for(store, open, _))
+    |> list.sort(fn(a, b) { compare_order(a.0, b.0) })
+    |> list.map(fn(entry) { entry.1 })
+    |> list.unique
+    |> list.filter(allowed(store, open, validator, _))
+  })
+  |> list.map(stored_key)
 }
 
-/// The first `limit` of `queue_for(store, validator)`; every one when
-/// `limit` is 0. With a limit, it walks each held set's queue index in
-/// step, in queue order, and stops once it has `limit` that the validator
-/// may decide, so a page costs about what it returns.
+/// The first `limit` of `queue_for(store, validator)`; none when `limit`
+/// is below 1. It walks each held set's queue index in step, in queue
+/// order, and stops once it has `limit` that the validator may decide, so
+/// a page costs about what it returns.
 pub fn queue_page_for(
   store: Store,
   validator: Validator,
   limit: Int,
 ) -> List(keys.Key) {
   reading(store, fn(store, open) {
-    case limit > 0 {
-      True -> {
-        let chunk = int.max(16, limit)
-        let streams =
-          list.unique(validator.holds)
-          |> list.map(fn(set) {
-            Stream(set:, ahead: [], last: None, done: False)
-          })
-        merge(store, open, validator, streams, chunk, limit, set.new(), [])
-      }
-      False ->
-        list.flat_map(list.unique(validator.holds), fn(set) {
-          indexed(store, open, set, 0)
-        })
-        |> list.sort(fn(a, b) { compare_order(a.0, b.0) })
-        |> list.map(fn(entry) { entry.1 })
-        |> list.unique
-        |> list.filter(allowed(store, open, validator, _))
-    }
+    let chunk = int.max(16, limit)
+    let streams =
+      list.unique(validator.holds)
+      |> list.map(fn(set) { Stream(set:, ahead: [], last: None, done: False) })
+    merge(store, open, validator, streams, chunk, limit, set.new(), [])
   })
   |> list.map(stored_key)
 }
@@ -1143,8 +1138,8 @@ pub fn review_queue(store: Store) -> List(keys.Key) {
   |> list.map(stored_key)
 }
 
-/// `review_queue` of one point, by id, at most `limit` (every one when
-/// `limit` is 0).
+/// `review_queue` of one point, by id, at most `limit`; none when
+/// `limit` is below 1.
 pub fn review_queue_of(
   store: Store,
   point: String,

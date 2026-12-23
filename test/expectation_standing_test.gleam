@@ -176,7 +176,7 @@ pub fn s04_past_the_year_9999_is_refused_test() {
     == Error(decisions.BadDeadline)
   assert kinds(w) == []
   assert memory.heads(w.db) == []
-  assert decisions.disposition(decisions.BadDeadline) == decisions.Final
+  assert decisions.disposition(decisions.BadDeadline) == decisions.Drop
 }
 
 /// A `decided_by` past the year 9999 is refused like a `recommend_by` there,
@@ -359,7 +359,7 @@ pub fn s07_another_trigger_or_subject_on_an_open_key_is_refused_test() {
   assert expect(w, other_subject)
     == Error(decisions.ExpectedOtherwise(trigger: m1, subject: ana))
   assert decisions.disposition(decisions.ExpectedOtherwise(m1, ana))
-    == decisions.Final
+    == decisions.Drop
   assert kinds(w) == ["expected"]
 }
 
@@ -763,7 +763,7 @@ pub fn s15_a_give_up_is_told_apart_from_an_abandon_test() {
 pub fn s16_attempt_on_an_empty_key_is_not_expected_test() {
   let w = world.new()
   assert attempt(w) == Error(decisions.NotExpected)
-  assert decisions.disposition(decisions.NotExpected) == decisions.Retry
+  assert decisions.disposition(decisions.NotExpected) == decisions.Backoff
   assert kinds(w) == []
 }
 

@@ -66,13 +66,13 @@
 ])
 
 #section(title: "Handler failures", lead: "One classification decides what becomes of a job whose delivery did not commit, in both runtimes.", body: [
-  #points([A follower and a job handler return `decisions.HandlerFailure`: `DeskRefused(refusal)` when a verb of a desk refused, `ApplicationFailed(reason)` when the application's own work failed. A handler that raises is an application failure in both runtimes. `decisions.handling(failure)` turns it into a `Handling`, and the OTP runtime and the PostgreSQL workers act on that value alone (#adr(35), #adr(39)). Both allow 20 counted attempts by default. A `work` try that fails is not one: it is delivered again uncounted, and the expectation's tries end the key (#adr(101)).])
+  #points([A follower and a job handler return `decisions.HandlerFailure`: `DeskRefused(refusal)` when a verb of a desk refused, `ApplicationFailed(reason)` when the application's own work failed. A handler that raises is an application failure in both runtimes. `decisions.handling(failure)` turns it into a `Handling`, and the OTP runtime and the PostgreSQL workers act on that value alone (#adr(35), #adr(39), #adr(104)). Both allow 20 counted attempts by default. A `work` try that fails is not one: it is delivered again uncounted, and the expectation's tries end the key (#adr(101)).])
   #md-table(3, (
     [*Handling*], [*Given for*], [*What the runtime does*],
-    [`Redeliver`], [A desk refusal with disposition `Transient`: a contended or unavailable store], [Delivers the job again soon, not counted],
-    [`Backoff`], [`ApplicationFailed` or a raise; a desk refusal with disposition `Retry`: `StoreFailed(Conflict)`, `NoPolicy`, `ConsultFailed`, `ToolUnsure`], [Delivers the job again after a backoff, counted; when the attempts are used, sets it aside],
-    [`SetAside`], [A desk refusal with disposition `Poisoned`: `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken`], [Sets the job aside at once for an operator],
-    [`Drop`], [A desk refusal with disposition `Final`: the occurrence moved on or the job can never apply], [Treats the job as done],
+    [`Redeliver`], [A desk refusal: a contended or unavailable store], [Delivers the job again soon, not counted],
+    [`Backoff`], [`ApplicationFailed` or a raise; a desk refusal: `StoreFailed(Conflict)`, `NoPolicy`, `ConsultFailed`, `ToolUnsure`], [Delivers the job again after a backoff, counted; when the attempts are used, sets it aside],
+    [`SetAside`], [A desk refusal: `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken`], [Sets the job aside at once for an operator],
+    [`Drop`], [A desk refusal: the occurrence moved on or the job can never apply], [Treats the job as done],
   ))
   #points([A job for a point the runtime was not given, and a notice no follower serves, are set aside at once. The timing of each runtime is in "The two adapters compared".])
 ])
