@@ -62,9 +62,8 @@ this order:
 6. Run `sweep(store, db)`, so that every pending wake-up and every
    undelivered notice of a followed point has a job.
 7. Run each verb through `transaction`, `transaction_with` (a body that also
-   fails with the application's own error), `decide` (or `decide_with`, for
-   a bundle's verdict), or `refusing` (the same
-   transaction in the shape of a verb, for `decisions.work`'s `in:`). They take the pool and
+   fails with the application's own error) or `decide` (or `decide_with`, for
+   a bundle's verdict). `transaction` is also the `in:` of `decisions.work`. They take the pool and
    hand the body a `Tx`, the only value the port accepts: a verb never runs
    outside a transaction, and no helper can be handed a transaction, so none
    commits one early. A helper called inside another's body with the pool
@@ -94,7 +93,7 @@ names its record by one.
 `pog.transaction` (pog 4.1) checks a connection out of the pool for at most 5
 seconds and offers no other value: a transaction still open then loses its
 connection, which reaches the caller as `Unavailable` (outcome unknown).
-`transaction`, `transaction_with`, `decide`, `decide_with`, `refusing` and the workers use
+`transaction`, `transaction_with`, `decide`, `decide_with` and the workers use
 it. So that a long wait for a contended occurrence ends as `Contended`
 (nothing written, safe to retry) instead, the port's `load` sets the
 transaction's `lock_timeout` to 4 seconds before it locks
@@ -144,12 +143,14 @@ aborted (`25P02`) and a pool with no connection to give, none of which wrote
 anything, as `Contended`; and every other failure as `Unavailable`. A clock
 read that fails returns its error; no other clock stands in. A settlement
 delivery that finds its notice held by another delivery snoozes instead of
-waiting for it. `transaction`,
-`decide` and `decide_with` return `Refused(refusal)`, `RefusedUnrecorded(refusal, detail)` when
-the second transaction that keeps a refused verdict on the record failed (one
-the gated tool refused, or the policy denied),
-`Conflict`, `Contended` or `Unavailable`; in every case the transaction rolled
-back.
+waiting for it. `transaction` answers with a `decisions.Refusal`, in which a
+failure of the store is `StoreFailed`, so `decisions.disposition` says what to
+do for every error. `transaction_with` answers with the body's own error type,
+and its `lift` says what a failure of the transaction is there. `decide` and
+`decide_with` return `Refused(refusal)`, or `RefusedUnrecorded(refusal,
+detail)` when the second transaction that keeps a refused verdict on the record
+failed (one the gated tool refused, or the policy denied). In every case the
+transaction rolled back.
 
 ## Delivery
 
@@ -322,27 +323,20 @@ times (10 unless set), and then Grind's settlement abandons the key in
 Grind's own transaction.
 
 `submit`'s refusal is its own type, so a transaction that also writes the
-application's rows runs it in `transaction_with`: a desk refusal is the
-library's (`Desk`), the snooze-limit and job refusals the application's
-(`Own`), and either rolls everything back. `trigger.describe_refusal`
+application's rows runs it in `transaction_with`, and any error rolls
+everything back. `trigger.describe_refusal`
 puts any of them in words.
 
 ```gleam
-decisions_postgres.transaction_with(pool, fn(tx) {
+let lift = fn(error) { trigger.Refused(decisions.StoreFailed(error)) }
+decisions_postgres.transaction_with(pool, lift:, body: fn(tx) {
   use standing <- result.try(
-    trigger.submit(triggers, tx, desk, key:, expectation:, job: trigger.job(payload))
-    |> result.map_error(fn(refusal) {
-      case refusal {
-        trigger.Refused(refusal) -> decisions_postgres.Desk(refusal)
-        trigger.TriesAboveSnoozeLimit(..) | trigger.JobRefused(..) ->
-          decisions_postgres.Own(refusal)
-      }
-    }),
+    trigger.submit(triggers, tx, desk, key:, expectation:, job: trigger.job(payload)),
   )
   // The application's own rows, on decisions_postgres.connection(tx).
   Ok(standing)
 })
-// Error(OwnFailed(TriesAboveSnoozeLimit(tries:, limit:))): nothing committed.
+// Error(TriesAboveSnoozeLimit(tries:, limit:)): nothing committed.
 ```
 
 ## Pending records

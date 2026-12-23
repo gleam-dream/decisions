@@ -41,7 +41,7 @@ fn expectation(key: String, tries tries: Int) -> decisions.Expectation {
 }
 
 fn submit(env: kit.Env, triggers, desk, key: String, tries tries: Int) {
-  decisions_postgres.transaction_with(env.pool, submit_in(
+  submitting(env, trigger.submit(
     triggers,
     _,
     desk,
@@ -51,27 +51,16 @@ fn submit(env: kit.Env, triggers, desk, key: String, tries tries: Int) {
   ))
 }
 
-/// `trigger.submit` as a `transaction_with` body, as the README shows it:
-/// a desk refusal is the library's, the snooze-limit refusal the
-/// application's own, and either rolls the transaction back.
-fn submit_in(
-  triggers: trigger.Triggers,
-  tx: decisions_postgres.Tx,
-  desk,
-  key key: decisions.Key,
-  expectation expectation: decisions.Expectation,
-  job job: trigger.Job,
-) -> Result(
-  decisions.Standing(String),
-  decisions_postgres.BodyFailure(trigger.SubmitRefusal),
-) {
-  trigger.submit(triggers, tx, desk, key:, expectation:, job:)
-  |> result.map_error(fn(refusal) {
-    case refusal {
-      trigger.Refused(refusal) -> decisions_postgres.Desk(refusal)
-      _ -> decisions_postgres.Own(refusal)
-    }
-  })
+/// `trigger.submit` in a transaction of its own, as the README shows it.
+fn submitting(
+  env: kit.Env,
+  body: fn(decisions_postgres.Tx) -> Result(a, trigger.SubmitRefusal),
+) -> Result(a, trigger.SubmitRefusal) {
+  decisions_postgres.transaction_with(
+    env.pool,
+    lift: fn(error) { trigger.Refused(decisions.StoreFailed(error)) },
+    body:,
+  )
 }
 
 fn recommending(point: String) -> decisions.Outcome(String) {
@@ -134,10 +123,8 @@ pub fn submit_expects_the_key_and_admits_one_job_test() {
     submit(env, triggers, desk, "k-1", tries: 20)
   assert list.length(kit.jobs(env, trigger.worker_id(desk))) == 1
   // A key another trigger holds is refused, and nothing is admitted.
-  let assert Error(decisions_postgres.LibraryFailed(decisions_postgres.Refused(
-    decisions.ExpectedOtherwise(..),
-  ))) =
-    decisions_postgres.transaction_with(env.pool, submit_in(
+  let assert Error(trigger.Refused(decisions.ExpectedOtherwise(..))) =
+    submitting(env, trigger.submit(
       triggers,
       _,
       desk,
@@ -205,14 +192,9 @@ pub fn submit_refuses_tries_above_the_snooze_limit_test() {
   let triggers = trigger.new(grind.named(name)) |> trigger.with_snooze_limit(2)
   use env <- kit.run(name, store, kit.options(), [], [])
   assert submit(env, triggers, desk, "k-over", tries: 4)
-    == Error(
-      decisions_postgres.OwnFailed(trigger.TriesAboveSnoozeLimit(
-        tries: 4,
-        limit: 2,
-      )),
-    )
+    == Error(trigger.TriesAboveSnoozeLimit(tries: 4, limit: 2))
   assert job_ids(env, trigger.worker_id(desk)) == []
-  assert decisions_postgres.refusing(env.pool, decisions.read_record(
+  assert decisions_postgres.transaction(env.pool, decisions.read_record(
       desk,
       _,
       key: kit.key_of("k-over"),
@@ -614,8 +596,8 @@ pub fn a_refusal_that_sets_aside_discards_the_job_test() {
   // The job and an entry no codec reads commit together, so the worker
   // only ever sees the record that does not decode.
   let assert Ok(_) =
-    decisions_postgres.transaction_with(env.pool, fn(tx) {
-      use standing <- result.try(submit_in(
+    submitting(env, fn(tx) {
+      use standing <- result.try(trigger.submit(
         triggers,
         tx,
         desk,
@@ -656,7 +638,7 @@ pub fn the_settlement_of_a_recommended_key_confirms_success_test() {
   let assert Ok(decisions.Made(..)) =
     decisions.work(
       desk,
-      in: decisions_postgres.refusing(env.pool, _),
+      in: decisions_postgres.transaction(env.pool, _),
       key: kit.key_of("k-8"),
       try: fn(_) { recommending(spec.name) },
     )
@@ -739,7 +721,7 @@ pub fn the_observer_is_handed_each_delivery_test() {
   use env <- kit.run_configured(name, store, kit.delivering(), configure)
   let correlated = correlation.unique()
   let assert Ok(decisions.Open(_)) =
-    decisions_postgres.transaction_with(env.pool, submit_in(
+    submitting(env, trigger.submit(
       triggers,
       _,
       desk,
@@ -848,7 +830,7 @@ pub fn submit_gives_the_job_the_application_s_id_test() {
   let triggers = trigger.new(grind.named(name))
   use env <- kit.run(name, store, kit.options(), [], [])
   let submit_as = fn(key: String, id: String) {
-    decisions_postgres.transaction_with(env.pool, submit_in(
+    submitting(env, trigger.submit(
       triggers,
       _,
       desk,
@@ -858,17 +840,15 @@ pub fn submit_gives_the_job_the_application_s_id_test() {
     ))
   }
   let unknown = fn(key: String) {
-    decisions_postgres.refusing(env.pool, decisions.read_record(
+    decisions_postgres.transaction(env.pool, decisions.read_record(
       desk,
       _,
       key: kit.key_of(key),
     ))
   }
   let assert Ok(decisions.Open(_)) = submit_as("k-id-1", "order:42")
-  let assert Error(decisions_postgres.OwnFailed(trigger.JobRefused(_))) =
-    submit_as("k-id-2", "order:42")
-  let assert Error(decisions_postgres.OwnFailed(trigger.JobRefused(_))) =
-    submit_as("k-id-3", "")
+  let assert Error(trigger.JobRefused(_)) = submit_as("k-id-2", "order:42")
+  let assert Error(trigger.JobRefused(_)) = submit_as("k-id-3", "")
   assert list.length(kit.jobs(env, trigger.worker_id(desk))) == 1
   let assert Error(decisions.UnknownOccurrence) = unknown("k-id-2")
   let assert Error(decisions.UnknownOccurrence) = unknown("k-id-3")
@@ -1010,7 +990,7 @@ pub fn the_observer_sees_the_key_before_the_snooze_limit_abandons_it_test() {
       fn(context, submitted: trigger.Submitted, worked) {
         let pool = sql.pool_of(worker.connection(context))
         let assert Ok(record) =
-          decisions_postgres.refusing(pool, decisions.read_record(
+          decisions_postgres.transaction(pool, decisions.read_record(
             desk,
             _,
             key: submitted.key,

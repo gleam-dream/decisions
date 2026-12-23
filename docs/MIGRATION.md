@@ -115,7 +115,49 @@ set_aside: fn(tx, job, reason) {
   the one a store cannot reach. Before, any three statuses were enough, so a
   store that could never release passed, and a sound store failed by chance.
 
-- `decisions_postgres.transaction`, `transaction_with`, `refusing`, `decide`
+- `decisions_postgres.transaction` answers with a `decisions.Refusal`, and
+  `transaction_with` with the body's own error type. `Failure`, `BodyFailure`,
+  `Failed`, `desk` and `refusing` are gone, so a store that failed is written
+  one way, `StoreFailed`, and `decisions.disposition` answers for every error.
+
+  ```gleam
+  // Before
+  case decisions_postgres.transaction(db, body) {
+    Error(decisions_postgres.Contended(_)) -> try_again()
+    Error(decisions_postgres.Refused(refusal)) -> refused(refusal)
+    ..
+  }
+  decisions_postgres.transaction_with(db, fn(tx) {
+    use made <- result.try(verb(tx) |> decisions_postgres.desk)
+    save(tx, made) |> result.map_error(decisions_postgres.Own)
+  })
+
+  // After, with an error type of your own: Desk(Refusal), NotSaved(..)
+  case decisions_postgres.transaction(db, body) {
+    Error(decisions.StoreFailed(store.Contended(_))) -> try_again()
+    Error(refusal) -> refused(refusal)
+    ..
+  }
+  decisions_postgres.transaction_with(
+    db,
+    lift: fn(error) { Desk(decisions.StoreFailed(error)) },
+    body: fn(tx) {
+      use made <- result.try(verb(tx) |> result.map_error(Desk))
+      save(tx, made) |> result.map_error(NotSaved)
+    },
+  )
+  ```
+
+  `transaction` takes the place of `refusing`. A body whose error is
+  `trigger.SubmitRefusal` needs no mapping: lift with
+  `fn(error) { trigger.Refused(decisions.StoreFailed(error)) }`.
+
+  Check matches on the answer of `decide` and `decide_with`. It is an
+  `Undecided`, `Refused` or `RefusedUnrecorded`, and `Refused(_)` now also
+  holds `StoreFailed`. A match on `Refused(_)` and `_` still compiles, and
+  would take contention for a refusal: match `Refused(StoreFailed(_))` first.
+
+- `decisions_postgres.transaction`, `transaction_with`, `decide`
   and `decide_with` answer `Contended` when a statement in the body failed
   and the body returned `Ok` all the same. PostgreSQL rolls such a
   transaction back, and before, the caller heard `Ok` though nothing was
