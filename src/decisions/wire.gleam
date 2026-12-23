@@ -150,7 +150,11 @@ pub fn encode(codec: Codec(a), item: a) -> Result(Value, String) {
   }
 }
 
-/// Decode an output from a `Value`, exactly.
+/// Decode an output from a `Value`, exactly. The error is the codec's own
+/// text for the cause, which refusals and logs show (`decisions.Unreadable`):
+/// it names the place and what was expected there. A message the application
+/// wrote, such as a json_blueprint `Custom` one, is shown as written, so
+/// leave input values out of it.
 pub fn decode(codec: Codec(a), raw: Value) -> Result(a, String) {
   case codec {
     Blueprinted(blueprint:) ->
@@ -158,7 +162,7 @@ pub fn decode(codec: Codec(a), raw: Value) -> Result(a, String) {
       |> result.map_error(blueprint.describe_decode_error)
     Plain(decoder:, ..) ->
       json.parse(value.to_string(raw), decoder)
-      |> result.replace_error("the value does not decode")
+      |> result.map_error(exact.describe)
   }
 }
 

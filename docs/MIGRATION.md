@@ -1,3 +1,13 @@
+# After decisions 0.8.0
+
+- `decisions.Unreadable` says why a stored entry does not decode, as in
+  `entry handed_over at 1: $["x"]: expected an integer`, where it said only
+  that the entry does not decode. The reason reaches refusals, set-aside
+  reasons and telemetry. An application's own message, such as a
+  json_blueprint `Custom` one, is now shown there as written: leave input
+  values out of it. `wire.decode` names the cause for a `wire.plain` codec
+  too. No type changed.
+
 # Migrating to decisions 0.7
 
 decisions 0.7.0 is a breaking release, and the integrations that ship with
