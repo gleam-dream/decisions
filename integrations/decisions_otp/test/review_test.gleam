@@ -339,6 +339,41 @@ pub fn a_validator_s_page_is_the_head_of_their_queue_test() {
   assert store.queue_page_for(s, lab.bia, 100) == everything
 }
 
+/// A page of none holds nothing: only the functions without a limit
+/// answer every occurrence.
+pub fn a_page_with_a_limit_below_one_is_empty_test() {
+  let s = lab.start()
+  let asking = lab.desk(lab.point("page.asking", None), lab.asking("finance"))
+  let sampling = lab.desk(lab.point("page.sampling", None), lab.scoring(100))
+  let recommend = fn(desk, id) {
+    let assert Ok(_) =
+      store.transaction(s, lab.recommend(
+        desk,
+        _,
+        id,
+        about: lab.ana,
+        output: "x",
+        by: Rules("rules", "1"),
+        score: 0.95,
+      ))
+    Nil
+  }
+  recommend(asking, "waiting")
+  recommend(sampling, "sampled")
+  assert store.queue(s, "finance") == [lab.key_of("waiting")]
+  assert store.queue_for(s, lab.bia) == [lab.key_of("waiting")]
+  assert store.review_queue(s) == [lab.key_of("sampled")]
+  let pages = fn(limit) {
+    #(
+      store.queue_page(s, "finance", limit),
+      store.queue_page_for(s, lab.bia, limit),
+      store.review_queue_of(s, "page.sampling", limit),
+    )
+  }
+  assert pages(0) == #([], [], [])
+  assert pages(-1) == #([], [], [])
+}
+
 /// A wake-up still backing off is not taken by a second runtime.
 pub fn a_wake_up_backing_off_is_not_taken_test() {
   lab.quiet()

@@ -1,4 +1,57 @@
-# Migrating to the next breaking release of decisions_otp
+# Migrating to the next breaking release
+
+### decisions: `disposition` answers a `Handling`
+
+`decisions.disposition(refusal)` answers the type `decisions.handling`
+already answered, and `Disposition` is removed. The class of each refusal is
+the same. Rename the variants where you match on them:
+
+| Before      | After       |
+| ----------- | ----------- |
+| `Transient` | `Redeliver` |
+| `Retry`     | `Backoff`   |
+| `Poisoned`  | `SetAside`  |
+| `Final`     | `Drop`      |
+
+### decisions: `evidence` and `holds` are read strictly
+
+A stored `attempt_failed` entry without `evidence`, and a stored `decided`
+entry without `holds`, no longer decode: the record is refused as
+`Unreadable`, where each was read as an empty list. Every release since 0.1
+writes both, also when they are empty, so only entries written or edited
+outside the library can lack one. To find them on PostgreSQL:
+
+```sql
+SELECT occurrence_id, seq, kind
+FROM decisions_entries
+WHERE (kind = 'attempt_failed' AND event::json -> 'evidence' IS NULL)
+   OR (kind = 'decided' AND event::json -> 'holds' IS NULL);
+```
+
+### decisions: three unused functions leave `decisions/wire`
+
+`wire.verdicts`, `wire.validator` and `wire.validator_decoder` are removed.
+Nothing the library stores or sends used them. An application that did
+writes the JSON itself:
+
+```gleam
+json.object([
+  #("subject", json.string(validator.subject)),
+  #("holds", json.array(validator.holds, json.string)),
+])
+```
+
+### decisions_otp: a page with a limit below 1 is empty
+
+`store.queue_page`, `store.queue_page_for` and `store.review_queue_of`
+answered every occurrence for a limit of 0 or less. They now answer none.
+Nothing else tells the two apart at compile time, so look for a limit that
+can be 0 and call the function without one:
+
+- `store.queue(store, set)` for `queue_page(store, set, 0)`;
+- `store.queue_for(store, validator)` for `queue_page_for(store, validator, 0)`;
+- for `review_queue_of(store, point, 0)`, pass the most you want to read.
+  `store.review_queue(store)` lists every point.
 
 ### decisions_otp: `Backlog.failed` and `set_aside` say when a job is gone
 

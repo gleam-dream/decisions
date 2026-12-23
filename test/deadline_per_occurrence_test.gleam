@@ -429,7 +429,7 @@ pub fn a_deadline_survives_a_restart_test() {
 
 pub fn a_lapsed_record_refusal_is_final_test() {
   assert decisions.disposition(decisions.EndedBefore(ending.DeadlinePassed))
-    == decisions.Final
+    == decisions.Drop
 }
 
 pub fn a_lapsed_record_refuses_reads_and_expect_writes_its_expiry_test() {
