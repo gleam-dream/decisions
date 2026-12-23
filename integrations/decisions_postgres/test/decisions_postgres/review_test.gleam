@@ -47,7 +47,7 @@ pub fn a_follower_that_raises_is_counted_and_set_aside_test() {
   let assert True =
     kit.eventually(5000, fn() {
       kit.jobs(env, "decisions.settlement") |> list.map(fn(j) { j.0 })
-      == ["discarded"]
+      == ["business_failed"]
     })
   assert kit.attempts_of(env, "decisions.settlement") == 2
 }

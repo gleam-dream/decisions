@@ -1,5 +1,28 @@
 # After decisions 0.8.0
 
+- `decisions_postgres` sets a wake-up or a notice aside, and abandons a
+  trigger's key, in the transaction that ends the Grind job (ADR-0105).
+  Nothing changes in the wiring, and there is no migration. What to check:
+  - A job that runs out of attempts or snoozes now ends `Failed`, where it
+    ended `Discarded` (a trigger's job already ended failed after its last
+    attempt). Change a query, alert or dashboard that counts discarded
+    `decisions.wake`, `decisions.settlement` or trigger jobs.
+  - `telemetry.set_aside` is emitted by a second job of the same worker, so
+    it comes a little later and may repeat. The queue has one more job,
+    succeeded, for each row set aside.
+  - The reason of a wake-up or a notice at its snooze limit also gives the
+    last delivery's own.
+  - The job of a trigger, wake-up or notice whose final write the database
+    refuses no longer ends. Grind tries again and reports
+    `[grind, diagnostic, ending_failed]`; after one to two leases the
+    delivery is replayed, which runs a trigger's try again.
+  - `WakeJob` has a second variant, `WakeSetAside`, and `NoticeJob` has
+    `NoticeSetAside`. Code that matches on them handles both.
+  - Set no `worker.with_ending` of your own on these workers: it replaces
+    the package's.
+  - It needs the Grind release with `worker.with_ending`. Read Grind's own
+    migration guide for its renamed read errors.
+
 - `decisions.Unreadable` says why a stored entry does not decode, as in
   `entry handed_over at 1: $["x"]: expected an integer`, where it said only
   that the entry does not decode. The reason reaches refusals, set-aside

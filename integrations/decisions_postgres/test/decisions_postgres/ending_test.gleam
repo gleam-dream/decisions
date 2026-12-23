@@ -207,3 +207,111 @@ pub fn a_record_whose_set_aside_is_refused_once_still_leaves_its_queue_test() {
     )
   assert page == []
 }
+
+/// A follower that waits until the test has cancelled its job, then finds
+/// the record unusable.
+fn cancelled_midway(
+  point: String,
+  running: process.Subject(process.Subject(Nil)),
+) -> decisions_postgres.Follower {
+  #(point, fn(_tx, _id) {
+    let go = process.new_subject()
+    process.send(running, go)
+    let _ = process.receive(go, 5000)
+    Error(decisions.DeskRefused(decisions.Unreadable("downstream is broken")))
+  })
+}
+
+/// Cancelling a job is not a verdict on its row: the row stays pending, and
+/// `sweep` gives it a new job.
+pub fn a_cancelled_job_leaves_its_row_to_the_sweep_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("cancelled_job"), policy: kit.proceed())
+  let store = decisions_postgres.following(store, spec.name)
+  let desk = kit.desk(store, spec)
+  let running = process.new_subject()
+  use env <- kit.run(name, store, kit.delivering(), [], [
+    cancelled_midway(spec.name, running),
+  ])
+  let assert Ok(_) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  let assert Ok(go) = process.receive(running, 5000)
+  request_cancellation(env, "decisions.settlement")
+  process.send(go, Nil)
+  let assert [#("cancelled", 1)] =
+    kit.finished_jobs(env, "decisions.settlement")
+  assert kit.scalar(
+    env.db,
+    "SELECT set_aside_at IS NULL AND delivered_at IS NULL
+     FROM decisions_settled WHERE point = $1",
+    [pog.text(spec.name)],
+    decode.bool,
+  )
+  let assert Ok(swept) = decisions_postgres.sweep(store, env.pool)
+  assert swept.notices == 1
+}
+
+fn request_cancellation(env: kit.Env, worker_id: String) -> Nil {
+  let assert Ok(pog.Returned(count: 1, ..)) =
+    pog.query("UPDATE \"" <> env.schema <> "\".grind_jobs
+       SET cancel_requested_at = clock_timestamp()
+       WHERE worker_id = $1 AND state = 'executing'")
+    |> pog.parameter(pog.text(worker_id))
+    |> pog.execute(env.db)
+  Nil
+}
+
+/// `deliver_due` and `deliver_notices` run without a job, so they set aside
+/// and report for themselves.
+pub fn a_delivery_without_a_job_sets_aside_and_reports_at_once_test() {
+  let #(name, store) = kit.store()
+  let settled = kit.Spec(..kit.spec("aside_notice"), policy: kit.proceed())
+  let held =
+    kit.Spec(
+      ..kit.spec("aside_wake"),
+      policy: kit.proceed(),
+      hold: Some(duration.milliseconds(1)),
+    )
+  let store = decisions_postgres.following(store, settled.name)
+  let #(notices, watch_notices) = kit.watch_aside(settled.name)
+  let #(wakes, watch_wakes) = kit.watch_aside(held.name)
+  // `deliver_due` takes every due wake-up of the schema.
+  use env <- kit.run_in_own_schema(name, store)
+  let recommend = fn(spec: kit.Spec) {
+    let assert Ok(_) =
+      kit.tx(env, kit.recommend(
+        kit.desk(store, spec),
+        _,
+        kit.proposal(spec.name, kit.ana),
+      ))
+    Nil
+  }
+  recommend(settled)
+  recommend(held)
+  let broken = #(settled.name, fn(_tx, _id) {
+    Error(decisions.DeskRefused(decisions.Unreadable("downstream is broken")))
+  })
+  assert decisions_postgres.deliver_notices(
+      store,
+      env.pool,
+      [broken],
+      limit: 100,
+    )
+    == Ok(0)
+  assert told(notices, 1) == [telemetry.Notice]
+  let assert True =
+    kit.eventually(5000, fn() {
+      let assert Ok(0) =
+        decisions_postgres.deliver_due(store, env.pool, [], limit: 100)
+      kit.scalar(
+        env.db,
+        "SELECT count(*) = 1 FROM decisions_wakes
+         WHERE point = $1 AND set_aside_at IS NOT NULL",
+        [pog.text(held.name)],
+        decode.bool,
+      )
+    })
+  assert told(wakes, 1) == [telemetry.WakeUp]
+  let _ = sinal.detach(watch_notices)
+  let _ = sinal.detach(watch_wakes)
+}

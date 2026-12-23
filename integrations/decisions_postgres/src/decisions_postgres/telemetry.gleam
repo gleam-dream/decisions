@@ -9,7 +9,7 @@
 //// | `[decisions_postgres, wake, delivered]` | A wake-up's job ran `decisions.wake` and the wake-up is done |
 //// | `[decisions_postgres, wake, rescheduled]` | A wake-up arrived before its time and will be delivered again |
 //// | `[decisions_postgres, settlement, delivered]` | A settlement notice reached what follows the occurrence |
-//// | `[decisions_postgres, record, set_aside]` | A wake-up, a notice or an occurrence was set aside as poisoned |
+//// | `[decisions_postgres, record, set_aside]` | A wake-up, a notice or an occurrence was set aside as poisoned. A job of its own emits it, so it comes a little later and may repeat |
 ////
 //// ```gleam
 //// import decisions_postgres/telemetry

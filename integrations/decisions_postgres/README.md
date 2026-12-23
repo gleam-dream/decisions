@@ -181,7 +181,15 @@ failure):
   aside at once.
 - `Drop` finishes the job.
 
-Setting aside emits `telemetry.set_aside`; no job is dropped silently. An
+The row is set aside in the transaction that ends the job, so neither happens
+without the other. When the store refuses the write, Grind tries both again
+without running the waker or the follower; a store that refuses them for one
+to two leases makes the delivery an abandoned one, below. The job ends
+discarded when it is set aside at once, and failed after its last attempt or at
+its snooze limit. `telemetry.set_aside` follows from a job of the same worker,
+once the transaction has committed: it comes a little later, and may repeat if
+that job is replayed. A job cancelled in Grind while it runs leaves its row
+pending, for `sweep`. An
 early wake-up is snoozed by the time left on the store's clock. `sweep(store,
 db)` gives a job to every pending wake-up and undelivered notice of a followed
 point that has none (run it at start). `deliver_due` and `deliver_notices`
@@ -292,18 +300,18 @@ expectation's tries give the key up. A try that raised is a counted attempt, ret
 after `with_attempt_backoff`'s wait for the attempt that failed (Grind's
 default retry delay unless set; set it here, not with
 `worker.with_retry_policy`); on the last (`with_attempts`, 20 unless set) the key is
-abandoned with `decisions.abandon` (`"set aside: " <> reason`) and the job
-ends failed, so the
+abandoned with `decisions.abandon` (`"set aside: " <> reason`) in the
+transaction that ends the job failed, so the
 expectation ends now, with its notice. A refusal is acted on by
 `decisions.handling`, as the other workers do: `Redeliver` waits
 `with_redeliver_after` (2 seconds unless set) without counting; `SetAside`
 abandons the key too. A job delivered again without an outcome `with_snooze_limit` times
 (1 000 unless set) abandons the key the same way, its reason naming the
 last delivery's own (`"delivered again 1000 times without an outcome; the
-last: " <> reason`), and is discarded, so it
-never ends on Grind's own snooze limit with the key still open; an abandon
-the store refuses there is a counted failure instead, retried until it
-commits or the attempts run out, after which the key lapses at its
+last: " <> reason`). When the store refuses an abandon, the job does not end
+either: Grind tries both again without running the try, and after one to two
+leases of refusals treats the delivery as one whose lease expired. A job
+cancelled in Grind while it runs leaves its key open, to lapse at its
 `recommend_by`. `submit`
 refuses an expectation whose tries exceed that limit by more than one (the
 last try's failure ends the key without a snooze),

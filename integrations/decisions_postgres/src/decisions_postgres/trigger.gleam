@@ -41,6 +41,7 @@ import gleam/result
 import gleam/time/duration.{type Duration}
 import grind
 import grind/abandoned.{type Abandoned}
+import grind/ended.{type Ended}
 import grind/job as grind_job
 import grind/worker
 import sinal/correlation.{type Correlation}
@@ -97,7 +98,7 @@ pub fn with_backoff(
 
 /// How long a counted attempt waits before it is retried, given the
 /// attempt that just failed (from 1): a try that raised, a refusal
-/// `decisions.handling` says `Backoff` for, an abandon the store refused.
+/// `decisions.handling` says `Backoff` for.
 /// Unless set, Grind's default: 15 seconds after the first, doubled after
 /// each, at most a day, plus up to 10% jitter (`worker.default_backoff`).
 /// `worker` applies it as the Grind worker's retry policy; it is not
@@ -172,7 +173,7 @@ pub fn with_attempts(triggers: Triggers, attempts: Int) -> Triggers {
 /// a limit of 100, 98 failed tries and 2 redeliveries for a busy store
 /// reach it. Try 99 still runs: if it succeeds, the key is recommended; if
 /// it fails, the job would be snoozed again, so the key is abandoned with
-/// "delivered again 100 times without an outcome" instead of running try
+/// "delivered again 100 times without an outcome; the last: ..." instead of running try
 /// 100 and being given up. Leave the limit headroom above the tries for the contention you
 /// expect; the default of 1 000 leaves most expectations plenty.
 pub fn with_snooze_limit(triggers: Triggers, limit: Int) -> Triggers {
@@ -400,18 +401,19 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 ///   the job for `with_redeliver_after` (2 seconds unless set) without
 ///   counting; `Backoff` counts; `Drop`
 ///   ends it succeeded; `SetAside` sets it aside at once.
-/// - A job snoozed `with_snooze_limit` times that would be snoozed again
-///   is set aside instead: the key is abandoned, with the reason and the
-///   last delivery's own, and the
-///   job discarded, so it never ends on Grind's own snooze limit with the
-///   key still open. An abandon the store refuses there is a counted
-///   failure instead: the job is retried, and each delivery at the limit
-///   tries the abandon again, until one commits or the last counted
-///   attempt; a store that refuses them all leaves the key to lapse at
-///   its `recommend_by`.
-/// - On the last counted attempt (`with_attempts`), or when set aside, the
-///   key is abandoned (`Abandon("set aside: " <> reason)`) and the job
-///   ends failed: the expectation ends now, with its notice.
+/// - After the last counted attempt (`with_attempts`), a snooze past
+///   `with_snooze_limit` or a refusal that sets it aside, the job ends and
+///   its key is abandoned (`Abandon("set aside: " <> reason)`) in one
+///   transaction: the expectation ends now, with its notice. The reason is
+///   the last delivery's own, and at the snooze limit it also says how many
+///   deliveries came before. The job ends discarded for `SetAside` and
+///   failed otherwise.
+/// - When the store refuses the abandon, neither happens, and Grind tries
+///   both again without running the try. If it refuses them for one to two
+///   leases, the delivery counts as one whose lease expired, below, and the
+///   replay does run the try again.
+/// - A job cancelled in Grind while it runs leaves its key open, to lapse
+///   at its `recommend_by`.
 ///
 /// An attempt whose lease expires (its node died, or the try hung) is
 /// replayed `with_lease_replays` times (10 unless set). When those replays are used up, Grind holds
@@ -424,10 +426,12 @@ pub fn worker(
   try try: fn(Submitted) -> fn(Attempt) -> Outcome(o),
   observe observe: fn(worker.Context, Submitted, Worked(o)) -> Nil,
 ) -> worker.Worker(Submitted, String, String) {
+  let limit = triggers.snooze_limit
   definition(triggers, desk, fn(context, submitted) {
     deliver(triggers, desk, try, observe, context, submitted)
   })
   |> decisions_postgres.with_settlement(fn(tx, job) { settle(desk, tx, job) })
+  |> decisions_postgres.with_ending(fn(tx, job) { end(desk, limit, tx, job) })
   |> retrying(triggers.attempt_backoff)
 }
 
@@ -487,9 +491,7 @@ fn definition(
     triggers.lease_replays,
   ))
   |> worker.with_max_attempts(triggers.attempts)
-  // One snooze more than the limit, so the handler abandons the key at
-  // the limit before Grind would end the job with the key still open.
-  |> worker.with_max_snoozes(triggers.snooze_limit + 1)
+  |> worker.with_max_snoozes(triggers.snooze_limit)
 }
 
 fn key_decoder() -> decode.Decoder(Key) {
@@ -512,41 +514,6 @@ fn deliver(
   submitted: Submitted,
 ) -> worker.Response(String, String) {
   let pool = sql.pool_of(worker.connection(context))
-  let last = worker.attempt(context) >= worker.max_attempts(context)
-  // Delivered again without an outcome as often as the limit allows: the
-  // key is abandoned, with the reason, and the job discarded. An abandon
-  // the store refuses is a counted failure, so the job's counted attempts
-  // take over; a store that refuses every abandon until they run out
-  // leaves the key to lapse at its `recommend_by`.
-  let again = fn(after, reason) {
-    case worker.snooze_count(context) >= triggers.snooze_limit {
-      False -> worker.Snoozed(after:, reason:)
-      True -> {
-        // The last delivery's own reason stays: a store that kept failing
-        // says so.
-        let reason =
-          "delivered again "
-          <> int.to_string(triggers.snooze_limit)
-          <> " times without an outcome; the last: "
-          <> reason
-        case abandon(desk, pool, submitted, reason) {
-          Ok(Nil) -> worker.Discarded(reason)
-          // A counted failure. On the last attempt the key is abandoned
-          // once more with the limit's reason: the failed abandon is the
-          // job's story, not the key's.
-          Error(failed) ->
-            counted(
-              desk,
-              pool,
-              submitted,
-              reason:,
-              failed: reason <> "; abandoning the key failed: " <> failed,
-              last:,
-            )
-        }
-      }
-    }
-  }
   let worked =
     sql.rescue(fn() {
       decisions.work(
@@ -556,15 +523,15 @@ fn deliver(
         try: try(submitted),
       )
     })
-  // The observer runs after `work`'s transactions committed and before
-  // the response, whose abandons (the snooze limit, the last attempt) it
-  // must not see. It is best-effort: a raise is caught and reported in the
-  // job's reason, and the response follows the record alone.
+  // The observer runs after `work`'s transactions committed and before the
+  // response, so before a key is abandoned with the job's ending. It is
+  // best-effort: a raise is caught and reported in the job's reason, and
+  // the response follows the record alone.
   let observed = case worked {
     Ok(Ok(answer)) -> sql.rescue(fn() { observe(context, submitted, answer) })
     _ -> Ok(Nil)
   }
-  let response = respond(triggers, desk, pool, submitted, worked, again, last)
+  let response = respond(triggers, worked)
   case observed {
     Ok(Nil) -> response
     Error(raised) -> noting(response, "the observer raised: " <> raised)
@@ -590,12 +557,7 @@ fn noting(
 
 fn respond(
   triggers: Triggers,
-  desk: Desk(o, k, Tx),
-  pool: decisions_postgres.Pool,
-  submitted: Submitted,
   worked: Result(Result(Worked(o), Refusal), String),
-  again: fn(Duration, String) -> worker.Response(String, String),
-  last: Bool,
 ) -> worker.Response(String, String) {
   case result.map(worked, result.map(_, decisions.worked_standing)) {
     Ok(Ok(decisions.Recommended(_))) -> worker.Succeeded("recommended")
@@ -605,69 +567,46 @@ fn respond(
     // end the key, given up with the last failure.
     Ok(Ok(decisions.Open(next))) -> {
       let number = decisions.attempt_number(next)
-      again(
-        triggers.backoff(number - 1),
-        "the try failed; try " <> int.to_string(number) <> " is open",
+      worker.Snoozed(
+        after: triggers.backoff(number - 1),
+        reason: "the try failed; try " <> int.to_string(number) <> " is open",
       )
     }
-    Error(raised) -> {
-      let reason = "the try raised: " <> raised
-      counted(desk, pool, submitted, reason:, failed: reason, last:)
-    }
+    Error(raised) -> worker.Failed("the try raised: " <> raised)
     Ok(Error(refusal)) -> {
       let reason = decisions.describe(refusal)
       case decisions.handling(decisions.DeskRefused(refusal)) {
-        decisions.Redeliver -> again(triggers.redeliver_after, reason)
-        decisions.Backoff ->
-          counted(desk, pool, submitted, reason:, failed: reason, last:)
+        decisions.Redeliver ->
+          worker.Snoozed(after: triggers.redeliver_after, reason:)
+        decisions.Backoff -> worker.Failed(reason)
         decisions.Drop -> worker.Succeeded("done: " <> reason)
-        decisions.SetAside -> {
-          let _ = abandon(desk, pool, submitted, reason)
-          worker.Discarded(reason)
-        }
+        decisions.SetAside -> worker.Discarded(reason)
       }
     }
   }
 }
 
-/// A counted failure, `failed` the job's reason: retried after a backoff;
-/// on the last attempt the key is abandoned with `reason` and the job ends
-/// failed.
-fn counted(
+/// The job's ending (`worker.with_ending`), run by Grind in the transaction
+/// that ends it without success: the key is abandoned with it, or neither
+/// happens. A key no longer open is left as it is, and so is the key of a
+/// job that was cancelled. A store failure rolls both back, and Grind tries
+/// the ending again without running the try.
+fn end(
   desk: Desk(o, k, Tx),
-  pool: decisions_postgres.Pool,
-  submitted: Submitted,
-  reason reason: String,
-  failed failed: String,
-  last last: Bool,
-) -> worker.Response(String, String) {
-  case last {
-    False -> Nil
-    True -> {
-      let _ = abandon(desk, pool, submitted, reason)
-      Nil
-    }
-  }
-  worker.Failed(failed)
-}
-
-/// Abandon the key, in a transaction of its own. A key no longer open is
-/// left as it is. A store that fails is the error, described: the caller
-/// that can still deliver the job again counts it; the last counted
-/// attempt and a job set aside leave the key to lapse at its
-/// `recommend_by`.
-fn abandon(
-  desk: Desk(o, k, Tx),
-  pool: decisions_postgres.Pool,
-  submitted: Submitted,
-  reason: String,
+  snooze_limit: Int,
+  tx: Tx,
+  job: Ended(Submitted, String),
 ) -> Result(Nil, String) {
-  case
-    decisions_postgres.refusing(pool, abandoning(desk, _, submitted, reason))
-  {
-    Error(decisions.StoreFailed(_) as refusal) ->
-      Error(decisions.describe(refusal))
-    _ -> Ok(Nil)
+  case ended.cause(job) {
+    ended.Cancelled -> Ok(Nil)
+    _ -> {
+      let reason = decisions_postgres.ending_reason(job, snooze_limit)
+      case abandoning(desk, tx, ended.input(job), reason) {
+        Error(decisions.StoreFailed(_) as refusal) ->
+          Error(decisions.describe(refusal))
+        _ -> Ok(Nil)
+      }
+    }
   }
 }
 
