@@ -25,6 +25,7 @@ import gleam/string
 import gleam/time/duration
 import grind
 import grind/admin
+import grind/job
 import grind/testing as grind_testing
 import grind/worker
 import kit
@@ -599,10 +600,44 @@ pub fn the_worker_carries_its_desk_three_times_and_little_else_test() {
   assert copied_bytes(worker) <= 3 * copied_bytes(desk) + 1536
 }
 
-/// A refusal `decisions.handling` sets aside, here a record that no longer
-/// decodes, discards the job at once, without a retry; the abandon finds
-/// the record as unreadable as the try did, and leaves it as it is.
-pub fn a_refusal_that_sets_aside_discards_the_job_test() {
+/// An entry no codec reads, under `key`, in the transaction `tx`.
+fn poison(tx: decisions_postgres.Tx, key: String) -> Nil {
+  let assert Ok(_) =
+    pog.query(
+      "INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event)
+       VALUES ($1, 2, clock_timestamp(), 'noted', '{}')",
+    )
+    |> pog.parameter(pog.text(key))
+    |> pog.execute(decisions_postgres.connection(tx))
+  Nil
+}
+
+/// Why a record was set aside, if it was, and how many of its wake-ups are
+/// still pending.
+fn record_aside(env: kit.Env, key: String) -> #(option.Option(String), Int) {
+  let reason =
+    kit.scalar(
+      env.db,
+      "SELECT set_aside_reason FROM decisions_occurrences WHERE id = $1",
+      [pog.text(key)],
+      decode.optional(decode.string),
+    )
+  let pending =
+    kit.scalar(
+      env.db,
+      "SELECT count(*) FROM decisions_wakes
+       WHERE occurrence_id = $1 AND set_aside_at IS NULL",
+      [pog.text(key)],
+      decode.int,
+    )
+  #(reason, pending)
+}
+
+/// A record that no longer decodes discards its trigger's job at once,
+/// without a try. Its key cannot be abandoned, since the abandon reads the
+/// same record, so the record is set aside in the transaction that ends the
+/// job, as the wake-up worker does with one it finds so.
+pub fn a_record_that_does_not_decode_is_set_aside_with_its_job_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_poisoned"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
@@ -626,17 +661,69 @@ pub fn a_refusal_that_sets_aside_discards_the_job_test() {
         expectation: expectation("k-7", tries: 20),
         job: trigger.job(""),
       ))
-      let assert Ok(_) =
-        pog.query(
-          "INSERT INTO decisions_entries (occurrence_id, seq, at, kind, event)
-           VALUES ($1, 2, clock_timestamp(), 'noted', '{}')",
-        )
-        |> pog.parameter(pog.text("k-7"))
-        |> pog.execute(decisions_postgres.connection(tx))
+      poison(tx, "k-7")
       Ok(standing)
     })
   assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("discarded", 1)]
   assert process.receive(tries, 0) == Error(Nil)
+  let assert #(Some(reason), 0) = record_aside(env, "k-7")
+  assert string.starts_with(reason, "set aside: the record does not decode")
+}
+
+/// The same record met by the settlement of a job whose lease kept
+/// expiring: the job does not end as if nothing were pending.
+pub fn a_settlement_sets_a_record_that_does_not_decode_aside_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_lease_bad"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers = trigger.new(grind.named(name))
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.options(),
+    working(triggers, desk, fn(_) { recommending(spec.name) }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-9", tries: 20)
+  let assert [job] = job_ids(env, trigger.worker_id(desk))
+  kit.within(env, poison(_, "k-9"))
+  assert expiries_until_uncertain(env, job, 0) == 11
+  kit.settle_due(env)
+  assert job_state(env, job) == "business_failed"
+  let assert #(Some(_), 0) = record_aside(env, "k-9")
+}
+
+/// A job whose key holds another point's record is refused `KeyTaken`,
+/// which also sets the job aside. That record is sound and not this
+/// trigger's, so it is left as it is.
+pub fn a_key_another_point_holds_is_not_set_aside_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_mine"), policy: kit.proceed())
+  let other = kit.desk(store, kit.spec("trigger_other"))
+  let desk = kit.desk(store, spec)
+  let triggers = trigger.new(grind.named(name))
+  let attempt = fn(_) { fn(_) { recommending(spec.name) } }
+  let worker =
+    trigger.worker(triggers, desk:, try: attempt, observe: trigger.unobserved)
+  use env <- kit.run_configured(name, store, kit.delivering(), fn(config) {
+    grind.with_worker(config, worker)
+  })
+  let assert Ok(_) =
+    kit.tx(env, decisions.expect(
+      other,
+      _,
+      key: kit.key_of("k-10"),
+      expectation: expectation("k-10", tries: 3),
+    ))
+  let assert Ok(_) =
+    grind.submit(
+      env.jobs,
+      job.new(worker, trigger.Submitted(key: kit.key_of("k-10"), payload: "")),
+    )
+  assert kit.finished_jobs(env, trigger.worker_id(desk)) == [#("discarded", 1)]
+  assert record_aside(env, "k-10") == #(None, 1)
+  let assert decisions.NotBegun(occurrence.Pending(ended: None, ..)) =
+    standing(env, other, "k-10")
 }
 
 /// Grind's settlement of a job whose lease kept expiring, on a key that
