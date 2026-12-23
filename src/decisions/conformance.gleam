@@ -787,7 +787,8 @@ fn unique_ids(adapter: Adapter(tx)) -> Result(Nil, String) {
 // -- Desk checks ------------------------------------------------------------------------
 
 fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
-  let #(desk, name) = conformance_desk(adapter, ask(), None, None)
+  let name = fresh_id(adapter, "conformance.point")
+  let desk = conformance_desk(adapter, conformance_point(name), ask(), None)
   let bia = Validator("bia", ["finance"])
   let key = fresh_key(adapter, "key")
   use Nil <- result.try(
@@ -830,7 +831,8 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
 }
 
 fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
-  let #(desk, name) = conformance_desk(adapter, ask(), None, None)
+  let name = fresh_id(adapter, "conformance.point")
+  let desk = conformance_desk(adapter, conformance_point(name), ask(), None)
   let key = fresh_key(adapter, "reads")
   let read = fn(name, argument, content) {
     model.reference(name:, argument:, content:)
@@ -898,7 +900,9 @@ fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
     )
     Error(vocabulary.Refuse("the registry refuses"))
   }
-  let #(desk, name) = conformance_desk(adapter, proceed(), None, Some(tool))
+  let name = fresh_id(adapter, "conformance.point")
+  let desk =
+    conformance_desk(adapter, conformance_point(name), proceed(), Some(tool))
   let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
@@ -929,8 +933,9 @@ fn refused_release(adapter: Adapter(tx)) -> Result(Nil, String) {
 }
 
 fn early_wake(adapter: Adapter(tx)) -> Result(Nil, String) {
-  let #(desk, name) =
-    conformance_desk(adapter, proceed(), Some(duration.hours(1)), None)
+  let name = fresh_id(adapter, "conformance.point")
+  let point = conformance_point(name) |> decisions.with_hold(duration.hours(1))
+  let desk = conformance_desk(adapter, point, proceed(), None)
   let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
@@ -992,20 +997,8 @@ fn desk_wakes(adapter: Adapter(tx)) -> Result(Nil, String) {
       ],
       otherwise: AnyoneHolding("finance"),
     )
-  let desk =
-    decisions.desk(
-      decisions.point(name, wire.text())
-        |> decisions.valid_for(duration.hours(24)),
-      drives: fn(_) {
-        Gated(
-          name: "conformance_tool",
-          guard: fn(_, _) { Ok([]) },
-          execute: fn(_, _) { Ok(Nil) },
-        )
-      },
-      under: fn(_) { Ok(escalating) },
-      over: adapter.port,
-    )
+  let point = conformance_point(name) |> decisions.valid_for(duration.hours(24))
+  let desk = conformance_desk(adapter, point, escalating, None)
   let key = fresh_key(adapter, "key")
   use Nil <- result.try(
     within(adapter, fn(tx) {
@@ -1072,20 +1065,9 @@ fn subject_lock(adapter: Adapter(tx)) -> Result(Nil, String) {
   let name = fresh_id(adapter, "conformance.point")
   let ana = Subject("person", fresh_id(adapter, "ana"))
   let lock = decisions.subject_lock(point: name, subject: ana)
-  let desk =
-    decisions.desk(
-      decisions.point(name, wire.text())
-        |> decisions.superseded_by("newer_message"),
-      drives: fn(_) {
-        Gated(
-          name: "conformance_tool",
-          guard: fn(_, _) { Ok([]) },
-          execute: fn(_, _) { Ok(Nil) },
-        )
-      },
-      under: fn(_) { Ok(ask()) },
-      over: adapter.port,
-    )
+  let point =
+    conformance_point(name) |> decisions.superseded_by("newer_message")
+  let desk = conformance_desk(adapter, point, ask(), None)
   // Each admission runs `happened` and then `expect`, and returns the keys
   // its `happened` superseded before they began.
   let admit = fn(key, superseding) {
@@ -1173,37 +1155,35 @@ fn invariants(
   |> result.map_error(string.inspect)
 }
 
+fn conformance_point(name: String) -> decisions.Point(String, Ordinary) {
+  decisions.point(name, wire.text())
+}
+
+/// The desk of `point` under `policy`, over the adapter. Its gated tool
+/// runs `tool`, or does nothing.
 fn conformance_desk(
   adapter: Adapter(tx),
+  point: decisions.Point(String, Ordinary),
   policy: policy.Policy,
-  hold: option.Option(duration.Duration),
   tool: option.Option(fn(tx) -> Result(Nil, vocabulary.Stop)),
-) -> #(Desk(String, Ordinary, tx), String) {
-  let name = fresh_id(adapter, "conformance.point")
-  let point = decisions.point(name, wire.text())
-  let point = case hold {
-    Some(hold) -> decisions.with_hold(point, hold)
-    None -> point
-  }
-  let desk =
-    decisions.desk(
-      point,
-      drives: fn(_) {
-        Gated(
-          name: "conformance_tool",
-          guard: fn(_, _) { Ok([]) },
-          execute: fn(tx, _) {
-            case tool {
-              None -> Ok(Nil)
-              Some(write) -> write(tx)
-            }
-          },
-        )
-      },
-      under: fn(_) { Ok(policy) },
-      over: adapter.port,
-    )
-  #(desk, name)
+) -> Desk(String, Ordinary, tx) {
+  decisions.desk(
+    point,
+    drives: fn(_) {
+      Gated(
+        name: "conformance_tool",
+        guard: fn(_, _) { Ok([]) },
+        execute: fn(tx, _) {
+          case tool {
+            None -> Ok(Nil)
+            Some(write) -> write(tx)
+          }
+        },
+      )
+    },
+    under: fn(_) { Ok(policy) },
+    over: adapter.port,
+  )
 }
 
 fn ask() -> policy.Policy {
