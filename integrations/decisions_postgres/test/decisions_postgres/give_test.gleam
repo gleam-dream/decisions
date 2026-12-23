@@ -465,6 +465,77 @@ pub fn a_refusal_that_cannot_be_written_harms_no_other_verdict_test() {
   kit.check(env, [desk])
 }
 
+/// `give` learns the record from `act`, so the undo gives back a lock taken
+/// there, and another transaction can change the record before the refusal
+/// is written. A host that reads the record in `in`, before the body, keeps
+/// the lock through the undo.
+pub fn a_record_read_before_the_body_stays_locked_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let spec =
+    kit.Spec(..kit.spec("g_kept"), execute: fn(_, _) {
+      Error(vocabulary.Refuse("no"))
+    })
+  let desk = kit.desk(store, spec)
+  let bia = kit.finance("bia")
+  let assert Ok(waiting) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  // How many rows another transaction could lock after each undo.
+  let free = process.new_subject()
+  let port = decisions_postgres.port(store)
+  let watched =
+    kit.desk_over(
+      store.Port(..port, savepoint: fn(tx) {
+        use mark <- result.map(port.savepoint(tx))
+        store.Savepoint(..mark, undo: fn() {
+          use Nil <- result.map(mark.undo())
+          kit.scalar(
+            env.db,
+            "SELECT count(*) FROM (SELECT 1 FROM decisions_occurrences
+             WHERE id = $1 FOR UPDATE SKIP LOCKED) AS one",
+            [pog.text(decisions.key_to_string(waiting.id))],
+            decode.int,
+          )
+          |> process.send(free, _)
+        })
+      }),
+      spec,
+    )
+  let give = fn(first) {
+    let assert Error(decisions.ToolRefused(..)) =
+      decisions.give(
+        watched,
+        in: fn(body) {
+          use tx <- decisions_postgres.transaction(env.pool)
+          use Nil <- result.try(first(tx))
+          body(tx)
+        },
+        lift: fn(e) { e },
+        act: fn(tx) {
+          decisions.open(
+            watched,
+            tx,
+            occurrence: waiting.id,
+            by: bia,
+            latest: fn(ref) { ref.revision },
+          )
+          |> result.map(decisions.with_verdict(_, Approve))
+        },
+      )
+    // The tool's own savepoint is undone first, then `give`'s.
+    let assert Ok(_) = process.receive(free, 0)
+    let assert Ok(rows) = process.receive(free, 0)
+    rows
+  }
+  assert give(fn(_) { Ok(Nil) }) == 1
+  assert give(fn(tx) {
+      decisions.read(watched, tx, occurrence: waiting.id)
+      |> result.replace(Nil)
+    })
+    == 0
+  kit.check(env, [desk])
+}
+
 /// A host whose transaction fails with a type of its own hears a refusal in
 /// that type, and its own error as it is. Its transaction commits: neither
 /// leaves a row of the act, and the refusal is on the record once.
