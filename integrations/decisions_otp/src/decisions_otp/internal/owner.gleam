@@ -71,6 +71,40 @@ pub type Message {
   Stop
 }
 
+/// Why a request got no reply.
+pub type NoReply {
+  /// The process is not running, or stopped before it replied.
+  Stopped
+  /// It is running and did not reply within this many milliseconds.
+  NotWithin(milliseconds: Int)
+}
+
+/// Send a request to the process `pid`, which owns `subject`, and wait for
+/// its reply or its end: at most `timeout` milliseconds, or for as long as
+/// it takes when `None`.
+pub fn request(
+  subject: Subject(message),
+  pid: Pid,
+  make: fn(Subject(reply)) -> message,
+  timeout: Option(Int),
+) -> Result(reply, NoReply) {
+  let reply = process.new_subject()
+  let monitor = process.monitor(pid)
+  process.send(subject, make(reply))
+  let selector =
+    process.new_selector()
+    |> process.select_map(reply, Ok)
+    |> process.select_specific_monitor(monitor, fn(_) { Error(Stopped) })
+  let answer = case timeout {
+    Some(timeout) ->
+      process.selector_receive(selector, timeout)
+      |> result.unwrap(Error(NotWithin(timeout)))
+    None -> process.selector_receive_forever(selector)
+  }
+  process.demonitor_process(monitor)
+  answer
+}
+
 /// The tables the owner creates and owns.
 pub type Tables {
   Tables(rows: Table, counters: Table, claims: Table)

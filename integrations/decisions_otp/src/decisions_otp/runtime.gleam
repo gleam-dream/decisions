@@ -98,6 +98,7 @@ import decisions_otp/backlog.{
   type Backlog, type Handled, type Job, type Pending, type Submitted, Acted,
   Counted, Gone, NoticeJob, TriggerJob, WakeJob,
 }
+import decisions_otp/internal/owner
 import decisions_otp/telemetry
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid, type Subject}
@@ -384,24 +385,10 @@ pub fn children_of(control: Control) -> Result(List(#(Role, Pid)), Nil) {
 }
 
 fn call(control: Control, make: fn(Subject(a)) -> Switch) -> Result(a, Nil) {
-  case process.named(control.name) {
-    Error(Nil) -> Error(Nil)
-    Ok(pid) -> {
-      let reply = process.new_subject()
-      let monitor = process.monitor(pid)
-      process.send(process.named_subject(control.name), make(reply))
-      let answer =
-        process.new_selector()
-        |> process.select_map(reply, Ok)
-        |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-        |> process.selector_receive(5000)
-      process.demonitor_process(monitor)
-      case answer {
-        Ok(Ok(value)) -> Ok(value)
-        _ -> Error(Nil)
-      }
-    }
-  }
+  use pid <- result.try(process.named(control.name))
+  process.named_subject(control.name)
+  |> owner.request(pid, make, Some(5000))
+  |> result.replace_error(Nil)
 }
 
 fn switch(control: Control) -> supervision.ChildSpecification(Nil) {

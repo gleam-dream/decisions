@@ -436,40 +436,27 @@ fn ask(
 }
 
 fn ask_owner(
-  owner: Subject(Message),
+  subject: Subject(Message),
   pid: Pid,
   make: fn(Subject(reply)) -> Message,
   timeout: Int,
 ) -> Result(reply, OwnerError) {
-  let reply = process.new_subject()
-  let monitor = process.monitor(pid)
-  process.send(owner, make(reply))
-  let answer =
-    process.new_selector()
-    |> process.select_map(reply, Ok)
-    |> process.select_specific_monitor(monitor, fn(_) { Error(StoreStopped) })
-    |> process.selector_receive(timeout)
-  process.demonitor_process(monitor)
-  case answer {
-    Ok(outcome) -> outcome
-    Error(Nil) -> Error(NoAnswerWithin(timeout))
-  }
+  owner.request(subject, pid, make, Some(timeout))
+  |> result.map_error(fn(error) {
+    case error {
+      owner.Stopped -> StoreStopped
+      owner.NotWithin(milliseconds:) -> NoAnswerWithin(milliseconds:)
+    }
+  })
 }
 
+/// `Error(Nil)` when the owner stopped before it replied.
 fn ask_forever(
   store: Store,
   make: fn(Subject(reply)) -> Message,
 ) -> Result(reply, Nil) {
-  let reply = process.new_subject()
-  let monitor = process.monitor(store.pid)
-  process.send(store.owner, make(reply))
-  let answer =
-    process.new_selector()
-    |> process.select_map(reply, Ok)
-    |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-    |> process.selector_receive_forever
-  process.demonitor_process(monitor)
-  answer
+  owner.request(store.owner, store.pid, make, None)
+  |> result.replace_error(Nil)
 }
 
 /// Run `body` with the transaction's store and buffer.
@@ -526,12 +513,14 @@ fn scan_kind(store: Store, buffer: Buffer, probe: Key) -> List(#(Key, Row)) {
   stable(store, fn() { rows.scan_kind(store.tables.rows, buffer, probe) })
 }
 
-fn scan_limit(
+/// The first `limit` rows of `scan`; every one when `limit` is 0.
+fn scan_page(
   store: Store,
   buffer: Buffer,
   probe: Key,
   limit: Int,
 ) -> List(#(Key, Row)) {
+  use <- bool.lazy_guard(limit <= 0, fn() { scan(store, buffer, probe) })
   stable(store, fn() {
     rows.scan_limit(store.tables.rows, buffer, probe, limit)
   })
@@ -824,6 +813,13 @@ fn queue_probe(set: String) -> Key {
   QueueKey(set, #(DueAt(0), 0, ""))
 }
 
+fn head_in(store: Store, open: Open, id: String) -> Option(Head) {
+  case rows.read(store.tables.rows, open.buffer, HeadKey(id, 0)) {
+    Ok(HeadRow(head:, ..)) -> Some(head)
+    _ -> None
+  }
+}
+
 fn heads_in(store: Store, open: Open) -> List(#(String, Head)) {
   scan_kind(store, open.buffer, HeadKey("", 0))
   |> list.filter_map(head_pair)
@@ -906,16 +902,7 @@ pub fn inspection() -> Inspection(Tx) {
     },
     head: fn(tx, id) {
       use store, open <- within(tx)
-      case
-        rows.read(
-          store.tables.rows,
-          open.buffer,
-          HeadKey(keys.to_string(id), 0),
-        )
-      {
-        Ok(HeadRow(head:, ..)) -> Ok(Some(head))
-        _ -> Ok(None)
-      }
+      Ok(head_in(store, open, keys.to_string(id)))
     },
     wakes: fn(tx) { Ok(within(tx, wakes_in)) },
     notices: fn(tx) { Ok(within(tx, notices_in)) },
@@ -956,13 +943,7 @@ pub fn entries(store: Store, id: keys.Key) -> List(Stored) {
 /// moment later. A verb reads the record again under its lock, and no verb
 /// takes a head, so a decision is never made on what this returned.
 pub fn head(store: Store, id: keys.Key) -> Option(Head) {
-  reading(store, fn(store, open) {
-    let row = HeadKey(keys.to_string(id), 0)
-    case rows.read(store.tables.rows, open.buffer, row) {
-      Ok(HeadRow(head:, ..)) -> Some(head)
-      _ -> None
-    }
-  })
+  reading(store, fn(store, open) { head_in(store, open, keys.to_string(id)) })
 }
 
 /// Every committed record's head, by id.
@@ -990,17 +971,16 @@ fn indexed(
   set: String,
   limit: Int,
 ) -> List(#(QueueOrder, String)) {
-  let probe = queue_probe(set)
-  case limit > 0 {
-    True -> scan_limit(store, open.buffer, probe, limit)
-    False -> scan(store, open.buffer, probe)
+  scan_page(store, open.buffer, queue_probe(set), limit)
+  |> list.filter_map(queued)
+}
+
+/// The place and the id a queue's row holds.
+fn queued(pair: #(Key, Row)) -> Result(#(QueueOrder, String), Nil) {
+  case pair.0 {
+    QueueKey(order:, ..) -> Ok(#(order, order.2))
+    _ -> Error(Nil)
   }
-  |> list.filter_map(fn(pair) {
-    case pair.0 {
-      QueueKey(order:, ..) -> Ok(#(order, order.2))
-      _ -> Error(Nil)
-    }
-  })
 }
 
 /// The occurrences a validator may decide, in queue order: waiting for a
@@ -1037,7 +1017,7 @@ pub fn queue_page_for(
         |> list.sort(fn(a, b) { compare_order(a.0, b.0) })
         |> list.map(fn(entry) { entry.1 })
         |> list.unique
-        |> take_allowed(store, open, validator, limit, [])
+        |> list.filter(allowed(store, open, validator, _))
     }
   })
   |> list.map(stored_key)
@@ -1057,16 +1037,9 @@ fn fill(store: Store, stream: Stream, chunk: Int) -> Stream {
   case stream.ahead, stream.done {
     [], False -> {
       let found = range(store, queue_probe(stream.set), stream.last, chunk)
-      let ahead =
-        list.filter_map(found, fn(pair) {
-          case pair.0 {
-            QueueKey(order:, ..) -> Ok(#(order, order.2))
-            _ -> Error(Nil)
-          }
-        })
       Stream(
         ..stream,
-        ahead:,
+        ahead: list.filter_map(found, queued),
         last: case list.last(found) {
           Ok(#(key, _)) -> Some(key)
           Error(Nil) -> stream.last
@@ -1132,37 +1105,11 @@ fn merge(
 }
 
 fn allowed(store: Store, open: Open, validator: Validator, id: String) -> Bool {
-  case rows.read(store.tables.rows, open.buffer, HeadKey(id, 0)) {
-    Ok(HeadRow(head:, ..)) ->
+  case head_in(store, open, id) {
+    Some(head) ->
       !list.contains(head.approved, validator.subject)
       && !list.contains(head.may_not_decide, validator.subject)
-    _ -> False
-  }
-}
-
-fn take_allowed(
-  ids: List(String),
-  store: Store,
-  open: Open,
-  validator: Validator,
-  limit: Int,
-  so_far: List(String),
-) -> List(String) {
-  case ids, limit > 0 && list.length(so_far) >= limit {
-    [], _ | _, True -> list.reverse(so_far)
-    [id, ..rest], False -> {
-      take_allowed(
-        rest,
-        store,
-        open,
-        validator,
-        limit,
-        case allowed(store, open, validator, id) {
-          True -> [id, ..so_far]
-          False -> so_far
-        },
-      )
-    }
+    None -> False
   }
 }
 
@@ -1188,12 +1135,7 @@ fn compare_order(a: QueueOrder, b: QueueOrder) -> order.Order {
 pub fn review_queue(store: Store) -> List(keys.Key) {
   reading(store, fn(store, open) {
     scan_kind(store, open.buffer, ReviewKey("", ""))
-    |> list.filter_map(fn(pair) {
-      case pair.0 {
-        ReviewKey(id:, ..) -> Ok(id)
-        _ -> Error(Nil)
-      }
-    })
+    |> list.filter_map(to_review)
   })
   |> list.map(stored_key)
 }
@@ -1206,19 +1148,18 @@ pub fn review_queue_of(
   limit: Int,
 ) -> List(keys.Key) {
   reading(store, fn(store, open) {
-    let probe = ReviewKey(point, "")
-    case limit > 0 {
-      True -> scan_limit(store, open.buffer, probe, limit)
-      False -> scan(store, open.buffer, probe)
-    }
-    |> list.filter_map(fn(pair) {
-      case pair.0 {
-        ReviewKey(id:, ..) -> Ok(id)
-        _ -> Error(Nil)
-      }
-    })
+    scan_page(store, open.buffer, ReviewKey(point, ""), limit)
+    |> list.filter_map(to_review)
   })
   |> list.map(stored_key)
+}
+
+/// The id a review queue's row holds.
+fn to_review(pair: #(Key, Row)) -> Result(String, Nil) {
+  case pair.0 {
+    ReviewKey(id:, ..) -> Ok(id)
+    _ -> Error(Nil)
+  }
 }
 
 /// One page of occurrence ids, and where the next page starts.
@@ -1509,12 +1450,7 @@ pub fn count(tx: Tx, table: String) -> Int {
 /// The store's clock: the system clock plus whatever `advance` added. It
 /// is shared by every process using the store.
 pub fn now(store: Store) -> Timestamp {
-  let counters = store.tables.counters
-  let base = case rows.peek(counters, "clock_stopped") {
-    0 -> rows.system_ms()
-    _ -> 0
-  }
-  wire.from_milliseconds(base + rows.peek(counters, "clock_offset"))
+  wire.from_milliseconds(rows.clock_ms(store.tables.counters))
 }
 
 /// Move the store's clock forward, as time passing would.
