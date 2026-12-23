@@ -66,6 +66,7 @@ import decisions_otp/isolated
 import decisions_otp/runtime
 import decisions_otp/store as memory
 import decisions_otp/telemetry
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid}
 import gleam/int
@@ -4039,10 +4040,6 @@ fn ex_no_breaks(
   )
 }
 
-fn repeat(tag: String, times: Int) -> List(String) {
-  list.repeat(tag, times)
-}
-
 /// S21a: N holders of one number all fail it; then N holders of the next
 /// number mix failures and recommendations.
 fn s21_one_number(target: Target(tx), load: Load) -> Result(Nil, String) {
@@ -4145,7 +4142,7 @@ fn s21_one_number(target: Target(tx), load: Load) -> Result(Nil, String) {
             True -> ["failure_of_5_before_the_recommendation"]
             False -> []
           },
-          repeat("B2", ex_b2(answers, audited)),
+          list.repeat("B2", ex_b2(answers, audited)),
         ]),
       )
     }),
@@ -4279,8 +4276,8 @@ fn s21_abandon_races_settle(
               }
             _, _ -> []
           },
-          repeat("B2", ex_b2(answers, audited)),
-          repeat("B3", ex_b3(answers)),
+          list.repeat("B2", ex_b2(answers, audited)),
+          list.repeat("B3", ex_b3(answers)),
         ]),
       )
     }),
@@ -4420,7 +4417,7 @@ fn s21_wake_races_late_settle(
             }
             <> fate_name(audited.fate),
           ],
-          repeat("B2", ex_b2(answers, audited)),
+          list.repeat("B2", ex_b2(answers, audited)),
         ]),
       )
     }),
@@ -4444,7 +4441,7 @@ fn ex_deliver(
   steps: Int,
   answers: List(Answer),
 ) -> Result(List(Answer), String) {
-  use <- bool_guard(
+  use <- bool.guard(
     steps > 400,
     Error("w" <> int.to_string(worker) <> " never finished"),
   )
@@ -4527,13 +4524,6 @@ fn ex_quit(
   }
 }
 
-fn bool_guard(condition: Bool, otherwise: a, body: fn() -> a) -> a {
-  case condition {
-    True -> otherwise
-    False -> body()
-  }
-}
-
 /// S21d: the same job delivered to eight workers at once, each looping
 /// attempt -> settle until the key is no longer open. A third of the
 /// trials are expected with the goal as their tries, and every worker only
@@ -4579,7 +4569,7 @@ fn s21_duplicated_deliveries(
               ex_deliver(target, desk, key, worker, goal, variant == 0, 0, [])
           }
         })
-      use answers <- result.try(list.try_map(finished, fn(r) { r }))
+      use answers <- result.try(result.all(finished))
       let answers = list.flatten(answers)
       use audited <- result.try(ex_audit(target, desk, key))
       use Nil <- result.try(list.try_each(answers, ex_agrees(key, audited, _)))
@@ -4629,8 +4619,8 @@ fn s21_duplicated_deliveries(
             ]
             _, _, _ -> []
           },
-          repeat("B2", ex_b2(answers, audited)),
-          repeat("B3", ex_b3(answers)),
+          list.repeat("B2", ex_b2(answers, audited)),
+          list.repeat("B3", ex_b3(answers)),
         ]),
       )
     }),
