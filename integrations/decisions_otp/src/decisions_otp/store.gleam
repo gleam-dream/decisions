@@ -1565,16 +1565,7 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
     },
     deliver_notice: fn(tx, pending: Pending) {
       use store, open <- within(tx)
-      use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
-      case
-        rows.read(store.tables.rows, open.buffer, PendingKey(pending.id, 0))
-      {
-        Ok(_) -> {
-          rows.delete(open.buffer, PendingKey(pending.id, 0))
-          Ok(True)
-        }
-        Error(Nil) -> Ok(False)
-      }
+      take_off(store, open, NoticeJob(pending)) |> result.map(option.is_some)
     },
     submit: fn(tx, key, payload) {
       use store, open <- within(tx)
@@ -1617,11 +1608,7 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
     },
     finish_trigger: fn(tx, submitted: Submitted) {
       use store, open <- within(tx)
-      use Nil <- result.try(take(store, open, rows.TriggerLock(submitted.id)))
-      let key = TriggerKey(submitted.id, 0)
-      let found = rows.read(store.tables.rows, open.buffer, key)
-      rows.delete(open.buffer, key)
-      Ok(result.is_ok(found))
+      take_off(store, open, TriggerJob(submitted)) |> result.map(option.is_some)
     },
     release: fn(submitted: Submitted) {
       rows.unclaim(store.tables.claims, submitted.id)
@@ -1705,59 +1692,83 @@ fn wake_at_key(key: Key, row: Row) -> Result(Key, Nil) {
   }
 }
 
-/// Put a job back in its queue, under its lock. `next` is given how many
-/// attempts have failed and answers how many to keep and when the job is
-/// due again. The attempts kept, `None` when the job is gone.
+/// Lock a job and look for it in its queue: the attempts failed so far, or
+/// `None` when another delivery took it. Every verb that acts on a job asks
+/// here, so they agree on what "gone" means.
+fn find(store: Store, open: Open, job: Job) -> Result(Option(Int), StoreError) {
+  let read = rows.read(store.tables.rows, open.buffer, _)
+  case job {
+    WakeJob(wake:) -> {
+      use Nil <- result.map(take(store, open, OccurrenceLock(wake.occurrence)))
+      case read(wake_key(wake)) {
+        Ok(WakeRow(attempts:, ..)) -> Some(attempts)
+        _ -> None
+      }
+    }
+    NoticeJob(pending:) -> {
+      use Nil <- result.map(take(store, open, rows.NoticeLock(pending.id)))
+      // The notice's own row outlives its delivery; the pending one says
+      // whether it still waits.
+      case read(PendingKey(pending.id, 0)), read(NoticeKey(pending.id, 0)) {
+        Ok(_), Ok(NoticeRow(attempts:, ..)) -> Some(attempts)
+        _, _ -> None
+      }
+    }
+    TriggerJob(submitted:) -> {
+      use Nil <- result.map(take(store, open, rows.TriggerLock(submitted.id)))
+      case read(TriggerKey(submitted.id, 0)) {
+        Ok(TriggerRow(attempts:, ..)) -> Some(attempts)
+        _ -> None
+      }
+    }
+  }
+}
+
+/// Take a job off its queue. The attempts failed so far, `None` when the
+/// job is gone.
+fn take_off(
+  store: Store,
+  open: Open,
+  job: Job,
+) -> Result(Option(Int), StoreError) {
+  use found <- result.map(find(store, open, job))
+  use attempts <- option.map(found)
+  case job {
+    WakeJob(wake:) -> drop_wake(store, open, wake_key(wake))
+    NoticeJob(pending:) -> rows.delete(open.buffer, PendingKey(pending.id, 0))
+    TriggerJob(submitted:) ->
+      rows.delete(open.buffer, TriggerKey(submitted.id, 0))
+  }
+  attempts
+}
+
+/// Put a job back in its queue. `next` is given how many attempts have
+/// failed and answers how many to keep and when the job is due again. The
+/// attempts kept, `None` when the job is gone.
 fn put_back(
   store: Store,
   open: Open,
   job: Job,
   next: fn(Int) -> #(Int, Int),
 ) -> Result(Option(Int), StoreError) {
+  use found <- result.map(find(store, open, job))
+  use attempts <- option.map(found)
+  let #(attempts, not_before) = next(attempts)
   case job {
-    WakeJob(wake:) -> {
-      use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
-      let key = wake_key(wake)
-      case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(WakeRow(attempts:, ..)) -> {
-          let #(attempts, not_before) = next(attempts)
-          put_wake(store, open, key, WakeRow(attempts:, not_before:))
-          Ok(Some(attempts))
-        }
-        _ -> Ok(None)
-      }
+    WakeJob(wake:) ->
+      put_wake(store, open, wake_key(wake), WakeRow(attempts:, not_before:))
+    NoticeJob(pending: Pending(id:, notice:)) -> {
+      rows.put(open.buffer, NoticeKey(id, 0), NoticeRow(notice:, attempts:))
+      rows.put(open.buffer, PendingKey(id, 0), PendingRow(not_before:))
     }
-    NoticeJob(pending:) -> {
-      use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
-      let key = NoticeKey(pending.id, 0)
-      case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(NoticeRow(attempts:, ..) as row) -> {
-          let #(attempts, not_before) = next(attempts)
-          rows.put(open.buffer, key, NoticeRow(..row, attempts:))
-          // A notice already delivered stays delivered.
-          let waiting = PendingKey(pending.id, 0)
-          case rows.read(store.tables.rows, open.buffer, waiting) {
-            Ok(_) -> rows.put(open.buffer, waiting, PendingRow(not_before:))
-            Error(Nil) -> Nil
-          }
-          Ok(Some(attempts))
-        }
-        _ -> Ok(None)
-      }
-    }
-    TriggerJob(submitted:) -> {
-      use Nil <- result.try(take(store, open, rows.TriggerLock(submitted.id)))
-      let key = TriggerKey(submitted.id, 0)
-      case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(TriggerRow(attempts:, ..) as row) -> {
-          let #(attempts, not_before) = next(attempts)
-          rows.put(open.buffer, key, TriggerRow(..row, attempts:, not_before:))
-          Ok(Some(attempts))
-        }
-        _ -> Ok(None)
-      }
-    }
+    TriggerJob(submitted: Submitted(id:, key:, payload:)) ->
+      rows.put(
+        open.buffer,
+        TriggerKey(id, 0),
+        TriggerRow(key:, payload:, attempts:, not_before:),
+      )
   }
+  attempts
 }
 
 /// Take an occurrence out of its queues and `waiting`, and set aside its
@@ -1784,76 +1795,50 @@ fn set_aside_occurrence(
       )
       |> list.filter_map(wake_of)
       |> list.try_each(fn(wake) {
-        set_aside(store, open, WakeJob(wake), reason)
+        set_aside(store, open, WakeJob(wake), reason) |> result.replace(Nil)
       })
     }
     _ -> Ok(Nil)
   }
 }
 
+/// Take a job off its queue and keep it with the reason; `False` when it is
+/// gone.
 fn set_aside(
   store: Store,
   open: Open,
   job: Job,
   reason: String,
-) -> Result(Nil, StoreError) {
+) -> Result(Bool, StoreError) {
   let at = wire.milliseconds(now(store))
-  let keep = fn(aside, attempts) {
-    let id = rows.next(store.tables.counters, "aside")
-    rows.put(
-      open.buffer,
-      AsideKey(id, 0),
-      AsideRow(aside, reason, attempts, at),
-    )
+  use found <- result.map(take_off(store, open, job))
+  case found {
+    Some(attempts) -> {
+      let id = rows.next(store.tables.counters, "aside")
+      rows.put(
+        open.buffer,
+        AsideKey(id, 0),
+        AsideRow(kept(job), reason, attempts, at),
+      )
+      True
+    }
+    None -> False
   }
+}
+
+/// A job as its set-aside row keeps it; `aside_job` reads it back.
+fn kept(job: Job) -> rows.AsideJob {
   case job {
-    WakeJob(wake:) -> {
-      use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
-      let key = wake_key(wake)
-      let attempts = case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(WakeRow(attempts:, ..)) -> attempts
-        _ -> 0
-      }
-      drop_wake(store, open, key)
-      keep(
-        rows.AsideWake(wake.point, wake.occurrence, wire.milliseconds(wake.at)),
-        attempts,
+    WakeJob(wake:) ->
+      rows.AsideWake(wake.point, wake.occurrence, wire.milliseconds(wake.at))
+    NoticeJob(pending:) ->
+      rows.AsideNotice(
+        pending.id,
+        pending.notice.point,
+        pending.notice.occurrence,
       )
-      Ok(Nil)
-    }
-    NoticeJob(pending:) -> {
-      use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
-      let attempts = case
-        rows.read(store.tables.rows, open.buffer, NoticeKey(pending.id, 0))
-      {
-        Ok(NoticeRow(attempts:, ..)) -> attempts
-        _ -> 0
-      }
-      rows.delete(open.buffer, PendingKey(pending.id, 0))
-      keep(
-        rows.AsideNotice(
-          pending.id,
-          pending.notice.point,
-          pending.notice.occurrence,
-        ),
-        attempts,
-      )
-      Ok(Nil)
-    }
-    TriggerJob(submitted:) -> {
-      use Nil <- result.try(take(store, open, rows.TriggerLock(submitted.id)))
-      let key = TriggerKey(submitted.id, 0)
-      let attempts = case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(TriggerRow(attempts:, ..)) -> attempts
-        _ -> 0
-      }
-      rows.delete(open.buffer, key)
-      keep(
-        rows.AsideTrigger(submitted.id, submitted.key, submitted.payload),
-        attempts,
-      )
-      Ok(Nil)
-    }
+    TriggerJob(submitted:) ->
+      rows.AsideTrigger(submitted.id, submitted.key, submitted.payload)
   }
 }
 

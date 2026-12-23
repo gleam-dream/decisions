@@ -869,6 +869,7 @@ fn work_one(config: Config(tx), submitted: Submitted) -> Bool {
           |> result.map(acted_or_gone)
         })
       case postponed {
+        Ok(Gone) -> True
         Ok(_) -> {
           report(config, job, reason, 0, started, telemetry.job_failed())
           True
@@ -953,7 +954,8 @@ fn count(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
       case failed {
         None -> Ok(Gone)
         Some(attempts) if attempts >= config.attempts -> {
-          use Nil <- result.try(
+          // The count holds the job's lock, so the job is still there.
+          use _ <- result.try(
             backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
           )
           abandon_set_aside(config, tx, job, reason)
@@ -985,8 +987,9 @@ fn count(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
 /// Remove a job a new delivery cannot change, as delivered.
 fn drop(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
   let dropped =
-    run(config, fn(tx) { take(config, tx, job) |> result.replace(Acted(None)) })
+    run(config, fn(tx) { take(config, tx, job) |> result.map(acted_or_gone) })
   case dropped {
+    Ok(Gone) -> True
     Ok(_) -> {
       report(config, job, reason, 0, started, telemetry.job_dropped())
       True
@@ -999,7 +1002,8 @@ fn set_aside_now(config: Config(tx), job: Job, reason: String) -> Bool {
   set_aside_with(config, job, reason, fn(_) { Ok(Nil) })
 }
 
-/// Set a job aside, and do `also` in the same transaction.
+/// Set a job aside, and do `also` in the same transaction. Neither happens
+/// to a job another delivery already took.
 fn set_aside_with(
   config: Config(tx),
   job: Job,
@@ -1010,12 +1014,16 @@ fn set_aside_with(
   let started = monotonic_us()
   let done =
     run(config, fn(tx) {
-      use Nil <- result.try(
+      use found <- result.try(
         backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
       )
-      also(tx) |> result.replace(Acted(None))
+      case found {
+        True -> also(tx) |> result.replace(Acted(None))
+        False -> Ok(Gone)
+      }
     })
   case done {
+    Ok(Gone) -> True
     Ok(_) -> {
       report(config, job, reason, 0, started, telemetry.job_set_aside())
       True

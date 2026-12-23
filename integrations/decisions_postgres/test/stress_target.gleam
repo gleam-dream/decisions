@@ -29,6 +29,7 @@ import decisions_otp/stress.{type Target, Target}
 import decisions_postgres
 import decisions_postgres/internal/sql
 import decisions_postgres/queue
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
@@ -350,6 +351,8 @@ fn backlog(
       }
     },
     set_aside: fn(tx, job, reason) {
+      use present <- result.try(lock_job(tx, job))
+      use <- bool.guard(!present, Ok(False))
       case job {
         WakeJob(wake:) ->
           pog.query(
@@ -361,7 +364,7 @@ fn backlog(
           |> wake_parameters(wake)
           |> pog.parameter(pog.text(reason))
           |> rows(decisions_postgres.connection(tx))
-          |> result.replace(Nil)
+          |> result.replace(True)
         NoticeJob(pending:) ->
           pog.query(
             "UPDATE decisions_settled
@@ -371,7 +374,7 @@ fn backlog(
           |> pog.parameter(pog.int(pending.id))
           |> pog.parameter(pog.text(reason))
           |> rows(decisions_postgres.connection(tx))
-          |> result.replace(Nil)
+          |> result.replace(True)
         TriggerJob(submitted:) ->
           pog.query(
             "UPDATE test_triggers
@@ -381,7 +384,7 @@ fn backlog(
           |> pog.parameter(pog.int(submitted.id))
           |> pog.parameter(pog.text(reason))
           |> rows(decisions_postgres.connection(tx))
-          |> result.replace(Nil)
+          |> result.replace(True)
       }
     },
     // As the package's own wake-up worker does: the head is marked set

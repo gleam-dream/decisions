@@ -1,13 +1,26 @@
 # Migrating to the next breaking release of decisions_otp
 
-### decisions_otp: `Backlog.failed` takes no reason and answers `Option(Int)`
+### decisions_otp: `Backlog.failed` and `set_aside` say when a job is gone
 
 An application that implements `decisions_otp/backlog.Backlog` over its own
-store answers `Some(attempts)` from `failed`, the count with this failure
-included, and `None` when the job is gone, where it answered `0`. It no
-longer receives the failure's reason: the reason of a job set aside comes
-with `set_aside`, and the reason of a counted failure is in the runtime's
-telemetry. A store that this repository supplies needs no change.
+store changes two functions. The compiler finds both. A store that this
+repository supplies needs no change.
+
+- `failed` answers `Some(attempts)`, the count with this failure included,
+  and `None` when the job is gone, where it answered `0`. It no longer
+  receives the failure's reason: the reason of a job set aside comes with
+  `set_aside`, and the reason of a counted failure is in the runtime's
+  telemetry.
+- `set_aside` answers `True`, and `False` when the job is gone, where it
+  answered `Nil`. It keeps nothing for a job that is gone.
+
+A job is gone once a delivery took it: a wake-up taken, a notice delivered,
+a trigger finished, or any of them set aside. Check that `failed` and
+`postpone` say so for a delivered notice, whose row a store may keep.
+
+The runtime reports nothing for a job that is gone, where it could emit
+`job_failed`, `job_dropped` or `job_set_aside` for one another delivery had
+finished.
 
 ```gleam
 // Before
@@ -17,12 +30,19 @@ failed: fn(tx, job, reason) {
     True -> count(tx, job)
   }
 }
+set_aside: fn(tx, job, reason) { keep(tx, job, reason) }
 
 // After
 failed: fn(tx, job) {
   case locked(tx, job) {
     False -> Ok(None)
     True -> count(tx, job) |> result.map(Some)
+  }
+}
+set_aside: fn(tx, job, reason) {
+  case locked(tx, job) {
+    False -> Ok(False)
+    True -> keep(tx, job, reason) |> result.replace(True)
   }
 }
 ```
