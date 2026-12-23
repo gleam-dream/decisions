@@ -33,6 +33,7 @@
 //// | S21d | one job delivered to eight workers looping attempt and settle: at most one failed attempt per number, one recommendation, a single ending; with the goal as its tries, the last failure gives up |
 //// | S21e | one job delivered to eight workers at once through `decisions.work` with `isolated.try`, every model started before any settles: one failed attempt per round, then one recommendation |
 //// | queue order | a decision set's queue is the soonest due first, a deadline in the year 2300 before none at all; an occurrence set aside leaves the queue and `waiting`, and neither a later append nor a restart brings it back |
+//// | a job that is gone | a wake-up, a notice and a trigger, each delivered or set aside: every function of the backlog that acts on a job then says it is gone, and what `aside` holds does not change |
 ////
 //// A database adapter's test runs them like this:
 ////
@@ -244,6 +245,7 @@ pub fn scenarios() -> List(Scenario(tx)) {
       "a queue keeps its order and leaves out what was set aside",
       queue_order,
     ),
+    Scenario("a job that is gone is gone for every verb", gone_for_every_verb),
   ]
 }
 
@@ -4860,4 +4862,120 @@ fn queued_as(
       <> ", not "
       <> string.inspect(wanted),
   )
+}
+
+// -- A job that is gone -----------------------------------------------------------
+
+/// A delivery that comes late finds its job delivered or set aside by
+/// another. It must learn so from whichever function it calls, and change
+/// nothing: neither a job kept twice, nor one set aside and then lost.
+fn gone_for_every_verb(target: Target(tx), _load: Load) -> Result(Nil, String) {
+  let jobs = target.backlog
+  use Nil <- result.try(
+    each_job(target, "delivered", fn(job) {
+      use found <- result.try(taken(target, job))
+      use Nil <- result.try(expect(found, "gone before its delivery"))
+      stays_gone(target, job, [])
+    }),
+  )
+  each_job(target, "aside", fn(job) {
+    use found <- result.try(
+      transaction(target, fn(tx) {
+        jobs.set_aside(tx, job, "set aside first") |> store_text
+      }),
+    )
+    use Nil <- result.try(expect(found, "gone before it was set aside"))
+    stays_gone(target, job, ["set aside first"])
+  })
+}
+
+/// Run `check` on a new wake-up, a new notice and a new trigger.
+fn each_job(
+  target: Target(tx),
+  prefix: String,
+  check: fn(backlog.Job) -> Result(Nil, String),
+) -> Result(Nil, String) {
+  let jobs = target.backlog
+  let port = target.adapter.port
+  let id = unique(target, prefix)
+  let at =
+    timestamp.add(jobs.now(), duration.seconds(-1))
+    |> wire.milliseconds
+    |> wire.from_milliseconds
+  use Nil <- result.try(
+    transaction(target, fn(tx) {
+      use Nil <- result.try(
+        port.schedule(tx, id, to_key(id), [at]) |> store_text,
+      )
+      use Nil <- result.try(port.settled(tx, id, to_key(id)) |> store_text)
+      jobs.submit(tx, to_key(id), "") |> store_text
+    }),
+  )
+  use notices <- result.try(jobs.undelivered(1000) |> store_text)
+  use pending <- result.try(
+    list.find(notices, fn(pending) { pending.notice.occurrence == id })
+    |> result.replace_error("the notice is not in its queue"),
+  )
+  use claimed <- result.try(jobs.claim_trigger() |> store_text)
+  use submitted <- result.try(option.to_result(claimed, "no trigger to claim"))
+  let checked =
+    [
+      backlog.WakeJob(store.Wake(point: id, occurrence: id, at:)),
+      backlog.NoticeJob(pending),
+      backlog.TriggerJob(submitted),
+    ]
+    |> list.try_each(fn(job) {
+      check(job)
+      |> result.map_error(fn(saw) {
+        prefix <> ", " <> string.inspect(job) <> ": " <> saw
+      })
+    })
+  jobs.release(submitted)
+  checked
+}
+
+/// Take a job off its queue as delivered, as the runtime does.
+fn taken(target: Target(tx), job: backlog.Job) -> Result(Bool, String) {
+  use tx <- transaction(target)
+  case job {
+    backlog.WakeJob(wake:) -> target.backlog.take_wake(tx, wake)
+    backlog.NoticeJob(pending:) -> target.backlog.deliver_notice(tx, pending)
+    backlog.TriggerJob(submitted:) ->
+      target.backlog.finish_trigger(tx, submitted)
+  }
+  |> store_text
+}
+
+/// Every verb says that `job` is gone, and `aside` holds it with `reasons`
+/// only.
+fn stays_gone(
+  target: Target(tx),
+  job: backlog.Job,
+  reasons: List(String),
+) -> Result(Nil, String) {
+  let jobs = target.backlog
+  use found <- result.try(taken(target, job))
+  use Nil <- result.try(expect(!found, "it was delivered again"))
+  use failed <- result.try(
+    transaction(target, fn(tx) { jobs.failed(tx, job) |> store_text }),
+  )
+  use Nil <- result.try(expect(
+    failed == None,
+    "a failure was counted: " <> string.inspect(failed),
+  ))
+  use postponed <- result.try(
+    transaction(target, fn(tx) { jobs.postpone(tx, job, 1) |> store_text }),
+  )
+  use Nil <- result.try(expect(!postponed, "it was postponed"))
+  use again <- result.try(
+    transaction(target, fn(tx) {
+      jobs.set_aside(tx, job, "set aside late") |> store_text
+    }),
+  )
+  use Nil <- result.try(expect(!again, "it was set aside again"))
+  use aside <- result.try(jobs.aside() |> store_text)
+  let kept =
+    list.filter(aside, fn(kept) { kept.job == job })
+    |> list.map(fn(kept) { kept.reason })
+  expect(kept == reasons, "aside held it with " <> string.inspect(kept))
 }
