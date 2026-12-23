@@ -404,14 +404,17 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 /// - After the last counted attempt (`with_attempts`), a snooze past
 ///   `with_snooze_limit` or a refusal that sets it aside, the job ends and
 ///   its key is abandoned (`Abandon("set aside: " <> reason)`) in one
-///   transaction: the expectation ends now, with its notice. The reason is
+///   transaction: the expectation ends now, with its notice. A record that
+///   no longer decodes cannot be abandoned: it is set aside instead, with
+///   its wake-ups, and `decisions_postgres/queue.set_aside` lists it. The
+///   reason is
 ///   the last delivery's own, and at the snooze limit it also says how many
 ///   deliveries came before. The job ends discarded for `SetAside` and
 ///   failed otherwise.
 /// - When the store refuses the abandon, neither happens, and Grind tries
 ///   both again without running the try. If it refuses them for one to two
-///   leases, the delivery counts as one whose lease expired, below, and the
-///   replay does run the try again.
+///   leases, the delivery counts as one whose lease expired, below. The
+///   replay does run the try again, which can pay for another model call.
 /// - A job cancelled in Grind while it runs leaves its key open, to lapse
 ///   at its `recommend_by`.
 ///
@@ -587,10 +590,10 @@ fn respond(
 }
 
 /// The job's ending (`worker.with_ending`), run by Grind in the transaction
-/// that ends it without success: the key is abandoned with it, or neither
-/// happens. A key no longer open is left as it is, and so is the key of a
-/// job that was cancelled. A store failure rolls both back, and Grind tries
-/// the ending again without running the try.
+/// that ends it without success: the key is given up with it, or neither
+/// happens. The key of a job that was cancelled is left as it is. An error
+/// rolls both back, and Grind tries the ending again without running the
+/// try.
 fn end(
   desk: Desk(o, k, Tx),
   snooze_limit: Int,
@@ -599,33 +602,63 @@ fn end(
 ) -> Result(Nil, String) {
   case ended.cause(job) {
     ended.Cancelled -> Ok(Nil)
-    _ -> {
-      let reason = decisions_postgres.ending_reason(job, snooze_limit)
-      case abandoning(desk, tx, ended.input(job), reason) {
-        Error(decisions.StoreFailed(_) as refusal) ->
-          Error(decisions.describe(refusal))
-        _ -> Ok(Nil)
-      }
-    }
+    _ ->
+      give_up(
+        desk,
+        tx,
+        ended.input(job),
+        decisions_postgres.ending_reason(job, snooze_limit),
+      )
+      |> result.replace(Nil)
   }
 }
 
-fn abandoning(
+/// What giving up a job's key did.
+type GivenUp {
+  /// The key ended `Abandoned`, now or before.
+  KeyAbandoned
+  /// The record does not decode, so nothing can end its key: it left every
+  /// queue, with its wake-ups, as when the wake-up worker finds it so.
+  RecordSetAside
+  /// The key ended otherwise, or no record of this point is under it.
+  NothingOpen
+}
+
+/// End the key of a job that will not run again, in the transaction that
+/// ends the job. Every refusal that is not known to leave nothing open is an
+/// error, so the job does not end as if its key had.
+fn give_up(
   desk: Desk(o, k, Tx),
   tx: Tx,
   submitted: Submitted,
   reason: String,
-) -> Result(Standing(o), Refusal) {
-  decisions.abandon(
-    desk,
-    tx,
-    key: submitted.key,
-    reason: "set aside: " <> reason,
-  )
+) -> Result(GivenUp, String) {
+  let reason = "set aside: " <> reason
+  case decisions.abandon(desk, tx, key: submitted.key, reason:) {
+    Ok(decisions.Ended(ending.Abandoned(_))) -> Ok(KeyAbandoned)
+    Ok(_) -> Ok(NothingOpen)
+    Error(decisions.Unreadable(_)) ->
+      decisions_postgres.occurrence_aside(
+        decisions_postgres.connection(tx),
+        decisions.key_to_string(submitted.key),
+        reason,
+      )
+      |> result.replace(RecordSetAside)
+      |> result.map_error(store.describe)
+    // No record, or another point's, which is sound and not this job's.
+    Error(decisions.NotExpected) | Error(decisions.KeyTaken(_)) ->
+      Ok(NothingOpen)
+    Error(refusal) ->
+      case decisions.disposition(refusal) {
+        decisions.Final -> Ok(NothingOpen)
+        decisions.Transient | decisions.Retry | decisions.Poisoned ->
+          Error(decisions.describe(refusal))
+      }
+  }
 }
 
-/// Grind's settlement of a job its lease expiries used up: abandon the
-/// key in Grind's transaction. A store failure asks Grind to try later.
+/// Grind's settlement of a job its lease expiries used up: give up the key
+/// in Grind's transaction. An error asks Grind to try later.
 fn settle(
   desk: Desk(o, k, Tx),
   tx: Tx,
@@ -635,11 +668,10 @@ fn settle(
     "abandoned after "
     <> int.to_string(abandoned.replays(job))
     <> " replays: each delivery died with its node or outlived its lease"
-  case abandoning(desk, tx, abandoned.input(job), reason) {
-    Error(decisions.StoreFailed(_) as refusal) ->
-      Error(decisions.describe(refusal))
-    Ok(decisions.Ended(ending.Abandoned(_))) ->
-      Ok(worker.ConfirmFailure("set aside: " <> reason))
-    _ -> Ok(worker.ConfirmSuccess("nothing pending"))
+  use given_up <- result.map(give_up(desk, tx, abandoned.input(job), reason))
+  case given_up {
+    KeyAbandoned | RecordSetAside ->
+      worker.ConfirmFailure("set aside: " <> reason)
+    NothingOpen -> worker.ConfirmSuccess("nothing pending")
   }
 }

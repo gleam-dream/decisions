@@ -305,12 +305,16 @@ transaction that ends the job failed, so the
 expectation ends now, with its notice. A refusal is acted on by
 `decisions.handling`, as the other workers do: `Redeliver` waits
 `with_redeliver_after` (2 seconds unless set) without counting; `SetAside`
-abandons the key too. A job delivered again without an outcome `with_snooze_limit` times
+abandons the key too. A record that no longer decodes cannot be abandoned: it is
+set aside in the same transaction, with its wake-ups, and `queue.set_aside`
+lists it. A record of another point under the key is left as it is. A job delivered again without an outcome `with_snooze_limit` times
 (1 000 unless set) abandons the key the same way, its reason naming the
 last delivery's own (`"delivered again 1000 times without an outcome; the
 last: " <> reason`). When the store refuses an abandon, the job does not end
 either: Grind tries both again without running the try, and after one to two
-leases of refusals treats the delivery as one whose lease expired. A job
+leases of refusals treats the delivery as one whose lease expired. That runs the
+try again, so each replay can pay for another model call, at most
+`with_lease_replays` of them. A job
 cancelled in Grind while it runs leaves its key open, to lapse at its
 `recommend_by`. `submit`
 refuses an expectation whose tries exceed that limit by more than one (the

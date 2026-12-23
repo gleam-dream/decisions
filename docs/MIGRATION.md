@@ -15,9 +15,18 @@
   - The job of a trigger, wake-up or notice whose final write the database
     refuses no longer ends. Grind tries again and reports
     `[grind, diagnostic, ending_failed]`; after one to two leases the
-    delivery is replayed, which runs a trigger's try again.
+    delivery is replayed, which runs a trigger's try again and can pay for
+    another model call.
+  - A trigger whose record no longer decodes sets that record aside, with
+    its wake-ups. Before, its job ended and the record stayed in its
+    queues; after an expired lease the job even ended succeeded.
   - `WakeJob` has a second variant, `WakeSetAside`, and `NoticeJob` has
     `NoticeSetAside`. Code that matches on them handles both.
+  - In a rolling deployment, a node on the previous release can take a job
+    that only reports a row set aside. It finds nothing to deliver and ends
+    it succeeded, so that one event is lost; the row stays set aside, and
+    `queue.set_aside` lists it. Stop the old nodes first when every event
+    must arrive.
   - Set no `worker.with_ending` of your own on these workers: it replaces
     the package's.
   - It needs the Grind release with `worker.with_ending`. Read Grind's own

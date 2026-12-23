@@ -11,12 +11,13 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers set a row aside ([AD
 - A wake-up is set aside with its occurrence when the job was discarded although its point has a waker and its id is a key: only a record that cannot be acted on leads there.
 - `telemetry.set_aside` is emitted by a second job of the same worker, admitted in the ending's transaction.
 - A job cancelled while it runs writes nothing: the row stays pending for `sweep`, as in [ADR-0056](0056-an-abandoned-delivery-is-replayed-a-bounded-number-of-times-then-set-aside.md#adr-0056), and a trigger's key stays open.
+- A trigger whose record no longer decodes sets the record aside, with its wake-ups, since the abandon reads the same record. Its settlement does the same. A record of another point under the key (`KeyTaken`) is sound and is left as it is. A refusal nobody expected there is an error, so the job does not end as if its key had.
 - `deliver_due` and `deliver_notices` have no job, so they set aside in a transaction of their own and report at once.
 
 ## What changes for consumers
 
 - A job out of attempts or snoozes ends failed, not discarded.
-- A write the store refuses no longer ends the job. Grind tries the ending again, without the handler, for one to two leases; then the delivery counts as abandoned.
+- A write the store refuses no longer ends the job. Grind tries the ending again, without the handler, for one to two leases; then the delivery counts as abandoned, and its replay runs the handler again: for a trigger, another model call.
 - `telemetry.set_aside` comes a little later, from a job of its own, and may repeat.
 - `WakeJob` and `NoticeJob` each have a second variant.
 
@@ -30,4 +31,4 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers set a row aside ([AD
 
 ## Verification
 
-- `integrations/decisions_postgres/test/decisions_postgres/ending_test.gleam` refuses the write once at a discard, at the last attempt and at the snooze limit, and for a record with its wake-up; it also cancels a running job. `trigger_test.gleam` does the same for an abandon.
+- `integrations/decisions_postgres/test/decisions_postgres/ending_test.gleam` refuses the write once at a discard, at the last attempt and at the snooze limit, and for a record with its wake-up; it also cancels a running job. `trigger_test.gleam` does the same for an abandon, and gives up a trigger whose record does not decode, by its ending and by its settlement, and one whose key another point holds.

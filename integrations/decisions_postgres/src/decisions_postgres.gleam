@@ -60,7 +60,7 @@
 //// | Wake-ups survive a restart, and a cancelled one does nothing | A row in `decisions_wakes` per wake-up and a Grind job admitted in the same transaction; the job delivers only while its row is pending |
 //// | One settlement notice per occurrence | Unique constraint `decisions_settled_once` |
 //// | A notice reaches what follows, once per database effect | A Grind job admitted in the settling transaction; the follower runs in the transaction that marks the notice delivered |
-//// | A job never ends without success while its row stays pending, unless it was cancelled | Each worker's ending (`worker.with_ending`) sets the row aside in the transaction that ends the job |
+//// | A job whose delivery ends it without success does not leave its row pending, unless it was cancelled | Each worker's ending (`worker.with_ending`) sets the row aside in the transaction that ends the job |
 //// | A delivery abandoned again and again ends set aside, not pending for ever | Each worker replays an expired lease 10 times, then its declared Grind settlement replays at most `authorized_replay_limit` more times and sets the row aside |
 ////
 //// ## Only a transaction runs a verb
@@ -1074,7 +1074,9 @@ pub fn set_aside(
   occurrence_aside(sql.pool_connection(db), key.to_string(id), reason)
 }
 
-fn occurrence_aside(
+/// `set_aside` in the caller's transaction.
+@internal
+pub fn occurrence_aside(
   connection: pog.Connection,
   id: String,
   reason: String,
