@@ -146,7 +146,7 @@ pub fn read_on_a_key_given_up_refuses_it_as_given_up_test() {
     ))
   assert refusal == Error(decisions.EndedBefore(ending.GaveUp(give_up())))
   let assert Error(ended) = refusal
-  assert decisions.disposition(ended) == decisions.Final
+  assert decisions.disposition(ended) == decisions.Drop
   assert decisions.describe(ended)
     == "ended before it was recommended: gave up: the provider llm failed: timed out"
 }

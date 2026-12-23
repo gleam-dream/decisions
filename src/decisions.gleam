@@ -1421,8 +1421,9 @@ pub type HandlerFailure {
   ApplicationFailed(reason: String)
 }
 
-/// What a runtime does with a job whose handler failed. A runtime decides
-/// everything from this value, without looking at the failure.
+/// What becomes of a job whose handler failed, or of a call a desk refused.
+/// A runtime decides everything from this value, without looking at the
+/// failure.
 pub type Handling {
   /// Deliver the job again soon, and do not count this failure: the store
   /// was contended, or its outcome is unknown. Nothing about the job is
@@ -1430,7 +1431,7 @@ pub type Handling {
   Redeliver
   /// Deliver the job again after a backoff, and count this failure toward
   /// setting the job aside: the application's own work failed, or a desk
-  /// refusal that may pass later or may never pass (`Retry`). When the
+  /// refusal that may pass later or may never pass. When the
   /// runtime's attempts are used, it sets the job aside as for `SetAside`.
   Backoff
   /// Set the job aside now for an operator, without delivering it again:
@@ -1443,55 +1444,30 @@ pub type Handling {
   Drop
 }
 
-/// What a runtime does with a handler's failure. A desk refusal follows
-/// its `disposition`: `Transient` is `Redeliver`, `Retry` is `Backoff`,
-/// `Poisoned` is `SetAside`, `Final` is `Drop`. An application failure is
-/// `Backoff`.
+/// What a runtime does with a handler's failure: the `disposition` of a
+/// desk refusal, and `Backoff` for an application failure.
 pub fn handling(failure: HandlerFailure) -> Handling {
   case failure {
     ApplicationFailed(_) -> Backoff
-    DeskRefused(refusal:) ->
-      case disposition(refusal) {
-        Transient -> Redeliver
-        Retry -> Backoff
-        Poisoned -> SetAside
-        Final -> Drop
-      }
+    DeskRefused(refusal:) -> disposition(refusal)
   }
 }
 
-/// What a runtime that delivers wake-ups or notices may do after a
-/// refusal, without reading its text.
-pub type Disposition {
-  /// Contention, or a store whose outcome is unknown: deliver again soon,
-  /// not counted. Nothing about the job is wrong.
-  Transient
-  /// It may pass on another try, or may never pass: deliver again after a
-  /// backoff, counted, and set the job aside when the attempts are used.
-  Retry
-  /// It needs an operator, and the occurrence still waits for what the job
-  /// was delivering: set the job aside, do not drop it.
-  Poisoned
-  /// The occurrence moved on, or the job can never apply to it: the job is
-  /// done.
-  Final
-}
-
-/// Classify a refusal. Every variant is named here, so a new one cannot be
-/// classified by accident.
+/// What to do after a refusal, without reading its text. Every variant is
+/// named here, so a new one cannot be classified by accident.
 ///
-/// | Refusal | Disposition | Why |
+/// | Refusal | Handling | Why |
 /// | --- | --- | --- |
-/// | `StoreFailed(Contended)`, `StoreFailed(Unavailable)` | `Transient` | Nothing written, or the outcome is unknown; another try is the remedy |
-/// | `StoreFailed(Conflict)` | `Retry` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
-/// | `NoPolicy`, `ConsultFailed`, `HandOverFailed`, `ReturnFailed`, `RecallFailed`, `ToolUnsure` | `Retry` | May pass later (a policy published, a handler wired, a provider back), or may never |
-/// | `NotExpected` | `Retry` | The expectation's transaction may not have committed yet; a key that is never expected is set aside once the attempts are used |
-/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken`, `ReservedParent` | `Poisoned` | An operator must fix the record, the policy, the answer, the reads, the codec or the key; the occurrence or its trigger still waits |
-/// | every other refusal | `Final` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
-pub fn disposition(refusal: Refusal) -> Disposition {
+/// | `StoreFailed(Contended)`, `StoreFailed(Unavailable)` | `Redeliver` | Nothing written, or the outcome is unknown; another try is the remedy |
+/// | `StoreFailed(Conflict)` | `Backoff` | A rerun reloads the record, but a conflict that repeats is a second writer that needs looking at |
+/// | `NoPolicy`, `ConsultFailed`, `HandOverFailed`, `ReturnFailed`, `RecallFailed`, `ToolUnsure` | `Backoff` | May pass later (a policy published, a handler wired, a provider back), or may never |
+/// | `NotExpected` | `Backoff` | The expectation's transaction may not have committed yet; a key that is never expected is set aside once the attempts are used |
+/// | `Unreadable`, `Unpublishable`, `InvalidFacts`, `ContradictoryReads`, `Unencodable`, `KeyTaken`, `ReservedParent` | `SetAside` | An operator must fix the record, the policy, the answer, the reads, the codec or the key; the occurrence or its trigger still waits |
+/// | every other refusal | `Drop` | The occurrence moved on (settled, decided, expired, not waiting for this), or the request can never apply |
+pub fn disposition(refusal: Refusal) -> Handling {
   case refusal {
     StoreFailed(store.Contended(_)) | StoreFailed(store.Unavailable(_)) ->
-      Transient
+      Redeliver
     StoreFailed(store.Conflict(_))
     | NoPolicy(_)
     | ConsultFailed(..)
@@ -1499,14 +1475,14 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | ReturnFailed(_)
     | RecallFailed(..)
     | ToolUnsure(_)
-    | NotExpected -> Retry
+    | NotExpected -> Backoff
     Unreadable(_)
     | Unpublishable(_)
     | InvalidFacts(_)
     | ContradictoryReads(_)
     | Unencodable(_)
     | KeyTaken(_)
-    | ReservedParent(_) -> Poisoned
+    | ReservedParent(_) -> SetAside
     UnknownOccurrence
     | NotRecommended(_)
     | NotAwaiting
@@ -1535,7 +1511,7 @@ pub fn disposition(refusal: Refusal) -> Disposition {
     | BadJudgment(_)
     | NothingLeft
     | ItemHandedOver(_)
-    | NotHandedOver(_) -> Final
+    | NotHandedOver(_) -> Drop
   }
 }
 
@@ -1547,13 +1523,13 @@ pub fn disposition(refusal: Refusal) -> Disposition {
 /// | Refusal | Stop |
 /// | --- | --- |
 /// | `StoreFailed(Contended)` | `Contended`: nothing was written; the outer verb fails as contention |
-/// | any other `Transient` or `Retry` refusal | `Unsure`: the outer verb fails with `ToolUnsure` |
-/// | a `Poisoned` or `Final` refusal | `Refuse` |
+/// | any other `Redeliver` or `Backoff` refusal | `Unsure`: the outer verb fails with `ToolUnsure` |
+/// | a `SetAside` or `Drop` refusal | `Refuse` |
 pub fn stop_for(refusal: Refusal) -> Stop {
   case refusal, disposition(refusal) {
     StoreFailed(store.Contended(detail:)), _ -> vocabulary.Contended(detail:)
-    _, Transient | _, Retry -> Unsure(describe(refusal))
-    _, Poisoned | _, Final -> Refuse(describe(refusal))
+    _, Redeliver | _, Backoff -> Unsure(describe(refusal))
+    _, SetAside | _, Drop -> Refuse(describe(refusal))
   }
 }
 

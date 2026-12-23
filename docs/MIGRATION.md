@@ -1,3 +1,18 @@
+# Migrating to the next breaking release of decisions
+
+### decisions: `disposition` answers a `Handling`
+
+`decisions.disposition(refusal)` answers the type `decisions.handling`
+already answered, and `Disposition` is removed. The class of each refusal is
+the same. Rename the variants where you match on them:
+
+| Before      | After       |
+| ----------- | ----------- |
+| `Transient` | `Redeliver` |
+| `Retry`     | `Backoff`   |
+| `Poisoned`  | `SetAside`  |
+| `Final`     | `Drop`      |
+
 # After decisions 0.8.0
 
 - `decisions.Unreadable` says why a stored entry does not decode, as in
