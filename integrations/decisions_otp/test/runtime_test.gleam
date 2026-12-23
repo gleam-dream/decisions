@@ -354,16 +354,19 @@ pub fn a_contended_store_is_retried_without_counting_test() {
     ))
   let tree =
     lab.start_runtime(
-      runtime.config(
-        store.backlog(s),
-        points: [
-          runtime.point(flaky, settled: fn(tx, record) {
-            let assert decisions.Begun(known) = record
-            store.add(tx, "followed", decisions.key_to_string(known.id))
-            Ok(Nil)
-          }),
-        ],
-        work: fn(_) { Ok(runtime.Done) },
+      runtime.Config(
+        ..runtime.config(
+          store.backlog(s),
+          points: [
+            runtime.point(flaky, settled: fn(tx, record) {
+              let assert decisions.Begun(known) = record
+              store.add(tx, "followed", decisions.key_to_string(known.id))
+              Ok(Nil)
+            }),
+          ],
+          work: fn(_) { Ok(runtime.Done) },
+        ),
+        attempts: 3,
       )
       |> lab.quick,
     )
