@@ -118,7 +118,10 @@ pub fn with_attempt_backoff(
 pub fn default_backoff(failures: Int) -> Duration {
   // 2^6 is the cap: clamp the exponent, not the power, so a key with many
   // tries never builds a large number.
-  duration.seconds(power_of_two(int.clamp(failures - 1, min: 0, max: 6)))
+  duration.seconds(int.bitwise_shift_left(
+    1,
+    int.clamp(failures - 1, min: 0, max: 6),
+  ))
 }
 
 /// How long a trigger waits before it is delivered again after a refusal
@@ -635,13 +638,6 @@ fn respond(
         }
       }
     }
-  }
-}
-
-fn power_of_two(n: Int) -> Int {
-  case n {
-    0 -> 1
-    _ -> 2 * power_of_two(n - 1)
   }
 }
 
