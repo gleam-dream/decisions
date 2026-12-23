@@ -44,11 +44,12 @@ fn submit(s: store.Store, desk, key: String) {
 
 fn queued(s: store.Store) -> List(decisions.Key) {
   case store.backlog(s).claim_trigger() {
-    Ok(Some(submitted)) -> {
-      store.backlog(s).release(submitted)
+    Ok(Some(found)) -> {
+      store.backlog(s).release(found.job)
+      let received = backlog.as_job(found, backlog.TriggerJob)
       let assert Ok(True) =
-        store.transaction(s, store.backlog(s).finish_trigger(_, submitted))
-      [submitted.key, ..queued(s)]
+        store.transaction(s, store.backlog(s).move(_, received, backlog.Remove))
+      [found.job.key, ..queued(s)]
     }
     _ -> []
   }

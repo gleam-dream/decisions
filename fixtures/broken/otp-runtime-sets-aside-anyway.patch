@@ -1,0 +1,20 @@
+Rule: What goes with a move happens only when it moved the job. Here the runtime sets the occurrence aside, or ends the key, before it moves the job.
+Runs: otp
+Fails: a_job_gone_is_left_alone_test
+Fails: a wake-up taken AfterFailure left #(False
+
+diff --git a/integrations/decisions_otp/src/decisions_otp/runtime.gleam b/integrations/decisions_otp/src/decisions_otp/runtime.gleam
+index a62d401..c6901d7 100644
+--- a/integrations/decisions_otp/src/decisions_otp/runtime.gleam
++++ b/integrations/decisions_otp/src/decisions_otp/runtime.gleam
+@@ -990,8 +990,9 @@ fn settle(
+ ) -> Bool {
+   let done =
+     run(config, fn(tx) {
++      use Nil <- result.try(also(tx))
+       use <- moving(config, tx, received, next)
+-      also(tx) |> result.replace(Acted(None))
++      Ok(Acted(None))
+     })
+   case done {
+     Ok(Gone) -> True

@@ -1,0 +1,19 @@
+Rule: A job that is gone is not reported. Here the runtime reports a failure of it.
+Runs: otp
+Fails: a_job_gone_is_left_alone_test
+Fails: a job taken AfterFailure came to
+
+diff --git a/integrations/decisions_otp/src/decisions_otp/runtime.gleam b/integrations/decisions_otp/src/decisions_otp/runtime.gleam
+index a62d401..71da37c 100644
+--- a/integrations/decisions_otp/src/decisions_otp/runtime.gleam
++++ b/integrations/decisions_otp/src/decisions_otp/runtime.gleam
+@@ -994,8 +994,7 @@ fn settle(
+       also(tx) |> result.replace(Acted(None))
+     })
+   case done {
+-    Ok(Gone) -> True
+-    Ok(Acted(_)) -> {
++    Ok(_) -> {
+       emit()
+       True
+     }

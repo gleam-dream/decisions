@@ -1,0 +1,18 @@
+Rule: A move compares the version. Here the PostgreSQL target does not.
+Runs: a job moves once for each time it is received
+Fails: late: 
+Fails: the late move answered True
+
+diff --git a/integrations/decisions_postgres/test/stress_target.gleam b/integrations/decisions_postgres/test/stress_target.gleam
+index b1860ac..68101ba 100644
+--- a/integrations/decisions_postgres/test/stress_target.gleam
++++ b/integrations/decisions_postgres/test/stress_target.gleam
+@@ -324,7 +324,7 @@ fn backlog(
+           )
+       }
+       pog.query(
+-        write <> " WHERE version = $1 AND " <> identity <> " = $2 RETURNING 1",
++        write <> " WHERE $1::bigint IS NOT NULL AND " <> identity <> " = $2 RETURNING 1",
+       )
+       |> pog.parameter(pog.int(version))
+       |> pog.parameter(pog.text(key))

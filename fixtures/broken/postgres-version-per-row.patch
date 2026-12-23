@@ -1,0 +1,25 @@
+Rule: A version is never given twice. Here each row of the PostgreSQL target counts its own.
+Runs: a wake-up scheduled again after its end is another one
+Fails: the wake-up is not due
+
+diff --git a/integrations/decisions_postgres/test/stress_target.gleam b/integrations/decisions_postgres/test/stress_target.gleam
+index b1860ac..7e3efa1 100644
+--- a/integrations/decisions_postgres/test/stress_target.gleam
++++ b/integrations/decisions_postgres/test/stress_target.gleam
+@@ -80,14 +80,14 @@ fn over(
+         "CREATE TABLE IF NOT EXISTS test_rows (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, tbl text NOT NULL, value text NOT NULL)",
+         "CREATE TABLE IF NOT EXISTS test_triggers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, key text NOT NULL, payload text NOT NULL, set_aside_at timestamptz, set_aside_reason text)",
+         "CREATE SEQUENCE IF NOT EXISTS test_versions",
+-        "CREATE OR REPLACE FUNCTION test_new_version() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.version := nextval('test_versions'); RETURN NEW; END $$",
++        "CREATE OR REPLACE FUNCTION test_new_version() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.version := OLD.version + 1; RETURN NEW; END $$",
+         ..list.flat_map(
+           ["decisions_wakes", "decisions_settled", "test_triggers"],
+           fn(table) {
+             [
+               "ALTER TABLE "
+                 <> table
+-                <> " ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT nextval('test_versions'), ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS until_ms bigint NOT NULL DEFAULT 0",
++                <> " ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 1, ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS until_ms bigint NOT NULL DEFAULT 0",
+               "CREATE INDEX IF NOT EXISTS "
+                 <> table
+                 <> "_version ON "

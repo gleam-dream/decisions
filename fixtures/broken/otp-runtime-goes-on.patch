@@ -1,0 +1,18 @@
+Rule: A runtime whose job is gone does nothing more. Here it goes on as if it had moved the job.
+Runs: otp
+Fails: a_job_gone_is_left_alone_test
+Fails: a job taken OnReceipt came to
+
+diff --git a/integrations/decisions_otp/src/decisions_otp/runtime.gleam b/integrations/decisions_otp/src/decisions_otp/runtime.gleam
+index a62d401..663a0c7 100644
+--- a/integrations/decisions_otp/src/decisions_otp/runtime.gleam
++++ b/integrations/decisions_otp/src/decisions_otp/runtime.gleam
+@@ -792,7 +792,7 @@ fn moving(
+ ) -> Result(Handled, Fault) {
+   case config.backlog.move(tx, received, next) {
+     Ok(True) -> then()
+-    Ok(False) -> Ok(Gone)
++    Ok(False) -> then()
+     Error(error) -> Error(store_fault(error))
+   }
+ }

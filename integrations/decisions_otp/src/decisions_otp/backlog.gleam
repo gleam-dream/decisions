@@ -11,26 +11,34 @@
 ////
 //// What an implementation must guarantee:
 ////
-//// - `take_wake`, `deliver_notice`, `finish_trigger`, `failed` and
-////   `set_aside` lock the job they act on. `take_wake`, `deliver_notice` and `finish_trigger` run inside the
-////   transaction that acts on the job. They return `False` when another
-////   delivery already took it, so a job is acted on at most once per
-////   committed transaction. Taking a wake-up locks its occurrence.
+//// - `move` is the one function that says where a job goes. It acts only
+////   on the job **as it was received**: it compares `Received.version`
+////   under the job's lock, and answers `False`, having changed nothing,
+////   when the job was written since. So a job moves at most once for each
+////   time it is received.
+//// - **A version is a number the store never gives twice** as long as it
+////   keeps its rows, to any job, also after a delete. It is not a count per
+////   row and not a time: a wake-up delivered and then scheduled again for
+////   the same instant is another job. Every write to a job gives it a new
+////   one, and a `schedule` or an `add_wake` that finds the wake-up there
+////   writes nothing.
+//// - `due`, `undelivered` and `claim_trigger` take the job, its attempts,
+////   its version and the end of its backoff from **one read of one row**.
+//// - **The occurrence is locked before its wake-ups**, by `move`,
+////   `add_wake` and `set_aside_occurrence`. A verb takes that lock with the
+////   port's `load`, before it calls `schedule`.
+//// - `move` writes the store's own job. From `Received` it uses only the
+////   version and what names the job: the id of a notice or a trigger, and
+////   the point, the occurrence and the time of a wake-up.
 //// - `claim_trigger` claims outside any transaction, and **the claim dies
 ////   with the process that holds it**: a worker killed while it works a
 ////   trigger leaves the trigger to the next worker. It never hands out a
 ////   trigger already removed: check the row again after claiming it.
-//// - A job is **gone** once a committed delivery took it: a wake-up taken, a
-////   notice delivered, a trigger finished, or any of them set aside.
-////   `failed`, `postpone` and `set_aside` say so and write nothing then,
-////   also when the store keeps a row about the job.
 //// - A job set aside leaves its queue and stays readable through `aside`.
-////   `set_aside` acts on a **job** (a wake-up, a notice, a trigger);
+////   `Keep` sets aside a **job** (a wake-up, a notice, a trigger);
 ////   `set_aside_occurrence` acts on the occurrence a wake-up is about, when
 ////   its record cannot be acted on, so that it leaves every queue and
 ////   `waiting`, as in PostgreSQL.
-//// - `failed` counts a failed attempt in a transaction of its own and
-////   returns how many have failed so far, or `None` when the job is gone.
 //// - Reads outside a transaction (`due`, `undelivered`, `aside`) see only
 ////   committed rows.
 ////
@@ -71,6 +79,34 @@ pub type Job {
   TriggerJob(submitted: Submitted)
 }
 
+/// A job as a worker received it: how many attempts have failed so far, and
+/// the version of what it read. A store makes one from the job's row.
+pub type Received(job) {
+  Received(job: job, attempts: Int, version: Int)
+}
+
+/// The same job received, as one of the kinds of `Job`.
+pub fn as_job(received: Received(a), job: fn(a) -> Job) -> Received(Job) {
+  Received(..received, job: job(received.job))
+}
+
+/// Where a job goes next.
+pub type Next {
+  /// Off its queue, as done.
+  Remove
+  /// Back in its queue with one more failed attempt, after the backoff for
+  /// that many: the store's own wait after the first, doubled after each
+  /// failure, at most 64 times it.
+  Failed
+  /// Back in its queue without a failed attempt, after the same backoff, for
+  /// the given number of failures: a trigger whose try failed and left the next
+  /// open, which the expectation's tries bound.
+  NotYet(after_failures: Int)
+  /// Out of its queue, where `aside` reads it with the reason. `counted`
+  /// when the attempt that ended it failed, and is one more.
+  Keep(counted: Bool, reason: String)
+}
+
 /// A job set aside after it failed, with why, and how many attempts
 /// failed.
 pub type Aside {
@@ -84,11 +120,9 @@ pub type Handled {
   /// The job was acted on. `again` is when a wake-up must be delivered
   /// again, because it arrived early.
   Acted(again: Option(Timestamp))
-  /// Another delivery already took the job.
+  /// The job was written since it was received: nothing is done to it, and
+  /// nothing else in the transaction either.
   Gone
-  /// A failed attempt was counted; `attempts` have failed so far, at
-  /// least 1.
-  Counted(attempts: Int)
 }
 
 /// The backlog of one store. Every function that takes `tx` runs in the
@@ -103,51 +137,27 @@ pub type Backlog(tx) {
     now: fn() -> Timestamp,
     /// Committed wake-ups due at the given time, the earliest first, at
     /// most the given number.
-    due: fn(Timestamp, Int) -> Result(List(Wake), StoreError),
-    /// Take a wake-up off the queue. `False` when it is gone.
-    take_wake: fn(tx, Wake) -> Result(Bool, StoreError),
+    due: fn(Timestamp, Int) -> Result(List(Received(Wake)), StoreError),
     /// Add one wake-up, leaving the occurrence's others in place. One that
     /// is there already stays as it is, with its failures.
     add_wake: fn(tx, Wake) -> Result(Nil, StoreError),
     /// Committed notices not yet delivered, oldest first, at most the
     /// given number.
-    undelivered: fn(Int) -> Result(List(Pending), StoreError),
-    /// Mark a notice delivered. `False` when it was already.
-    deliver_notice: fn(tx, Pending) -> Result(Bool, StoreError),
+    undelivered: fn(Int) -> Result(List(Received(Pending)), StoreError),
     /// Admit a trigger, in the transaction that learnt of it.
     submit: fn(tx, Key, String) -> Result(Nil, StoreError),
     /// Claim the oldest trigger no live process holds, for the calling
     /// process.
-    claim_trigger: fn() -> Result(Option(Submitted), StoreError),
-    /// Remove a worked trigger. `False` when it was gone.
-    finish_trigger: fn(tx, Submitted) -> Result(Bool, StoreError),
+    claim_trigger: fn() -> Result(Option(Received(Submitted)), StoreError),
     /// Release the calling process's claim on a trigger. The runtime
-    /// calls it after the transaction that finished, counted or set aside
-    /// the trigger has ended, never inside it, so that no other worker
-    /// claims a trigger whose fate is not yet committed.
+    /// calls it after the transaction that moved the trigger has ended,
+    /// never inside it, so that no other worker claims a trigger whose fate
+    /// is not yet committed.
     release: fn(Submitted) -> Nil,
-    /// Count a failed attempt at a job; returns the attempts failed so
-    /// far, this one included, or `None` when the job is gone. Two
-    /// transactions counting one job must not both see the same count: lock
-    /// the job. It also **postpones
-    /// the job**: `due`, `undelivered` and `claim_trigger` leave it out
-    /// until a backoff the store chooses has passed (the in-memory store
-    /// waits `Config.retry_backoff`, doubled after each failure, at most
-    /// 64 times).
-    failed: fn(tx, Job) -> Result(Option(Int), StoreError),
-    /// Postpone a job without counting a failed attempt: `due`,
-    /// `undelivered` and `claim_trigger` leave it out until the backoff the
-    /// store chooses after the given number of failures has passed (the
-    /// in-memory store waits as `failed` does). The runtime postpones a
-    /// trigger whose try failed and left the next open: the expectation's
-    /// tries bound those, not `Config.attempts`. `False` when the job is
-    /// gone. Lock the job, as `failed` does.
-    postpone: fn(tx, Job, Int) -> Result(Bool, StoreError),
-    /// Take a job out of its queue and keep it, with the reason, where
-    /// `aside` reads it. `False` when the job is gone: then keep nothing,
-    /// since another delivery finished it or set it aside. Lock the job, as
-    /// `failed` does.
-    set_aside: fn(tx, Job, String) -> Result(Bool, StoreError),
+    /// Put a job where it goes next. `False` when it was written since it was
+    /// received (another delivery moved it, or it was cancelled): then
+    /// nothing changes.
+    move: fn(tx, Received(Job), Next) -> Result(Bool, StoreError),
     /// Set aside an occurrence whose record cannot be acted on (it no
     /// longer decodes, for one): take it out of every queue and of the
     /// port's `waiting`, and set aside each of its pending wake-ups, with

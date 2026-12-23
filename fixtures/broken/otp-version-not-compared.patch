@@ -1,0 +1,18 @@
+Rule: A move compares the version. Here the in-memory store compares only the failures.
+Runs: otp
+Fails: a_job_moves_once_test
+Fails: a_wake_up_scheduled_after_its_end_test
+
+diff --git a/integrations/decisions_otp/src/decisions_otp/store.gleam b/integrations/decisions_otp/src/decisions_otp/store.gleam
+index 0db08c1..3b961f8 100644
+--- a/integrations/decisions_otp/src/decisions_otp/store.gleam
++++ b/integrations/decisions_otp/src/decisions_otp/store.gleam
+@@ -1768,7 +1768,7 @@ fn move(
+ ) -> Result(Bool, StoreError) {
+   use found <- result.map(find(store, open, received.job))
+   case found {
+-    Some(found) if found.version == received.version -> {
++    Some(found) if found.attempts == received.attempts -> {
+       put_next(store, open, found.job, found.attempts, next)
+       True
+     }

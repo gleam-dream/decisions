@@ -192,15 +192,39 @@ pub fn queue_order_test() {
   run("a queue keeps its order")
 }
 
-pub fn a_job_that_is_gone_test() {
-  run("a job that is gone")
+pub fn a_job_moves_once_test() {
+  run("a job moves once for each time it is received")
 }
 
 pub fn a_wake_up_scheduled_again_test() {
-  run("a wake-up scheduled again")
+  run("a wake-up scheduled again is the same")
+}
+
+pub fn a_wake_up_scheduled_after_its_end_test() {
+  run("a wake-up scheduled again after its end")
+}
+
+pub fn a_move_and_a_write_meet_test() {
+  run("a move and a write to its occurrence meet")
+}
+
+pub fn setting_aside_does_not_deadlock_test() {
+  run("a job set aside with its occurrence")
+}
+
+pub fn a_move_writes_the_stored_job_test() {
+  run("a move writes the store's own job")
+}
+
+pub fn a_backoff_doubles_test() {
+  run("a backoff doubles")
+}
+
+pub fn a_job_gone_is_left_alone_test() {
+  run("a runtime leaves alone a job that is gone")
 }
 
 /// Every scenario has a test above.
 pub fn every_scenario_is_run_test() {
-  assert list.length(stress.names()) == 33
+  assert list.length(stress.names()) == 39
 }

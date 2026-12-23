@@ -55,7 +55,7 @@
 //// | `handling` | What the runtime does |
 //// | --- | --- |
 //// | `Redeliver` | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0, also when another delivery finished the job meanwhile: the store failed to say |
-//// | `Backoff` | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
+//// | `Backoff` | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`backlog.Failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
 //// | `SetAside` | sets the job aside at once |
 //// | `Drop` | removes the job as done; reported by `[decisions, job, dropped]` |
 ////
@@ -96,8 +96,9 @@ import decisions/page
 import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
-  type Backlog, type Handled, type Job, type Pending, type Submitted, Acted,
-  Counted, Gone, NoticeJob, TriggerJob, WakeJob,
+  type Backlog, type Handled, type Job, type Pending, type Received,
+  type Submitted, Acted, Failed, Gone, Keep, NotYet, NoticeJob, Remove,
+  TriggerJob, WakeJob,
 }
 import decisions_otp/internal/owner
 import decisions_otp/telemetry
@@ -674,7 +675,8 @@ fn sweep(config: Config(tx), skips: Skips) -> #(Bool, Skips) {
     config,
     skips,
     fn(limit) { backlog.due(backlog.now(), limit) },
-    fn(wake: Wake) {
+    fn(received: Received(Wake)) {
+      let wake = received.job
       wake.point
       <> "\u{0}"
       <> wake.occurrence
@@ -685,7 +687,8 @@ fn sweep(config: Config(tx), skips: Skips) -> #(Bool, Skips) {
   )
 }
 
-fn deliver_wake(config: Config(tx), wake: Wake) -> Bool {
+fn deliver_wake(config: Config(tx), received: Received(Wake)) -> Bool {
+  let wake = received.job
   let act = fn(tx, wired: Wired(tx), id) {
     use again <- result.try(wired.wake(tx, id) |> result.map_error(refused))
     case again {
@@ -696,7 +699,7 @@ fn deliver_wake(config: Config(tx), wake: Wake) -> Bool {
         |> result.replace(again)
     }
   }
-  use took, again <- deliver(config, WakeJob(wake), act)
+  use took, again <- deliver(config, backlog.as_job(received, WakeJob), act)
   sinal.emit(
     telemetry.wake_delivered(),
     took,
@@ -721,16 +724,17 @@ fn dispatch(config: Config(tx), skips: Skips) -> #(Bool, Skips) {
     config,
     skips,
     config.backlog.undelivered,
-    fn(pending: Pending) { int.to_string(pending.id) },
+    fn(received: Received(Pending)) { int.to_string(received.job.id) },
     deliver_notice(config, _),
   )
 }
 
-fn deliver_notice(config: Config(tx), pending: Pending) -> Bool {
+fn deliver_notice(config: Config(tx), received: Received(Pending)) -> Bool {
+  let pending = received.job
   let act = fn(tx, wired: Wired(tx), id) {
     wired.settled(tx, id) |> result.replace(None)
   }
-  use took, _ <- deliver(config, NoticeJob(pending), act)
+  use took, _ <- deliver(config, backlog.as_job(received, NoticeJob), act)
   sinal.emit(
     telemetry.settlement_delivered(),
     took,
@@ -750,55 +754,48 @@ fn deliver_notice(config: Config(tx), pending: Pending) -> Bool {
 /// that acted, once it has committed.
 fn deliver(
   config: Config(tx),
-  job: Job,
+  received: Received(Job),
   act: fn(tx, Wired(tx), Key) -> Result(Option(Timestamp), Fault),
   emit: fn(telemetry.Took, Option(Timestamp)) -> Nil,
 ) -> Bool {
   let started = monotonic_us()
-  let #(point, occurrence) = backlog.about(job)
+  let #(point, occurrence) = backlog.about(received.job)
   case find(config, point), key.from_store(occurrence) {
     Error(Nil), _ ->
-      set_aside_now(config, job, "no point named " <> point <> " is wired")
+      set_aside_now(config, received, "no point named " <> point <> " is wired")
     // A corrupt row: its id is not a key.
-    _, Error(reason) -> set_aside_now(config, job, reason)
+    _, Error(reason) -> set_aside_now(config, received, reason)
     Ok(wired), Ok(id) -> {
       let delivered =
         run(config, fn(tx) {
-          use taken <- result.try(take(config, tx, job))
-          case taken {
-            False -> Ok(Gone)
-            True -> act(tx, wired, id) |> result.map(Acted)
-          }
+          use <- moving(config, tx, received, Remove)
+          act(tx, wired, id) |> result.map(Acted)
         })
       case delivered {
         Ok(Acted(again)) -> {
           emit(telemetry.Took(monotonic_us() - started), again)
           True
         }
-        Ok(_) -> True
-        Error(fault) -> fail(config, job, fault, started)
+        Ok(Gone) -> True
+        Error(fault) -> fail(config, received, fault, started)
       }
     }
   }
 }
 
-/// Take a job off its queue, as done; `False` when another delivery
-/// already took it.
-fn take(config: Config(tx), tx: tx, job: Job) -> Result(Bool, Fault) {
-  let backlog = config.backlog
-  case job {
-    WakeJob(wake:) -> backlog.take_wake(tx, wake)
-    NoticeJob(pending:) -> backlog.deliver_notice(tx, pending)
-    TriggerJob(submitted:) -> backlog.finish_trigger(tx, submitted)
-  }
-  |> result.map_error(store_fault)
-}
-
-/// What a transaction answers for a job it only had to find.
-fn acted_or_gone(found: Bool) -> Handled {
-  case found {
-    True -> Acted(None)
-    False -> Gone
+/// Move a job, and go on when it was still as this worker received it.
+/// Otherwise the transaction does nothing more: the job is another's.
+fn moving(
+  config: Config(tx),
+  tx: tx,
+  received: Received(Job),
+  next: backlog.Next,
+  then: fn() -> Result(Handled, Fault),
+) -> Result(Handled, Fault) {
+  case config.backlog.move(tx, received, next) {
+    Ok(True) -> then()
+    Ok(False) -> Ok(Gone)
+    Error(error) -> Error(store_fault(error))
   }
 }
 
@@ -817,14 +814,14 @@ fn work(config: Config(tx), skips: Skips) -> #(Bool, Skips) {
   let #(found, held) = claim_unskipped(config, skips, dict.size(skips), [])
   let outcome = case found {
     None -> #(False, skips)
-    Some(submitted) ->
-      case work_one(config, submitted) {
+    Some(received) ->
+      case work_one(config, received) {
         True -> #(True, skips)
         False -> #(
           False,
           dict.insert(
             skips,
-            int.to_string(submitted.id),
+            int.to_string(received.job.id),
             now + 2 * duration.to_milliseconds(config.poll) + 1,
           ),
         )
@@ -842,22 +839,23 @@ fn claim_unskipped(
   skips: Skips,
   left: Int,
   held: List(Submitted),
-) -> #(Option(Submitted), List(Submitted)) {
+) -> #(Option(Received(Submitted)), List(Submitted)) {
   case config.backlog.claim_trigger() {
     Error(_) | Ok(None) -> #(None, held)
-    Ok(Some(submitted)) ->
-      case dict.has_key(skips, int.to_string(submitted.id)), left > 0 {
-        False, _ -> #(Some(submitted), held)
+    Ok(Some(received)) ->
+      case dict.has_key(skips, int.to_string(received.job.id)), left > 0 {
+        False, _ -> #(Some(received), held)
         True, True ->
-          claim_unskipped(config, skips, left - 1, [submitted, ..held])
-        True, False -> #(None, [submitted, ..held])
+          claim_unskipped(config, skips, left - 1, [received.job, ..held])
+        True, False -> #(None, [received.job, ..held])
       }
   }
 }
 
 /// Work one claimed trigger; `True` when the backlog moved.
-fn work_one(config: Config(tx), submitted: Submitted) -> Bool {
-  let job = TriggerJob(submitted)
+fn work_one(config: Config(tx), received: Received(Submitted)) -> Bool {
+  let submitted = received.job
+  let received = backlog.as_job(received, TriggerJob)
   let started = monotonic_us()
   let worked = case attempt(fn() { config.work(submitted) }) {
     Ok(Ok(delivered)) -> Ok(delivered)
@@ -868,27 +866,34 @@ fn work_one(config: Config(tx), submitted: Submitted) -> Bool {
     Ok(Again(failures:, reason:)) -> {
       let postponed =
         run(config, fn(tx) {
-          config.backlog.postpone(tx, job, failures)
-          |> result.map_error(store_fault)
-          |> result.map(acted_or_gone)
+          use <- moving(config, tx, received, NotYet(after_failures: failures))
+          Ok(Acted(None))
         })
       case postponed {
         Ok(Gone) -> True
-        Ok(_) -> {
-          report(config, job, reason, 0, started, telemetry.job_failed())
+        Ok(Acted(_)) -> {
+          report(
+            config,
+            received.job,
+            reason,
+            0,
+            started,
+            telemetry.job_failed(),
+          )
           True
         }
-        Error(fault) -> fail(config, job, fault, started)
+        Error(fault) -> fail(config, received, fault, started)
       }
     }
     Ok(Done) -> {
       let finished =
         run(config, fn(tx) {
-          take(config, tx, job) |> result.map(acted_or_gone)
+          use <- moving(config, tx, received, Remove)
+          Ok(Acted(None))
         })
       case finished {
         Ok(Gone) -> True
-        Ok(_) -> {
+        Ok(Acted(_)) -> {
           sinal.emit(
             telemetry.trigger_worked(),
             telemetry.Took(monotonic_us() - started),
@@ -900,10 +905,10 @@ fn work_one(config: Config(tx), submitted: Submitted) -> Bool {
           )
           True
         }
-        Error(fault) -> fail(config, job, fault, started)
+        Error(fault) -> fail(config, received, fault, started)
       }
     }
-    Error(fault) -> fail(config, job, fault, started)
+    Error(fault) -> fail(config, received, fault, started)
   }
   // The trigger's fate is committed; only now may another worker claim
   // it again.
@@ -914,126 +919,110 @@ fn work_one(config: Config(tx), submitted: Submitted) -> Bool {
 // -- Failure ------------------------------------------------------------------------------
 
 /// Act on a fault; `True` when the backlog moved.
-fn fail(config: Config(tx), job: Job, fault: Fault, started: Int) -> Bool {
-  case fault {
-    Fault(handling: decisions.Redeliver, reason:) -> {
+fn fail(
+  config: Config(tx),
+  received: Received(Job),
+  fault: Fault,
+  started: Int,
+) -> Bool {
+  let job = received.job
+  let Fault(handling:, reason:) = fault
+  case handling {
+    decisions.Redeliver -> {
       report(config, job, reason, 0, started, telemetry.job_failed())
       False
     }
     // The record cannot be acted on: a wake-up's occurrence goes aside
     // with it, so it leaves every queue and `waiting`, as in PostgreSQL.
-    Fault(handling: decisions.SetAside, reason:) ->
-      case job {
-        WakeJob(wake:) ->
-          set_aside_with(config, job, reason, fn(tx) {
+    decisions.SetAside ->
+      set_aside_with(config, received, reason, fn(tx) {
+        case job {
+          WakeJob(wake:) ->
             config.backlog.set_aside_occurrence(tx, wake.occurrence, reason)
             |> result.map_error(store_fault)
-          })
-        NoticeJob(_) -> set_aside_now(config, job, reason)
-        TriggerJob(_) ->
-          set_aside_with(config, job, reason, abandon_set_aside(
-            config,
-            _,
-            job,
-            reason,
-          ))
-      }
-    Fault(handling: decisions.Drop, reason:) ->
-      drop(config, job, reason, started)
-    Fault(handling: decisions.Backoff, reason:) ->
-      count(config, job, reason, started)
-  }
-}
-
-/// Count a failed attempt; set the job aside once it has failed
-/// `attempts` times. A job another delivery already took has nothing to
-/// count.
-fn count(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
-  let backlog = config.backlog
-  let counted =
-    run(config, fn(tx) {
-      use failed <- result.try(
-        backlog.failed(tx, job) |> result.map_error(store_fault),
-      )
-      case failed {
-        None -> Ok(Gone)
-        Some(attempts) if attempts >= config.attempts -> {
-          // The count holds the job's lock, so the job is still there.
-          use _ <- result.try(
-            backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
-          )
-          abandon_set_aside(config, tx, job, reason)
-          |> result.replace(Counted(attempts))
+          NoticeJob(_) | TriggerJob(_) ->
+            abandon_set_aside(config, tx, job, reason)
         }
-        Some(attempts) -> Ok(Counted(attempts))
-      }
-    })
-  case counted {
-    Ok(Gone) -> True
-    Ok(Counted(attempts)) -> {
-      report(
-        config,
-        job,
-        reason,
-        attempts,
-        started,
-        case attempts >= config.attempts {
-          True -> telemetry.job_set_aside()
-          False -> telemetry.job_failed()
-        },
-      )
-      True
-    }
-    _ -> False
+      })
+    // Remove a job a new delivery cannot change, as delivered.
+    decisions.Drop ->
+      settle(config, received, Remove, nothing_more, fn() {
+        report(config, job, reason, 0, started, telemetry.job_dropped())
+      })
+    decisions.Backoff -> count(config, received, reason, started)
   }
 }
 
-/// Remove a job a new delivery cannot change, as delivered.
-fn drop(config: Config(tx), job: Job, reason: String, started: Int) -> Bool {
-  let dropped =
-    run(config, fn(tx) { take(config, tx, job) |> result.map(acted_or_gone) })
-  case dropped {
-    Ok(Gone) -> True
-    Ok(_) -> {
-      report(config, job, reason, 0, started, telemetry.job_dropped())
-      True
-    }
-    Error(_) -> False
-  }
-}
-
-fn set_aside_now(config: Config(tx), job: Job, reason: String) -> Bool {
-  set_aside_with(config, job, reason, fn(_) { Ok(Nil) })
-}
-
-/// Set a job aside, and do `also` in the same transaction. Neither happens
-/// to a job another delivery already took.
-fn set_aside_with(
+/// Count a failed attempt, or set the job aside when it is the last one
+/// `Config.attempts` allows.
+fn count(
   config: Config(tx),
-  job: Job,
+  received: Received(Job),
   reason: String,
-  also: fn(tx) -> Result(Nil, Fault),
+  started: Int,
 ) -> Bool {
-  let backlog = config.backlog
-  let started = monotonic_us()
+  let job = received.job
+  let attempts = received.attempts + 1
+  let #(next, also, event) = case attempts >= config.attempts {
+    True -> #(
+      Keep(counted: True, reason:),
+      abandon_set_aside(config, _, job, reason),
+      telemetry.job_set_aside(),
+    )
+    False -> #(Failed, nothing_more, telemetry.job_failed())
+  }
+  settle(config, received, next, also, fn() {
+    report(config, job, reason, attempts, started, event)
+  })
+}
+
+fn nothing_more(_tx: tx) -> Result(Nil, Fault) {
+  Ok(Nil)
+}
+
+/// Move a job, do `also` in the same transaction, and report it once
+/// committed. None of it happens to a job another delivery moved. `True`
+/// when the backlog moved.
+fn settle(
+  config: Config(tx),
+  received: Received(Job),
+  next: backlog.Next,
+  also: fn(tx) -> Result(Nil, Fault),
+  emit: fn() -> Nil,
+) -> Bool {
   let done =
     run(config, fn(tx) {
-      use found <- result.try(
-        backlog.set_aside(tx, job, reason) |> result.map_error(store_fault),
-      )
-      case found {
-        True -> also(tx) |> result.replace(Acted(None))
-        False -> Ok(Gone)
-      }
+      use <- moving(config, tx, received, next)
+      also(tx) |> result.replace(Acted(None))
     })
   case done {
     Ok(Gone) -> True
-    Ok(_) -> {
-      report(config, job, reason, 0, started, telemetry.job_set_aside())
+    Ok(Acted(_)) -> {
+      emit()
       True
     }
     Error(_) -> False
   }
+}
+
+fn set_aside_now(
+  config: Config(tx),
+  received: Received(Job),
+  reason: String,
+) -> Bool {
+  set_aside_with(config, received, reason, nothing_more)
+}
+
+fn set_aside_with(
+  config: Config(tx),
+  received: Received(Job),
+  reason: String,
+  also: fn(tx) -> Result(Nil, Fault),
+) -> Bool {
+  let started = monotonic_us()
+  settle(config, received, Keep(counted: False, reason:), also, fn() {
+    report(config, received.job, reason, 0, started, telemetry.job_set_aside())
+  })
 }
 
 /// A trigger set aside ends its key's open expectation: abandoned, in the

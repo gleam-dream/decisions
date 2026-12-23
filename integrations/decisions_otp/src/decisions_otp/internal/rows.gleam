@@ -73,15 +73,17 @@ pub type Row {
   /// `aside`: the occurrence was set aside, which nothing undoes.
   HeadRow(head: Head, last: Int, released: Bool, aside: Bool)
   /// `not_before`: milliseconds before which a failed one is not due.
-  WakeRow(attempts: Int, not_before: Int)
-  NoticeRow(notice: Notice, attempts: Int)
+  /// `version`: a number no other write of a job has.
+  WakeRow(attempts: Int, not_before: Int, version: Int)
+  NoticeRow(notice: Notice)
   /// `not_before`: milliseconds before which a failed one is not due.
-  PendingRow(not_before: Int)
+  PendingRow(attempts: Int, not_before: Int, version: Int)
   TriggerRow(
     key: decisions.Key,
     payload: String,
     attempts: Int,
     not_before: Int,
+    version: Int,
   )
   AsideRow(job: AsideJob, reason: String, attempts: Int, at: Int)
   AppRow(value: String)

@@ -1,0 +1,22 @@
+Rule: A move writes the job of the store. Here the in-memory store takes a trigger's key from the caller.
+Runs: otp
+Fails: a_move_writes_the_stored_job_test
+
+diff --git a/integrations/decisions_otp/src/decisions_otp/store.gleam b/integrations/decisions_otp/src/decisions_otp/store.gleam
+index 116cdb0..b1185e5 100644
+--- a/integrations/decisions_otp/src/decisions_otp/store.gleam
++++ b/integrations/decisions_otp/src/decisions_otp/store.gleam
+@@ -1724,10 +1724,10 @@ fn find(
+     // A wake-up's key is all there is to it.
+     Ok(WakeRow(attempts:, version:, ..)) ->
+       Some(Found(job:, attempts:, version:))
+-    Ok(TriggerRow(key: about, payload:, attempts:, version:, ..)) ->
++    Ok(TriggerRow(payload:, attempts:, version:, ..)) ->
+       case job {
+-        TriggerJob(Submitted(id:, ..)) -> {
+-          let job = TriggerJob(Submitted(id:, key: about, payload:))
++        TriggerJob(submitted) -> {
++          let job = TriggerJob(Submitted(..submitted, payload:))
+           Some(Found(job:, attempts:, version:))
+         }
+         _ -> None
