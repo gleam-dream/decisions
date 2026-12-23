@@ -155,7 +155,7 @@ pub fn assess_needs_a_settled_occurrence_test() {
   }
   let waiting = propose(db, d, "a", Rules("echo", "1"))
   assert assess(waiting.id) == Error(decisions.NotSettled)
-  assert decisions.disposition(decisions.NotSettled) == decisions.Final
+  assert decisions.disposition(decisions.NotSettled) == decisions.Drop
   let rejected = propose(db, d, "b", Rules("echo", "1"))
   let assert Ok(_) = decide(db, d, rejected.id, Reject(Reason("no", None)))
   assert assess(rejected.id) == Ok(Nil)

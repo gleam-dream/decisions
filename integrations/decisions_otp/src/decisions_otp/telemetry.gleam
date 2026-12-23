@@ -286,7 +286,7 @@ pub fn job_failed() -> Event(Took, JobMetadata) {
 }
 
 /// `[decisions, job, dropped]`: a delivery was refused for a reason a
-/// new delivery cannot change (`decisions.disposition` is `Final`), such
+/// new delivery cannot change (`decisions.handling` is `Drop`), such
 /// as an occurrence that has moved on, and the job was removed as done.
 pub fn job_dropped() -> Event(Took, JobMetadata) {
   sinal.event(["decisions", "job", "dropped"], took(), job_fields())
