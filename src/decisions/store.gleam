@@ -332,8 +332,9 @@ pub type Port(tx) {
     /// supersession; the PostgreSQL adapter does.
     waiting: fn(tx, String, Subject) -> Result(List(String), StoreError),
     /// Replace every pending wake-up of a point's occurrence with one at
-    /// each of these times. An empty list cancels them all. A wake-up the
-    /// store already delivered is not affected.
+    /// each of these times. An empty list cancels them all. One whose time
+    /// stays is left as it is, with its failures and its backoff. A wake-up
+    /// the store already delivered is not affected.
     schedule: fn(tx, String, Key, List(Timestamp)) -> Result(Nil, StoreError),
     /// Admit a durable notice that a point's occurrence settled. The desk
     /// calls it once per occurrence.

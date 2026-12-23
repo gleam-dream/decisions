@@ -844,14 +844,12 @@ fn schedule(
   use store, open <- within(tx)
   use Nil <- result.try(take(store, open, OccurrenceLock(occurrence)))
   // Under the occurrence's lock: no other commit touches these rows.
-  rows.scan(store.tables.rows, open.buffer, WakeKey(#(point, occurrence), 0))
+  let job = #(point, occurrence)
+  let wanted = list.map(at, fn(at) { WakeKey(job, wire.milliseconds(at)) })
+  rows.scan(store.tables.rows, open.buffer, WakeKey(job, 0))
+  |> list.filter(fn(pair) { !list.contains(wanted, pair.0) })
   |> list.each(fn(pair) { drop_wake(store, open, pair.0) })
-  at
-  |> list.map(wire.milliseconds)
-  |> list.unique
-  |> list.each(fn(ms) {
-    put_wake(store, open, WakeKey(#(point, occurrence), ms), WakeRow(0, 0))
-  })
+  list.each(wanted, new_wake(store, open, _))
   Ok(Nil)
 }
 
@@ -1534,7 +1532,7 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
     add_wake: fn(tx, wake: Wake) {
       use store, open <- within(tx)
       use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
-      put_wake(store, open, wake_key(wake), WakeRow(0, 0))
+      new_wake(store, open, wake_key(wake))
       Ok(Nil)
     },
     undelivered: fn(limit) {
@@ -1660,6 +1658,15 @@ fn put_wake(store: Store, open: Open, key: Key, row: Row) -> Nil {
   case wake_at_key(key, row) {
     Ok(index) -> rows.put(open.buffer, index, IndexRow)
     Error(Nil) -> Nil
+  }
+}
+
+/// Write a wake-up, unless it is there: then it stays as it is, with its
+/// failures and its backoff.
+fn new_wake(store: Store, open: Open, key: Key) -> Nil {
+  case rows.read(store.tables.rows, open.buffer, key) {
+    Ok(_) -> Nil
+    Error(Nil) -> put_wake(store, open, key, WakeRow(0, 0))
   }
 }
 
