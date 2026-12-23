@@ -8,17 +8,20 @@ import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{type Option, None, Some}
 
-/// A nullable column of JSON text, decoded with `inner`.
-pub fn json(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
-  use text <- decode.then(decode.optional(decode.string))
-  case text {
-    None -> decode.success(None)
-    Some(text) ->
-      case json.parse(text, inner) {
-        Ok(value) -> decode.success(Some(value))
-        Error(_) -> decode.failure(None, "a JSON column")
-      }
+/// A column of JSON text, decoded with `inner`; `zero` stands in for a
+/// value that does not decode.
+pub fn json(inner: decode.Decoder(a), zero zero: a) -> decode.Decoder(a) {
+  use text <- decode.then(decode.string)
+  case json.parse(text, inner) {
+    Ok(value) -> decode.success(value)
+    Error(_) -> decode.failure(zero, "a JSON column")
   }
+}
+
+/// A nullable column of JSON text, decoded with `inner`.
+fn nullable_json(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
+  decode.optional(json(decode.map(inner, Some), zero: None))
+  |> decode.map(option.flatten)
 }
 
 fn refused() -> decode.Decoder(Option(store.Failures)) {
@@ -33,7 +36,7 @@ pub fn failures(
   last last: Int,
 ) -> decode.Decoder(Option(store.Failures)) {
   use count <- decode.field(attempts, decode.int)
-  use cause <- decode.field(last, json(model.cause_decoder()))
+  use cause <- decode.field(last, nullable_json(model.cause_decoder()))
   case count, cause {
     0, None -> decode.success(None)
     count, Some(last) ->
@@ -53,7 +56,7 @@ pub fn status(
   ended ended: Int,
 ) -> decode.Decoder(store.Status) {
   use name <- decode.field(name, decode.string)
-  use ended <- decode.field(ended, json(ending.decoder()))
+  use ended <- decode.field(ended, nullable_json(ending.decoder()))
   case store.status_of(name, ended:) {
     Ok(status) -> decode.success(status)
     Error(Nil) -> decode.failure(store.Pending, "a head status with its ending")

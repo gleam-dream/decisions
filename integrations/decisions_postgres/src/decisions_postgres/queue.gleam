@@ -31,7 +31,6 @@ import decisions_postgres/internal/columns
 import decisions_postgres/internal/sql
 import gleam/dynamic/decode
 import gleam/int
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -145,7 +144,7 @@ fn page_of(
   }
   query
   |> pog.returning({
-    use occurrence <- decode.field(0, key_column())
+    use occurrence <- decode.field(0, key.decoder())
     use point <- decode.field(1, decode.string)
     use due <- decode.field(2, decode.optional(sql.time()))
     use arrived <- decode.field(3, sql.time())
@@ -211,13 +210,10 @@ pub fn about(
   subject: Subject,
   limit limit: Int,
 ) -> Result(List(Summary), pog.QueryError) {
-  pog.query(
-    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due),
-            ended
+  pog.query("SELECT " <> summary_columns <> "
      FROM decisions_occurrences
      WHERE subject_kind = $1 AND subject_id = $2
-     ORDER BY arrived DESC, id DESC LIMIT $3",
-  )
+     ORDER BY arrived DESC, id DESC LIMIT $3")
   |> pog.parameter(pog.text(subject.kind))
   |> pog.parameter(pog.text(subject.id))
   |> pog.parameter(pog.int(limit))
@@ -242,7 +238,7 @@ pub fn review_queue(
   )
   |> pog.parameter(pog.text(point))
   |> pog.parameter(pog.int(limit))
-  |> pog.returning(decode.at([0], key_column()))
+  |> pog.returning(decode.at([0], key.decoder()))
   |> rows(db)
 }
 
@@ -255,12 +251,9 @@ pub fn review_queue_all(
   db: Pool,
   limit limit: Int,
 ) -> Result(List(Summary), pog.QueryError) {
-  pog.query(
-    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due),
-            ended
+  pog.query("SELECT " <> summary_columns <> "
      FROM decisions_occurrences WHERE review_pending
-     ORDER BY arrived, id LIMIT $1",
-  )
+     ORDER BY arrived, id LIMIT $1")
   |> pog.parameter(pog.int(limit))
   |> pog.returning(summary_decoder())
   |> rows(db)
@@ -284,13 +277,10 @@ pub fn occurrences_of(
   limit limit: Int,
   after after: Option(Key),
 ) -> Result(List(Summary), pog.QueryError) {
-  pog.query(
-    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due),
-            ended
+  pog.query("SELECT " <> summary_columns <> "
      FROM decisions_occurrences
      WHERE point = $1 AND (point, id) > ($1, $2::text COLLATE \"C\")
-     ORDER BY point, id LIMIT $3",
-  )
+     ORDER BY point, id LIMIT $3")
   |> pog.parameter(pog.text(point))
   |> pog.parameter(pog.text(
     option.map(after, key.to_string) |> option.unwrap(""),
@@ -322,16 +312,13 @@ pub fn pending(
     None -> #(True, timestamp.unix_epoch, "")
     Some(last) -> #(False, last.arrived, key.to_string(last.occurrence))
   }
-  pog.query(
-    "SELECT id, point, status, decisions_ms(arrived), decisions_ms(due),
-            ended
+  pog.query("SELECT " <> summary_columns <> "
      FROM decisions_occurrences
      WHERE point = $1 AND status = 'pending'
        AND (arrived, id) > (
          CASE WHEN $2 THEN '-infinity'::timestamptz ELSE decisions_at($3) END,
          CASE WHEN $2 THEN '' ELSE $4::text END COLLATE \"C\")
-     ORDER BY arrived, id LIMIT $5",
-  )
+     ORDER BY arrived, id LIMIT $5")
   |> pog.parameter(pog.text(point))
   |> pog.parameter(pog.bool(start))
   |> pog.parameter(sql.at(arrived))
@@ -391,12 +378,12 @@ pub fn expectations(
   |> pog.parameter(pog.text(id))
   |> pog.parameter(pog.int(limit))
   |> pog.returning({
-    use key <- decode.field(0, key_column())
+    use key <- decode.field(0, key.decoder())
     use kind <- decode.field(1, decode.string)
     use subject_id <- decode.field(2, decode.string)
     use trigger <- decode.field(
       3,
-      json_text(wire.trigger_decoder(), Trigger("", "")),
+      columns.json(wire.trigger_decoder(), zero: Trigger("", "")),
     )
     use recommend_by <- decode.field(4, sql.time())
     use failures <- decode.then(columns.failures(attempts: 5, last: 6))
@@ -409,23 +396,6 @@ pub fn expectations(
     ))
   })
   |> rows(db)
-}
-
-/// A column holding a record's id, read once as a key: only a key was
-/// written there, so text that is not one is a corrupt record, and the
-/// read fails with it.
-fn key_column() -> decode.Decoder(Key) {
-  key.decoder()
-}
-
-/// A column of JSON text, decoded with `inner`; `zero` stands in for a
-/// value that does not decode.
-fn json_text(inner: decode.Decoder(a), zero: a) -> decode.Decoder(a) {
-  use text <- decode.then(decode.string)
-  case json.parse(text, inner) {
-    Ok(value) -> decode.success(value)
-    Error(_) -> decode.failure(zero, "a JSON column")
-  }
 }
 
 /// An occurrence that settled, and when its settlement was recorded.
@@ -498,7 +468,7 @@ pub fn settled_since(
   |> pog.parameter(sql.at(since))
   |> pog.parameter(pog.int(limit))
   |> pog.returning({
-    use occurrence <- decode.field(0, key_column())
+    use occurrence <- decode.field(0, key.decoder())
     use point <- decode.field(1, decode.string)
     use status <- decode.then(columns.status(name: 2, ended: 6))
     use at <- decode.field(3, sql.time())
@@ -515,9 +485,14 @@ pub fn settled_since(
   |> rows(db)
 }
 
-/// A summary from `id, point, status, arrived, due, ended`.
+/// The columns `summary_decoder` reads, in its order.
+const summary_columns =
+  "id, point, status, decisions_ms(arrived), decisions_ms(due),
+            ended"
+
+/// A summary from the `summary_columns`.
 fn summary_decoder() -> decode.Decoder(Summary) {
-  use occurrence <- decode.field(0, key_column())
+  use occurrence <- decode.field(0, key.decoder())
   use point <- decode.field(1, decode.string)
   use status <- decode.then(columns.status(name: 2, ended: 5))
   use arrived <- decode.field(3, sql.time())
@@ -540,7 +515,7 @@ pub fn positions(
   )
   |> pog.parameter(pog.array(pog.text, list.map(ids, key.to_string)))
   |> pog.returning({
-    use id <- decode.field(0, key_column())
+    use id <- decode.field(0, key.decoder())
     use seq <- decode.field(1, decode.int)
     decode.success(#(id, seq))
   })
@@ -569,7 +544,7 @@ pub fn set_aside(
   )
   |> pog.parameter(pog.int(limit))
   |> pog.returning({
-    use occurrence <- decode.field(0, key_column())
+    use occurrence <- decode.field(0, key.decoder())
     use point <- decode.field(1, decode.string)
     use reason <- decode.field(2, decode.string)
     use at <- decode.field(3, sql.time())

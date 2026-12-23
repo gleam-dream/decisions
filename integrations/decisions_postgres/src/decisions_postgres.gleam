@@ -414,12 +414,12 @@ fn append(
   // The id is a key, so never longer than a key may be.
   case
     bit_array.byte_size(bit_array.from_string(head.point)) > key.max_bytes,
-    begins_untriggered(entries)
+    first_trigger(entries)
   {
     True, _ -> Error(too_long("the point name", head.point))
-    _, True ->
+    False, Error(Nil) ->
       Error(store.Conflict("the record's first entry holds no trigger"))
-    False, False ->
+    False, Ok(trigger) ->
       // With no entries the head is still replaced, as the port says.
       pog.query(
         "SELECT decisions_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
@@ -452,10 +452,7 @@ fn append(
         },
         head.failures,
       ))
-      |> pog.parameter(pog.nullable(
-        pog.text,
-        first_trigger(entries) |> option.from_result,
-      ))
+      |> pog.parameter(pog.nullable(pog.text, trigger))
       |> sql.run(tx)
       |> result.replace(Nil)
   }
@@ -468,9 +465,9 @@ fn append(
 /// JSON text it keeps whatever the trigger holds. The event is parsed as
 /// an exact value and only its `trigger` member is decoded, so an output
 /// `gleam/json` refuses (a number past a float's range, `1e400`) does not
-/// hide it. `Error(Nil)` when the entries do not begin the record, or the
-/// first holds no trigger.
-fn first_trigger(entries: List(Stored)) -> Result(String, Nil) {
+/// hide it. `Ok(None)` when the entries do not begin the record;
+/// `Error(Nil)` when they do and the first holds no trigger.
+fn first_trigger(entries: List(Stored)) -> Result(Option(String), Nil) {
   case entries {
     [Stored(seq: 1, event:, ..), ..] ->
       value.parse(event, value.unlimited())
@@ -485,20 +482,12 @@ fn first_trigger(entries: List(Stored)) -> Result(String, Nil) {
         json.parse(value.to_string(trigger), wire.trigger_decoder())
         |> result.replace_error(Nil)
       })
-      |> result.map(fn(trigger) { json.to_string(wire.trigger(trigger)) })
-    _ -> Error(Nil)
+      |> result.map(fn(trigger) { Some(json.to_string(wire.trigger(trigger))) })
+    _ -> Ok(None)
   }
 }
 
-/// Whether `entries` begin a record with an entry that holds no trigger.
-fn begins_untriggered(entries: List(Stored)) -> Bool {
-  case entries {
-    [Stored(seq: 1, ..), ..] -> first_trigger(entries) == Error(Nil)
-    _ -> False
-  }
-}
-
-/// The columns `head_decoder_from` reads, in its order.
+/// The columns `head_decoder` reads, in its order.
 const head_columns =
   "point, subject_kind, subject_id, status, awaiting,
                 decisions_ms(due), decisions_ms(arrived), approved,
@@ -753,23 +742,19 @@ pub fn inspection() -> Inspection(Tx) {
   )
 }
 
+/// A head from the `head_columns`.
 fn head_decoder() -> decode.Decoder(Head) {
-  head_decoder_from(0)
-}
-
-/// A head from the `head_columns`, starting at column `at`.
-fn head_decoder_from(at: Int) -> decode.Decoder(Head) {
-  use point <- decode.field(at, decode.string)
-  use kind <- decode.field(at + 1, decode.string)
-  use id <- decode.field(at + 2, decode.string)
-  use awaiting <- decode.field(at + 4, decode.list(decode.string))
-  use due <- decode.field(at + 5, decode.optional(sql.time()))
-  use arrived <- decode.field(at + 6, sql.time())
-  use approved <- decode.field(at + 7, decode.list(decode.string))
-  use may_not_decide <- decode.field(at + 8, decode.list(decode.string))
-  use review_pending <- decode.field(at + 9, decode.bool)
-  use status <- decode.then(columns.status(name: at + 3, ended: at + 10))
-  use failures <- decode.then(columns.failures(attempts: at + 11, last: at + 12))
+  use point <- decode.field(0, decode.string)
+  use kind <- decode.field(1, decode.string)
+  use id <- decode.field(2, decode.string)
+  use awaiting <- decode.field(4, decode.list(decode.string))
+  use due <- decode.field(5, decode.optional(sql.time()))
+  use arrived <- decode.field(6, sql.time())
+  use approved <- decode.field(7, decode.list(decode.string))
+  use may_not_decide <- decode.field(8, decode.list(decode.string))
+  use review_pending <- decode.field(9, decode.bool)
+  use status <- decode.then(columns.status(name: 3, ended: 10))
+  use failures <- decode.then(columns.failures(attempts: 11, last: 12))
   decode.success(Head(
     point:,
     subject: Subject(kind:, id:),
@@ -911,24 +896,17 @@ pub fn transaction(
   db: Pool,
   body: fn(Tx) -> Result(a, Refusal),
 ) -> Result(a, Failure) {
-  in_transaction(db, body) |> result.map_error(failure_of)
+  refusing(db, body) |> result.map_error(failure_of)
 }
 
-fn failure_of(error: pog.TransactionError(Refusal)) -> Failure {
-  case error {
-    pog.TransactionRolledBack(decisions.StoreFailed(store.Conflict(detail:))) ->
-      Conflict(detail:)
-    pog.TransactionRolledBack(decisions.StoreFailed(store.Contended(detail:))) ->
-      Contended(detail:)
-    pog.TransactionRolledBack(decisions.StoreFailed(store.Unavailable(detail:))) ->
-      Unavailable(detail:)
-    pog.TransactionRolledBack(refusal) -> Refused(refusal:)
-    pog.TransactionQueryError(error) ->
-      case sql.store_error(error) {
-        store.Conflict(detail:) -> Conflict(detail:)
-        store.Contended(detail:) -> Contended(detail:)
-        store.Unavailable(detail:) -> Unavailable(detail:)
-      }
+/// A store failure by its kind, whichever statement met it; any other
+/// refusal as it is.
+fn failure_of(refusal: Refusal) -> Failure {
+  case refusal {
+    decisions.StoreFailed(store.Conflict(detail:)) -> Conflict(detail:)
+    decisions.StoreFailed(store.Contended(detail:)) -> Contended(detail:)
+    decisions.StoreFailed(store.Unavailable(detail:)) -> Unavailable(detail:)
+    _ -> Refused(refusal:)
   }
 }
 
@@ -987,9 +965,11 @@ pub fn transaction_with(
     Ok(value) -> Ok(value)
     Error(pog.TransactionRolledBack(Own(error:))) -> Error(OwnFailed(error:))
     Error(pog.TransactionRolledBack(Desk(refusal:))) ->
-      Error(LibraryFailed(failure_of(pog.TransactionRolledBack(refusal))))
+      Error(LibraryFailed(failure_of(refusal)))
     Error(pog.TransactionQueryError(error)) ->
-      Error(LibraryFailed(failure_of(pog.TransactionQueryError(error))))
+      Error(
+        LibraryFailed(failure_of(decisions.StoreFailed(sql.store_error(error)))),
+      )
   }
 }
 
@@ -1055,17 +1035,15 @@ pub fn decide_with(
   desk: Desk(o, k, Tx),
   give: fn(Tx) -> Result(Occurrence(o), Refusal),
 ) -> Result(Occurrence(o), Failure) {
-  case in_transaction(db, give) {
+  case refusing(db, give) {
     Ok(decided) -> Ok(decided)
-    Error(pog.TransactionRolledBack(
-      decisions.ToolRefused(rollback:, ..) as refusal,
-    )) ->
+    Error(decisions.ToolRefused(rollback:, ..) as refusal) ->
       case transaction(db, decisions.record_refusal(desk, _, rollback)) {
         Ok(_) -> Error(Refused(refusal:))
         Error(failure) ->
           Error(RefusedUnrecorded(refusal:, detail: describe(failure)))
       }
-    Error(error) -> Error(failure_of(error))
+    Error(refusal) -> Error(failure_of(refusal))
   }
 }
 
@@ -1240,14 +1218,17 @@ fn wake_definition(
 }
 
 /// A handler for a definition that only submits jobs.
-fn never_runs(
+@internal
+pub fn never_runs(
   _context: worker.Context,
   _input: input,
 ) -> worker.Response(String, String) {
   worker.Failed("this definition only submits jobs")
 }
 
-fn text_codec() -> worker.Codec(String) {
+/// The codec of a job's output and error, which are text.
+@internal
+pub fn text_codec() -> worker.Codec(String) {
   worker.codec(worker.infallible(json.string), decode.string)
 }
 

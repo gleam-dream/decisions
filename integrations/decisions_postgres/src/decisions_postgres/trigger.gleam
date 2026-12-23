@@ -295,7 +295,7 @@ pub fn submit(
       Error(TriesAboveSnoozeLimit(tries:, limit:)),
     )
     grind_job.new(
-      definition(triggers, desk, never_runs),
+      definition(triggers, desk, decisions_postgres.never_runs),
       Submitted(key:, payload: job.payload),
     )
     |> grind_job.with_queue(triggers.queue)
@@ -478,11 +478,11 @@ fn definition(
         decode.success(Submitted(key:, payload:))
       },
     ),
-    output: text_codec(),
+    output: decisions_postgres.text_codec(),
     handle:,
   )
   |> worker.with_queue(triggers.queue)
-  |> worker.with_error_codec(text_codec())
+  |> worker.with_error_codec(decisions_postgres.text_codec())
   |> worker.with_abandonment(worker.ReplayAfterLeaseExpiry(
     triggers.lease_replays,
   ))
@@ -501,17 +501,6 @@ fn key_decoder() -> decode.Decoder(Key) {
       decode.failure(zero, "Key")
     }
   }
-}
-
-fn text_codec() -> worker.Codec(String) {
-  worker.codec(worker.infallible(json.string), decode.string)
-}
-
-fn never_runs(
-  _context: worker.Context,
-  _input: Submitted,
-) -> worker.Response(String, String) {
-  worker.Failed("this definition only submits jobs")
 }
 
 fn deliver(
