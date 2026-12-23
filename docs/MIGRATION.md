@@ -110,6 +110,11 @@ set_aside: fn(tx, job, reason) {
 
 # After decisions 0.8.0
 
+- `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
+  each ending it covers: released, rejected, withdrawn and expired. It names
+  the one a store cannot reach. Before, any three statuses were enough, so a
+  store that could never release passed, and a sound store failed by chance.
+
 - `decisions_postgres.transaction`, `transaction_with`, `refusing`, `decide`
   and `decide_with` answer `Contended` when a statement in the body failed
   and the body returned `Ok` all the same. PostgreSQL rolls such a
