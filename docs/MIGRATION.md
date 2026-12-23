@@ -110,6 +110,12 @@ set_aside: fn(tx, job, reason) {
 
 # After decisions 0.8.0
 
+- `decisions_postgres` delivers and counts a wake-up once when two deliveries
+  of it meet, or when a verb cancels it while a delivery waits for the
+  occurrence. The later one now finds nothing pending. Before, it ran the
+  waker again, which released nothing twice, but it was counted by
+  `deliver_due` and reported by the `wake_delivered` telemetry.
+
 - `decisions_postgres.decide_with` keeps a verdict the policy denies
   (`PolicyDenies`) on the record, as it keeps one the gated tool refused.
   Before, the attempt was lost and nobody was told. Two things are new to a

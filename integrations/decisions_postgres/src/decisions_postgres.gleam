@@ -383,14 +383,7 @@ fn load(
   tx: pog.Connection,
   id: String,
 ) -> Result(List(Stored), StoreError) {
-  pog.query("SELECT seq, at_ms, kind, event FROM decisions_load($1, $2)")
-  |> pog.parameter(pog.text(id))
-  |> pog.parameter(pog.nullable(
-    fn(timeout) {
-      pog.text(int.to_string(store.lock_timeout_milliseconds(timeout)) <> "ms")
-    },
-    store.lock_timeout,
-  ))
+  loading(store, "SELECT seq, at_ms, kind, event FROM", id)
   |> pog.returning({
     use seq <- decode.field(0, decode.int)
     use at <- decode.field(1, sql.time())
@@ -399,6 +392,30 @@ fn load(
     decode.success(Stored(seq:, at:, kind:, event:))
   })
   |> sql.run(tx)
+}
+
+/// Take the occurrence's lock as `load` does, without its entries. Verbs
+/// and deliveries remove a wake-up's row only under this lock, and take it
+/// before the row, so a delivery must take it before it reads the row.
+fn lock_occurrence(
+  store: Store,
+  tx: pog.Connection,
+  id: String,
+) -> Result(Nil, StoreError) {
+  loading(store, "SELECT count(*) FROM", id)
+  |> sql.run(tx)
+  |> result.replace(Nil)
+}
+
+fn loading(store: Store, select: String, id: String) -> pog.Query(Nil) {
+  pog.query(select <> " decisions_load($1, $2)")
+  |> pog.parameter(pog.text(id))
+  |> pog.parameter(pog.nullable(
+    fn(timeout) {
+      pog.text(int.to_string(store.lock_timeout_milliseconds(timeout)) <> "ms")
+    },
+    store.lock_timeout,
+  ))
 }
 
 fn append(
@@ -1119,8 +1136,9 @@ pub type Waker =
 ///
 /// One delivery is one transaction on the runtime's pool:
 ///
-/// 1. When the wake-up's row is no longer pending (it was cancelled,
-///    replaced, delivered or set aside), nothing happens.
+/// 1. It takes the occurrence's lock, as every verb does. When the
+///    wake-up's row is then no longer pending (it was cancelled, replaced,
+///    delivered or set aside), nothing happens.
 /// 2. Otherwise the point's waker runs. When it is done (`None`), the row
 ///    is removed in the same transaction. When it answers `Some(until)`,
 ///    the wake-up came early; the row stays and the job is delivered again
@@ -1324,6 +1342,10 @@ fn deliver_one(
     Ok(waker), Ok(occurrence) -> {
       let outcome =
         pog.transaction(db, fn(tx) {
+          use Nil <- result.try(
+            lock_occurrence(store, tx, input.occurrence)
+            |> result.map_error(WakeStore),
+          )
           use pending <- result.try(
             pog.query(
               "SELECT decisions_ms(at) FROM decisions_wakes
