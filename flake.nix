@@ -25,10 +25,6 @@
         treefmtEval = treefmt-nix.lib.evalModule pkgs {
           projectRootFile = "flake.nix";
           settings.global.excludes = [
-            "**/*.pdf"
-            ".render/**"
-            "**/.render/**"
-            "**/build/**"
             # Compiler-negative fixtures are deliberately invalid Gleam.
             "fixtures/**"
           ];
