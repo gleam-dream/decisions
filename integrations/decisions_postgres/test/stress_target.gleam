@@ -40,17 +40,6 @@ import gleam/time/timestamp.{type Timestamp}
 import kit
 import pog
 
-type Offset
-
-@external(erlang, "kit_ffi", "offset_new")
-fn offset_new() -> Offset
-
-@external(erlang, "kit_ffi", "offset_get")
-fn offset_get(offset: Offset) -> Int
-
-@external(erlang, "kit_ffi", "offset_add")
-fn offset_add(offset: Offset, ms: Int) -> Nil
-
 type Claims
 
 @external(erlang, "kit_ffi", "claims_new")
@@ -67,14 +56,14 @@ fn unclaim(claims: Claims, id: Int) -> Nil
 /// backlog).
 pub fn fresh() -> Result(Target(decisions_postgres.Tx), String) {
   let schema = "stress_" <> int.to_string(kit.unique())
-  let offset = offset_new()
+  let offset = kit.offset_new()
   let claims = claims_new()
   over(schema, offset, claims)
 }
 
 fn over(
   schema: String,
-  offset: Offset,
+  offset: kit.Offset,
   claims: Claims,
 ) -> Result(Target(decisions_postgres.Tx), String) {
   let #(name, store) = kit.store()
@@ -95,7 +84,10 @@ fn over(
   let base = decisions_postgres.port(store)
   let clock = fn(tx) {
     base.now(tx)
-    |> result.map(timestamp.add(_, duration.milliseconds(offset_get(offset))))
+    |> result.map(timestamp.add(
+      _,
+      duration.milliseconds(kit.offset_get(offset)),
+    ))
   }
   let port = store.Port(..base, now: clock)
   Ok(
@@ -103,7 +95,7 @@ fn over(
       adapter: conformance.Adapter(
         port:,
         inspect: decisions_postgres.inspection(),
-        transaction: fn(body) { in_transaction(env, body) },
+        transaction: fn(body) { kit.own_as_text(env, body) },
         cleanup: fn() { kit.stop(env) },
       ),
       backlog: backlog(
@@ -141,7 +133,7 @@ fn over(
         |> result.map_error(string.inspect)
       },
       advance: fn(by: Duration) {
-        offset_add(offset, duration.to_milliseconds(by))
+        kit.offset_add(offset, duration.to_milliseconds(by))
       },
       poison: fn(id) { poison(db, decisions.key_to_string(id)) },
       restart: fn() {
@@ -184,20 +176,6 @@ fn poison(db: pog.Connection, id: String) -> Result(Nil, String) {
   |> result.map_error(string.inspect)
 }
 
-/// Run `body` in a transaction on the target's pool, with its error kept
-/// as text.
-fn in_transaction(
-  env: kit.Env,
-  body: fn(decisions_postgres.Tx) -> Result(a, String),
-) -> Result(a, String) {
-  case kit.own(env, body) {
-    Ok(value) -> Ok(value)
-    Error(decisions_postgres.OwnFailed(reason)) -> Error(reason)
-    Error(decisions_postgres.LibraryFailed(failure)) ->
-      Error(decisions_postgres.describe(failure))
-  }
-}
-
 fn backlog(
   env: kit.Env,
   now: fn() -> Timestamp,
@@ -205,7 +183,7 @@ fn backlog(
 ) -> Backlog(decisions_postgres.Tx) {
   let db = env.db
   Backlog(
-    transaction: fn(body) { in_transaction(env, body) },
+    transaction: fn(body) { kit.own_as_text(env, body) },
     now:,
     due: fn(at, limit) {
       pog.query(

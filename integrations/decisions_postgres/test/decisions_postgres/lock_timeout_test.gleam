@@ -14,35 +14,6 @@ import gleam/string
 import kit
 import pog
 
-/// Hold `id`'s row lock for `seconds` in one statement on the pool (a
-/// `pog.transaction` would itself lose its connection after 5 s), and
-/// return once the holder is seen sleeping with the lock.
-fn hold(env: kit.Env, id: String, seconds: Int) -> Nil {
-  let tag = kit.tag("hold")
-  process.spawn_unlinked(fn() {
-    let _ =
-      pog.query("SELECT pg_sleep($2)::text /* " <> tag <> " */ FROM (
-           SELECT 1 FROM decisions_occurrences WHERE id = $1 FOR UPDATE) AS l")
-      |> pog.parameter(pog.text(id))
-      |> pog.parameter(pog.int(seconds))
-      |> pog.timeout({ seconds + 5 } * 1000)
-      |> pog.execute(env.db)
-    Nil
-  })
-  let assert True =
-    kit.eventually(5000, fn() {
-      kit.scalar(
-        env.db,
-        "SELECT count(*) FROM pg_stat_activity
-         WHERE wait_event = 'PgSleep' AND query LIKE $1",
-        [pog.text("%" <> tag <> "%")],
-        decode.int,
-      )
-      == 1
-    })
-  Nil
-}
-
 fn read_with(
   env: kit.Env,
   desk: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),
@@ -78,7 +49,7 @@ pub fn a_long_lock_wait_is_contention_by_default_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = made(env, desk, spec)
-  hold(env, id, 6)
+  kit.hold_row(env, "decisions_occurrences", pog.text(id), seconds: 6)
   let assert Error(decisions.StoreFailed(store.Contended(detail))) =
     read_with(env, desk, id, None)
   assert string.contains(detail, "55P03")
@@ -93,7 +64,7 @@ pub fn the_store_option_changes_the_lock_timeout_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = made(env, desk, spec)
-  hold(env, id, 6)
+  kit.hold_row(env, "decisions_occurrences", pog.text(id), seconds: 6)
   let assert Error(decisions.StoreFailed(store.Contended(detail))) =
     read_with(env, desk, id, None)
   assert string.contains(detail, "55P03")
@@ -107,7 +78,7 @@ pub fn without_the_option_the_caller_setting_is_respected_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = made(env, desk, spec)
-  hold(env, id, 2)
+  kit.hold_row(env, "decisions_occurrences", pog.text(id), seconds: 2)
   let assert Error(decisions.StoreFailed(store.Contended(detail))) =
     read_with(env, desk, id, Some("50ms"))
   assert string.contains(detail, "55P03")
@@ -122,7 +93,7 @@ pub fn the_store_timeout_overrides_the_caller_setting_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = made(env, desk, spec)
-  hold(env, id, 2)
+  kit.hold_row(env, "decisions_occurrences", pog.text(id), seconds: 2)
   let outcomes = process.new_subject()
   process.spawn(fn() {
     process.send(outcomes, read_with(env, desk, id, Some("50ms")))
@@ -155,7 +126,7 @@ pub fn the_shortest_timeout_still_bounds_the_wait_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = made(env, desk, spec)
-  hold(env, id, 2)
+  kit.hold_row(env, "decisions_occurrences", pog.text(id), seconds: 2)
   let assert Error(decisions.StoreFailed(store.Contended(detail))) =
     read_with(env, desk, id, None)
   assert string.contains(detail, "55P03")

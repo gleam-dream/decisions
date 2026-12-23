@@ -152,14 +152,7 @@ pub fn a_settlement_reaches_its_follower_once_test() {
   let store = decisions_postgres.following(store, spec.name)
   let desk = kit.desk(store, spec)
   let follower = #(spec.name, fn(tx, id) {
-    pog.query(
-      "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'followed')",
-    )
-    |> pog.parameter(pog.text("follow:" <> spec.name))
-    |> pog.parameter(pog.text(decisions.key_to_string(id)))
-    |> pog.execute(decisions_postgres.connection(tx))
-    |> result.replace(Nil)
-    |> result.map_error(fn(_) { decisions.ApplicationFailed("insert failed") })
+    kit.record_followed(tx, spec.name, id)
   })
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
@@ -209,17 +202,7 @@ pub fn a_follower_that_meets_contention_is_delivered_again_test() {
             decisions.StoreFailed(store.Contended("40P01 deadlock")),
           ),
         )
-      False ->
-        pog.query(
-          "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'followed')",
-        )
-        |> pog.parameter(pog.text("follow:" <> spec.name))
-        |> pog.parameter(pog.text(decisions.key_to_string(id)))
-        |> pog.execute(decisions_postgres.connection(tx))
-        |> result.replace(Nil)
-        |> result.map_error(fn(_) {
-          decisions.ApplicationFailed("insert failed")
-        })
+      False -> kit.record_followed(tx, spec.name, id)
     }
   })
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
@@ -249,14 +232,7 @@ pub fn a_notice_whose_follower_finds_poison_is_set_aside_test() {
   let follower = #(spec.name, fn(_tx, _id) {
     Error(decisions.DeskRefused(decisions.Unreadable("downstream is broken")))
   })
-  let aside = process.new_subject()
-  let watch =
-    sinal.observe(telemetry.set_aside(), fn(_, record) {
-      case record.point == spec.name {
-        True -> process.send(aside, record)
-        False -> Nil
-      }
-    })
+  let #(aside, watch) = kit.watch_aside(spec.name)
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
@@ -289,14 +265,7 @@ pub fn an_application_failure_is_counted_then_set_aside_test() {
   let follower = #(spec.name, fn(_tx, _id) {
     Error(decisions.ApplicationFailed("the mail server refused"))
   })
-  let aside = process.new_subject()
-  let watch =
-    sinal.observe(telemetry.set_aside(), fn(_, record) {
-      case record.point == spec.name {
-        True -> process.send(aside, record)
-        False -> Nil
-      }
-    })
+  let #(aside, watch) = kit.watch_aside(spec.name)
   use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let assert Ok(released) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
@@ -313,15 +282,7 @@ pub fn an_application_failure_is_counted_then_set_aside_test() {
         _ -> False
       }
     })
-  let attempts =
-    kit.scalar(
-      env.db,
-      "SELECT attempt_count FROM \"" <> env.schema <> "\".grind_jobs
-       WHERE worker_id = 'decisions.settlement'",
-      [],
-      decode.int,
-    )
-  assert attempts == 3
+  assert kit.attempts_of(env, "decisions.settlement") == 3
   kit.check(env, [desk])
 }
 
@@ -337,14 +298,7 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
   // can audit every other occurrence: an unreadable one fails its audit.
   let poisoned = kit.Spec(..spec, name: kit.tag("poisoned"))
   let poisoned_desk = kit.desk(store, poisoned)
-  let aside = process.new_subject()
-  let watch =
-    sinal.observe(telemetry.set_aside(), fn(_, record) {
-      case record.point == poisoned.name {
-        True -> process.send(aside, record.kind)
-        False -> Nil
-      }
-    })
+  let #(aside, watch) = kit.watch_aside(poisoned.name)
   use env <- kit.run(
     name,
     store,
@@ -411,15 +365,15 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
       bia,
       Approve,
     ))
-  let kinds = [
+  let records = [
     process.receive(aside, 10_000),
     process.receive(aside, 10_000),
   ]
   let _ = sinal.detach(watch)
   assert list.sort(
-      list.map(kinds, fn(kind) {
-        let assert Ok(kind) = kind
-        telemetry.kind_name(kind)
+      list.map(records, fn(record) {
+        let assert Ok(record) = record
+        telemetry.kind_name(record.kind)
       }),
       string.compare,
     )
@@ -560,14 +514,7 @@ pub fn a_wake_up_that_cannot_consult_is_counted_and_set_aside_test() {
     })
   let making = kit.desk_over(behind, spec)
   let waking = kit.desk(store, spec)
-  let aside = process.new_subject()
-  let watch =
-    sinal.observe(telemetry.set_aside(), fn(_, record) {
-      case record.point == spec.name {
-        True -> process.send(aside, record)
-        False -> Nil
-      }
-    })
+  let #(aside, watch) = kit.watch_aside(spec.name)
   use env <- kit.run(
     name,
     store,
@@ -588,15 +535,7 @@ pub fn a_wake_up_that_cannot_consult_is_counted_and_set_aside_test() {
         _ -> False
       }
     })
-  let attempts =
-    kit.scalar(
-      env.db,
-      "SELECT attempt_count FROM \"" <> env.schema <> "\".grind_jobs
-       WHERE worker_id = 'decisions.wake'",
-      [],
-      decode.int,
-    )
-  assert attempts == 3
+  assert kit.attempts_of(env, "decisions.wake") == 3
 }
 
 /// A tool that answers `Unsure` at the end of a hold: nothing is recorded
@@ -637,15 +576,7 @@ pub fn a_wake_up_that_meets_an_unsure_tool_is_retried_and_releases_once_test() {
       }
     })
   // One counted attempt failed (Unsure), the next released.
-  let attempts =
-    kit.scalar(
-      env.db,
-      "SELECT attempt_count FROM \"" <> env.schema <> "\".grind_jobs
-       WHERE worker_id = 'decisions.wake'",
-      [],
-      decode.int,
-    )
-  assert attempts == 2
+  assert kit.attempts_of(env, "decisions.wake") == 2
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: held.id))
   let assert occurrence.Released(..) = known.status
@@ -662,14 +593,7 @@ pub fn a_notice_held_by_another_delivery_is_not_waited_for_test() {
   let store = decisions_postgres.following(store, spec.name)
   let desk = kit.desk(store, spec)
   let follower = #(spec.name, fn(tx, id) {
-    pog.query(
-      "INSERT INTO test_effects (point, occurrence, key) VALUES ($1, $2, 'followed')",
-    )
-    |> pog.parameter(pog.text("follow:" <> spec.name))
-    |> pog.parameter(pog.text(decisions.key_to_string(id)))
-    |> pog.execute(decisions_postgres.connection(tx))
-    |> result.replace(Nil)
-    |> result.map_error(fn(_) { decisions.ApplicationFailed("insert failed") })
+    kit.record_followed(tx, spec.name, id)
   })
   use env <- kit.run(name, store, kit.options(), [], [follower])
   let assert Ok(released) =
@@ -692,27 +616,7 @@ pub fn a_notice_held_by_another_delivery_is_not_waited_for_test() {
     grind_testing.context(job_id: 1, attempt: 1)
     |> grind_testing.with_connection(env.db)
   // Another delivery holds the notice's row for 3 seconds.
-  let tag = kit.tag("held")
-  process.spawn_unlinked(fn() {
-    let _ =
-      pog.query("SELECT pg_sleep(3)::text /* " <> tag <> " */ FROM (
-           SELECT 1 FROM decisions_settled WHERE id = $1 FOR UPDATE) AS l")
-      |> pog.parameter(pog.int(notice))
-      |> pog.timeout(10_000)
-      |> pog.execute(env.db)
-    Nil
-  })
-  let assert True =
-    kit.eventually(5000, fn() {
-      kit.scalar(
-        env.db,
-        "SELECT count(*) FROM pg_stat_activity
-         WHERE wait_event = 'PgSleep' AND query LIKE $1",
-        [pog.text("%" <> tag <> "%")],
-        decode.int,
-      )
-      == 1
-    })
+  kit.hold_row(env, "decisions_settled", pog.int(notice), seconds: 3)
   let started = kit.monotonic_us()
   let assert Ok(worker.Snoozed(..)) =
     grind_testing.perform_with(worker, context, job)
