@@ -57,6 +57,13 @@ fn asking(role: String) -> policy.Policy {
 
 /// The bundle point hands every item to `review`.
 fn orders(handlers: Handlers) -> Desk(Bundle(String), Bundled, Tx) {
+  orders_at("orders", handlers)
+}
+
+fn orders_at(
+  point: String,
+  handlers: Handlers,
+) -> Desk(Bundle(String), Bundled, Tx) {
   let assert Ok(items) =
     item_policy.new(
       version: 1,
@@ -64,7 +71,7 @@ fn orders(handlers: Handlers) -> Desk(Bundle(String), Bundled, Tx) {
       otherwise: item_policy.HandTo("review"),
     )
   decisions.desk(
-    decisions.bundle_point("orders", of: wire.text())
+    decisions.bundle_point(point, of: wire.text())
       |> decisions.hands_to("review")
       |> decisions.superseded_by(event),
     drives: fn(_) {
@@ -176,6 +183,9 @@ pub fn a_recall_of_an_unreadable_delegate_is_the_answer_test() {
   let assert Error(decisions.RecallFailed(reason:, ..)) =
     happened(w, orders(wired()))
   assert string.contains(reason, "does not decode")
+  // Not `SetAside`, which would speak about the bundle, and not `Drop`.
+  assert decisions.disposition(decisions.RecallFailed(point: "review", reason:))
+    == decisions.Backoff
   assert stored(w, "order-1") == before
 }
 
@@ -192,6 +202,33 @@ pub fn an_unreadable_bundle_does_not_stop_the_others_test() {
   assert id == first
   assert list.map(done.expired, fn(known) { known.id })
     == [proposing.key_of("order-2")]
+}
+
+/// The delegate returns to the desk of another bundle point, which holds no
+/// such bundle. `UnknownOccurrence` would tell a runtime to drop the event;
+/// the failed return tells it to deliver the event again.
+pub fn a_return_to_the_wrong_desk_is_tried_again_test() {
+  let w = world.new()
+  handed_out(w, "order-1")
+  let keys = ["order-1", "order-1/refund/1"]
+  let before = list.map(keys, stored(w, _))
+  let miswired =
+    review(
+      Handlers(..wired(), send: fn(tx, sent) {
+        decisions.returned(orders_at("invoices", wired()), tx, sent)
+        |> result.replace(Nil)
+        |> result.map_error(DeskRefused)
+      }),
+    )
+  let assert Error(refusal) = happened(w, miswired)
+  assert refusal
+    == decisions.ReturnFailed(decisions.describe(decisions.UnknownOccurrence))
+  assert decisions.disposition(refusal) == decisions.Backoff
+  assert list.map(keys, stored(w, _)) == before
+
+  let assert Ok(done) = happened(w, review(wired()))
+  assert list.map(done.expired, fn(known) { known.id })
+    == [proposing.key_of("order-1/refund/1")]
 }
 
 /// The event ends the delegate, whose return fails: the bundle would wait

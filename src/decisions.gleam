@@ -4150,7 +4150,9 @@ pub type Supersession(output) {
     /// recommendation is recorded expired.
     not_begun: List(Key),
     /// The occurrences about the subject that could not be read, with why:
-    /// nothing was written about them. The others were still superseded.
+    /// `Unreadable` for one that does not decode, and `UnknownOccurrence` for
+    /// an id under which the store holds no record of this point. Nothing was
+    /// written about them. The others were still superseded.
     unreadable: List(#(Key, Refusal)),
     /// The ids `waiting` returned that are not keys, as the store holds
     /// them: corrupt records, which nothing supersedes. The others were
@@ -4193,10 +4195,17 @@ pub type Supersession(output) {
 /// **A handler that refuses.** A bundle that ends recalls the items it
 /// handed over, and a delegate that ends returns to its bundle. When that
 /// handler refuses, `happened` answers its refusal, as every verb does
-/// (`RecallFailed`, `ReturnFailed`, or the refusal of the nested verb). Roll
-/// the transaction back, with everything the event did to the subject's
-/// other records, and deliver the event again: committing after it would
-/// keep an ending whose other half is missing.
+/// (`RecallFailed`, `ReturnFailed`, or `StoreFailed` when the store was busy or
+/// lost). The library does not roll back: the transaction is yours. Roll it back, with
+/// everything the event did to the subject's other records, and deliver the
+/// event again: committing after it would keep an ending whose other half is
+/// missing.
+///
+/// A handler can also refuse because the other record is damaged: a delegate
+/// that does not decode cannot be recalled, so its bundle cannot end, and the
+/// event stops for the whole subject until the record is repaired. On
+/// PostgreSQL an operator can take the bundle out of the way with
+/// `decisions_postgres.set_aside`: the event then passes it by.
 ///
 /// Locks are taken in one order: the subject lock, then the records in the
 /// order `waiting` returns. In a transaction that also expects a key, call
@@ -5661,7 +5670,8 @@ type Ready(o) {
 }
 
 /// The first half of `run`, up to the append: a refusal here appended
-/// nothing.
+/// nothing. An act that owes a release runs the gated tool here, so the tool
+/// may have written rows of its own. Superseding never owes one.
 fn prepare(
   desk: Desk(o, k, tx),
   tx: tx,
