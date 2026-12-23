@@ -191,7 +191,7 @@ pub type Refusal {
 /// run a Fabric 0.7 node touched, or a reconciliation followed by a fresh
 /// result) the run's failure is `Contradicted(read, argument)`, with no
 /// reads, as a run that fails so does in `decisions/model`, and
-/// `recommendation` returns it.
+/// `outcome` returns it.
 ///
 /// Its explanation names this run, whose reads these are: `RunAction`
 /// naming the handed-over action when the run ended `HandedOver`, or, when

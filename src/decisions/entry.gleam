@@ -242,8 +242,8 @@ pub type DelegateResult {
   DelegateUnjudged(cause: String)
 }
 
-/// One item a person judged explicitly on a bundle, by name: `kept` when
-/// it is in the list they left standing.
+/// One item a person judged explicitly on a bundle, by name, and what
+/// they did with it.
 pub type JudgedItem {
   JudgedItem(item: String, how: Judged)
 }

@@ -1564,8 +1564,6 @@ pub fn widened(example: Example(o)) -> Example(o) {
   Example(..example, reads: list.append(laid, added))
 }
 
-/// Agreement against the output validators let through; accuracy against
-/// what proved true.
 /// People judged it and let nothing through: a rejection, as a verdict or
 /// as a review, ended their judgment.
 fn is_rejected(known: Occurrence(o)) -> Bool {
@@ -1640,6 +1638,8 @@ fn let_through(known: Occurrence(o)) -> Option(o) {
   judged
 }
 
+/// Agreement against the output validators let through; accuracy against
+/// what proved true.
 fn score(
   tally: Tally,
   known: Occurrence(o),

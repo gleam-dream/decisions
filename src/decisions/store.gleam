@@ -15,7 +15,7 @@
 //// | `settled` | Admits one durable notice that an occurrence settled, so what follows can start |
 //// | `atomically` | A savepoint around the guard and the gated tool, so a tool that writes and then refuses leaves nothing behind |
 //// | `now` | The store's clock, read after the lock |
-//// | `new_id` | An id for an occurrence admitted without a key |
+//// | `new_id` | A fresh id, for a key no trigger names (`decisions.new_key`) |
 ////
 //// The port offers no way to take, acknowledge or postpone a wake-up or a
 //// notice. Delivery belongs to the runtime that drives the desk: the
@@ -125,8 +125,9 @@ pub fn failed_attempts(failures: Option(Failures)) -> Int {
   }
 }
 
-/// Where an occurrence stands, as its head keeps it: the nine statuses of
-/// `decisions/occurrence.Status` without their payloads, and `Pending` for
+/// Where an occurrence stands, as its head keeps it: the statuses of
+/// `decisions/occurrence.Status` without their payloads, with
+/// `WaitingForReturns` kept as `Recommended`, and `Pending` for
 /// a record that has not begun: a recommendation is expected
 /// (`decisions.expect`), perhaps with failed attempts recorded. A record
 /// superseded before it began is `Expired`.
