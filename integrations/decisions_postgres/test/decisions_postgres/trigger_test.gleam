@@ -1078,37 +1078,29 @@ pub fn with_attempt_backoff_sets_the_wait_between_counted_attempts_test() {
 /// `lease_expiry_test`.)
 pub fn a_store_and_its_triggers_start_from_the_same_limits_test() {
   let #(name, store) = kit.store()
-  let held =
-    kit.Spec(
-      ..kit.spec("defaults_held"),
-      policy: kit.proceed(),
-      hold: Some(duration.hours(1)),
-    )
   let followed =
     kit.Spec(..kit.spec("defaults_followed"), policy: kit.proceed())
   let store = decisions_postgres.following(store, followed.name)
   let #(port, _) = contended(store, failing_tries: always, failing_abandons: 0)
-  let desk = kit.desk_over(port, kit.spec("defaults_trigger"))
+  let awaited = kit.spec("defaults_trigger")
+  let desk = kit.desk_over(port, awaited)
   let triggers = trigger.new(grind.named(name))
   use env <- kit.run(name, store, kit.options(), [], [])
-  let made = fn(spec: kit.Spec) {
-    let assert Ok(made) =
-      kit.tx(env, kit.recommend(
-        kit.desk(store, spec),
-        _,
-        kit.proposal(spec.name, kit.ana),
-      ))
-    decisions.key_to_string(made.id)
-  }
   let assert Ok(decisions.Open(_)) =
     submit(env, triggers, desk, "k-defaults", tries: 20)
-  let _ = made(held)
-  let settled = made(followed)
+  let assert Ok(released) =
+    kit.tx(env, kit.recommend(
+      kit.desk(store, followed),
+      _,
+      kit.proposal(followed.name, kit.ana),
+    ))
+  let settled = decisions.key_to_string(released.id)
+  // The expectation's own wake-up, at its `recommend_by`, comes first.
   let assert Ok(jobs) = admin.list(env.jobs, admin.query(limit: 10))
   assert list.map(jobs, fn(job) { #(job.worker_id, job.max_attempts) })
     == [
-      #(trigger.worker_id(desk), 20),
       #("decisions.wake", 20),
+      #(trigger.worker_id(desk), 20),
       #("decisions.settlement", 20),
     ]
   let snoozed = fn(times) {
@@ -1116,6 +1108,28 @@ pub fn a_store_and_its_triggers_start_from_the_same_limits_test() {
     |> grind_testing.with_connection(env.db)
     |> grind_testing.with_snooze_count(times)
   }
+  // Before the trigger's limit: abandoning the key cancels its wake-up.
+  let wakes =
+    decisions_postgres.wake_worker(store, [
+      #(awaited.name, fn(_, _) { Error(decisions.StoreFailed(contention)) }),
+    ])
+  let wake =
+    decisions_postgres.WakeJob(
+      wake: kit.scalar(
+        env.db,
+        "SELECT id FROM decisions_wakes WHERE occurrence_id = $1",
+        [pog.text("k-defaults")],
+        decode.int,
+      ),
+      point: awaited.name,
+      occurrence: "k-defaults",
+      at_ms: 0,
+    )
+  let assert Ok(worker.Snoozed(after:, ..)) =
+    grind_testing.perform_with(wakes, snoozed(999), wake)
+  assert after == duration.seconds(2)
+  let assert Ok(worker.Discarded(_)) =
+    grind_testing.perform_with(wakes, snoozed(1000), wake)
   let triggered =
     trigger.worker(
       triggers,
