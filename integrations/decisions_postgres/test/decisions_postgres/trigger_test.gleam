@@ -433,6 +433,60 @@ pub fn a_cancelled_job_leaves_its_key_open_test() {
   kit.check(env, [desk])
 }
 
+/// The same between two attempts, when Grind runs no ending: the key stays
+/// open, and its `recommend_by` still has a wake-up to end it.
+pub fn a_job_cancelled_while_it_waits_leaves_its_key_open_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_waiting"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers =
+    trigger.new(grind.named(name))
+    |> trigger.with_attempts(5)
+    |> trigger.with_attempt_backoff(fn(_) { duration.hours(1) })
+  let down = fn(_) { panic as "the model is down" }
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.delivering(),
+    working(triggers, desk, down),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-waiting", tries: 2)
+  let worker_id = trigger.worker_id(desk)
+  let assert True =
+    kit.eventually(10_000, fn() {
+      kit.jobs(env, worker_id) == [#("retryable", 1)]
+    })
+  let id =
+    kit.scalar(
+      env.db,
+      "SELECT id FROM \"" <> env.schema <> "\".grind_jobs WHERE worker_id = $1",
+      [pog.text(worker_id)],
+      decode.int,
+    )
+  let worker =
+    trigger.worker(
+      triggers,
+      desk:,
+      try: fn(submitted) { fn(_) { down(submitted) } },
+      observe: trigger.unobserved,
+    )
+  let assert Ok(handle) = grind.bind(env.jobs, worker, id)
+  let assert Ok(_) = grind.cancel(env.jobs, handle)
+  let assert [#("cancelled", 1)] = kit.jobs(env, worker_id)
+  let assert decisions.NotBegun(occurrence.Pending(ended: None, ..)) =
+    standing(env, desk, "k-waiting")
+  assert kit.scalar(
+      env.db,
+      "SELECT count(*) FROM decisions_wakes
+       WHERE occurrence_id = $1 AND set_aside_at IS NULL",
+      [pog.text("k-waiting")],
+      decode.int,
+    )
+    == 1
+  kit.check(env, [desk])
+}
+
 const contention = store.Contended("test: the store is contended")
 
 const always = 1_000_000

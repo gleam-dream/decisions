@@ -10,7 +10,7 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers set a row aside ([AD
 - `with_snooze_limit` and the counted attempts are Grind's own limits. The workers no longer guess that an attempt is the last.
 - A wake-up is set aside with its occurrence when the job was discarded although its point has a waker and its id is a key: only a record that cannot be acted on leads there. When the wake-up is no longer pending, another delivery has acted on the record since, and it is left alone.
 - `telemetry.set_aside` is emitted by a second job of the same worker, admitted in the ending's transaction.
-- A job cancelled while it runs writes nothing: the row stays pending for `sweep`, as in [ADR-0056](0056-an-abandoned-delivery-is-replayed-a-bounded-number-of-times-then-set-aside.md#adr-0056), and a trigger's key stays open.
+- A job cancelled writes nothing, whether it waits (then Grind runs no ending) or runs: the row stays pending for `sweep`, as in [ADR-0056](0056-an-abandoned-delivery-is-replayed-a-bounded-number-of-times-then-set-aside.md#adr-0056), and a trigger's key stays open.
 - A trigger whose record no longer decodes sets the record aside, with its wake-ups, since the abandon reads the same record. Its settlement does the same. A record of another point under the key (`KeyTaken`) is sound and is left as it is. A refusal nobody expected there is an error, so the job does not end as if its key had.
 - `deliver_due` and `deliver_notices` have no job, so they set aside in a transaction of their own and report at once.
 

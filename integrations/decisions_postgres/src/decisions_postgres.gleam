@@ -1217,7 +1217,7 @@ pub type Waker =
 /// waker, and failed after its last attempt or at its snooze limit. A job of
 /// this worker's own then emits `telemetry.set_aside`, once the transaction
 /// has committed; if that job is replayed, the event may repeat. A job
-/// cancelled in Grind while it runs leaves its row pending. `sweep` gives a
+/// cancelled in Grind, waiting or running, leaves its row pending. `sweep` gives a
 /// job to any pending row left without one.
 ///
 /// The worker has its ending and its settlement: setting another on it

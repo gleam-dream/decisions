@@ -189,7 +189,7 @@ to two leases makes the delivery an abandoned one, below. The job ends
 discarded when it is set aside at once, and failed after its last attempt or at
 its snooze limit. `telemetry.set_aside` follows from a job of the same worker,
 once the transaction has committed: it comes a little later, and may repeat if
-that job is replayed. A job cancelled in Grind while it runs leaves its row
+that job is replayed. A job cancelled in Grind, waiting or running, leaves its row
 pending, for `sweep`. An
 early wake-up is snoozed by the time left on the store's clock. `sweep(store,
 db)` gives a job to every pending wake-up and undelivered notice of a followed
@@ -318,7 +318,7 @@ replay runs the try again and can pay for another model call. A database that
 keeps refusing the abandon costs up to `with_lease_replays` more calls (10
 unless set). `tries` does not limit them when the try raises, since a raised try
 is not recorded. A job
-cancelled in Grind while it runs leaves its key open, to lapse at its
+cancelled in Grind, waiting or running, leaves its key open, to lapse at its
 `recommend_by`. `submit`
 refuses an expectation whose tries exceed that limit by more than one (the
 last try's failure ends the key without a snooze),

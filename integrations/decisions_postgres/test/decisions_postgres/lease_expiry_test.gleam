@@ -37,7 +37,7 @@ import gleam/time/duration
 import grind
 import grind/admin
 import grind/job.{
-  type State, BusinessFailed, Queued, Scheduled, Succeeded, Uncertain,
+  type State, BusinessFailed, Cancelled, Queued, Scheduled, Succeeded, Uncertain,
 }
 import kit
 import pog
@@ -272,6 +272,21 @@ pub fn a_cancelled_abandoned_wake_up_ends_and_sweep_replaces_it_test() {
   kit.settle_due(env)
   assert job_state(env, job) == BusinessFailed
   assert string.contains(wake_job_error(env, store, job), "cancellation")
+  assert wake_row(env, occurrence) == #(job, option.None)
+  let assert Ok(_) = decisions_postgres.sweep(store, env.pool)
+  let #(replacement, _) = wake_row(env, occurrence)
+  assert replacement != job
+  assert job_state(env, replacement) == Scheduled
+}
+
+/// A job cancelled while it waits ends at once, and Grind runs no ending for
+/// it. The row says so: it stays pending, and `sweep` gives it a new job.
+pub fn a_wake_up_cancelled_while_it_waits_stays_pending_test() {
+  use env, store, occurrence, job <- with_wake_up
+  let assert Ok(handle) =
+    grind.bind(env.jobs, decisions_postgres.wake_worker(store, []), job)
+  let assert Ok(_) = grind.cancel(env.jobs, handle)
+  assert job_state(env, job) == Cancelled
   assert wake_row(env, occurrence) == #(job, option.None)
   let assert Ok(_) = decisions_postgres.sweep(store, env.pool)
   let #(replacement, _) = wake_row(env, occurrence)
