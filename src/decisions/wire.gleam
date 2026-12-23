@@ -53,12 +53,11 @@ import decisions/vocabulary.{
   type Abstention, type Assessment, type Effect, type Explanation, type Fact,
   type Facts, type Finding, type Manifest, type Parent, type Reads, type Reason,
   type Recommendation, type Recommender, type Ref, type Subject, type Trigger,
-  type Validator, type Verdict, type Verdicts, Abstention, Agent, Approve,
-  ApproveOrReject, ApproveRejectOrCorrect, Assessment, Cascaded, Classifier,
+  type Verdict, Abstention, Agent, Approve, Assessment, Cascaded, Classifier,
   Correct, Flag, Manifest, ModelCall, NotPerformed, Number, OwnAct, ParentBundle,
   ParentOccurrence, ParentRun, Performed, Person, Reason, Receipt,
   Recommendation, Ref, Reject, Right, RuleFired, Rules, RunAction, RunAnswer,
-  Subject, Text, Trigger, Uncertain, Validator, Wrong,
+  Subject, Text, Trigger, Uncertain, Wrong,
 }
 import gleam/dynamic/decode.{type Decoder}
 import gleam/int
@@ -608,17 +607,6 @@ pub fn verdict_codec(output: Codec(o)) -> blueprint.Codec(Verdict(o)) {
   )
 }
 
-/// The names of the verdicts a declaration allows, as a card lists them.
-pub fn verdicts(allowed: Verdicts) -> Json {
-  json.array(
-    case allowed {
-      ApproveOrReject -> ["approve", "reject"]
-      ApproveRejectOrCorrect -> ["approve", "reject", "correct"]
-    },
-    json.string,
-  )
-}
-
 fn finding(finding: Finding(o), output: Codec(o)) -> Result(Value, String) {
   case finding {
     Right -> Ok(exact.tagged("right", []))
@@ -702,19 +690,4 @@ pub fn effect_decoder() -> Decoder(Effect) {
     }
     _ -> decode.failure(Uncertain(""), "Effect")
   }
-}
-
-/// `{"subject", "holds"}`.
-pub fn validator(validator: Validator) -> Json {
-  json.object([
-    #("subject", json.string(validator.subject)),
-    #("holds", json.array(validator.holds, json.string)),
-  ])
-}
-
-/// Decodes a `Validator` written by `validator`.
-pub fn validator_decoder() -> Decoder(Validator) {
-  use subject <- decode.field("subject", decode.string)
-  use holds <- decode.field("holds", decode.list(decode.string))
-  decode.success(Validator(subject:, holds:))
 }

@@ -2,6 +2,8 @@
 
 <a id="adr-0039"></a>
 
+`Disposition` and its four names are replaced by `Handling`, which `disposition` answers directly ([ADR-0104](0104-a-refusal-is-classified-by-what-to-do-next.md#adr-0104)). The classes are the same.
+
 ## Decision
 
 - `Disposition` is `Transient | Retry | Poisoned | Final`, and `handling` maps them to `Redeliver | Backoff | SetAside | Drop`:

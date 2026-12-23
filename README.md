@@ -167,9 +167,9 @@ runs a verb of another desk answers its refusal with `decisions.stop_for`.
 Every verb loads and locks the occurrence, reads the store clock, checks, and
 appends. A verb that returns an error has written nothing you may keep: roll
 back. `decisions.disposition(refusal)` says what to do next by one of four
-meanings: deliver again soon for contention (`Transient`); deliver again after a
-backoff, counted, for what may never pass (`Retry`); set aside for what needs
-an operator (`Poisoned`); or stop, because the occurrence moved on (`Final`).
+meanings: deliver again soon for contention (`Redeliver`); deliver again after a
+backoff, counted, for what may never pass (`Backoff`); set aside for what needs
+an operator (`SetAside`); or stop, because the occurrence moved on (`Drop`).
 
 ## Declare a point
 
