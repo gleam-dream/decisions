@@ -246,6 +246,10 @@ pub fn scenarios() -> List(Scenario(tx)) {
       queue_order,
     ),
     Scenario("a job that is gone is gone for every verb", gone_for_every_verb),
+    Scenario(
+      "a wake-up scheduled again is the same wake-up",
+      scheduled_again_keeps_failures,
+    ),
   ]
 }
 
@@ -4887,6 +4891,52 @@ fn gone_for_every_verb(target: Target(tx), _load: Load) -> Result(Nil, String) {
     use Nil <- result.try(expect(found, "gone before it was set aside"))
     stays_gone(target, job, ["set aside first"])
   })
+}
+
+/// An act on the record schedules its wake-ups again, also the ones that
+/// stay. One that keeps failing must still reach its last attempt, however
+/// often that happens.
+fn scheduled_again_keeps_failures(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let jobs = target.backlog
+  let port = target.adapter.port
+  let id = unique(target, "again")
+  let at = fn(seconds) {
+    timestamp.add(jobs.now(), duration.seconds(seconds))
+    |> wire.milliseconds
+    |> wire.from_milliseconds
+  }
+  let first = at(-1)
+  let wake = store.Wake(point: id, occurrence: id, at: first)
+  let schedule = fn(at) {
+    transaction(target, fn(tx) {
+      port.schedule(tx, id, to_key(id), at) |> store_text
+    })
+  }
+  let fails = fn(count) {
+    use counted <- result.try(
+      transaction(target, fn(tx) {
+        jobs.failed(tx, backlog.WakeJob(wake)) |> store_text
+      }),
+    )
+    expect(
+      counted == Some(count),
+      "failure "
+        <> int.to_string(count)
+        <> " was counted as "
+        <> string.inspect(counted),
+    )
+  }
+  use Nil <- result.try(schedule([first]))
+  use Nil <- result.try(fails(1))
+  use Nil <- result.try(schedule([first, at(60)]))
+  use Nil <- result.try(fails(2))
+  use Nil <- result.try(
+    transaction(target, fn(tx) { jobs.add_wake(tx, wake) |> store_text }),
+  )
+  fails(3)
 }
 
 /// Run `check` on a new wake-up, a new notice and a new trigger.
