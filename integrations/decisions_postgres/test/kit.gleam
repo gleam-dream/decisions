@@ -180,6 +180,28 @@ pub fn run_in_own_schema(
   ensure(fn() { body(env) }, fn() { stop(env) })
 }
 
+/// `run` on a pool whose transactions are REPEATABLE READ unless they say
+/// otherwise, a host's mistake that the store refuses.
+pub fn run_at_repeatable_read(
+  name: process.Name(grind.Message),
+  store: Store,
+  options: Options,
+  wakers: List(Waker),
+  body: fn(Env) -> a,
+) -> a {
+  let config =
+    pool_config(options.pool_size)
+    |> pog.connection_parameter(
+      "default_transaction_isolation",
+      "repeatable read",
+    )
+  let env =
+    start_in(name, store, config, options, wakers, [], None, None, fn(config) {
+      config
+    })
+  ensure(fn() { body(env) }, fn() { stop(env) })
+}
+
 /// `run` with workers of the test's own: `configure` adds them to the
 /// Grind configuration before the runtime starts.
 pub fn run_configured(
@@ -756,6 +778,24 @@ pub fn finished_jobs(env: Env, worker_id: String) -> List(#(String, Int)) {
       list.all(jobs(env, worker_id), fn(job) { finished(job.0) })
     })
   jobs(env, worker_id)
+}
+
+/// Wait until a transaction waits for a lock that another one holds. A test
+/// about two that meet asks it, so that it fails when they do not. The
+/// cluster is the test script's own, and its tests run one at a time.
+pub fn await_blocked(env: Env) -> Nil {
+  let blocked =
+    eventually(5000, fn() {
+      scalar(
+        env.db,
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE cardinality(pg_blocking_pids(pid)) > 0",
+        [],
+        decode.int,
+      )
+      > 0
+    })
+  assert blocked as "no transaction waited for another"
 }
 
 /// Hold the row `id` of `table` locked for `seconds` in one statement on
