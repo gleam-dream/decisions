@@ -267,15 +267,9 @@ fn first(
 ) -> Result(Recommendation(output), Failure) {
   case stages {
     [] ->
-      case held(received) {
-        Ok(reads) ->
-          Error(Failure(
-            cause: Declined("no stage of the cascade answered"),
-            evidence: [],
-            reads:,
-          ))
-        Error(contradicted) -> Error(contradicted)
-      }
+      failure(Declined("no stage of the cascade answered"))
+      |> keeping(held(received))
+      |> Error
     [stage, ..rest] ->
       case run(stage, context, sources) {
         Ok(recommendation) ->
@@ -352,11 +346,7 @@ pub fn over_reporting(
           Ok(#(Error(failure), _)) -> Error(after(read, failure))
           // What `decide` observed before it raised is not what it
           // received (it reports), so only the reader's reads are kept.
-          Error(raised) ->
-            case held(read) {
-              Ok(reads) -> Error(Failure(..raised, reads:))
-              Error(contradicted) -> Error(contradicted)
-            }
+          Error(raised) -> Error(keeping(raised, held(read)))
         }
     }
   })
@@ -411,11 +401,7 @@ pub fn run(
           case read == reference(name: read.kind, argument: read.id, content:) {
             True -> Ok(read)
             False ->
-              Error(Failure(
-                cause: Contradicted(read: read.kind, argument: read.id),
-                evidence: [],
-                reads: vocabulary.no_reads,
-              ))
+              Error(failure(Contradicted(read: read.kind, argument: read.id)))
           }
       }
     })
@@ -440,11 +426,7 @@ pub fn run(
 fn held(received: List(Ref)) -> Result(Reads, Failure) {
   vocabulary.reads(received)
   |> result.map_error(fn(two: vocabulary.TwoContents) {
-    Failure(
-      cause: Contradicted(read: two.name, argument: two.argument),
-      evidence: [],
-      reads: vocabulary.no_reads,
-    )
+    failure(Contradicted(read: two.name, argument: two.argument))
   })
 }
 
@@ -477,17 +459,14 @@ fn counted(
       case observing(sources, call) {
         Error(failure) -> Error(failure)
         Ok(#(Error(failure), observed)) ->
-          case
-            in_order(
-              named: vocabulary.received(failure.reads),
-              agreed:,
-              observed:,
-              observed_first: False,
-            )
-          {
-            Ok(reads) -> Error(Failure(..failure, reads:))
-            Error(contradicted) -> Error(contradicted)
-          }
+          in_order(
+            named: vocabulary.received(failure.reads),
+            agreed:,
+            observed:,
+            observed_first: False,
+          )
+          |> keeping(failure, _)
+          |> Error
         Ok(#(Ok(recommendation), observed)) -> {
           use reads <- result.map(in_order(
             named: vocabulary.received(recommendation.reads),
@@ -520,10 +499,10 @@ fn counted(
           Recommendation(..recommendation, reads:)
         }
         Ok(#(Error(failure), _)) ->
-          case agreed(vocabulary.received(failure.reads)) |> result.try(held) {
-            Ok(reads) -> Error(Failure(..failure, reads:))
-            Error(contradicted) -> Error(contradicted)
-          }
+          agreed(vocabulary.received(failure.reads))
+          |> result.try(held)
+          |> keeping(failure, _)
+          |> Error
       }
       resume(
         around,
@@ -568,7 +547,13 @@ fn in_order(
 
 /// `failure` with `reads` received before the reads it names.
 fn after(reads: List(Ref), failure: Failure) -> Failure {
-  case held(list.append(reads, vocabulary.received(failure.reads))) {
+  keeping(failure, held(list.append(reads, vocabulary.received(failure.reads))))
+}
+
+/// `failure` with these reads in place of its own, or the contradiction
+/// that kept them from being one run's reads.
+fn keeping(failure: Failure, reads: Result(Reads, Failure)) -> Failure {
+  case reads {
     Ok(reads) -> Failure(..failure, reads:)
     Error(contradicted) -> contradicted
   }
@@ -600,10 +585,7 @@ fn observing(
   })
   |> result.map_error(fn(raised) {
     let #(reason, reads) = raised
-    case held(reads) {
-      Ok(reads) -> Failure(cause: Raised(bounded(reason)), evidence: [], reads:)
-      Error(contradicted) -> contradicted
-    }
+    keeping(failure(Raised(bounded(reason))), held(reads))
   })
 }
 
