@@ -292,21 +292,13 @@ fn start_loaded(
   Store(owner: subject, pid: started.pid, tables:, lock_timeout:, backoff:)
 }
 
-/// When a job that has failed `attempts` times is due again.
+/// When a job that has failed `attempts` times is due again: the backoff
+/// doubles after each failure, up to 64 times it.
 fn later(store: Store, attempts: Int) -> Int {
-  let factor = case attempts {
-    a if a <= 1 -> 1
-    a if a >= 7 -> 64
-    a -> pow2(a - 1)
-  }
-  wire.milliseconds(now(store)) + store.backoff * factor
-}
-
-fn pow2(n: Int) -> Int {
-  case n <= 0 {
-    True -> 1
-    False -> 2 * pow2(n - 1)
-  }
+  let doublings = int.clamp(attempts - 1, min: 0, max: 6)
+  wire.milliseconds(now(store))
+  + store.backoff
+  * int.bitwise_shift_left(1, doublings)
 }
 
 /// Stop the store. Everything in it is lost, and a transaction in

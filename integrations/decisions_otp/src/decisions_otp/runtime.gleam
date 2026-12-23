@@ -511,16 +511,11 @@ fn tree(config: Config(tx)) -> supervisor.Builder {
     builder
     |> supervisor.add(child(config, Sweeper, sweep))
     |> supervisor.add(child(config, Dispatcher, dispatch))
-  list.fold(numbers(config.workers), builder, fn(builder, n) {
+  // `int.range` counts down when `to` is below `from`: no workers is none.
+  let past_last = int.max(0, config.workers) + 1
+  int.range(from: 1, to: past_last, with: builder, run: fn(builder, n) {
     supervisor.add(builder, child(config, Worker(n), work))
   })
-}
-
-fn numbers(count: Int) -> List(Int) {
-  case count <= 0 {
-    True -> []
-    False -> list.append(numbers(count - 1), [count])
-  }
 }
 
 type Look {
