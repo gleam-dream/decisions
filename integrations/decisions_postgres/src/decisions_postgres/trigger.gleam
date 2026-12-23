@@ -72,12 +72,12 @@ pub fn new(jobs: grind.Grind) -> Triggers {
   Triggers(
     jobs:,
     queue: decisions_postgres.default_queue,
-    attempts: 20,
-    snooze_limit: 1000,
+    attempts: decisions_postgres.default_attempts,
+    snooze_limit: decisions_postgres.default_snooze_limit,
     backoff: default_backoff,
     attempt_backoff: None,
-    redeliver_after: duration.seconds(2),
-    lease_replays: 10,
+    redeliver_after: duration.milliseconds(decisions_postgres.retry_after_ms),
+    lease_replays: decisions_postgres.replays,
   )
 }
 
@@ -118,7 +118,10 @@ pub fn with_attempt_backoff(
 pub fn default_backoff(failures: Int) -> Duration {
   // 2^6 is the cap: clamp the exponent, not the power, so a key with many
   // tries never builds a large number.
-  duration.seconds(power_of_two(int.clamp(failures - 1, min: 0, max: 6)))
+  duration.seconds(int.bitwise_shift_left(
+    1,
+    int.clamp(failures - 1, min: 0, max: 6),
+  ))
 }
 
 /// How long a trigger waits before it is delivered again after a refusal
@@ -292,7 +295,7 @@ pub fn submit(
       Error(TriesAboveSnoozeLimit(tries:, limit:)),
     )
     grind_job.new(
-      definition(triggers, desk, never_runs),
+      definition(triggers, desk, decisions_postgres.never_runs),
       Submitted(key:, payload: job.payload),
     )
     |> grind_job.with_queue(triggers.queue)
@@ -475,11 +478,11 @@ fn definition(
         decode.success(Submitted(key:, payload:))
       },
     ),
-    output: text_codec(),
+    output: decisions_postgres.text_codec(),
     handle:,
   )
   |> worker.with_queue(triggers.queue)
-  |> worker.with_error_codec(text_codec())
+  |> worker.with_error_codec(decisions_postgres.text_codec())
   |> worker.with_abandonment(worker.ReplayAfterLeaseExpiry(
     triggers.lease_replays,
   ))
@@ -498,17 +501,6 @@ fn key_decoder() -> decode.Decoder(Key) {
       decode.failure(zero, "Key")
     }
   }
-}
-
-fn text_codec() -> worker.Codec(String) {
-  worker.codec(worker.infallible(json.string), decode.string)
-}
-
-fn never_runs(
-  _context: worker.Context,
-  _input: Submitted,
-) -> worker.Response(String, String) {
-  worker.Failed("this definition only submits jobs")
 }
 
 fn deliver(
@@ -635,13 +627,6 @@ fn respond(
         }
       }
     }
-  }
-}
-
-fn power_of_two(n: Int) -> Int {
-  case n {
-    0 -> 1
-    _ -> 2 * power_of_two(n - 1)
   }
 }
 
