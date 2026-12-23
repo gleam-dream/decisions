@@ -18,17 +18,14 @@ import decisions/fact
 import decisions/learning.{Archive}
 import decisions/model
 import decisions/occurrence
-import decisions/policy.{
-  type Policy, AnyoneHolding, Never, PerCent, Proceed, When,
-}
+import decisions/policy.{type Policy, AnyoneHolding, PerCent, Proceed, When}
 import decisions/store
 import decisions/tries as budget
 import decisions/vocabulary.{
-  type Manifest, type Recommender, Approve, ApproveRejectOrCorrect, Assessment,
-  Classifier, Manifest, Person, Recommendation, Ref, Right, RuleFired, Rules,
-  Subject, Trigger, Validator, Wrong,
+  type Manifest, type Recommender, Approve, Assessment, Classifier, Manifest,
+  Person, Recommendation, Ref, Right, RuleFired, Rules, Subject, Trigger,
+  Validator, Wrong,
 }
-import decisions/wire
 import decisions_otp/replay
 import decisions_otp/runtime
 import decisions_otp/stress.{type Target}
@@ -40,67 +37,29 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 
-const ana = Subject(kind: "person", id: "ana")
-
-fn score() -> fact.Key(Float) {
-  fact.number("score")
-}
-
-fn point(
-  name: String,
-  hold: option.Option(duration.Duration),
-) -> decisions.Point(String, decisions.Ordinary) {
-  let point =
-    decisions.point(name, wire.text())
-    |> decisions.allowing(ApproveRejectOrCorrect)
-    |> decisions.superseded_by("superseded")
-    |> decisions.signal(score())
-  case hold {
-    Some(hold) -> decisions.with_hold(point, hold)
-    None -> point
-  }
-}
-
+/// A desk whose gated tool adds the release key to the table named `name`.
 fn desk(
   target: Target(tx),
   name: String,
   hold: option.Option(duration.Duration),
   policy: Policy,
 ) -> decisions.Desk(String, decisions.Ordinary, tx) {
-  decisions.desk(
-    point(name, hold),
-    drives: fn(_) {
-      decisions.Gated(
-        name:,
-        guard: fn(_, _) { Ok([]) },
-        execute: fn(tx, released) {
-          target.add(tx, name, decisions.release_key(released))
-          |> result.map_error(vocabulary.Refuse)
-        },
-      )
-    },
-    under: fn(_) { Ok(policy) },
-    over: target.adapter.port,
+  stress.desk_adding(
+    target,
+    stress.point(name, hold),
+    policy,
+    row: decisions.release_key,
   )
-}
-
-fn proceeding() -> Policy {
-  well_formed(
-    version: 1,
-    rules: [policy.When(policy.Always, Proceed(Never, hold: None))],
-    otherwise: policy.AnyoneHolding("nobody"),
-  )
-}
-
-fn asking(set: String) -> Policy {
-  well_formed(version: 1, rules: [], otherwise: AnyoneHolding(set))
 }
 
 fn scoring(share: Int) -> Policy {
-  well_formed(
+  stress.well_formed(
     version: 2,
     rules: [
-      When(policy.at_least(score(), 0.9), Proceed(PerCent(share), hold: None)),
+      When(
+        policy.at_least(stress.score(), 0.9),
+        Proceed(PerCent(share), hold: None),
+      ),
     ],
     otherwise: AnyoneHolding("support"),
   )
@@ -126,10 +85,10 @@ fn recommend(
   decisions.recommend_once(
     desk,
     tx,
-    key: to_key(key),
+    key: stress.to_key(key),
     expectation: decisions.expectation(
       trigger: Trigger(kind: "scale", id: key),
-      about: ana,
+      about: stress.ana,
       recommend_by: decisions.Within(duration.hours(24)),
       tries: budget.plenty,
     ),
@@ -139,7 +98,7 @@ fn recommend(
         output: "ok",
         by:,
         explanation: RuleFired("scale"),
-        signals: [fact.set(score(), value)],
+        signals: [fact.set(stress.score(), value)],
         reads: vocabulary.no_reads,
       ),
     ),
@@ -148,18 +107,7 @@ fn recommend(
 }
 
 fn keys(prefix: String, count: Int) -> List(String) {
-  list.map(numbers(1, count), fn(n) { prefix <> "-" <> int.to_string(n) })
-}
-
-fn numbers(from: Int, to: Int) -> List(Int) {
-  list.reverse(count_up(from, to, []))
-}
-
-fn count_up(from: Int, to: Int, so_far: List(Int)) -> List(Int) {
-  case from > to {
-    True -> so_far
-    False -> count_up(from + 1, to, [from, ..so_far])
-  }
+  list.map(stress.numbers(1, count), fn(n) { prefix <> "-" <> int.to_string(n) })
 }
 
 fn shares(items: List(a), processes: Int) -> List(List(a)) {
@@ -175,13 +123,6 @@ fn all_ok(
 
 fn count(target: Target(tx), table: String) -> Result(Int, String) {
   stress.transaction(target, target.rows(_, table)) |> result.map(list.length)
-}
-
-fn expect(holds: Bool, otherwise: String) -> Result(Nil, String) {
-  case holds {
-    True -> Ok(Nil)
-    False -> Error(otherwise)
-  }
 }
 
 /// Microseconds on a clock that only moves forward.
@@ -201,7 +142,7 @@ pub fn h1(
   count count_: Int,
   processes processes: Int,
 ) -> Result(Int, String) {
-  let desk = desk(target, "scale.auto", None, proceeding())
+  let desk = desk(target, "scale.auto", None, stress.proceeding())
   use #(Nil, us) <- result.try(
     timed(fn() {
       replay.map(shares(keys("k", count_), processes), processes, fn(share) {
@@ -213,7 +154,7 @@ pub fn h1(
     }),
   )
   use effects <- result.try(count(target, "scale.auto"))
-  use Nil <- result.try(expect(
+  use Nil <- result.try(stress.expect(
     effects == count_,
     int.to_string(effects) <> " effects",
   ))
@@ -233,7 +174,7 @@ pub fn h2(
   count count_: Int,
   validators validators: Int,
 ) -> Result(QueueNumbers, String) {
-  let desk = desk(target, "scale.asked", None, asking("support"))
+  let desk = desk(target, "scale.asked", None, stress.asking("support"))
   let all = keys("w", count_)
   use Nil <- result.try(
     replay.map(shares(all, 8), 8, fn(share) {
@@ -245,9 +186,9 @@ pub fn h2(
   )
   use #(Nil, page_total) <- result.try(
     timed(fn() {
-      list.try_each(numbers(1, 100), fn(_) {
+      list.try_each(stress.numbers(1, 100), fn(_) {
         use page <- result.try(target.queue("support", 50))
-        expect(
+        stress.expect(
           list.length(page) == 50,
           "a page of " <> int.to_string(list.length(page)),
         )
@@ -266,16 +207,7 @@ pub fn h2(
             let started = monotonic_us()
             use Nil <- result.map(
               within(target, fn(tx) {
-                use card <- result.try(
-                  decisions.open(
-                    desk,
-                    tx,
-                    occurrence: to_key(key),
-                    by: validator,
-                    latest: fn(ref) { ref.revision },
-                  ),
-                )
-                decisions.decide(desk, tx, card, Approve)
+                stress.open_and_decide(desk, tx, key, validator, Approve)
               }),
             )
             monotonic_us() - started
@@ -288,7 +220,7 @@ pub fn h2(
   )
   let sorted = list.sort(latencies, int.compare)
   use effects <- result.try(count(target, "scale.asked"))
-  use Nil <- result.try(expect(
+  use Nil <- result.try(stress.expect(
     effects == count_,
     int.to_string(effects) <> " effects",
   ))
@@ -309,17 +241,17 @@ fn nth(sorted: List(Int), percentile: Int) -> Int {
 /// policy's answer, a release, and assessments): the mean time to load
 /// and fold it, over 20 reads.
 pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
-  let desk = desk(target, "scale.long", None, proceeding())
+  let desk = desk(target, "scale.long", None, stress.proceeding())
   let key = "long-" <> int.to_string(entries)
   use Nil <- result.try(
     within(target, recommend(desk, _, key, Rules("rules", "1"), 1.0)),
   )
   use Nil <- result.try(
-    list.try_each(numbers(4, entries), fn(n) {
+    list.try_each(stress.numbers(4, entries), fn(n) {
       within(target, decisions.assess(
         desk,
         _,
-        occurrence: to_key(key),
+        occurrence: stress.to_key(key),
         finding: Assessment(
           finding: Right,
           evidence: Ref("audit", int.to_string(n), "1"),
@@ -331,14 +263,14 @@ pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
   )
   use #(Nil, us) <- result.try(
     timed(fn() {
-      list.try_each(numbers(1, 20), fn(_) {
+      list.try_each(stress.numbers(1, 20), fn(_) {
         use known <- result.try(
           stress.transaction(target, fn(tx) {
-            decisions.read(desk, tx, occurrence: to_key(key))
+            decisions.read(desk, tx, occurrence: stress.to_key(key))
             |> result.map_error(decisions.describe)
           }),
         )
-        expect(
+        stress.expect(
           list.length(known.entries) == int.max(entries, 3),
           int.to_string(list.length(known.entries)) <> " entries",
         )
@@ -351,7 +283,7 @@ pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
 /// H4. `count` occurrences wait about one subject; the superseding event
 /// arrives. Returns the microseconds of that one transaction.
 pub fn h4(target: Target(tx), count count_: Int) -> Result(Int, String) {
-  let desk = desk(target, "scale.superseded", None, asking("finance"))
+  let desk = desk(target, "scale.superseded", None, stress.asking("finance"))
   use Nil <- result.try(
     within(target, fn(tx) {
       list.try_each(keys("s", count_), fn(key) {
@@ -364,10 +296,10 @@ pub fn h4(target: Target(tx), count count_: Int) -> Result(Int, String) {
     timed(fn() {
       stress.transaction(target, fn(tx) {
         use done <- result.try(
-          decisions.happened(desk, tx, "superseded", about: ana)
+          decisions.happened(desk, tx, "superseded", about: stress.ana)
           |> result.map_error(decisions.describe),
         )
-        expect(
+        stress.expect(
           list.length(done.expired) == count_,
           int.to_string(list.length(done.expired)) <> " expired",
         )
@@ -381,20 +313,20 @@ pub fn h4(target: Target(tx), count count_: Int) -> Result(Int, String) {
 /// The mean time of the port's `waiting` for that subject, over 100
 /// calls, each a transaction of its own.
 pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
-  let desk = desk(target, "scale.waiting", None, asking("finance"))
+  let desk = desk(target, "scale.waiting", None, stress.asking("finance"))
   let name = "scale.waiting"
   use Nil <- result.try(
-    replay.map(shares(numbers(1, count_), 8), 8, fn(share) {
+    replay.map(shares(stress.numbers(1, count_), 8), 8, fn(share) {
       list.try_each(share, fn(n) {
         let about = case n % 10 {
-          0 -> ana
+          0 -> stress.ana
           _ -> Subject(kind: "person", id: "other-" <> int.to_string(n))
         }
         within(target, fn(tx) {
           decisions.recommend_once(
             desk,
             tx,
-            key: to_key("wt-" <> int.to_string(n)),
+            key: stress.to_key("wt-" <> int.to_string(n)),
             expectation: decisions.expectation(
               trigger: Trigger(kind: "scale", id: int.to_string(n)),
               about: about,
@@ -407,7 +339,7 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
                 output: "ok",
                 by: Rules("rules", "1"),
                 explanation: RuleFired("scale"),
-                signals: [fact.set(score(), 0.5)],
+                signals: [fact.set(stress.score(), 0.5)],
                 reads: vocabulary.no_reads,
               ),
             ),
@@ -419,14 +351,14 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
   )
   use #(Nil, us) <- result.try(
     timed(fn() {
-      list.try_each(numbers(1, 100), fn(_) {
+      list.try_each(stress.numbers(1, 100), fn(_) {
         use ids <- result.try(
           stress.transaction(target, fn(tx) {
-            target.adapter.port.waiting(tx, name, ana)
+            target.adapter.port.waiting(tx, name, stress.ana)
             |> result.map_error(store.describe)
           }),
         )
-        expect(
+        stress.expect(
           list.length(ids) == count_ / 10,
           int.to_string(list.length(ids)) <> " waiting",
         )
@@ -440,7 +372,8 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
 /// releases them. Returns the microseconds from starting the runtime to
 /// the last release.
 pub fn h5(target: Target(tx), count count_: Int) -> Result(Int, String) {
-  let desk = desk(target, "scale.held", Some(duration.minutes(1)), proceeding())
+  let desk =
+    desk(target, "scale.held", Some(duration.minutes(1)), stress.proceeding())
   use Nil <- result.try(
     replay.map(shares(keys("h", count_), 8), 8, fn(share) {
       list.try_each(share, fn(key) {
@@ -461,43 +394,22 @@ pub fn h5(target: Target(tx), count count_: Int) -> Result(Int, String) {
       batch: 500,
     )
   let started = monotonic_us()
-  use tree <- result.try(start_runtime(config))
-  let done = wait(fn() { count(target, "scale.held") == Ok(count_) }, 120_000)
+  use tree <- result.try(stress.start_runtime(config))
+  let done =
+    stress.wait_until(
+      fn() { count(target, "scale.held") == Ok(count_) },
+      within: 120_000,
+      every: 1,
+    )
   let us = monotonic_us() - started
   stop(tree)
-  use Nil <- result.try(expect(done, "the holds were not all released"))
+  use Nil <- result.try(stress.expect(done, "the holds were not all released"))
   Ok(us)
-}
-
-fn start_runtime(config: runtime.Config(tx)) -> Result(process.Pid, String) {
-  let reply = process.new_subject()
-  process.spawn_unlinked(fn() {
-    case runtime.start(config) {
-      Ok(started) -> {
-        process.send(reply, Ok(started.pid))
-        process.sleep_forever()
-      }
-      Error(error) -> process.send(reply, Error(string.inspect(error)))
-    }
-  })
-  process.receive(reply, 5000)
-  |> result.unwrap(Error("the runtime did not start"))
 }
 
 fn stop(pid: process.Pid) -> Nil {
   process.kill(pid)
   process.sleep(10)
-}
-
-fn wait(condition: fn() -> Bool, ms: Int) -> Bool {
-  case condition(), ms <= 0 {
-    True, _ -> True
-    False, True -> False
-    False, False -> {
-      process.sleep(1)
-      wait(condition, ms - 1)
-    }
-  }
 }
 
 /// What H6 measured: microseconds for one process and for `across`, and
@@ -513,7 +425,7 @@ pub fn h6(
   count count_: Int,
   across across: Int,
 ) -> Result(ReplayNumbers, String) {
-  let desk = desk(target, "scale.replayed", None, proceeding())
+  let desk = desk(target, "scale.replayed", None, stress.proceeding())
   let all = keys("e", count_)
   use Nil <- result.try(
     replay.map(shares(all, 8), 8, fn(share) {
@@ -534,7 +446,7 @@ pub fn h6(
     list.try_map(all, fn(key) {
       use known <- result.try(
         stress.transaction(target, fn(tx) {
-          decisions.read(desk, tx, occurrence: to_key(key))
+          decisions.read(desk, tx, occurrence: stress.to_key(key))
           |> result.map_error(decisions.describe)
         }),
       )
@@ -594,7 +506,7 @@ pub fn moderation(
   processes processes: Int,
 ) -> Result(ModerationNumbers, String) {
   let desk = desk(target, "scale.moderation", None, scoring(2))
-  let posts = numbers(1, count_)
+  let posts = stress.numbers(1, count_)
   use #(Nil, us) <- result.try(
     timed(fn() {
       replay.map(shares(posts, processes), processes, fn(share) {
@@ -637,12 +549,12 @@ pub fn moderation(
     |> result.map(fn(k) { learning.total(learning.tally(k)) }),
   )
   use Nil <- result.try(
-    list.try_each(numbers(1, 50), fn(n) {
+    list.try_each(stress.numbers(1, 50), fn(n) {
       let id = "post-" <> int.to_string(n * 10)
       within(target, decisions.assess(
         desk,
         _,
-        occurrence: to_key(id),
+        occurrence: stress.to_key(id),
         finding: Assessment(
           finding: case n <= 30 {
             True -> Wrong(None)
@@ -679,23 +591,11 @@ fn read_all(
 ) -> Result(List(occurrence.Occurrence(String)), String) {
   list.try_map(posts, fn(n) {
     use tx <- stress.transaction(target)
-    decisions.read(desk, tx, occurrence: to_key("post-" <> int.to_string(n)))
+    decisions.read(
+      desk,
+      tx,
+      occurrence: stress.to_key("post-" <> int.to_string(n)),
+    )
     |> result.map_error(decisions.describe)
   })
-}
-
-/// A policy this module writes as a literal, which is well formed.
-fn well_formed(
-  version version: Int,
-  rules rules: List(policy.Rule),
-  otherwise otherwise: policy.Eligible,
-) -> Policy {
-  let assert Ok(made) = policy.new(version:, rules:, otherwise:)
-  made
-}
-
-/// A key the scenarios made: never empty, short and without U+0000.
-fn to_key(text: String) -> decisions.Key {
-  let assert Ok(key) = decisions.key(text) as "a scenario's key is a key"
-  key
 }

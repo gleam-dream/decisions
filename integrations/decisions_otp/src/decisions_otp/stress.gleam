@@ -56,9 +56,9 @@ import decisions/store.{type Stored}
 import decisions/testing
 import decisions/tries as budget
 import decisions/vocabulary.{
-  type Recommender, type Subject, type Trigger, Approve, ApproveRejectOrCorrect,
-  Correct, Manifest, Person, Reason, Recommendation, Ref, Reject, Right,
-  RuleFired, Rules, Subject, Trigger, Validator,
+  type Recommender, type Subject, Approve, ApproveRejectOrCorrect, Correct,
+  Manifest, Person, Reason, Recommendation, Ref, Reject, Right, RuleFired, Rules,
+  Subject, Trigger, Validator,
 }
 import decisions/wire
 import decisions_otp/backlog.{type Backlog, type Submitted}
@@ -425,25 +425,18 @@ pub fn transaction(
   |> result.replace_error("the transaction committed without an answer")
 }
 
-/// `decisions.expect` with the trigger the scenarios use, due within a
-/// day; nothing is decided by it.
+/// `decisions.expect` with the expectation the scenarios write.
 fn expect_for_a_day(
   desk: Desk(o, k, tx),
   tx: tx,
   key key: String,
-  trigger trigger: Trigger,
-  about subject: Subject,
+  about about: Subject,
 ) -> Result(Nil, Refusal) {
   decisions.expect(
     desk,
     tx,
     key: to_key(key),
-    expectation: decisions.expectation(
-      trigger:,
-      about: subject,
-      recommend_by: decisions.Within(duration.hours(24)),
-      tries: budget.plenty,
-    ),
+    expectation: expectation_for(key, about:),
   )
   |> result.replace(Nil)
 }
@@ -461,10 +454,10 @@ fn expect_by(
     desk,
     tx,
     key: to_key(key),
-    expectation: decisions.expectation(
-      trigger: Trigger("stress", key),
+    expectation: expectation_due(
+      key,
       about: subject,
-      recommend_by: decisions.At(deadline),
+      by: decisions.At(deadline),
       tries: budget.plenty,
     )
       |> decisions.decided_by(at: deadline),
@@ -511,15 +504,18 @@ fn unique(target: Target(tx), prefix: String) -> String {
   }
 }
 
-fn score() -> Key(Float) {
+@internal
+pub fn score() -> Key(Float) {
   fact.number("score")
 }
 
-const ana = Subject(kind: "person", id: "ana")
+@internal
+pub const ana = Subject(kind: "person", id: "ana")
 
 const clinica = Subject(kind: "company", id: "clinica-x")
 
-fn point(
+@internal
+pub fn point(
   name: String,
   hold: Option(Duration),
 ) -> decisions.Point(String, decisions.Ordinary) {
@@ -534,11 +530,13 @@ fn point(
   }
 }
 
-fn asking(set: String) -> Policy {
+@internal
+pub fn asking(set: String) -> Policy {
   well_formed(version: 1, rules: [], otherwise: AnyoneHolding(set))
 }
 
-fn proceeding() -> Policy {
+@internal
+pub fn proceeding() -> Policy {
   well_formed(
     version: 1,
     rules: [policy.When(policy.Always, Proceed(Never, hold: None))],
@@ -553,16 +551,25 @@ fn desk(
   point: decisions.Point(String, decisions.Ordinary),
   policy: Policy,
 ) -> Desk(String, Ordinary, tx) {
+  desk_adding(target, point, policy, row: fn(released) {
+    decisions.release_key(released) <> "=" <> decisions.output(released)
+  })
+}
+
+/// A desk whose gated tool adds `row` to the table named after the point.
+@internal
+pub fn desk_adding(
+  target: Target(tx),
+  point: decisions.Point(String, decisions.Ordinary),
+  policy: Policy,
+  row row: fn(decisions.Released(String)) -> String,
+) -> Desk(String, Ordinary, tx) {
   let table = decisions.name(point)
   decisions.desk(
     point,
     drives: fn(_) {
       Gated(name: table, guard: fn(_, _) { Ok([]) }, execute: fn(tx, released) {
-        target.add(
-          tx,
-          table,
-          decisions.release_key(released) <> "=" <> decisions.output(released),
-        )
+        target.add(tx, table, row(released))
         |> result.map_error(vocabulary.Refuse)
       })
     },
@@ -657,13 +664,36 @@ fn proposal_for(
   )
 }
 
-/// The expectation the scenarios write for `key`.
+/// The proposal of a recommender by rules, with a middling score.
+fn proposal_by_rules(
+  key: String,
+  output output: String,
+) -> decisions.Proposal(String) {
+  proposal_for(key, output:, by: Rules("rules", "1"), score: 0.5)
+}
+
+/// The expectation the scenarios write for `key`: due within a day, and
+/// nothing is decided by it.
 fn expectation_for(key: String, about about: Subject) -> decisions.Expectation {
+  expectation_due(
+    key,
+    about:,
+    by: decisions.Within(duration.hours(24)),
+    tries: budget.plenty,
+  )
+}
+
+fn expectation_due(
+  key: String,
+  about about: Subject,
+  by recommend_by: decisions.Deadline,
+  tries tries: decisions.Tries,
+) -> decisions.Expectation {
   decisions.expectation(
     trigger: Trigger(kind: "stress", id: key),
     about:,
-    recommend_by: decisions.Within(duration.hours(24)),
-    tries: budget.plenty,
+    recommend_by:,
+    tries:,
   )
 }
 
@@ -693,22 +723,19 @@ fn recommend_held(
     desk,
     tx,
     attempt: try,
-    with: decisions.Recommend(proposal_for(
-      key,
-      output:,
-      by: Rules("rules", "1"),
-      score: 0.5,
-    )),
+    with: decisions.Recommend(proposal_by_rules(key, output:)),
   )
 }
 
 /// A key the scenarios made: never empty, short and without U+0000.
-fn to_key(text: String) -> decisions.Key {
+@internal
+pub fn to_key(text: String) -> decisions.Key {
   let assert Ok(key) = decisions.key(text) as "a scenario's key is a key"
   key
 }
 
-fn open_and_decide(
+@internal
+pub fn open_and_decide(
   desk: Desk(String, Ordinary, tx),
   tx: tx,
   id: String,
@@ -737,27 +764,36 @@ fn read(
   |> result.map_error(decisions.describe)
 }
 
-fn expect(holds: Bool, otherwise: String) -> Result(Nil, String) {
+@internal
+pub fn expect(holds: Bool, otherwise: String) -> Result(Nil, String) {
   case holds {
     True -> Ok(Nil)
     False -> Error(otherwise)
   }
 }
 
-fn numbers(from: Int, to: Int) -> List(Int) {
+@internal
+pub fn numbers(from: Int, to: Int) -> List(Int) {
   case from > to {
     True -> []
     False -> [from, ..numbers(from + 1, to)]
   }
 }
 
-fn wait_until(condition: fn() -> Bool, within ms: Int) -> Bool {
+/// Whether `condition` came to hold within `ms`, asked again after each
+/// sleep of `every` milliseconds.
+@internal
+pub fn wait_until(
+  condition: fn() -> Bool,
+  within ms: Int,
+  every step: Int,
+) -> Bool {
   case condition(), ms <= 0 {
     True, _ -> True
     False, True -> False
     False, False -> {
-      process.sleep(5)
-      wait_until(condition, ms - 5)
+      process.sleep(step)
+      wait_until(condition, within: ms - step, every: step)
     }
   }
 }
@@ -1276,13 +1312,7 @@ fn expect_closes_window(target: Target(tx), load: Load) -> Result(Nil, String) {
       let key = unique(target, "expected-" <> int.to_string(trial))
       let about = Subject("person", key)
       use Nil <- result.try(
-        within(target, expect_for_a_day(
-          desk,
-          _,
-          key:,
-          trigger: Trigger("stress", key),
-          about:,
-        ))
+        within(target, expect_for_a_day(desk, _, key:, about:))
         |> result.map_error(said),
       )
       let raced =
@@ -1499,13 +1529,7 @@ fn admit(
         None -> Nil
       }
       use done <- result.try(decisions.happened(desk, tx, "superseded", about:))
-      use Nil <- result.try(expect_for_a_day(
-        desk,
-        tx,
-        key:,
-        trigger: Trigger("stress", key),
-        about:,
-      ))
+      use Nil <- result.try(expect_for_a_day(desk, tx, key:, about:))
       Ok(list.map(done.not_begun, decisions.key_to_string))
     })
   case attempt {
@@ -1899,12 +1923,7 @@ fn killed(
     process.receive(steps, 5000) == Ok(Holding),
     "the victim did not hold",
   ))
-  let monitor = process.monitor(pid)
-  process.kill(pid)
-  let _ =
-    process.new_selector()
-    |> process.select_specific_monitor(monitor, fn(_) { Nil })
-    |> process.selector_receive(5000)
+  kill_and_wait(pid)
   use seen <- result.try(traces(target, id, name))
   use Nil <- result.try(expect(
     seen == [],
@@ -2064,7 +2083,7 @@ fn survive_restart(target: Target(tx), _load: Load) -> Result(Nil, String) {
   )
   use again <- result.try(target.restart())
   list.each(writers, process.kill)
-  let acknowledged = drain_strings(acked, [first_ack])
+  let acknowledged = drain(acked, [first_ack])
   use kept <- result.try(transaction(again, fn(tx) { again.rows(tx, table) }))
   use Nil <- result.try(expect(
     acknowledged != [],
@@ -2090,7 +2109,10 @@ fn survive_restart(target: Target(tx), _load: Load) -> Result(Nil, String) {
     "notices before and after: " <> string.inspect(#(notices, notices_after)),
   ))
   let result =
-    invariants(again, [rebuilt(again, held), rebuilt(again, settled)])
+    invariants(again, [
+      rebuilt(again, held, proceeding()),
+      rebuilt(again, settled, proceeding()),
+    ])
   again.adapter.cleanup()
   result
 }
@@ -2286,29 +2308,29 @@ fn write_rows(
   write_rows(target, table, writer, n + 1, acked)
 }
 
-fn drain_strings(
-  subject: process.Subject(String),
-  so_far: List(String),
-) -> List(String) {
+/// Every message waiting on `subject`, newest first, then `so_far`.
+fn drain(subject: process.Subject(a), so_far: List(a)) -> List(a) {
   case process.receive(subject, 0) {
-    Ok(value) -> drain_strings(subject, [value, ..so_far])
+    Ok(value) -> drain(subject, [value, ..so_far])
     Error(Nil) -> so_far
   }
 }
 
-/// The same desk over the restarted target.
+/// The same point over the restarted target, under `policy`.
 fn rebuilt(
   target: Target(tx),
   old: Desk(String, Ordinary, tx),
+  policy: Policy,
 ) -> Desk(String, Ordinary, tx) {
-  desk(target, decisions.point_of(old), proceeding())
+  desk(target, decisions.point_of(old), policy)
 }
 
 // -- The runtime ---------------------------------------------------------------------------
 
 /// Start the runtime in a process of its own, so that killing the runtime
 /// does not take the caller with it. Returns the supervisor.
-fn start_runtime(config: runtime.Config(tx)) -> Result(Pid, String) {
+@internal
+pub fn start_runtime(config: runtime.Config(tx)) -> Result(Pid, String) {
   let reply = process.new_subject()
   process.spawn_unlinked(fn() {
     case runtime.start(config) {
@@ -2327,15 +2349,18 @@ fn start_runtime(config: runtime.Config(tx)) -> Result(Pid, String) {
 /// gone, so that nothing of it acts after this returns.
 fn stop_runtime(supervisor: Pid) -> Nil {
   let children = list.map(runtime.children(supervisor), fn(pair) { pair.1 })
-  list.each([supervisor, ..children], fn(pid) {
-    let monitor = process.monitor(pid)
-    process.kill(pid)
-    let _ =
-      process.new_selector()
-      |> process.select_specific_monitor(monitor, fn(_) { Nil })
-      |> process.selector_receive(5000)
-    Nil
-  })
+  list.each([supervisor, ..children], kill_and_wait)
+}
+
+/// Kill `pid` and wait until it is gone.
+fn kill_and_wait(pid: Pid) -> Nil {
+  let monitor = process.monitor(pid)
+  process.kill(pid)
+  let _ =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(5000)
+  Nil
 }
 
 fn quick(config: runtime.Config(tx)) -> runtime.Config(tx) {
@@ -2611,6 +2636,7 @@ fn b4(target: Target(tx), load: Load) -> Result(Nil, String) {
         }
       },
       within: 20_000,
+      every: 5,
     )
   stop_runtime(second)
   use rows <- result.try(effects(target, replies))
@@ -2702,7 +2728,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
     within(target, take_try(replies, _, late_first)) |> result.map_error(said),
   )
   use again <- result.try(target.restart())
-  let replies = rebuilt_asking(again, replies)
+  let replies = rebuilt(again, replies, asking("finance"))
   again.advance(duration.minutes(2))
   // Past the deadline, before any runtime delivers a wake-up.
   use first <- result.try(
@@ -2746,6 +2772,7 @@ fn own_deadline(target: Target(tx), _load: Load) -> Result(Nil, String) {
         })
       },
       within: 20_000,
+      every: 5,
     )
   stop_runtime(supervisor)
   use Nil <- result.try(expect(
@@ -2866,7 +2893,6 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
         desk,
         tx,
         key: superseded,
-        trigger: Trigger("stress", superseded),
         about: about(superseded),
       ))
       use _ <- result.try(decisions.happened(
@@ -2944,19 +2970,12 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
         || {
           // The head first: a lapse and its notice commit together, so
           // an empty backlog read after it holds no notice of the lapse.
-          transaction(target, fn(tx) {
-            target.adapter.inspect.head(tx, to_key(lapsed)) |> store_text
-          })
-          |> result.map(
-            option.map(_, fn(head: store.Head) {
-              store.status_name(head.status)
-            }),
-          )
-          == Ok(Some("expired"))
+          status_of(target, lapsed) == Ok("expired")
           && target.backlog.undelivered(100) == Ok([])
         }
       },
       within: 20_000,
+      every: 5,
     )
   // Let a delivery in flight finish before counting.
   process.sleep(50)
@@ -3036,14 +3055,6 @@ fn key_of(record: decisions.Record(o)) -> String {
     decisions.Begun(known) -> decisions.key_to_string(known.id)
     decisions.NotBegun(pending) -> decisions.key_to_string(pending.id)
   }
-}
-
-/// The same asking desk over the restarted target.
-fn rebuilt_asking(
-  target: Target(tx),
-  old: Desk(String, Ordinary, tx),
-) -> Desk(String, Ordinary, tx) {
-  desk(target, decisions.point_of(old), asking("finance"))
 }
 
 fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
@@ -3190,13 +3201,14 @@ fn b5(target: Target(tx), load: Load) -> Result(Nil, String) {
         }
       },
       within: 60_000,
+      every: 5,
     )
   process.kill(chaos)
   list.each(validators, process.kill)
   process.kill(clock)
   process.sleep(20)
   stop_runtime(tree)
-  let killed = killed_while_feeding + drain(kills, 0)
+  let killed = killed_while_feeding + list.length(drain(kills, []))
   use followed <- result.try(
     transaction(target, fn(tx) { target.rows(tx, "followed") }),
   )
@@ -3287,13 +3299,6 @@ fn kill_one(tree: Pid, kills: process.Subject(Nil)) -> Nil {
     [] -> Nil
   }
   kill_one(tree, kills)
-}
-
-fn drain(subject: process.Subject(Nil), count: Int) -> Int {
-  case process.receive(subject, 0) {
-    Ok(Nil) -> drain(subject, count + 1)
-    Error(Nil) -> count
-  }
 }
 
 fn b6(target: Target(tx), _load: Load) -> Result(Nil, String) {
@@ -3405,6 +3410,7 @@ fn b6(target: Target(tx), _load: Load) -> Result(Nil, String) {
         }
       },
       within: 20_000,
+      every: 5,
     )
   stop_runtime(tree)
   use aside <- result.try(target.backlog.aside() |> store_text)
@@ -3488,13 +3494,7 @@ fn b7(target: Target(tx), _load: Load) -> Result(Nil, String) {
     })
   // A failure is settled as a try of the key's expectation.
   use Nil <- result.try(
-    within(target, expect_for_a_day(
-      desk,
-      _,
-      key:,
-      trigger: Trigger("stress", key),
-      about: ana,
-    ))
+    within(target, expect_for_a_day(desk, _, key:, about: ana))
     |> result.map_error(said),
   )
   let run = fn(chosen, ms) {
@@ -3584,7 +3584,8 @@ fn monotonic_ms() -> Int {
 }
 
 /// A policy this module writes as a literal, which is well formed.
-fn well_formed(
+@internal
+pub fn well_formed(
   version version: Int,
   rules rules: List(policy.Rule),
   otherwise otherwise: policy.Eligible,
@@ -3606,32 +3607,6 @@ fn stop_text(stop: vocabulary.Stop) -> String {
 // of the Attempt it settles ("w3 #2"), so the record itself shows which
 // holder wrote each `attempt_failed`: the i-th must carry "#i".
 
-fn ex_expectation(
-  key: String,
-  by: decisions.Deadline,
-  tries: decisions.Tries,
-) -> decisions.Expectation {
-  decisions.expectation(
-    trigger: Trigger(kind: "stress", id: key),
-    about: ana,
-    recommend_by: by,
-    tries:,
-  )
-}
-
-fn ex_proposal(key: String, output: String) -> decisions.Proposal(String) {
-  decisions.proposal(
-    context: Manifest(refs: [Ref("input", key, "1")], renderer: "stress-1"),
-    recommending: Recommendation(
-      output:,
-      by: Rules("rules", "1"),
-      explanation: RuleFired("stress"),
-      signals: [fact.set(score(), 0.5)],
-      reads: vocabulary.no_reads,
-    ),
-  )
-}
-
 fn ex_failure(worker: Int, number: Int) -> model.Failure {
   model.failure(model.Raised(
     "w" <> int.to_string(worker) <> " #" <> int.to_string(number),
@@ -3643,25 +3618,26 @@ fn ex_expect(
   desk: Desk(String, Ordinary, tx),
   key: String,
   by: decisions.Deadline,
-) -> Result(decisions.Standing(String), String) {
-  ex_expect_within(target, desk, key, by, budget.plenty)
-}
-
-/// `ex_expect` with a budget of tries.
-fn ex_expect_within(
-  target: Target(tx),
-  desk: Desk(String, Ordinary, tx),
-  key: String,
-  by: decisions.Deadline,
   tries: decisions.Tries,
 ) -> Result(decisions.Standing(String), String) {
   within(target, decisions.expect(
     desk,
     _,
     key: to_key(key),
-    expectation: ex_expectation(key, by, tries),
+    expectation: expectation_due(key, about: ana, by:, tries:),
   ))
   |> result.map_error(said)
+}
+
+/// Expect `key` with plenty of tries and return its attempt 1.
+fn ex_first_attempt(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  key: String,
+  by: decisions.Deadline,
+) -> Result(decisions.Attempt, String) {
+  use first <- result.try(ex_expect(target, desk, key, by, budget.plenty))
+  ex_open(Ok(first), 1)
 }
 
 fn ex_attempt(
@@ -4051,13 +4027,12 @@ fn s21_one_number(target: Target(tx), load: Load) -> Result(Nil, String) {
   use tags <- result.try(
     list.try_map(numbers(1, trials), fn(_trial) {
       let key = unique(target, "number")
-      use first <- result.try(ex_expect(
+      use _ <- result.try(ex_first_attempt(
         target,
         desk,
         key,
         decisions.Within(duration.minutes(30)),
       ))
-      use _ <- result.try(ex_open(Ok(first), 1))
       use Nil <- result.try(
         list.try_each(numbers(1, rounds), fn(round) {
           let held =
@@ -4098,9 +4073,9 @@ fn s21_one_number(target: Target(tx), load: Load) -> Result(Nil, String) {
                 target,
                 desk,
                 pair.1,
-                decisions.Recommend(ex_proposal(
+                decisions.Recommend(proposal_by_rules(
                   key,
-                  "out-" <> int.to_string(pair.0),
+                  output: "out-" <> int.to_string(pair.0),
                 )),
               )
                 |> result.map_error(said),
@@ -4182,7 +4157,10 @@ fn s21_abandon_races_settle(
           target,
           desk,
           attempt,
-          decisions.Recommend(ex_proposal(key, "out-" <> int.to_string(i))),
+          decisions.Recommend(proposal_by_rules(
+            key,
+            output: "out-" <> int.to_string(i),
+          )),
         )
       "failed" ->
         ex_settle(target, desk, attempt, decisions.Failed(ex_failure(i, 1)))
@@ -4207,13 +4185,12 @@ fn s21_abandon_races_settle(
       fn(trial) {
         let #(order, fate) = trial
         let key = unique(target, "abandon-in-order")
-        use first <- result.try(ex_expect(
+        use attempt <- result.try(ex_first_attempt(
           target,
           desk,
           key,
           decisions.Within(duration.minutes(30)),
         ))
-        use attempt <- result.try(ex_open(Ok(first), 1))
         let answers = list.map(order, act(key, attempt, _))
         use audited <- result.try(ex_audit(target, desk, key))
         use Nil <- result.try(
@@ -4235,13 +4212,12 @@ fn s21_abandon_races_settle(
   use tags <- result.try(
     list.try_map(numbers(1, trials), fn(_trial) {
       let key = unique(target, "abandon")
-      use first <- result.try(ex_expect(
+      use attempt <- result.try(ex_first_attempt(
         target,
         desk,
         key,
         decisions.Within(duration.minutes(30)),
       ))
-      use attempt <- result.try(ex_open(Ok(first), 1))
       let racers =
         list.flatten([
           list.map(numbers(1, 4), fn(i) { #("abandon", i) }),
@@ -4303,13 +4279,12 @@ fn s21_wake_races_late_settle(
         timestamp.add(target.backlog.now(), duration.minutes(1))
         |> wire.milliseconds
         |> wire.from_milliseconds
-      use first <- result.try(ex_expect(
+      use attempt <- result.try(ex_first_attempt(
         target,
         desk,
         key,
         decisions.At(deadline),
       ))
-      use attempt <- result.try(ex_open(Ok(first), 1))
       let before = trial % 2 == 0
       case before {
         True -> target.advance(duration.minutes(1))
@@ -4350,9 +4325,9 @@ fn s21_wake_races_late_settle(
                     target,
                     desk,
                     attempt,
-                    decisions.Recommend(ex_proposal(
+                    decisions.Recommend(proposal_by_rules(
                       key,
-                      "out-" <> int.to_string(i),
+                      output: "out-" <> int.to_string(i),
                     )),
                   )
                 "failed" ->
@@ -4465,7 +4440,10 @@ fn ex_deliver(
           let #(kind, outcome) = case number >= goal, give_up {
             True, False -> #(
               "recommend",
-              decisions.Recommend(ex_proposal(key, "w" <> int.to_string(worker))),
+              decisions.Recommend(proposal_by_rules(
+                key,
+                output: "w" <> int.to_string(worker),
+              )),
             )
             _, True | False, _ -> #(
               "failed",
@@ -4550,7 +4528,7 @@ fn s21_duplicated_deliveries(
       let key = unique(target, "job")
       let variant = trial % 3
       use _ <- result.try(
-        ex_expect_within(
+        ex_expect(
           target,
           desk,
           key,
@@ -4665,6 +4643,7 @@ fn s21_shipped_helper(target: Target(tx), load: Load) -> Result(Nil, String) {
         desk,
         key,
         decisions.Within(duration.minutes(30)),
+        budget.plenty,
       ))
       use Nil <- result.try(
         list.try_each(numbers(1, rounds + 1), fn(round) {
@@ -4825,12 +4804,7 @@ fn queue_order(target: Target(tx), _load: Load) -> Result(Nil, String) {
         _,
         key: to_key(key),
         expectation:,
-        proposal: proposal_for(
-          key,
-          output: "80.00",
-          by: Rules("rules", "1"),
-          score: 0.5,
-        ),
+        proposal: proposal_by_rules(key, output: "80.00"),
       ))
       |> result.map_error(said)
       |> result.replace(Nil)
