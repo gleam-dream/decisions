@@ -3346,10 +3346,16 @@ type Undone(o, e) {
 /// - A card opened in `act` is undone with it, so its showing is
 ///   recorded again with the refusal. On PostgreSQL the undo gives the
 ///   record's lock back, so someone else can change the record in between.
-///   The refusal is then not written: `StoreFailed(Contended)`, nothing
-///   stays, and the answer can be given again. A host that knows the record
-///   rules this out with a `read` of it in `in`, before the body, which
-///   holds the lock until the transaction ends.
+///   The answer is then `StoreFailed(Contended)`, never `Ok`: the verdict,
+///   the refusal, the showing and what `act` wrote are gone, and the call can
+///   be repeated. It opens a card on the record as it is then. What the host
+///   wrote in `in`, outside the body, is its own: it stays when the host goes
+///   on after the error and commits. The refusal of a card shown before is
+///   recorded all the same, on that showing.
+/// - To rule that out, `read` the record in `in`, before the body. That holds
+///   its lock until the transaction ends, as
+///   `a_record_read_before_the_body_stays_locked_test` in
+///   `decisions_postgres/give_test` shows.
 /// - The record itself must exist before `act`. One made there is undone
 ///   with it, and there is no record left to put a refusal on:
 ///   `UnknownOccurrence`. The same call would end the same way again.

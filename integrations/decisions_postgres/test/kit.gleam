@@ -448,6 +448,7 @@ pub type Spec {
     hold: Option(Duration),
     validity: Option(Duration),
     superseded_by: List(String),
+    allows: vocabulary.Verdicts,
     /// What the gated tool's executor does.
     execute: fn(Tx, Released(String)) -> Result(Nil, vocabulary.Stop),
   )
@@ -462,6 +463,7 @@ pub fn spec(prefix: String) -> Spec {
     hold: None,
     validity: None,
     superseded_by: [],
+    allows: vocabulary.ApproveOrReject,
     execute: record_effect,
   )
 }
@@ -516,7 +518,8 @@ pub fn desk_over(
   port: store.Port(Tx),
   spec: Spec,
 ) -> Desk(String, Ordinary, Tx) {
-  let point = decisions.point(spec.name, wire.text())
+  let point =
+    decisions.point(spec.name, wire.text()) |> decisions.allowing(spec.allows)
   let point = case spec.hold {
     Some(hold) -> decisions.with_hold(point, hold)
     None -> point

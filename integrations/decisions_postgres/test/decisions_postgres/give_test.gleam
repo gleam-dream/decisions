@@ -1,6 +1,7 @@
 import decisions
 import decisions/entry
 import decisions/occurrence
+import decisions/policy
 import decisions/store
 import decisions/vocabulary.{Approve}
 import decisions_postgres
@@ -12,6 +13,7 @@ import gleam/result
 import gleam/string
 import kit
 import pog
+import support/policies
 
 fn own_row(tx) {
   pog.query("INSERT INTO give_rows (note) VALUES ('mine')")
@@ -463,6 +465,210 @@ pub fn a_refusal_that_cannot_be_written_harms_no_other_verdict_test() {
     give(desk, decisions_postgres.transaction(env.pool, _), bad)
   assert read(bad) == #(False, 1)
   kit.check(env, [desk])
+}
+
+/// What another transaction does to the record in the gap: after `give`
+/// went back to its savepoint, which gives back the record's lock, and
+/// before the refusal is written.
+type Gap {
+  /// Dora corrects the output.
+  Corrected
+  /// An event ends the occurrence.
+  Ended
+}
+
+/// Bia approves the output as recommended, as the second of two, and the tool refuses it. What
+/// `gap` does is committed meanwhile. `check` gets a function that gives
+/// Bia's approval on a card opened in the act or, with a ticket, on one shown
+/// before, and the record as it is.
+fn refused_in_a_gap(tag, gap: Gap, check) -> Nil {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let spec =
+    kit.Spec(
+      ..kit.spec(tag),
+      policy: policies.checked(
+        version: 1,
+        rules: [],
+        otherwise: policy.Several(2, policy.AnyoneHolding("finance")),
+      ),
+      superseded_by: ["closed"],
+      allows: vocabulary.ApproveRejectOrCorrect,
+      execute: fn(tx, released) {
+        case string.ends_with(decisions.output(released), "@good") {
+          True -> kit.record_effect(tx, released)
+          False -> Error(vocabulary.Refuse("no"))
+        }
+      },
+    )
+  let desk = kit.desk(store, spec)
+  let assert Ok(waiting) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  let id = waiting.id
+  let latest = fn(ref: vocabulary.Ref) { ref.revision }
+  let bia = kit.finance("bia")
+  let assert Ok(_) =
+    kit.tx(env, kit.open_and_decide(
+      desk,
+      _,
+      decisions.key_to_string(id),
+      kit.finance("caio"),
+      Approve,
+    ))
+  let undos = process.new_subject()
+  // The tool's own savepoint is undone first, then `give`'s.
+  process.send(undos, False)
+  process.send(undos, True)
+  let port = decisions_postgres.port(store)
+  let raced =
+    kit.desk_over(
+      store.Port(..port, savepoint: fn(tx) {
+        use mark <- result.map(port.savepoint(tx))
+        store.Savepoint(..mark, undo: fn() {
+          use Nil <- result.map(mark.undo())
+          case process.receive(undos, 0), gap {
+            Ok(True), Corrected -> {
+              let assert Ok(_) =
+                kit.tx(env, kit.open_and_decide(
+                  desk,
+                  _,
+                  decisions.key_to_string(id),
+                  kit.finance("dora"),
+                  vocabulary.Correct(
+                    spec.name <> "@good",
+                    vocabulary.Reason("wrong", None),
+                  ),
+                ))
+              Nil
+            }
+            Ok(True), Ended -> {
+              let assert Ok(_) =
+                kit.tx(env, decisions.happened(
+                  desk,
+                  _,
+                  "closed",
+                  about: kit.ana,
+                ))
+              Nil
+            }
+            _, _ -> Nil
+          }
+        })
+      }),
+      spec,
+    )
+  let give = fn(run, ticket) {
+    decisions.give(raced, in: run, lift: fn(e) { e }, act: fn(tx) {
+      use Nil <- result.try(own_row(tx))
+      case ticket {
+        None -> decisions.open(raced, tx, occurrence: id, by: bia, latest:)
+        Some(ticket) -> decisions.resume(raced, tx, ticket, by: bia)
+      }
+      |> result.map(decisions.with_verdict(_, Approve))
+    })
+  }
+  let shown = fn() {
+    let assert Ok(card) =
+      kit.tx(env, decisions.open(desk, _, occurrence: id, by: bia, latest:))
+    decisions.ticket(card)
+  }
+  let read = fn() {
+    let assert Ok(known) = kit.tx(env, decisions.read(desk, _, occurrence: id))
+    known
+  }
+  let _ =
+    pog.query("CREATE TABLE IF NOT EXISTS give_rows (note text)")
+    |> pog.execute(env.db)
+  let _ = pog.query("DELETE FROM give_rows") |> pog.execute(env.db)
+  let rows = fn() {
+    kit.scalar(env.db, "SELECT count(*) FROM give_rows", [], decode.int)
+  }
+  check(env, give, shown, read, rows)
+  kit.check(env, [desk])
+  Nil
+}
+
+/// Who gave a verdict or had one refused, or was shown a card.
+fn acts_of(known: occurrence.Occurrence(String), who: String) -> List(String) {
+  list.filter_map(known.entries, fn(one) {
+    case one.event {
+      entry.Opened(by:, ..)
+        | entry.Decided(by:, ..)
+        | entry.VerdictRefused(by:, ..)
+        if by == who
+      -> Ok(entry.kind(one.event))
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The record changed in the gap, and the card was opened in the act. The
+/// caller gets an error, and its transaction, which the error ends, commits
+/// nothing. Given again, the approval is of the output that stands now.
+pub fn a_record_changed_in_the_gap_commits_nothing_test() {
+  use env, give, _, read, rows <- refused_in_a_gap("g_gap", Corrected)
+  let run = decisions_postgres.transaction(env.pool, _)
+  let assert Error(decisions.StoreFailed(store.Contended(_))) = give(run, None)
+  assert rows() == 0
+  assert acts_of(read(), "bia") == []
+  let assert Ok(again) = give(run, None)
+  let assert occurrence.Released(final:, ..) = again.status
+  assert string.ends_with(final, "@good")
+}
+
+/// The same in a transaction that goes on after the error and commits. What
+/// `act` wrote, the showing, the verdict and the refusal are gone. A row the
+/// host wrote outside `act` is its own, and stays.
+pub fn a_record_changed_in_the_gap_keeps_only_the_hosts_own_row_test() {
+  use env, give, _, read, rows <- refused_in_a_gap("g_gap_on", Corrected)
+  let assert Ok(answer) =
+    kit.tx(env, fn(tx) {
+      use Nil <- result.map(own_row(tx))
+      give(fn(body) { body(tx) }, None)
+    })
+  let assert Error(decisions.StoreFailed(store.Contended(_))) = answer
+  assert rows() == 1
+  assert acts_of(read(), "bia") == []
+}
+
+/// The occurrence ended in the gap. Given again, the verdict is refused, and
+/// nothing is added to a record that is closed.
+pub fn a_record_ended_in_the_gap_takes_no_second_verdict_test() {
+  use env, give, _, read, rows <- refused_in_a_gap("g_gap_end", Ended)
+  let run = decisions_postgres.transaction(env.pool, _)
+  let assert Error(decisions.StoreFailed(store.Contended(_))) = give(run, None)
+  let ended = read()
+  assert give(run, None) == Error(decisions.NotAwaiting)
+  assert read() == ended
+  assert rows() == 0
+}
+
+/// A card shown before `give` is on the record, so the refusal of a verdict
+/// on it is recorded, also after the record changed: the entry names the
+/// showing it was given on. The caller gets that refusal, never `Ok`. Given
+/// again on that ticket, it is refused, for the output is another one.
+pub fn a_card_shown_before_the_gap_keeps_its_refusal_test() {
+  use env, give, shown, read, rows <- refused_in_a_gap("g_gap_old", Corrected)
+  let run = decisions_postgres.transaction(env.pool, _)
+  let ticket = Some(shown())
+  let assert Error(decisions.ToolRefused(..)) = give(run, ticket)
+  assert acts_of(read(), "bia") == ["opened", "verdict_refused"]
+  let after = read()
+  assert give(run, ticket) == Error(decisions.OutputChanged)
+  assert read() == after
+  assert rows() == 0
+}
+
+/// The same when the occurrence ended in the gap.
+pub fn a_card_shown_before_the_end_keeps_its_refusal_test() {
+  use env, give, shown, read, _ <- refused_in_a_gap("g_gap_old_end", Ended)
+  let run = decisions_postgres.transaction(env.pool, _)
+  let ticket = Some(shown())
+  let assert Error(decisions.ToolRefused(..)) = give(run, ticket)
+  let after = read()
+  assert acts_of(after, "bia") == ["opened", "verdict_refused"]
+  assert give(run, ticket) == Error(decisions.NotAwaiting)
+  assert read() == after
 }
 
 /// `give` learns the record from `act`, so the undo gives back a lock taken
