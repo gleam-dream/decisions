@@ -3891,19 +3891,54 @@ fn ex_audit(
   ))
 }
 
-/// One racer's answer: what it did ("recommend", "failed", "gave up",
-/// "abandon", "attempt") and the standing it was answered.
+/// What a racer does with the attempt it holds: settle it with an outcome,
+/// or ask for the key's next attempt.
+type Move {
+  Settles(decisions.Outcome(String))
+  Attempts
+}
+
+/// One racer's move and the standing it was answered.
 type Answer =
-  #(String, Result(decisions.Standing(String), String))
+  #(Move, Result(decisions.Standing(String), String))
+
+fn ex_move(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  key: String,
+  attempt: decisions.Attempt,
+  move: Move,
+) -> Answer {
+  let answer = case move {
+    Settles(outcome) -> ex_settle(target, desk, attempt, outcome)
+    Attempts -> ex_attempt(target, desk, key)
+  }
+  #(move, result.map_error(answer, said))
+}
+
+fn move_name(move: Move) -> String {
+  case move {
+    Settles(decisions.Recommend(_)) -> "recommend"
+    Settles(decisions.Failed(_)) -> "failed"
+    Settles(decisions.GaveUp(_)) -> "gave up"
+    Settles(decisions.Abandon(_)) -> "abandon"
+    Attempts -> "attempt"
+  }
+}
+
+/// Settle with the recommendation of `output`.
+fn recommends(key: String, output: String) -> Move {
+  Settles(decisions.Recommend(proposal_by_rules(key, output:)))
+}
 
 /// The tally's `B2`: a recommendation that was settled and is not the one on
 /// the record (lost to a give-up or an abandon before it). always 0.
 fn ex_b2(answers: List(Answer), audited: Audited) -> Int {
   list.count(answers, fn(answer) {
     case answer {
-      #("recommend", Ok(decisions.Recommended(known))) ->
+      #(Settles(decisions.Recommend(_)), Ok(decisions.Recommended(known))) ->
         !the_records(known, audited)
-      #("recommend", _) -> True
+      #(Settles(decisions.Recommend(_)), _) -> True
       _ -> False
     }
   })
@@ -3923,8 +3958,8 @@ fn the_records(known: occurrence.Occurrence(String), audited: Audited) -> Bool {
 fn ex_b3(answers: List(Answer)) -> Int {
   list.count(answers, fn(answer) {
     case answer {
-      #("gave up", Ok(decisions.Open(_)))
-      | #("abandon", Ok(decisions.Open(_))) -> True
+      #(Settles(decisions.GaveUp(_)), Ok(decisions.Open(_)))
+      | #(Settles(decisions.Abandon(_)), Ok(decisions.Open(_))) -> True
       _ -> False
     }
   })
@@ -3938,23 +3973,23 @@ fn ex_agrees(
   audited: Audited,
   answer: Answer,
 ) -> Result(Nil, String) {
-  let #(kind, standing) = answer
+  let #(move, standing) = answer
   let wrong = fn() {
     Error(
       key
       <> ": "
-      <> kind
+      <> move_name(move)
       <> " answered "
       <> string.inspect(standing)
       <> " but the record ended "
       <> string.inspect(audited),
     )
   }
-  case kind, standing {
+  case move, standing {
     // Counted by ex_b2 and ex_b3.
-    "recommend", _
-    | "gave up", Ok(decisions.Open(_))
-    | "abandon", Ok(decisions.Open(_))
+    Settles(decisions.Recommend(_)), _
+    | Settles(decisions.GaveUp(_)), Ok(decisions.Open(_))
+    | Settles(decisions.Abandon(_)), Ok(decisions.Open(_))
     -> Ok(Nil)
     _, Error(_) -> wrong()
     _, Ok(decisions.Recommended(known)) ->
@@ -3967,9 +4002,9 @@ fn ex_agrees(
         True -> Ok(Nil)
         False -> wrong()
       }
-    "failed", Ok(decisions.Open(_)) | "attempt", Ok(decisions.Open(_)) ->
-      Ok(Nil)
-    _, Ok(decisions.Open(_)) -> wrong()
+    Settles(decisions.Failed(_)), Ok(decisions.Open(_))
+    | Attempts, Ok(decisions.Open(_))
+    -> Ok(Nil)
   }
 }
 
@@ -4066,31 +4101,11 @@ fn s21_one_number(target: Target(tx), load: Load) -> Result(Nil, String) {
       let jobs = list.index_map(held, fn(a, i) { #(i + 1, a) })
       let answers =
         race(jobs, fn(pair) {
-          case pair.0 % 2 {
-            0 -> #(
-              "recommend",
-              ex_settle(
-                target,
-                desk,
-                pair.1,
-                decisions.Recommend(proposal_by_rules(
-                  key,
-                  output: "out-" <> int.to_string(pair.0),
-                )),
-              )
-                |> result.map_error(said),
-            )
-            _ -> #(
-              "failed",
-              ex_settle(
-                target,
-                desk,
-                pair.1,
-                decisions.Failed(ex_failure(pair.0, number)),
-              )
-                |> result.map_error(said),
-            )
-          }
+          let #(racer, attempt) = pair
+          ex_move(target, desk, key, attempt, case racer % 2 {
+            0 -> recommends(key, "out-" <> int.to_string(racer))
+            _ -> Settles(decisions.Failed(ex_failure(racer, number)))
+          })
         })
       use audited <- result.try(ex_audit(target, desk, key))
       use Nil <- result.try(list.try_each(answers, ex_agrees(key, audited, _)))
@@ -4142,56 +4157,29 @@ fn s21_abandon_races_settle(
   let desk =
     desk(target, point(unique(target, "s21-abandon"), None), asking("finance"))
   let trials = int.max(4, load.a3_trials / 4)
-  let act = fn(key, attempt, racer) {
-    let #(kind, i) = racer
-    let answer = case kind {
-      "abandon" ->
-        ex_settle(
-          target,
-          desk,
-          attempt,
-          decisions.Abandon("reason " <> int.to_string(i)),
-        )
-      "recommend" ->
-        ex_settle(
-          target,
-          desk,
-          attempt,
-          decisions.Recommend(proposal_by_rules(
-            key,
-            output: "out-" <> int.to_string(i),
-          )),
-        )
-      "failed" ->
-        ex_settle(target, desk, attempt, decisions.Failed(ex_failure(i, 1)))
-      "gave up" ->
-        ex_settle(
-          target,
-          desk,
-          attempt,
-          decisions.GaveUp(ex_failure(100 + i, 1)),
-        )
-      _ -> ex_attempt(target, desk, key)
-    }
-    #(kind, result.map_error(answer, said))
+  let recommend = fn(key, i) { recommends(key, "out-" <> int.to_string(i)) }
+  let abandon = fn(i) {
+    Settles(decisions.Abandon("reason " <> int.to_string(i)))
   }
+  let give_up = fn(i) { Settles(decisions.GaveUp(ex_failure(100 + i, 1))) }
   use Nil <- result.try(
     list.try_each(
       [
-        #([#("recommend", 1), #("abandon", 1)], "recommended_on_time"),
-        #([#("abandon", 1), #("recommend", 1)], "late_after_abandoned"),
-        #([#("gave up", 1), #("recommend", 1)], "late_after_gave_up"),
+        #(fn(key) { [recommend(key, 1), abandon(1)] }, "recommended_on_time"),
+        #(fn(key) { [abandon(1), recommend(key, 1)] }, "late_after_abandoned"),
+        #(fn(key) { [give_up(1), recommend(key, 1)] }, "late_after_gave_up"),
       ],
       fn(trial) {
-        let #(order, fate) = trial
+        let #(moves, fate) = trial
         let key = unique(target, "abandon-in-order")
+        let order = moves(key)
         use attempt <- result.try(ex_first_attempt(
           target,
           desk,
           key,
           decisions.Within(duration.minutes(30)),
         ))
-        let answers = list.map(order, act(key, attempt, _))
+        let answers = list.map(order, ex_move(target, desk, key, attempt, _))
         use audited <- result.try(ex_audit(target, desk, key))
         use Nil <- result.try(
           list.try_each(answers, ex_agrees(key, audited, _)),
@@ -4200,7 +4188,9 @@ fn s21_abandon_races_settle(
           fate_name(audited.fate) == fate,
           key
             <> " in the order "
-            <> string.inspect(order)
+            <> string.inspect(
+            list.map(order, fn(move) { #(move_name(move), 1) }),
+          )
             <> ", not "
             <> fate
             <> ": "
@@ -4220,13 +4210,15 @@ fn s21_abandon_races_settle(
       ))
       let racers =
         list.flatten([
-          list.map(numbers(1, 4), fn(i) { #("abandon", i) }),
-          list.map(numbers(1, 4), fn(i) { #("recommend", i) }),
-          list.map(numbers(1, 4), fn(i) { #("failed", i) }),
-          list.map(numbers(1, 2), fn(i) { #("gave up", i) }),
-          list.map(numbers(1, 2), fn(i) { #("attempt", i) }),
+          list.map(numbers(1, 4), abandon),
+          list.map(numbers(1, 4), recommend(key, _)),
+          list.map(numbers(1, 4), fn(i) {
+            Settles(decisions.Failed(ex_failure(i, 1)))
+          }),
+          list.map(numbers(1, 2), give_up),
+          list.repeat(Attempts, 2),
         ])
-      let answers = race(racers, act(key, attempt, _))
+      let answers = race(racers, ex_move(target, desk, key, attempt, _))
       use audited <- result.try(ex_audit(target, desk, key))
       use Nil <- result.try(expect(
         audited.failed <= 1,
@@ -4262,6 +4254,15 @@ fn s21_abandon_races_settle(
   invariants(target, [desk])
 }
 
+/// One racer of S21c.
+type AtDeadline {
+  Moves(Move)
+  /// Delivers the wake-up.
+  Wakes
+  /// Moves the clock past recommend_by.
+  Advances
+}
+
 /// S21c: at recommend_by, wake-ups race late settles, attempts and
 /// abandons. On even trials the clock passes recommend_by before the
 /// race; on odd ones a racer moves it during the race.
@@ -4292,57 +4293,36 @@ fn s21_wake_races_late_settle(
       }
       let racers =
         list.flatten([
-          list.map(numbers(1, 4), fn(i) { #("wake", i) }),
-          list.map(numbers(1, 4), fn(i) { #("recommend", i) }),
-          list.map(numbers(1, 4), fn(i) { #("failed", i) }),
-          list.map(numbers(1, 2), fn(i) { #("attempt", i) }),
-          list.map(numbers(1, 2), fn(i) { #("abandon", i) }),
+          list.repeat(Wakes, 4),
+          list.map(numbers(1, 4), fn(i) {
+            Moves(recommends(key, "out-" <> int.to_string(i)))
+          }),
+          list.map(numbers(1, 4), fn(i) {
+            Moves(Settles(decisions.Failed(ex_failure(i, 1))))
+          }),
+          list.repeat(Moves(Attempts), 2),
+          list.repeat(Moves(Settles(decisions.Abandon("reason"))), 2),
           case before {
             True -> []
-            False -> [#("advance", 0)]
+            False -> [Advances]
           },
         ])
       let raced =
         race(racers, fn(racer) {
-          let #(kind, i) = racer
-          case kind {
-            "wake" ->
+          case racer {
+            Wakes ->
               Error(
                 within(target, decisions.wake(desk, _, occurrence: to_key(key)))
                 |> result.map(fn(_) { Nil })
                 |> result.map_error(said),
               )
-            "advance" -> {
+            Advances -> {
               // After a moment, so that settles land on both sides of it.
               process.sleep(int.random(4))
               target.advance(duration.minutes(1))
               Error(Ok(Nil))
             }
-            _ -> {
-              let answer = case kind {
-                "recommend" ->
-                  ex_settle(
-                    target,
-                    desk,
-                    attempt,
-                    decisions.Recommend(proposal_by_rules(
-                      key,
-                      output: "out-" <> int.to_string(i),
-                    )),
-                  )
-                "failed" ->
-                  ex_settle(
-                    target,
-                    desk,
-                    attempt,
-                    decisions.Failed(ex_failure(i, 1)),
-                  )
-                "abandon" ->
-                  ex_settle(target, desk, attempt, decisions.Abandon("reason"))
-                _ -> ex_attempt(target, desk, key)
-              }
-              Ok(#(kind, result.map_error(answer, said)))
-            }
+            Moves(move) -> Ok(ex_move(target, desk, key, attempt, move))
           }
         })
       use Nil <- result.try(
@@ -4437,23 +4417,14 @@ fn ex_deliver(
             answers,
           )
         False -> {
-          let #(kind, outcome) = case number >= goal, give_up {
-            True, False -> #(
-              "recommend",
-              decisions.Recommend(proposal_by_rules(
-                key,
-                output: "w" <> int.to_string(worker),
-              )),
-            )
-            _, True | False, _ -> #(
-              "failed",
-              decisions.Failed(ex_failure(worker, number)),
-            )
+          let move = case number >= goal, give_up {
+            True, False -> recommends(key, "w" <> int.to_string(worker))
+            _, True | False, _ ->
+              Settles(decisions.Failed(ex_failure(worker, number)))
           }
-          let answer =
-            ex_settle(target, desk, attempt, outcome) |> result.map_error(said)
-          let answers = [#(kind, answer), ..answers]
-          case answer {
+          let answer = ex_move(target, desk, key, attempt, move)
+          let answers = [answer, ..answers]
+          case answer.1 {
             Ok(decisions.Open(_)) ->
               ex_deliver(
                 target,
@@ -4487,15 +4458,8 @@ fn ex_quit(
     Ok(decisions.Open(attempt)) -> {
       process.sleep(int.random(12))
       let number = decisions.attempt_number(attempt)
-      let answer =
-        ex_settle(
-          target,
-          desk,
-          attempt,
-          decisions.GaveUp(ex_failure(0, number)),
-        )
-        |> result.map_error(said)
-      Ok([#("gave up", answer)])
+      let move = Settles(decisions.GaveUp(ex_failure(0, number)))
+      Ok([ex_move(target, desk, key, attempt, move)])
     }
     Ok(_) -> Ok([])
     Error(said_) -> Error(said(said_))
