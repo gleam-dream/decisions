@@ -780,6 +780,24 @@ pub fn finished_jobs(env: Env, worker_id: String) -> List(#(String, Int)) {
   jobs(env, worker_id)
 }
 
+/// Wait until a transaction waits for a lock that another one holds. A test
+/// about two that meet asks it, so that it fails when they do not. The
+/// cluster is the test script's own, and its tests run one at a time.
+pub fn await_blocked(env: Env) -> Nil {
+  let blocked =
+    eventually(5000, fn() {
+      scalar(
+        env.db,
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE cardinality(pg_blocking_pids(pid)) > 0",
+        [],
+        decode.int,
+      )
+      > 0
+    })
+  assert blocked as "no transaction waited for another"
+}
+
 /// Hold the row `id` of `table` locked for `seconds` in one statement on
 /// the pool (a `pog.transaction` would itself lose its connection after
 /// 5 s), and return once the holder is seen sleeping with the lock.

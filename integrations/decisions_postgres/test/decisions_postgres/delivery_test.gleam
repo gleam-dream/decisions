@@ -668,7 +668,7 @@ pub fn a_wake_up_delivered_meanwhile_is_not_delivered_again_test() {
   // The first is inside the tool, so it holds the occurrence.
   let assert Ok(go) = process.receive(main, 10_000)
   let _ = deliver()
-  process.sleep(300)
+  kit.await_blocked(env)
   process.send(go, Nil)
   let assert Ok(Ok(one)) = process.receive(counts, 10_000)
   let assert Ok(Ok(other)) = process.receive(counts, 10_000)
@@ -706,7 +706,7 @@ pub fn a_wake_up_cancelled_meanwhile_is_not_delivered_test() {
           decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10),
         )
       })
-      process.sleep(300)
+      kit.await_blocked(env)
       port.schedule(tx, spec.name, held.id, [])
     })
   assert process.receive(counted, 10_000) == Ok(Ok(0))
