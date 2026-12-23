@@ -110,6 +110,34 @@ set_aside: fn(tx, job, reason) {
 
 # After decisions 0.8.0
 
+- A refusal of the desk that a `hand`, `recall` or `returning` handler calls
+  is now the handler's failure: `HandOverFailed`, `RecallFailed` or
+  `ReturnFailed`, with the refusal described in its reason. Before, the
+  refusal itself came back, as if it were about the bundle or the delegate
+  the verb was called on. A wake-up could then be dropped as done though its
+  record still waited, and a delegate that did not decode set its bundle
+  aside. Contention and an unavailable store (`Redeliver`) still come back
+  as they are. No type changed; look for code that matches on a refusal from
+  behind a hand-over, a return or a recall:
+
+  - A delegate key that is already taken answers `HandOverFailed`, where it
+    answered `KeyTaken`. `KeyTaken` now always means the key given to the
+    verb itself.
+  - Such a failure is counted and tried again (`Backoff`), then the job is
+    set aside with the reason. A taken delegate key never becomes free, and
+    each delivery of its trigger runs the try again, so it costs up to the
+    worker's attempts (20 unless set), where it cost one. Set fewer attempts
+    for a point whose tries are dear.
+
+- `decisions.happened` answers `Error` when the handler that recalls a
+  bundle's items (`handing_over`) or returns a delegate's result
+  (`returning`) refuses, as every other verb does. Before, it answered `Ok`
+  with the record under `unreadable`, and the ending stayed without its
+  other half: a bundle ended while its delegate still waited, or a delegate
+  ended while its bundle still waited for it. Roll the transaction back and
+  deliver the event again. A handler that always fails now stops the event
+  for every record about that subject until it is repaired. `unreadable`
+  holds only records that could not be read. No type changed.
 - `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
   each ending it covers: released, rejected, withdrawn and expired. It names
   the one a store cannot reach. Before, any three statuses were enough, so a
