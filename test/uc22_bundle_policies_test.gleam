@@ -233,16 +233,13 @@ pub fn a_deny_at_admission_rejects_by_the_policy_test() {
     == occurrence.Denied(version: 1, reason: denial)
   // No card: nobody can pass a deny.
   let assert Error(_) =
-    world.in_tx(
-      w,
-      decisions.open(
-        d,
-        _,
-        occurrence: proposing.key_of("order-81"),
-        by: ana,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      d,
+      _,
+      occurrence: proposing.key_of("order-81"),
+      by: ana,
+      latest: world.unchanged,
+    ))
   assert world.all(w.db, "sent") == []
   world.invariants_hold(w, [testing.audit_record(d)])
 }
@@ -748,16 +745,13 @@ fn order_77() -> Bundle(Command) {
 
 fn open_review(w: World, hand_large: Bool, key: String) {
   let assert Ok(c) =
-    world.in_tx(
-      w,
-      decisions.open(
-        review_desk(hand_large),
-        _,
-        occurrence: proposing.key_of(key),
-        by: bo,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      review_desk(hand_large),
+      _,
+      occurrence: proposing.key_of(key),
+      by: bo,
+      latest: world.unchanged,
+    ))
   c
 }
 
@@ -779,16 +773,13 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
   assert occurrence.status_name(handed.status) == "recommended"
   assert occurrence.outstanding(handed) == [#("invoice", "invoice-review")]
   // Nobody judges the bundle while the invoice is out.
-  assert world.in_tx(
-      w,
-      decisions.open(
-        d,
-        _,
-        occurrence: proposing.key_of("order-77"),
-        by: ana,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+  assert world.in_tx(w, decisions.open(
+      d,
+      _,
+      occurrence: proposing.key_of("order-77"),
+      by: ana,
+      latest: world.unchanged,
+    ))
     == Error(decisions.NotAwaiting)
   // Finance sees the invoice, the bundle's context and a reference to the
   // bundle's record, with the other commands as recommended.
@@ -1118,16 +1109,13 @@ fn review_by_bo(
   verdict,
 ) {
   let assert Ok(c) =
-    world.in_tx(
-      w,
-      decisions.open(
-        desk,
-        _,
-        occurrence: proposing.key_of(key),
-        by: bo,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      desk,
+      _,
+      occurrence: proposing.key_of(key),
+      by: bo,
+      latest: world.unchanged,
+    ))
   world.in_tx(w, decisions.decide(desk, _, c, verdict))
 }
 
@@ -2364,16 +2352,13 @@ pub fn an_answer_is_read_with_the_output_the_consulted_point_was_sent_test() {
     ))
   // Ana corrects it to 150; a second approval is still needed.
   let assert Ok(c) =
-    world.in_tx(
-      w,
-      decisions.open(
-        d,
-        _,
-        occurrence: proposing.key_of("invoice-50"),
-        by: ana,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      d,
+      _,
+      occurrence: proposing.key_of("invoice-50"),
+      by: ana,
+      latest: world.unchanged,
+    ))
   let assert Ok(corrected) =
     world.in_tx(w, decisions.decide(
       d,
@@ -2610,15 +2595,13 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   // either: a widened delegate example counts nothing (ADR 0086).
   let assert Ok(_) =
     world.in_tx(w, fn(tx) {
-      use c <- result.try(
-        decisions.open(
-          review_desk(False),
-          tx,
-          occurrence: proposing.key_of("order-150/invoice/1"),
-          by: bo,
-          latest: fn(ref) { ref.revision },
-        ),
-      )
+      use c <- result.try(decisions.open(
+        review_desk(False),
+        tx,
+        occurrence: proposing.key_of("order-150/invoice/1"),
+        by: bo,
+        latest: world.unchanged,
+      ))
       decisions.expand(
         review_desk(False),
         tx,

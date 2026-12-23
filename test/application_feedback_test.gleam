@@ -71,10 +71,6 @@ fn decide(db: Memory, desk, id: Key, who, verdict) {
   memory.transaction(db, world.open_and_decide(desk, _, id, who, verdict))
 }
 
-fn same(ref: Ref) -> String {
-  ref.revision
-}
-
 // -- `Either` around `Several` --------------------------------------------------
 
 fn finance_or_head() {
@@ -313,7 +309,7 @@ pub fn f_the_card_document_has_a_codec_and_a_schema_test() {
       _,
       occurrence: w.id,
       by: bia,
-      latest: same,
+      latest: world.unchanged,
     ))
   let shown = view.of(card, content: fn(ref: Ref) { Ok("request " <> ref.id) })
   let card_codec = view.codec(wire.text())
@@ -558,7 +554,7 @@ pub fn l_open_refuses_a_card_nobody_can_use_test() {
       _,
       occurrence: w.id,
       by: bia,
-      latest: same,
+      latest: world.unchanged,
     ))
     |> result.replace(Nil)
     == Error(decisions.AlreadyDecided("felipe"))
@@ -577,7 +573,7 @@ pub fn l_open_refuses_a_card_nobody_can_use_test() {
       _,
       occurrence: p.id,
       by: bia,
-      latest: same,
+      latest: world.unchanged,
     ))
     |> result.replace(Nil)
     == Error(decisions.NotSampled)

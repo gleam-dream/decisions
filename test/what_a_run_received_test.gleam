@@ -27,6 +27,7 @@ import gleam/string
 import gleam/time/duration
 import json/blueprint/codec as blueprint
 import support/expecting
+import support/ffi.{new_counter, next}
 import support/held
 import support/policies
 import support/proposing
@@ -816,14 +817,6 @@ pub fn an_archive_read_is_kept_once_test() {
   assert #(learning.times(balances), learning.times(ledgers)) == #(1, 1)
 }
 
-type Counter
-
-@external(erlang, "decisions_test_ffi", "new_counter")
-fn new_counter() -> Counter
-
-@external(erlang, "decisions_test_ffi", "next")
-fn next(counter: Counter) -> Int
-
 pub fn a_read_two_stages_made_replays_as_both_received_it_test() {
   // The rate moves between the two stages' reads, but a run reads a
   // snapshot: the stage that abstained and the stage that answered both
@@ -1279,16 +1272,13 @@ pub fn a_card_with_one_read_of_two_contents_does_not_decode_test() {
       ),
     )
   let assert Ok(card) =
-    world.in_tx(
-      w,
-      decisions.open(
-        desk(),
-        _,
-        occurrence: proposing.key_of("k-card"),
-        by: world.felipe,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      desk(),
+      _,
+      occurrence: proposing.key_of("k-card"),
+      by: world.felipe,
+      latest: world.unchanged,
+    ))
   let shown = view.of(card, content: fn(ref: Ref) { Ok(ref.revision) })
   let assert Ok(document) = view.to_json(shown, wire.text())
   let document = json.to_string(document)

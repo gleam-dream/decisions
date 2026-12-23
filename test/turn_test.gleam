@@ -28,6 +28,7 @@ import gleam/option.{None, Some}
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
 import support/policies
+import support/world
 
 const ana = Subject(kind: "person", id: "ana")
 
@@ -139,11 +140,6 @@ fn kinds(entries: List(Entry(String))) -> List(String) {
 fn begun(done: Turned(String)) -> occurrence.Occurrence(String) {
   let assert decisions.Begun(found) = done.record
   found
-}
-
-/// Every input is at the revision the model read.
-fn unchanged(ref: vocabulary.Ref) -> String {
-  ref.revision
 }
 
 // -- Recommend and expect -------------------------------------------------------
@@ -351,12 +347,12 @@ pub fn a_verdict_is_given_on_a_recorded_showing_test() {
       asks(),
       done.entries,
       at(duration.minutes(1)),
-      Opening(by: bia, latest: unchanged),
+      Opening(by: bia, latest: world.unchanged),
     )
   assert kinds(shown.entries) == ["opened"]
   let record = kept(done.entries, shown)
   let assert Some(ticket) =
-    decisions.showing(begun(shown), by: bia, latest: unchanged)
+    decisions.showing(begun(shown), by: bia, latest: world.unchanged)
 
   // Opened again with nothing new, the same showing: nothing is written.
   let same =
@@ -365,7 +361,7 @@ pub fn a_verdict_is_given_on_a_recorded_showing_test() {
       asks(),
       record,
       at(duration.minutes(2)),
-      Opening(by: bia, latest: unchanged),
+      Opening(by: bia, latest: world.unchanged),
     )
   assert same.entries == []
 
@@ -376,7 +372,7 @@ pub fn a_verdict_is_given_on_a_recorded_showing_test() {
       key: k1(),
       record:,
       at: at(duration.minutes(2)),
-      doing: Opening(by: caio, latest: unchanged),
+      doing: Opening(by: caio, latest: world.unchanged),
     )
     == Error(decisions.NotEligible)
   // Bia's ticket is not Caio's showing.
@@ -428,11 +424,11 @@ pub fn a_held_output_is_withdrawn_or_released_when_its_hold_ends_test() {
       asks(),
       done.entries,
       t0(),
-      Opening(by: bia, latest: unchanged),
+      Opening(by: bia, latest: world.unchanged),
     )
   let record = kept(done.entries, shown)
   let assert Some(ticket) =
-    decisions.showing(begun(shown), by: bia, latest: unchanged)
+    decisions.showing(begun(shown), by: bia, latest: world.unchanged)
   let held =
     turned(
       point,
@@ -605,7 +601,7 @@ pub fn an_earlier_time_than_the_record_is_read_as_the_records_last_test() {
       asks(),
       done.entries,
       t0(),
-      Opening(by: bia, latest: unchanged),
+      Opening(by: bia, latest: world.unchanged),
     )
   let assert [opened] = shown.entries
   assert opened.at == at(duration.minutes(5))
@@ -695,7 +691,7 @@ pub fn the_desk_and_the_turn_keep_the_same_record_for_a_verdict_and_a_hold_test(
       _,
       occurrence: k1(),
       by: bia,
-      latest: unchanged,
+      latest: world.unchanged,
     ))
   memory.set_clock(db, at(duration.minutes(2)))
   let assert Ok(_) =
@@ -720,11 +716,11 @@ pub fn the_desk_and_the_turn_keep_the_same_record_for_a_verdict_and_a_hold_test(
       asks(),
       record,
       at(duration.minutes(1)),
-      Opening(by: bia, latest: unchanged),
+      Opening(by: bia, latest: world.unchanged),
     )
   let assert Ok(occurrence) = occurrence.fold(k1(), record)
   let assert Some(ticket) =
-    decisions.showing(occurrence, by: bia, latest: unchanged)
+    decisions.showing(occurrence, by: bia, latest: world.unchanged)
   let record =
     host(
       point,

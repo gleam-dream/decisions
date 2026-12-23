@@ -10,9 +10,7 @@ import decisions/policy.{
   SomeoneElseHolding, When,
 }
 import decisions/view
-import decisions/vocabulary.{
-  type Ref, Approve, ApproveRejectOrCorrect, Validator,
-}
+import decisions/vocabulary.{Approve, ApproveRejectOrCorrect, Validator}
 import decisions/wire
 import gleam/list
 import gleam/option.{None}
@@ -32,17 +30,19 @@ fn base_point() {
   |> decisions.allowing(ApproveRejectOrCorrect)
 }
 
-fn same(ref: Ref) -> String {
-  ref.revision
-}
-
 fn recommend(db: Memory, desk, output: String) {
   memory.transaction(db, proposing.recommend(desk, _, proposal(output)))
 }
 
 fn approve(db: Memory, desk, id, v) {
   memory.transaction(db, fn(tx) {
-    use card <- result.try(decisions.open(desk, tx, id, by: v, latest: same))
+    use card <- result.try(decisions.open(
+      desk,
+      tx,
+      id,
+      by: v,
+      latest: world.unchanged,
+    ))
     decisions.decide(desk, tx, card, Approve)
   })
 }
@@ -153,7 +153,7 @@ pub fn r5_open_refuses_whom_decide_would_refuse_test() {
       _,
       w.id,
       by: ana,
-      latest: same,
+      latest: world.unchanged,
     ))
     |> result.replace(Nil)
     == Error(decisions.NotEligible)
@@ -200,7 +200,7 @@ pub fn r7_an_expired_partial_quorum_is_not_already_decided_test() {
       _,
       w.id,
       by: bia,
-      latest: same,
+      latest: world.unchanged,
     ))
     |> result.replace(Nil)
     == Error(decisions.NotAwaiting)
@@ -220,7 +220,13 @@ pub fn r8_the_card_reports_approvals_per_alternative_test() {
   let assert Ok(w) = recommend(db, desk, "100")
   let assert Ok(_) = approve(db, desk, w.id, ana)
   let assert Ok(card) =
-    memory.transaction(db, decisions.open(desk, _, w.id, by: bia, latest: same))
+    memory.transaction(db, decisions.open(
+      desk,
+      _,
+      w.id,
+      by: bia,
+      latest: world.unchanged,
+    ))
   let shown = view.of(card, content: fn(_) { Ok("") })
   assert shown.approvals
     == view.Approvals(by: ["ana"], alternatives: [

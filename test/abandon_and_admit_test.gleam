@@ -9,16 +9,9 @@ import decisions/ending
 import support/expecting.{
   expect, expectation_with, failed, kinds, minutes, notices, opened, settle,
 }
+import support/ffi.{type Counter, new_counter, next}
 import support/proposing
 import support/world.{type World}
-
-type Counter
-
-@external(erlang, "decisions_test_ffi", "new_counter")
-fn new_counter() -> Counter
-
-@external(erlang, "decisions_test_ffi", "next")
-fn next(counter: Counter) -> Int
 
 fn key() {
   proposing.key_of(expecting.key)

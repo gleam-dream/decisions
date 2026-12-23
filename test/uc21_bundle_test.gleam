@@ -275,15 +275,13 @@ fn judge(
 fn reject(w: World, key: String) -> Occurrence(Bundle(Command)) {
   let assert Ok(known) =
     world.in_tx(w, fn(tx) {
-      use card <- result.try(
-        decisions.open(
-          desk(),
-          tx,
-          occurrence: proposing.key_of(key),
-          by: world.felipe,
-          latest: fn(ref) { ref.revision },
-        ),
-      )
+      use card <- result.try(decisions.open(
+        desk(),
+        tx,
+        occurrence: proposing.key_of(key),
+        by: world.felipe,
+        latest: world.unchanged,
+      ))
       decisions.reject_bundle(
         desk(),
         tx,

@@ -17,6 +17,7 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/proposing
 import support/replies
+import support/world
 
 fn kinds(memory: memory.Memory, key: String) -> List(String) {
   memory.entries(memory, proposing.key_of(key))
@@ -25,7 +26,7 @@ fn kinds(memory: memory.Memory, key: String) -> List(String) {
 
 fn fresh() -> memory.Memory {
   let memory = memory.new()
-  memory.set_clock(memory, replies.t0())
+  memory.set_clock(memory, world.t0())
   memory
 }
 
@@ -87,7 +88,7 @@ pub fn recommend_once_again_writes_nothing_test() {
 /// never late, even when the expectation's `recommend_by` has passed.
 pub fn a_recommendation_written_with_its_expectation_is_never_late_test() {
   let memory = fresh()
-  let past = timestamp.add(replies.t0(), duration.hours(-1))
+  let past = timestamp.add(world.t0(), duration.hours(-1))
   let assert Ok(decisions.OnceRecommended(made)) =
     once(memory, "past", decisions.At(past))
   let assert ["expected", "recommended", ..rest] = kinds(memory, "past")

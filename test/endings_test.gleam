@@ -19,16 +19,17 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/proposing
 import support/replies
+import support/world
 import support/written
 
 fn fresh() -> Memory {
   let memory = memory.new()
-  memory.set_clock(memory, replies.t0())
+  memory.set_clock(memory, world.t0())
   memory
 }
 
 fn in15() -> timestamp.Timestamp {
-  timestamp.add(replies.t0(), duration.minutes(15))
+  timestamp.add(world.t0(), duration.minutes(15))
 }
 
 fn read_record(memory: Memory, key: String) -> decisions.Record(String) {
@@ -78,7 +79,7 @@ pub fn the_new_endings_are_stored_with_what_they_carry_test() {
   let entry =
     entry.Entry(
       seq: 2,
-      at: replies.t0(),
+      at: world.t0(),
       event: entry.Expired(ending.GaveUp(give_up())),
     )
   let assert Ok(stored) = entry.to_stored(entry, wire.text())
@@ -181,15 +182,11 @@ pub fn a_late_recommendation_begins_expired_with_the_ending_before_it_test() {
 pub fn nothing_follows_a_supersession_test() {
   list.each([ending.Superseded("newer"), ending.Recalled], fn(cause) {
     let entries = [
-      entry.Entry(
-        seq: 1,
-        at: replies.t0(),
-        event: written.expected("s", in15()),
-      ),
-      entry.Entry(seq: 2, at: replies.t0(), event: entry.Expired(cause)),
+      entry.Entry(seq: 1, at: world.t0(), event: written.expected("s", in15())),
+      entry.Entry(seq: 2, at: world.t0(), event: entry.Expired(cause)),
       entry.Entry(
         seq: 3,
-        at: replies.t0(),
+        at: world.t0(),
         event: written.recommended("s", Some(in15())),
       ),
     ]
@@ -201,7 +198,7 @@ pub fn nothing_follows_a_supersession_test() {
 /// A record begins with its expectation: a failed attempt or an ending
 /// first, with or without a recommendation after it, does not fold.
 pub fn a_record_begins_with_its_expectation_test() {
-  let entry = fn(seq, event) { entry.Entry(seq:, at: replies.t0(), event:) }
+  let entry = fn(seq, event) { entry.Entry(seq:, at: world.t0(), event:) }
   let failed = written.failed("f", give_up())
   let lapsed = entry.Expired(ending.DeadlinePassed)
   let recommended = written.recommended("f", Some(in15()))
@@ -323,8 +320,8 @@ pub fn an_ending_holds_only_a_cause_its_stage_admits_test() {
     let assert Error(_) = decoded(ending)
   })
   let entries = [
-    entry.Entry(seq: 1, at: replies.t0(), event: written.expected("r", in15())),
-    entry.Entry(seq: 2, at: replies.t0(), event: entry.Expired(ending.Recalled)),
+    entry.Entry(seq: 1, at: world.t0(), event: written.expected("r", in15())),
+    entry.Entry(seq: 2, at: world.t0(), event: entry.Expired(ending.Recalled)),
   ]
   assert occurrence.fold(proposing.key_of("r"), entries)
     == Error(occurrence.NoRecommendation)

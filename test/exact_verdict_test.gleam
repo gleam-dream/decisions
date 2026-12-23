@@ -100,15 +100,13 @@ pub fn an_exact_correction_reaches_the_tool_unchanged_test() {
     )
   let assert Ok(decided) =
     memory.transaction(db, fn(tx) {
-      use card <- result.try(
-        decisions.open(
-          desk,
-          tx,
-          made.id,
-          by: Validator("bia", ["finance"]),
-          latest: fn(ref) { ref.revision },
-        ),
-      )
+      use card <- result.try(decisions.open(
+        desk,
+        tx,
+        made.id,
+        by: Validator("bia", ["finance"]),
+        latest: world.unchanged,
+      ))
       decisions.decide(desk, tx, card, verdict)
     })
   let assert occurrence.Released(final:, ..) = decided.status

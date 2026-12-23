@@ -17,7 +17,7 @@ import decisions/store
 import decisions/testing
 import decisions/view
 import decisions/vocabulary.{
-  type Ref, Approve, ApproveRejectOrCorrect, Correct, Manifest, Person, Reason,
+  Approve, ApproveRejectOrCorrect, Correct, Manifest, Person, Reason,
   Recommendation, Ref, Reject, RuleFired, Rules, Subject, Text, Trigger,
   Validator,
 }
@@ -46,10 +46,6 @@ fn base_point() {
   |> decisions.allowing(ApproveRejectOrCorrect)
 }
 
-fn same(ref: Ref) -> String {
-  ref.revision
-}
-
 fn four_eyes() {
   text_desk.over(
     base_point(),
@@ -58,7 +54,13 @@ fn four_eyes() {
 }
 
 fn open(db, desk, id, who) {
-  memory.transaction(db, decisions.open(desk, _, id, by: who, latest: same))
+  memory.transaction(db, decisions.open(
+    desk,
+    _,
+    id,
+    by: who,
+    latest: world.unchanged,
+  ))
 }
 
 fn decide(db, desk, card, verdict) {
@@ -374,7 +376,7 @@ pub fn c8_the_clock_is_read_after_the_lock_test() {
   let assert ["load", "now", ..] = first()
   let verbs = [
     fn(tx) {
-      decisions.open(desk, tx, w.id, by: ana, latest: same)
+      decisions.open(desk, tx, w.id, by: ana, latest: world.unchanged)
       |> result.replace(Nil)
     },
     fn(tx) { decisions.wake(desk, tx, w.id) |> result.replace(Nil) },
@@ -489,7 +491,7 @@ pub fn c12_reviews_have_an_eligibility_test() {
         tx,
         w.id,
         by: who,
-        latest: same,
+        latest: world.unchanged,
       ))
       decisions.review(desk, tx, card, verdict)
     })

@@ -9,13 +9,7 @@ import decisions/vocabulary.{
   Trigger,
 }
 import decisions/wire
-import gleam/time/timestamp.{type Timestamp}
 import support/proposing
-
-/// When the tests' records are first written.
-pub fn t0() -> Timestamp {
-  wire.from_milliseconds(1_800_000_000_000)
-}
 
 /// An ordinary text point that asks finance and is superseded by
 /// `superseded`.

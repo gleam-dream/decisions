@@ -159,8 +159,8 @@ fn world_entries(w: world.World) -> List(Stored) {
 /// given up with the last one's failure.
 pub fn the_checker_holds_a_record_to_its_tries_test() {
   let memory = memory.new()
-  memory.set_clock(memory, replies.t0())
-  let by = timestamp.add(replies.t0(), duration.minutes(15))
+  memory.set_clock(memory, world.t0())
+  let by = timestamp.add(world.t0(), duration.minutes(15))
   let failure = model.failure(model.Raised("down"))
   // Two failures on one try.
   written.write(memory, "over", [

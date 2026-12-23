@@ -197,16 +197,13 @@ pub fn an_expected_occurrence_expires_at_its_own_deadline_test() {
   invariants(w)
   // At the deadline, before any wake-up, a card cannot be opened.
   at_seconds(w, day)
-  assert world.in_tx(
-      w,
-      decisions.open(
-        desk(),
-        _,
-        occurrence: proposing.key_of(key),
-        by: agent,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+  assert world.in_tx(w, decisions.open(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+      by: agent,
+      latest: world.unchanged,
+    ))
     == Error(decisions.NotAwaiting)
   // The wake-up expires it as deadline passed.
   assert world.deliver_due(w, wakers()) == 1
@@ -223,16 +220,13 @@ pub fn a_verdict_one_second_after_the_deadline_is_refused_test() {
   at_seconds(w, 90)
   let assert Ok(decisions.Recommended(_)) = recommend(w, proposal())
   let assert Ok(card) =
-    world.in_tx(
-      w,
-      decisions.open(
-        desk(),
-        _,
-        occurrence: proposing.key_of(key),
-        by: agent,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+      by: agent,
+      latest: world.unchanged,
+    ))
   at_seconds(w, day + 1)
   assert world.in_tx(w, decisions.decide(desk(), _, card, Approve))
     == Error(decisions.NotAwaiting)
@@ -608,16 +602,13 @@ pub fn a_card_cannot_open_on_a_record_lapsed_before_it_began_test() {
   let w = world.new()
   let assert Ok(_) = expect_by(w, closes())
   at_seconds(w, day)
-  assert world.in_tx(
-      w,
-      decisions.open(
-        desk(),
-        _,
-        occurrence: proposing.key_of(key),
-        by: agent,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+  assert world.in_tx(w, decisions.open(
+      desk(),
+      _,
+      occurrence: proposing.key_of(key),
+      by: agent,
+      latest: world.unchanged,
+    ))
     == Error(decisions.EndedBefore(ending.DeadlinePassed))
 }
 

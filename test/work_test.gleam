@@ -16,16 +16,9 @@ import support/expecting.{
   expect, expectation_with, failed, failed_failure, gave_up, gave_up_failure,
   kinds, minutes, notices, opened, proposal_saying, settle,
 }
+import support/ffi.{type Counter, new_counter, next, stash, unstash}
 import support/proposing
 import support/world.{type World}
-
-type Counter
-
-@external(erlang, "decisions_test_ffi", "new_counter")
-fn new_counter() -> Counter
-
-@external(erlang, "decisions_test_ffi", "next")
-fn next(counter: Counter) -> Int
 
 /// `work` on the rule tests' key, with a try that counts its runs and
 /// answers `outcome`; the runs are read with `next(counter) - 1`.
@@ -40,12 +33,6 @@ fn work(w: World, counter: Counter, outcome) {
     },
   )
 }
-
-@external(erlang, "decisions_test_ffi", "stash")
-fn stash(value: List(String)) -> Nil
-
-@external(erlang, "decisions_test_ffi", "unstash")
-fn unstash() -> List(String)
 
 fn log(event: String) -> Nil {
   stash([event, ..unstash()])
