@@ -119,29 +119,44 @@ Nothing changes in the wiring, and there is no migration. What to check:
   attempt). Change a query, alert or dashboard that counts discarded
   `decisions.wake`, `decisions.settlement` or trigger jobs.
 - `telemetry.set_aside` is emitted by a second job of the same worker, so
-  it comes a little later, may repeat, and in rare cases is lost. The queue has one more job,
-  succeeded, for each row set aside.
+  it comes a little later, may repeat, and in rare cases is lost. The queue
+  has one more job, succeeded, for each row set aside. A row set aside after
+  repeated lease expiries is now reported too, and so is a record that a
+  trigger sets aside. Give the triggers the store's name with
+  `trigger.with_name` if you set `decisions_postgres.with_name`.
 - The reason of a wake-up or a notice at its snooze limit also gives the
   last delivery's own.
 - The job of a trigger, wake-up or notice whose final write the database
-  refuses no longer ends. Grind tries again and reports
-  `[grind, diagnostic, ending_failed]`. After one to two leases the
-  delivery is replayed, up to `with_lease_replays` times (10 unless
-  set). Each replay runs a trigger's try again and can pay for another
-  model call, so a database that keeps refusing the write can cost 10
-  more calls, where it cost none before.
+  refuses no longer ends. Grind keeps its answer, tries the write again and
+  reports `[grind, diagnostic, ending_failed]`. The handler does not run
+  again, so a trigger pays for no further model call. The job stays
+  `Executing` until the write succeeds: watch that event. To give up such a
+  job by hand, use Grind's `admin.end_answered_in`. `sweep` then gives a
+  wake-up or a notice a new job; a trigger's key stays open until its
+  `recommend_by`.
+- `[grind, job, acknowledged]` and `[grind, job, resolved]` say `Executing`
+  for these jobs when they fail, and `[grind, job, ended]` says that one is
+  over. An alert that counts failed jobs reads the last.
 - A trigger whose record no longer decodes sets that record aside, with
   its wake-ups. Before, its job ended and the record stayed in its
   queues; after an expired lease the job even ended succeeded.
+- `deliver_due` and `deliver_notices` return an `Error` when the store
+  refuses the write that sets a row aside. Before, it was dropped.
 - `WakeJob` has a second variant, `WakeSetAside`, and `NoticeJob` has
   `NoticeSetAside`. Code that matches on them handles both.
-- In a rolling deployment, a node on the previous release can take a job
-  that only reports a row set aside. It finds nothing to deliver and ends
-  it succeeded, so that one event is lost; the row stays set aside, and
-  `queue.set_aside` lists it. Stop the old nodes first when every event
-  must arrive.
-- Set no `worker.with_ending` of your own on these workers: it replaces
-  the package's.
+- `trigger.worker` returns a `worker.Worker(TriggerJob, String, String)`,
+  where the input was `Submitted`. The trigger's own job is
+  `Work(submitted)`. The functions you pass as `try` and `observe` still
+  receive `Submitted`.
+- In a rolling deployment, two things differ until the last node on the
+  previous release stops. Such a node cannot read a job that only reports a
+  row set aside: it ends that job failed, and the event is lost. And a job
+  that fails on such a node ends as it did before, in two commits. In both
+  cases the row is right or `sweep` repairs it. Stop the old nodes first
+  when every event must arrive.
+- An ending of your own on these workers (`worker.with_ending`) runs after
+  the package's, in the same transaction. A `worker.with_settlement` of your
+  own still replaces the package's.
 - It needs the Grind release with `worker.with_ending`. Read Grind's own
   migration guide for its renamed read errors.
 

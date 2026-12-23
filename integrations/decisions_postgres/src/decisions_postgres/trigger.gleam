@@ -141,8 +141,8 @@ pub fn with_redeliver_after(triggers: Triggers, wait: Duration) -> Triggers {
 }
 
 /// How many times a delivery whose lease expired (its node died, or the
-/// try hung past Grind's lease) is replayed before Grind's settlement
-/// abandons the key; 10 unless set, at least 1. A replay uses no attempt.
+/// try hung past Grind's lease) is replayed before its job
+/// fails and its key is abandoned; 10 unless set, at least 1. A replay uses no attempt.
 pub fn with_lease_replays(triggers: Triggers, replays: Int) -> Triggers {
   Triggers(..triggers, lease_replays: int.max(1, replays))
 }
@@ -736,16 +736,12 @@ fn settle(
   }
 }
 
-/// Whether the key still waits for a recommendation of this point. A record
+/// Whether the key still waits for a recommendation. A record
 /// that does not decode counts as open: something must still take it out of
 /// its queues.
 fn is_open(desk: Desk(o, k, Tx), tx: Tx, key: Key) -> Result(Bool, Refusal) {
   case decisions.read_record(desk, tx, key:) {
-    Ok(decisions.NotBegun(pending)) ->
-      Ok(
-        pending.ended == None
-        && pending.point == decisions.name(decisions.point_of(desk)),
-      )
+    Ok(decisions.NotBegun(pending)) -> Ok(pending.ended == None)
     Ok(decisions.Begun(_)) -> Ok(False)
     Error(refusal) ->
       case decisions.disposition(refusal) {

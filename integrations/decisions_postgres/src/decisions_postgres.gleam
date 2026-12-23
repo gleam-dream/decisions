@@ -60,8 +60,8 @@
 //// | Wake-ups survive a restart, and a cancelled one does nothing | A row in `decisions_wakes` per wake-up and a Grind job admitted in the same transaction; the job delivers only while its row is pending |
 //// | One settlement notice per occurrence | Unique constraint `decisions_settled_once` |
 //// | A notice reaches what follows, once per database effect | A Grind job admitted in the settling transaction; the follower runs in the transaction that marks the notice delivered |
-//// | A job whose delivery ends it without success does not leave its row pending, unless it was cancelled | Each worker's ending (`worker.with_ending`) sets the row aside in the transaction that ends the job |
-//// | A delivery abandoned again and again ends set aside, not pending for ever | Each worker replays an expired lease 10 times, then its declared Grind settlement replays at most `authorized_replay_limit` more times and sets the row aside |
+//// | A job that fails does not leave its row pending | Each worker's ending (`worker.with_ending`) sets the row aside in the transaction that ends the job. It does not run for a job that a person ends or whose input no longer decodes; `sweep` gives those rows a new job |
+//// | A delivery abandoned again and again ends set aside, not pending for ever | Each worker replays an expired lease 10 times, then its declared Grind settlement replays at most `authorized_replay_limit` more times and fails the job |
 ////
 //// ## Only a transaction runs a verb
 ////
@@ -2128,8 +2128,8 @@ fn retry_later(reason: String) -> worker.Response(String, String) {
 /// Set a wake-up aside, and with `record` its occurrence too; the kinds it
 /// set aside, none when the wake-up was no longer pending. The occurrence is
 /// then left alone: another delivery has acted on it since `reason` was
-/// given, up to two leases ago. It is locked first, as every verb locks it
-/// before its wake-ups.
+/// given, which can be long ago when the write was refused. It is locked
+/// first, as every verb locks it before its wake-ups.
 fn aside_wake(
   tx: pog.Connection,
   input: WakeRow,

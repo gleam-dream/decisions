@@ -764,7 +764,7 @@ pub fn a_record_a_trigger_sets_aside_is_reported_test() {
   let #(name, store) = kit.store()
   let spec = kit.Spec(..kit.spec("trigger_told"), policy: kit.proceed())
   let desk = kit.desk(store, spec)
-  let triggers = trigger.new(grind.named(name))
+  let triggers = trigger.new(grind.named(name)) |> trigger.with_name("billing")
   let #(aside, watch) = kit.watch_aside(spec.name)
   use env <- kit.run_configured(
     name,
@@ -788,7 +788,8 @@ pub fn a_record_a_trigger_sets_aside_is_reported_test() {
   let heard = process.receive(aside, 3000)
   let _ = sinal.detach(watch)
   let assert Ok(event) = heard
-  assert #(event.kind, event.occurrence) == #(telemetry.Occurrence, "k-11")
+  assert #(event.source, event.kind, event.occurrence)
+    == #("billing", telemetry.Occurrence, "k-11")
 }
 
 /// The same record met by the settlement of a job whose lease kept
@@ -879,6 +880,35 @@ pub fn the_settlement_of_a_recommended_key_confirms_success_test() {
   kit.settle_due(env)
   assert job_state(env, job) == "succeeded"
   let assert decisions.Begun(_) = standing(env, desk, "k-8")
+  kit.check(env, [desk])
+}
+
+/// The same for a key that ended without a recommendation: there is nothing
+/// to give up, so the job does not fail.
+pub fn the_settlement_of_an_ended_key_confirms_success_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_lease_ended"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers = trigger.new(grind.named(name))
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.options(),
+    working(triggers, desk, fn(_) { recommending(spec.name) }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-13", tries: 20)
+  let assert [job] = job_ids(env, trigger.worker_id(desk))
+  let assert Ok(decisions.Ended(_)) =
+    kit.tx(env, decisions.abandon(
+      desk,
+      _,
+      key: kit.key_of("k-13"),
+      reason: "no longer needed",
+    ))
+  assert expiries_until_uncertain(env, job, 0) == 11
+  kit.settle_due(env)
+  assert job_state(env, job) == "succeeded"
   kit.check(env, [desk])
 }
 
