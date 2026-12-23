@@ -168,7 +168,12 @@ pub fn run() -> #(String, List(Int), List(String)) {
       host,
       at,
       key,
-      Deciding(ticket:, by: clinic.bia, verdict: Approve, through: "desk"),
+      Deciding(
+        ticket:,
+        by: clinic.bia,
+        verdict: Approve,
+        surface: vocabulary.surface("desk"),
+      ),
     )
   let assert Ok(released) =
     occurrence.fold(

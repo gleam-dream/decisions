@@ -6,8 +6,8 @@
 
 import decisions.{
   type Input, type Owed, type Turned, Assessing, Consult, Deciding, Expecting,
-  Informing, NoticeSettled, Opening, Recommending, Release, Reporting, Schedule,
-  Settling, ToolRan, Waking, Withdrawing,
+  Informing, NoticeSettled, Opening, Recommending, Release, Reporting, Reviewing,
+  Schedule, Settling, ToolRan, Waking, Withdrawing,
 }
 import decisions/entry.{type Entry}
 import decisions/key.{type Key}
@@ -382,7 +382,7 @@ pub fn a_verdict_is_given_on_a_recorded_showing_test() {
       key: k1(),
       record:,
       at: at(duration.minutes(2)),
-      doing: Deciding(ticket:, by: caio, verdict: Approve, through: ""),
+      doing: Deciding(ticket:, by: caio, verdict: Approve, surface: None),
     )
     == Error(decisions.NeverShown)
   // A correction needs a reason.
@@ -396,7 +396,7 @@ pub fn a_verdict_is_given_on_a_recorded_showing_test() {
         ticket:,
         by: bia,
         verdict: Correct("Vence dia 20.", Reason("", None)),
-        through: "",
+        surface: None,
       ),
     )
     == Error(decisions.ReasonRequired)
@@ -407,12 +407,44 @@ pub fn a_verdict_is_given_on_a_recorded_showing_test() {
       asks(),
       record,
       at(duration.minutes(3)),
-      Deciding(ticket:, by: bia, verdict: Approve, through: "desk"),
+      Deciding(
+        ticket:,
+        by: bia,
+        verdict: Approve,
+        surface: vocabulary.surface("desk"),
+      ),
     )
   assert kinds(decided.entries) == ["decided"]
   let assert [Release(by: occurrence.ByValidator("bia"), ..)] = decided.effects
-  let assert Some(occurrence.Given(by: "bia", ..)) =
+  let assert Some(occurrence.Given(by: "bia", surface:, ..)) =
     occurrence.verdict(begun(decided))
+  assert surface == vocabulary.surface("desk")
+}
+
+pub fn a_review_keeps_the_surface_it_came_through_test() {
+  let sampling =
+    policies.checked(
+      version: 4,
+      rules: [When(Always, Proceed(policy.PerCent(100), None))],
+      otherwise: AnyoneHolding("operators"),
+    )
+  let turned = fn(record, input) {
+    let done = turned(plain(), sampling, record, t0(), input)
+    #(kept(record, done), done)
+  }
+  let #(record, _) = turned([], recommending())
+  let ran = ToolRan(tool: "send_message", answer: Ok([Ref("outbox", "1", "1")]))
+  let #(record, _) = turned(record, ran)
+  let #(record, shown) =
+    turned(record, Opening(by: bia, latest: world.unchanged))
+  let assert Some(ticket) =
+    decisions.showing(begun(shown), by: bia, latest: world.unchanged)
+  let surface = vocabulary.surface("desk")
+  let #(_, reviewed) =
+    turned(record, Reviewing(ticket:, by: bia, verdict: Approve, surface:))
+  let assert [entry.Entry(event: entry.Reviewed(surface: given, ..), ..)] =
+    reviewed.entries
+  assert given == surface
 }
 
 pub fn a_held_output_is_withdrawn_or_released_when_its_hold_ends_test() {
@@ -435,8 +467,10 @@ pub fn a_held_output_is_withdrawn_or_released_when_its_hold_ends_test() {
       asks(),
       record,
       t0(),
-      Deciding(ticket:, by: bia, verdict: Approve, through: ""),
+      Deciding(ticket:, by: bia, verdict: Approve, surface: None),
     )
+  let assert Some(occurrence.Given(surface: None, ..)) =
+    occurrence.verdict(begun(held))
   assert held.effects == [Schedule([at(duration.seconds(5))])]
   let record = kept(record, held)
 
@@ -727,7 +761,7 @@ pub fn the_desk_and_the_turn_keep_the_same_record_for_a_verdict_and_a_hold_test(
       asks(),
       record,
       at(duration.minutes(2)),
-      Deciding(ticket:, by: bia, verdict: correction, through: ""),
+      Deciding(ticket:, by: bia, verdict: correction, surface: None),
     )
   let record = host(point, asks(), record, at(duration.minutes(3)), Waking)
   let record =

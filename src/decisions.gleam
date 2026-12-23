@@ -4781,20 +4781,21 @@ pub type Input(output) {
   Expanding(ticket: Ticket, by: Validator, read: String, result: Ref)
   /// `note`, on the showing `ticket` names.
   Noting(ticket: Ticket, by: Validator, note: String)
-  /// `decide`, on the showing `ticket` names, through the surface
-  /// `through` names (`""` for none).
+  /// `decide`, on the showing `ticket` names. `surface` is what it comes
+  /// through (`vocabulary.surface`), or `None`.
   Deciding(
     ticket: Ticket,
     by: Validator,
     verdict: Verdict(output),
-    through: String,
+    surface: Option(Surface),
   )
-  /// `review` of a sampled release, on the showing `ticket` names.
+  /// `review` of a sampled release, on the showing `ticket` names. `surface`
+  /// is as in `Deciding`.
   Reviewing(
     ticket: Ticket,
     by: Validator,
     verdict: Verdict(output),
-    through: String,
+    surface: Option(Surface),
   )
   /// `withdraw` by the decider.
   Withdrawing(by: String)
@@ -5161,8 +5162,7 @@ fn stepping(
       ))
       acting(draft, entry.Noted(by: by.subject, note:)) |> result.map(grew)
     }
-    Doing(Deciding(ticket:, by:, verdict:, through:)) -> {
-      let surface = vocabulary.surface(name: through)
+    Doing(Deciding(ticket:, by:, verdict:, surface:)) -> {
       let judging = Judging(ticket:, by:, surface:, ruling: plain(verdict))
       stepping(ground, key, entries, now, judging)
     }
@@ -5180,8 +5180,7 @@ fn stepping(
           |> grew
       }
     }
-    Doing(Reviewing(ticket:, by:, verdict:, through:)) -> {
-      let surface = vocabulary.surface(name: through)
+    Doing(Reviewing(ticket:, by:, verdict:, surface:)) -> {
       let revising =
         Revising(ticket:, by:, surface:, verdict:, reasons: no_reasons)
       stepping(ground, key, entries, now, revising)

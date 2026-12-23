@@ -1,5 +1,22 @@
 # Migrating to the next breaking release
 
+### decisions: a turn's verdict takes an optional surface
+
+`Deciding` and `Reviewing`, the inputs of `decisions.turn`, take
+`surface: Option(Surface)` in place of `through: String`. No surface is
+`None`, where it was `""`. Only an application that calls `turn` itself
+changes; `decisions.through(card, surface)` still takes a text.
+
+```gleam
+// Before
+Deciding(ticket:, by: bia, verdict: Approve, through: "desk")
+Deciding(ticket:, by: bia, verdict: Approve, through: "")
+
+// After
+Deciding(ticket:, by: bia, verdict: Approve, surface: vocabulary.surface("desk"))
+Deciding(ticket:, by: bia, verdict: Approve, surface: None)
+```
+
 ### decisions: `disposition` answers a `Handling`
 
 `decisions.disposition(refusal)` answers the type `decisions.handling`
