@@ -564,7 +564,7 @@
   ]
   #behavior(title: "An ending and its recall stay together", area: "Superseding", level: "boundary")[
     #given[A bundle with an item out at a delegate point, and a recall that refuses.]
-    #when[A declared superseding event about the subject is reported.]
+    #when[An event the bundle's point declares is reported about its subject.]
     #then[The refusal is the answer, and neither the bundle nor any other record about the subject ends.]
     #then[The event delivered again, with the recall repaired, ends the bundle as superseded and its delegate as recalled.]
   ]
