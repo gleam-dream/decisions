@@ -2,7 +2,6 @@
 //// work. What is lost, and what restarts it.
 
 import decisions
-import decisions/page
 import decisions/store as decisions_store
 import decisions/vocabulary.{Approve, Person, Rules}
 import decisions_otp/backlog

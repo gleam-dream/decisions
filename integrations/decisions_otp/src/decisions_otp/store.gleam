@@ -123,7 +123,6 @@ import decisions_otp/internal/rows.{
   SettledKey, TriggerKey, TriggerRow, WaitingKey, WakeAtKey, WakeKey, WakeRow,
 }
 import decisions_otp/live.{type Hint, type Topic}
-import gleam/bool
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/list
