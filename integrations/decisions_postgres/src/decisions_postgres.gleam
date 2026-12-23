@@ -1126,6 +1126,12 @@ pub type WakeJob {
 }
 
 /// One point's wake handler, as `decisions.waker(desk)` returns it.
+///
+/// It runs under the occurrence's lock. A waker of your own that locks a row
+/// of yours before it calls the desk's can deadlock with a verb whose
+/// transaction locks that row first. PostgreSQL then ends one of the two
+/// (`40P01`, after about a second); when that is the delivery, the wake-up
+/// stays pending and is delivered again.
 pub type Waker =
   #(String, fn(Tx, Key) -> Result(Option(Timestamp), Refusal))
 
@@ -1344,7 +1350,12 @@ fn deliver_one(
         pog.transaction(db, fn(tx) {
           use Nil <- result.try(
             lock_occurrence(store, tx, input.occurrence)
-            |> result.map_error(WakeStore),
+            |> result.map_error(fn(error) {
+              // A refusal, as the waker's own `load` would answer it: a
+              // transaction at the wrong isolation level fails each time,
+              // so it is counted, and contention is not.
+              WakeRefused(decisions.StoreFailed(error))
+            }),
           )
           use pending <- result.try(
             pog.query(
