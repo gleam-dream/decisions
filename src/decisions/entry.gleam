@@ -429,6 +429,12 @@ pub fn from_stored(
 /// own is before it, both when written and when read.
 const deadline_bound = 253_402_300_800_000
 
+/// Whether a store can hold the instant: before the end of the year 9999.
+@internal
+pub fn holdable(at: Timestamp) -> Bool {
+  wire.milliseconds(at) < deadline_bound
+}
+
 /// A deadline of an `expected` entry: whole milliseconds
 /// before the end of the year 9999, the latest instant a store holds.
 fn deadline_decoder() -> Decoder(Timestamp) {
@@ -468,7 +474,7 @@ fn split_deadline(
   member: String,
   at: Timestamp,
 ) -> Result(#(String, Json), String) {
-  case wire.milliseconds(at) < deadline_bound {
+  case holdable(at) {
     True -> Ok(#(member, wire.time(at)))
     False -> Error("an expected entry with " <> member <> " past the year 9999")
   }

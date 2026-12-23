@@ -354,16 +354,14 @@ fn pending(
 /// The record's own deadline: the earliest `recommend_by` among the
 /// record's expectations. `first` is the first expectation's.
 fn prefix_recommend_by(first: Timestamp, prefix: List(Entry(o))) -> Timestamp {
-  list.fold(prefix, first, fn(earliest, entry) {
+  list.filter_map(prefix, fn(entry) {
     case entry.event {
-      entry.Expected(recommend_by: at, ..) ->
-        case timestamp.compare(at, earliest) {
-          order.Lt -> at
-          _ -> earliest
-        }
-      _ -> earliest
+      entry.Expected(recommend_by: at, ..) -> Ok(at)
+      _ -> Error(Nil)
     }
   })
+  |> earliest
+  |> option.unwrap(first)
 }
 
 /// The decision deadline the record's expectations carry: the earliest

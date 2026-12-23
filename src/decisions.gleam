@@ -112,7 +112,6 @@ import decisions/vocabulary.{
 import decisions/wire.{type Codec}
 import gleam/bit_array
 import gleam/bool
-import gleam/crypto
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -882,13 +881,7 @@ fn delegate_key(bundle: Key, item: String, n: Int) -> Key {
     Ok(key) -> key
     Error(_) -> {
       // 74 bytes of ASCII: always a key.
-      let assert Ok(key) =
-        keys.new(
-          "hand-over:"
-          <> crypto.hash(crypto.Sha256, bit_array.from_string(readable))
-          |> bit_array.base16_encode
-          |> string.lowercase,
-        )
+      let assert Ok(key) = keys.new("hand-over:" <> model.digest(readable))
       key
     }
   }
@@ -2076,7 +2069,8 @@ fn expected_event(
     |> option.unwrap(by)
     |> whole_milliseconds
   use Nil <- result.try(check(
-    holdable(by) && option.map(expectation.decide_by, holdable) != Some(False),
+    entry.holdable(by)
+      && option.map(expectation.decide_by, entry.holdable) != Some(False),
     BadDeadline,
   ))
   Ok(#(
@@ -2502,12 +2496,6 @@ fn standing_of(key: Key, pending: occurrence.Pending) -> Standing(o) {
         recommend_by: pending.recommend_by,
       ))
   }
-}
-
-/// Whether a store can hold the instant: before the end of the year 9999.
-fn holdable(at: Timestamp) -> Bool {
-  let #(seconds, _) = timestamp.to_unix_seconds_and_nanoseconds(at)
-  seconds < 253_402_300_800
 }
 
 /// `Ok(Nil)` when the reads, taken together, give each read one content;
@@ -3497,10 +3485,6 @@ fn bundle_reasons(
       list.map(bundle.items(items), fn(item) { vocabulary.item_name(item.0) })
     }
     let known = list.append(named(shown), named(final))
-    let noted =
-      list.any(occurrence.notes(current), fn(note) {
-        note.0 == validator.subject
-      })
     use given <- result.try(
       list.try_fold(reasons, [], fn(given, pair) {
         let #(item, reason) = pair
@@ -3513,12 +3497,7 @@ fn bundle_reasons(
           result.is_error(list.key_find(given, item)),
           ReasonGivenTwice(name),
         ))
-        use Nil <- result.try(case string.trim(reason.category) {
-          "" -> Error(ReasonRequired)
-          category if category == missing_context && !noted ->
-            Error(NoteRequired)
-          _ -> Ok(Nil)
-        })
+        use Nil <- result.try(reason_given(current, validator, reason))
         Ok(list.append(given, [pair]))
       }),
     )
@@ -4281,13 +4260,7 @@ pub fn subject_lock(point point: String, subject subject: Subject) -> Key {
   }
   let body = part(point) <> part(subject.kind) <> part(subject.id)
   // 87 bytes of ASCII: always a key.
-  let assert Ok(lock) =
-    keys.new(
-      subject_lock_prefix
-      <> crypto.hash(crypto.Sha256, bit_array.from_string(body))
-      |> bit_array.base16_encode
-      |> string.lowercase,
-    )
+  let assert Ok(lock) = keys.new(subject_lock_prefix <> model.digest(body))
   lock
 }
 
@@ -4820,11 +4793,10 @@ pub fn read_record(
   use #(entries, _) <- result.try(
     fetch(desk, tx, key) |> result.map_error(by_id),
   )
-  case occurrence.fold(key, entries) {
-    Ok(found) -> mine(desk.point, found) |> result.map(Begun)
-    Error(occurrence.NotYet(pending)) -> Ok(NotBegun(pending))
-    Error(occurrence.NoEntries) -> Error(UnknownOccurrence)
-    Error(occurrence.NoRecommendation) -> Error(not_a_record())
+  use record <- result.try(record_of(key, entries))
+  case record {
+    Begun(found) -> mine(desk.point, found) |> result.replace(record)
+    NotBegun(_) -> Ok(record)
   }
 }
 
@@ -6319,17 +6291,31 @@ fn allowed_verdict(
   validator: Validator,
   verdict: Verdict(o),
 ) -> Result(Nil, Refusal) {
-  let noted =
-    list.any(occurrence.notes(current), fn(note) { note.0 == validator.subject })
   case verdict, point.verdicts {
     Approve, _ -> Ok(Nil)
     Correct(..), ApproveOrReject -> Error(VerdictNotAllowed)
     Reject(reason:), _ | Correct(reason:, ..), _ ->
-      case string.trim(reason.category) {
-        "" -> Error(ReasonRequired)
-        category if category == missing_context && !noted -> Error(NoteRequired)
-        _ -> Ok(Nil)
-      }
+      reason_given(current, validator, reason)
+  }
+}
+
+/// A reason names a category, and one on missing context comes with a note
+/// of the validator's.
+fn reason_given(
+  current: Occurrence(o),
+  validator: Validator,
+  reason: Reason,
+) -> Result(Nil, Refusal) {
+  case string.trim(reason.category) {
+    "" -> Error(ReasonRequired)
+    category if category == missing_context ->
+      check(
+        list.any(occurrence.notes(current), fn(note) {
+          note.0 == validator.subject
+        }),
+        NoteRequired,
+      )
+    _ -> Ok(Nil)
   }
 }
 
