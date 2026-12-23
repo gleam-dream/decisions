@@ -1110,7 +1110,7 @@ pub fn example_to_json(
       }),
     ),
     #("recommendation", recommendation),
-    plain("policy_version", wire.optional(known.policy_version, json.int)),
+    plain("policy_version", json.nullable(known.policy_version, json.int)),
     plain("expansions", json.array(example.expansions, pair("read", _))),
     plain("notes", json.array(occurrence.notes(known), pair("by", _))),
     #("verdicts", value.Array(verdicts)),

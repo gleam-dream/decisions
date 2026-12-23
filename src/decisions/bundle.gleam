@@ -32,6 +32,7 @@ import decisions/vocabulary.{type Item, type Reason}
 import decisions/wire.{type Codec}
 import gleam/bool
 import gleam/dict
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -278,7 +279,7 @@ fn common_subsequence(
         })
       [#(item.0, item.1, longest + 1), ..later]
     })
-  let need = list.fold(scored, 0, fn(best, item) { int_max(best, item.2) })
+  let need = list.fold(scored, 0, fn(best, item) { int.max(best, item.2) })
   pick(scored, -1, need, [])
 }
 
@@ -307,13 +308,6 @@ fn pick(
       pick(after, next.1, need - 1, [next.0, ..chosen])
     }
     _, _ -> list.reverse(chosen)
-  }
-}
-
-fn int_max(a: Int, b: Int) -> Int {
-  case a > b {
-    True -> a
-    False -> b
   }
 }
 
