@@ -119,6 +119,10 @@ set_aside: fn(tx, job, reason) {
   deliver the event again. A handler that always fails now stops the event
   for every record about that subject until it is repaired. `unreadable`
   holds only records that could not be read. No type changed.
+- `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
+  each ending it covers: released, rejected, withdrawn and expired. It names
+  the one a store cannot reach. Before, any three statuses were enough, so a
+  store that could never release passed, and a sound store failed by chance.
 
 - `decisions_postgres.transaction`, `transaction_with`, `refusing`, `decide`
   and `decide_with` answer `Contended` when a statement in the body failed
