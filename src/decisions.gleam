@@ -1710,10 +1710,9 @@ pub fn key_to_string(key: Key) -> String {
 /// recommendation is recorded and the occurrence expires at once with
 /// `DeadlinePassed`: no policy runs and nothing is shown or released.
 ///
-/// **The superseding window.** `happened` supersedes what the record holds
-/// when it runs. A trigger whose key must be superseded while the model
-/// works is expected in the transaction that receives it and settled
-/// through `attempt` and `settle`.
+/// A trigger whose key must be superseded while the model works is expected
+/// first and settled through `attempt` and `settle`; see "The superseding
+/// window" on `happened`.
 pub fn recommend_once(
   desk: Desk(o, k, tx),
   tx: tx,

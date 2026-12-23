@@ -98,12 +98,10 @@
 //// statement, without a round trip of its own.
 ////
 //// Admitting a trigger: call `decisions.happened` first and
-//// `decisions.expect` after, in one transaction. `happened` takes the
-//// subject's lock (`decisions.subject_lock`, an id that never holds
-//// entries; `load` locks it with an advisory lock and stores nothing), so
-//// two admissions about one subject run one after the other. In the other
-//// order, two admissions can each hold what the other waits for;
-//// PostgreSQL detects the deadlock and one transaction ends `Contended`.
+//// `decisions.expect` after, in one transaction, for the reasons
+//// `happened` gives. Here the subject's lock is an advisory lock and
+//// stores nothing; in the other order PostgreSQL detects the deadlock and
+//// one transaction ends `Contended`.
 ////
 //// The tables are created in the schema of the migrating transaction's
 //// `search_path` and are named without a schema, so every connection that
@@ -202,11 +200,8 @@ pub fn new(jobs: grind.Grind) -> Store {
 /// `store.LockTimeout` is at least one millisecond, so the store never
 /// sends PostgreSQL's `0`, which means "wait for ever".
 ///
-/// Why a default: `pog.transaction` checks a connection out for at most 5
-/// seconds, and a transaction still waiting then loses its connection,
-/// which reaches the caller as `Unavailable` (outcome unknown) for what
-/// was only contention. Below that limit, a long lock wait ends as
-/// contention by construction.
+/// Why that default: see `store.default_lock_timeout`. A lost connection
+/// reaches the caller as `Unavailable`, its outcome unknown.
 ///
 /// `load` sets it with `SET LOCAL` semantics (`set_config(.., true)`), so
 /// it applies to the rest of the caller's transaction too, and it
