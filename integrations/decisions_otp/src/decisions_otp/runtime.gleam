@@ -54,7 +54,7 @@
 ////
 //// | `handling` | What the runtime does |
 //// | --- | --- |
-//// | `Redeliver` | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0 |
+//// | `Redeliver` | not counted; the child leaves it out of its next look and goes on with the jobs behind it, then delivers it again; reported by `[decisions, job, failed]` with `attempts` 0, also when another delivery finished the job meanwhile: the store failed to say |
 //// | `Backoff` | **counted**; the job, a wake-up as much as a notice or a trigger, waits out the store's backoff (`Backlog.failed`) and is delivered again; after `attempts` failures (default 20) it is set aside |
 //// | `SetAside` | sets the job aside at once |
 //// | `Drop` | removes the job as done; reported by `[decisions, job, dropped]` |
@@ -297,6 +297,8 @@ pub type Config(tx) {
     batch: Int,
     /// How many failed attempts set a job aside. A trigger whose try
     /// failed (`Again`) is not counted: the expectation's tries end it.
+    /// A number below 1 counts as 1: the first counted failure sets the job
+    /// aside.
     attempts: Int,
     /// Who this runtime is, as its telemetry events say (`source`), so
     /// that two runtimes on one node can tell their events apart.

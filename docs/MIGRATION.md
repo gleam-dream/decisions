@@ -18,9 +18,17 @@ A job is gone once a delivery took it: a wake-up taken, a notice delivered,
 a trigger finished, or any of them set aside. Check that `failed` and
 `postpone` say so for a delivered notice, whose row a store may keep.
 
-The runtime reports nothing for a job that is gone, where it could emit
-`job_failed`, `job_dropped` or `job_set_aside` for one another delivery had
-finished.
+`decisions_otp/stress` has a scenario that checks this over any `Backlog`,
+"a job that is gone is gone for every verb".
+
+The runtime no longer counts, drops, postpones or sets aside a job that is
+gone, and reports none of these, where it could emit `job_failed`,
+`job_dropped` or `job_set_aside` for one another delivery had finished. A
+transient store failure is still reported as `job_failed` with `attempts` 0,
+because the store then could not say whether the job is there.
+
+`runtime.Config.attempts` below 1 counts as 1: the first counted failure
+sets the job aside. No value is refused.
 
 ```gleam
 // Before

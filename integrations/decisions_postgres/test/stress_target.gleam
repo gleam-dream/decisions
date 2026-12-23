@@ -283,7 +283,8 @@ fn backlog(
       |> rows(db)
       |> result.map(fn(found) {
         // Claimed, then checked again: a trigger another worker finished
-        // between the read and the claim is released and skipped.
+        // or set aside between the read and the claim is released and
+        // skipped.
         list.find(found, fn(submitted) {
           claim(claims, submitted.id)
           && case still_there(db, submitted.id) {
@@ -298,7 +299,10 @@ fn backlog(
       })
     },
     finish_trigger: fn(tx, submitted: Submitted) {
-      pog.query("DELETE FROM test_triggers WHERE id = $1 RETURNING id")
+      pog.query(
+        "DELETE FROM test_triggers WHERE id = $1 AND set_aside_at IS NULL
+         RETURNING id",
+      )
       |> pog.parameter(pog.int(submitted.id))
       |> pog.returning(decode.at([0], decode.int))
       |> rows(decisions_postgres.connection(tx))
@@ -503,7 +507,9 @@ const retry_backoff_ms = 1000
 
 fn still_there(db: pog.Connection, id: Int) -> Bool {
   case
-    pog.query("SELECT 1 FROM test_triggers WHERE id = $1")
+    pog.query(
+      "SELECT 1 FROM test_triggers WHERE id = $1 AND set_aside_at IS NULL",
+    )
     |> pog.parameter(pog.int(id))
     |> pog.returning(decode.at([0], decode.int))
     |> pog.execute(db)
