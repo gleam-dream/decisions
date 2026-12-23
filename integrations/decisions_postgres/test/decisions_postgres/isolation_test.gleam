@@ -5,8 +5,9 @@
 //// subject lock stores nothing.
 
 import decisions
+import decisions/store.{Conflict}
 import decisions/vocabulary.{Subject}
-import decisions_postgres.{Conflict}
+import decisions_postgres.{StoreFailed}
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None}
@@ -30,7 +31,7 @@ pub fn a_transaction_not_read_committed_is_refused_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let about = Subject("person", kit.tag("ana"))
   // `happened` reaches `load` first, on the subject's lock.
-  let assert Error(Conflict(detail)) =
+  let assert Error(StoreFailed(Conflict(detail))) =
     kit.tx(
       env,
       at_level("REPEATABLE READ", fn(tx) {
@@ -40,7 +41,7 @@ pub fn a_transaction_not_read_committed_is_refused_test() {
   assert string.contains(detail, "requires READ COMMITTED")
   assert string.contains(detail, "repeatable read")
   // Any verb is refused the same way.
-  let assert Error(Conflict(detail)) =
+  let assert Error(StoreFailed(Conflict(detail))) =
     kit.tx(
       env,
       at_level("SERIALIZABLE", fn(tx) {

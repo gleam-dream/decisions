@@ -11,6 +11,7 @@ import decisions/fact
 import decisions/item_policy
 import decisions/occurrence
 import decisions/policy
+import decisions/store
 import decisions/testing
 import decisions/vocabulary.{
   Manifest, Reason, Recommendation, RuleFired, Rules, Trigger,
@@ -429,7 +430,7 @@ pub fn a_bundle_rejected_while_an_item_is_out_recalls_it_test() {
 fn outcome(result: Result(a, decisions_postgres.Failure)) -> String {
   case result {
     Ok(_) -> "committed"
-    Error(decisions_postgres.Contended(_)) -> "contended"
+    Error(decisions_postgres.StoreFailed(store.Contended(_))) -> "contended"
     Error(failure) -> decisions_postgres.describe(failure)
   }
 }

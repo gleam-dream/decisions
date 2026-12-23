@@ -10,7 +10,7 @@ import decisions/occurrence
 import decisions/store.{Head, Stored}
 import decisions/vocabulary.{Approve}
 import decisions/wire
-import decisions_postgres.{Contended}
+import decisions_postgres.{StoreFailed}
 import decisions_postgres/internal/sql
 import decisions_postgres/queue
 import gleam/dynamic/decode
@@ -230,7 +230,7 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
   let long = string.repeat("k", key.max_bytes + 1)
   // A key longer than the store keeps is no key: it never reaches it.
   assert decisions.key(long) == Error(key.KeyTooLong(bytes: key.max_bytes + 1))
-  let assert Error(decisions_postgres.Conflict(detail)) =
+  let assert Error(StoreFailed(store.Conflict(detail))) =
     kit.tx(env, kit.recommend(
       long_desk,
       _,
@@ -408,7 +408,7 @@ pub fn a_deadlock_and_a_serialization_failure_are_contention_test() {
   let deadlocked =
     list.filter_map(results, fn(result) {
       case result {
-        Error(Contended(detail)) -> Ok(detail)
+        Error(StoreFailed(store.Contended(detail))) -> Ok(detail)
         _ -> Error(Nil)
       }
     })

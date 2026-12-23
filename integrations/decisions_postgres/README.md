@@ -147,8 +147,8 @@ delivery that finds its notice held by another delivery snoozes instead of
 waiting for it. `transaction`,
 `decide` and `decide_with` return `Refused(refusal)`, `RefusedUnrecorded(refusal, detail)` when
 the second transaction that keeps a refused verdict on the record failed,
-`Conflict`, `Contended` or `Unavailable`; in every case the transaction rolled
-back.
+or `StoreFailed(error)` with one of those three; in every case the transaction
+rolled back.
 
 ## Delivery
 

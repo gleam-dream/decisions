@@ -26,7 +26,7 @@
 //// case decisions_postgres.transaction(db, decisions.recommend_once(refunds, _, key:, expectation:, proposal:)) {
 ////   Ok(standing) -> show(standing)
 ////   Error(decisions_postgres.Refused(refusal)) -> explain(refusal)
-////   Error(decisions_postgres.Conflict(_)) -> retry()
+////   Error(decisions_postgres.StoreFailed(store.Contended(_))) -> retry()
 ////   Error(_) -> try_later()
 //// }
 //// ```
@@ -861,23 +861,24 @@ pub type Failure {
   /// that transaction's commit, it may. `record_refusal` is safe to repeat
   /// with the same `Rollback`: it appends once.
   RefusedUnrecorded(refusal: Refusal, detail: String)
-  /// The database refused a write that breaks the record's rules. Running
-  /// the whole call again is safe: it reads the record again. A conflict
-  /// that repeats points at a writer that does not take the lock.
-  Conflict(detail: String)
-  /// Contention, or another failure after which nothing was written: a
-  /// deadlock, a serialization failure, a lock wait that timed out, a
-  /// statement the server cancelled, a statement in an aborted
-  /// transaction, or no connection to be had. Running the call again is
-  /// safe.
-  Contended(detail: String)
-  /// The database could not do it and the outcome may be unknown: a lost
-  /// connection, a query timeout, or a failure in the reply to the commit,
-  /// after which the commit may have happened. The verbs are safe to send
-  /// again on what they find (`recommend_once` finds what it made, the
-  /// same verdict on the same card stands); read the record first for
-  /// anything else.
-  Unavailable(detail: String)
+  /// The store failed, and `error` says how:
+  ///
+  /// - `store.Conflict`: the database refused a write that breaks the
+  ///   record's rules. Running the whole call again is safe: it reads the
+  ///   record again. A conflict that repeats points at a writer that does
+  ///   not take the lock.
+  /// - `store.Contended`: contention, or another failure after which
+  ///   nothing was written: a deadlock, a serialization failure, a lock
+  ///   wait that timed out, a statement the server cancelled, a statement
+  ///   in an aborted transaction, or no connection to be had. Running the
+  ///   call again is safe.
+  /// - `store.Unavailable`: the database could not do it and the outcome
+  ///   may be unknown: a lost connection, a query timeout, or a failure in
+  ///   the reply to the commit, after which the commit may have happened.
+  ///   The verbs are safe to send again on what they find
+  ///   (`recommend_once` finds what it made, the same verdict on the same
+  ///   card stands); read the record first for anything else.
+  StoreFailed(error: StoreError)
 }
 
 /// The failure as one line, for a person or a log.
@@ -886,9 +887,7 @@ pub fn describe(failure: Failure) -> String {
     Refused(refusal:) -> decisions.describe(refusal)
     RefusedUnrecorded(refusal:, detail:) ->
       decisions.describe(refusal) <> " (not recorded: " <> detail <> ")"
-    Conflict(detail:) -> "conflict: " <> detail
-    Contended(detail:) -> "contention, nothing written: " <> detail
-    Unavailable(detail:) -> "store unavailable: " <> detail
+    StoreFailed(error:) -> store.describe(error)
   }
 }
 
@@ -904,13 +903,11 @@ pub fn transaction(
   refusing(db, body) |> result.map_error(failure_of)
 }
 
-/// A store failure by its kind, whichever statement met it; any other
-/// refusal as it is.
+/// A store failure as one, whichever statement met it; any other refusal
+/// as it is.
 fn failure_of(refusal: Refusal) -> Failure {
   case refusal {
-    decisions.StoreFailed(store.Conflict(detail:)) -> Conflict(detail:)
-    decisions.StoreFailed(store.Contended(detail:)) -> Contended(detail:)
-    decisions.StoreFailed(store.Unavailable(detail:)) -> Unavailable(detail:)
+    decisions.StoreFailed(error:) -> StoreFailed(error:)
     _ -> Refused(refusal:)
   }
 }

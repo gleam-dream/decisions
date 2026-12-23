@@ -1,3 +1,22 @@
+# Migrating to the next breaking release of decisions_postgres
+
+### decisions_postgres: a store failure is one variant of `Failure`
+
+`transaction`, `decide` and `decide_with`, and `transaction_with` in its
+`LibraryFailed`, answer `StoreFailed(error)` with the core's `StoreError`,
+where `Failure` repeated its three variants. What each means, and the text of
+`describe`, are the same.
+
+```gleam
+// Before
+Error(decisions_postgres.Contended(detail)) -> retry(detail)
+
+// After
+Error(decisions_postgres.StoreFailed(store.Contended(detail))) -> retry(detail)
+```
+
+`Conflict` and `Unavailable` change the same way.
+
 # After decisions 0.8.0
 
 - `decisions.Unreadable` says why a stored entry does not decode, as in
