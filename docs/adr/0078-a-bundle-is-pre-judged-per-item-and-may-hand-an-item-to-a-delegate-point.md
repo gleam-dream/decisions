@@ -4,6 +4,8 @@
 
 A proposal can no longer be made to hang from a bundle ([ADR-0101](0101-one-work-per-delivery-and-abandon-is-an-outcome.md#adr-0101)): `hanging_from` takes `HangsFrom`, which has no bundle, so `recommend` and `recommend_once` need no `ReservedParent` check. `take` still records `ParentBundle`, and the verbs still refuse a delegate's key with it.
 
+Its rule that a refusal of the nested verb keeps its own disposition no longer holds: that refusal is about another record, so it is the handler's failure (`HandOverFailed`, `RecallFailed` or `ReturnFailed`), unless it says `Redeliver`. The design of bundles in the record context owns the rule.
+
 Recorded on 2026-11-30. Builds on [ADR-0077](0077-a-bundle-is-one-occurrence-whose-output-is-an-ordered-list-of-named-commands.md#adr-0077), whose one-occurrence model, item reasons and re-ask it keeps.
 
 ## Decision
