@@ -5,8 +5,10 @@
 import decisions
 import decisions/bundle
 import decisions/conformance
+import decisions/item_policy
 import decisions/memory
 import decisions/model
+import decisions/policy
 import decisions/testing
 import decisions/view
 import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules}
@@ -147,4 +149,20 @@ pub fn a_bundle_round_trips_through_its_codec_test() {
     decisions.codec(decisions.bundle_point("check.plan", of: wire.text()))
   assert wire.encode(plans, plan) |> result.try(wire.decode(plans, _))
     == Ok(plan)
+}
+
+pub fn a_bundle_of_no_items_is_refused_test() {
+  assert bundle.new([]) == Error(bundle.Empty)
+}
+
+/// The first rule that holds decides; with none, `otherwise` does.
+pub fn an_item_policy_judges_a_command_test() {
+  let judging = fn(rules) {
+    let assert Ok(items) =
+      item_policy.new(version: 1, rules:, otherwise: item_policy.NeedsOperator)
+    item_policy.evaluate(items, Rules("planner", "1"), [])
+  }
+  assert judging([]) == item_policy.NeedsOperator
+  assert judging([item_policy.When(policy.Always, item_policy.PreApprove)])
+    == item_policy.PreApprove
 }
