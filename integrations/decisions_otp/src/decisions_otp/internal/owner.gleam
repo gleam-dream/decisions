@@ -81,6 +81,10 @@ pub type Settings {
   )
 }
 
+/// How many milliseconds a request waits for its reply, unless it must
+/// wait for as long as it takes.
+pub const reply_timeout = 5000
+
 /// Why a request got no reply.
 pub type NoReply {
   /// The process is not running, or stopped before it replied.

@@ -252,12 +252,7 @@ pub fn named(name: Name) -> Result(Store, OwnerError) {
     process.named(name.name) |> result.replace_error(StoreStopped),
   )
   let subject = process.named_subject(name.name)
-  use #(tables, settings) <- result.try(ask_owner(
-    subject,
-    pid,
-    owner.Describe,
-    5000,
-  ))
+  use #(tables, settings) <- result.try(ask_owner(subject, pid, owner.Describe))
   Ok(Store(owner: subject, pid:, tables:, settings:))
 }
 
@@ -360,12 +355,16 @@ pub fn transaction(store: Store, body: fn(Tx) -> Result(a, e)) -> Result(a, e) {
 }
 
 fn begin(store: Store) -> Open {
-  case ask(store, owner.Begin(process.self(), _), 5000) {
+  case ask(store, owner.Begin(process.self(), _)) {
     Ok(id) -> Open(id:, buffer: rows.new_buffer())
     Error(StoreStopped) | Error(NoSubscriber) ->
       panic as "decisions_otp/store: the store has stopped"
-    Error(NoAnswerWithin(_)) ->
-      panic as "decisions_otp/store: the owner did not answer within 5000 ms; no transaction was begun"
+    Error(NoAnswerWithin(milliseconds:)) ->
+      panic as {
+        "decisions_otp/store: the owner did not answer within "
+        <> int.to_string(milliseconds)
+        <> " ms; no transaction was begun"
+      }
   }
 }
 
@@ -426,18 +425,16 @@ fn changes(store: Store, open: Open) -> List(Change) {
 fn ask(
   store: Store,
   make: fn(Subject(reply)) -> Message,
-  timeout: Int,
 ) -> Result(reply, OwnerError) {
-  ask_owner(store.owner, store.pid, make, timeout)
+  ask_owner(store.owner, store.pid, make)
 }
 
 fn ask_owner(
   subject: Subject(Message),
   pid: Pid,
   make: fn(Subject(reply)) -> Message,
-  timeout: Int,
 ) -> Result(reply, OwnerError) {
-  owner.request(subject, pid, make, Some(timeout))
+  owner.request(subject, pid, make, Some(owner.reply_timeout))
   |> result.map_error(fn(error) {
     case error {
       owner.Stopped -> StoreStopped
@@ -1480,7 +1477,7 @@ pub fn subscribe(
   to topic: Topic,
   hints subscriber: Subject(Hint),
 ) -> Result(Subscription, OwnerError) {
-  case ask(store, owner.Subscribe(topic, subscriber, _), 5000) {
+  case ask(store, owner.Subscribe(topic, subscriber, _)) {
     Ok(Ok(id)) -> Ok(Subscription(id))
     Ok(Error(Nil)) -> Error(NoSubscriber)
     Error(error) -> Error(error)

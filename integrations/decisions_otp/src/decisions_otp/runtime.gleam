@@ -387,7 +387,7 @@ pub fn children_of(control: Control) -> Result(List(#(Role, Pid)), Nil) {
 fn call(control: Control, make: fn(Subject(a)) -> Switch) -> Result(a, Nil) {
   use pid <- result.try(process.named(control.name))
   process.named_subject(control.name)
-  |> owner.request(pid, make, Some(5000))
+  |> owner.request(pid, make, Some(owner.reply_timeout))
   |> result.replace_error(Nil)
 }
 
