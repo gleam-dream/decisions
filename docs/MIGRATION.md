@@ -110,6 +110,14 @@ set_aside: fn(tx, job, reason) {
 
 # After decisions 0.8.0
 
+- `decisions_postgres.transaction`, `transaction_with`, `refusing`, `decide`
+  and `decide_with` answer `Contended` when a statement in the body failed
+  and the body returned `Ok` all the same. PostgreSQL rolls such a
+  transaction back, and before, the caller heard `Ok` though nothing was
+  saved. Code that ignored an error of its own now hears one. To go on after a statement that may
+  fail, run it in a savepoint and go back to it. Each of these transactions
+  sends one more short statement.
+
 - `decisions_postgres` delivers and counts a wake-up once when two deliveries
   of it meet, or when a verb cancels it while a delivery waits for the
   occurrence. The later one now finds nothing pending. Before, it ran the
