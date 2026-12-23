@@ -730,11 +730,7 @@ fn event_decoder(kind: String) -> Decoder(Event(o)) {
       use trigger <- decode.field("trigger", wire.trigger_decoder())
       use subject <- decode.field("subject", wire.subject_decoder())
       use cause <- decode.field("failure", model.cause_decoder())
-      use evidence <- decode.optional_field(
-        "evidence",
-        [],
-        decode.list(wire.ref_decoder()),
-      )
+      use evidence <- decode.field("evidence", decode.list(wire.ref_decoder()))
       use reads <- decode.field("reads", wire.reads_decoder())
       decode.success(AttemptFailed(
         point:,
@@ -884,7 +880,7 @@ fn policy_applied_decoder(standing: Option(o)) -> Decoder(Event(o)) {
 fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {
   use by <- decode.field("by", decode.string)
   use seen <- decode.field("seen", decode.int)
-  use holds <- decode.optional_field("holds", [], decode.list(decode.string))
+  use holds <- decode.field("holds", decode.list(decode.string))
   use reasons <- decode.optional_field(
     "reasons",
     [],

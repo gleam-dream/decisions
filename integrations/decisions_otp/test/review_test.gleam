@@ -17,6 +17,7 @@ import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/set
 import gleam/time/duration
 import support/lab
@@ -298,9 +299,9 @@ pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
   // Claim each and count a failure: each backs off for an hour.
   list.each(lab.numbers(1, 300), fn(_) {
     let assert Ok(Some(submitted)) = jobs.claim_trigger()
-    let assert Ok(1) =
+    let assert Ok(Some(1)) =
       store.transaction(s, fn(tx) {
-        jobs.failed(tx, backlog.TriggerJob(submitted), "failed")
+        jobs.failed(tx, backlog.TriggerJob(submitted))
       })
     jobs.release(submitted)
   })
@@ -338,6 +339,41 @@ pub fn a_validator_s_page_is_the_head_of_their_queue_test() {
   assert store.queue_page_for(s, lab.bia, 100) == everything
 }
 
+/// A page of none holds nothing: only the functions without a limit
+/// answer every occurrence.
+pub fn a_page_with_a_limit_below_one_is_empty_test() {
+  let s = lab.start()
+  let asking = lab.desk(lab.point("page.asking", None), lab.asking("finance"))
+  let sampling = lab.desk(lab.point("page.sampling", None), lab.scoring(100))
+  let recommend = fn(desk, id) {
+    let assert Ok(_) =
+      store.transaction(s, lab.recommend(
+        desk,
+        _,
+        id,
+        about: lab.ana,
+        output: "x",
+        by: Rules("rules", "1"),
+        score: 0.95,
+      ))
+    Nil
+  }
+  recommend(asking, "waiting")
+  recommend(sampling, "sampled")
+  assert store.queue(s, "finance") == [lab.key_of("waiting")]
+  assert store.queue_for(s, lab.bia) == [lab.key_of("waiting")]
+  assert store.review_queue(s) == [lab.key_of("sampled")]
+  let pages = fn(limit) {
+    #(
+      store.queue_page(s, "finance", limit),
+      store.queue_page_for(s, lab.bia, limit),
+      store.review_queue_of(s, "page.sampling", limit),
+    )
+  }
+  assert pages(0) == #([], [], [])
+  assert pages(-1) == #([], [], [])
+}
+
 /// A wake-up still backing off is not taken by a second runtime.
 pub fn a_wake_up_backing_off_is_not_taken_test() {
   lab.quiet()
@@ -352,10 +388,47 @@ pub fn a_wake_up_backing_off_is_not_taken_test() {
       s,
       store.port().schedule(_, "p", lab.key_of("o-1"), [wake.at]),
     )
-  let assert Ok(1) =
-    store.transaction(s, fn(tx) { jobs.failed(tx, backlog.WakeJob(wake), "x") })
+  let assert Ok(Some(1)) =
+    store.transaction(s, fn(tx) { jobs.failed(tx, backlog.WakeJob(wake)) })
   assert store.transaction(s, fn(tx) { jobs.take_wake(tx, wake) }) == Ok(False)
   assert jobs.due(store.now(s), 10) == Ok([])
+}
+
+/// A job of each kind, taken by one delivery, is gone for every other: it
+/// is not counted, postponed or set aside.
+pub fn a_job_already_taken_is_gone_test() {
+  lab.quiet()
+  let s = lab.start()
+  let jobs = store.backlog(s)
+  let wake = port_types.Wake("p", "o-1", wire.from_milliseconds(1))
+  let assert Ok(Nil) =
+    store.transaction(s, fn(tx) {
+      let o1 = lab.key_of("o-1")
+      use Nil <- result.try(store.port().schedule(tx, "p", o1, [wake.at]))
+      use Nil <- result.try(store.port().settled(tx, "p", o1))
+      jobs.submit(tx, lab.key_of("t-1"), "")
+    })
+  let assert Ok([pending]) = jobs.undelivered(10)
+  let assert Ok(Some(submitted)) = jobs.claim_trigger()
+  let assert Ok(True) = store.transaction(s, jobs.take_wake(_, wake))
+  let assert Ok(True) = store.transaction(s, jobs.deliver_notice(_, pending))
+  let assert Ok(True) = store.transaction(s, jobs.finish_trigger(_, submitted))
+  let late =
+    list.map(
+      [
+        backlog.WakeJob(wake),
+        backlog.NoticeJob(pending),
+        backlog.TriggerJob(submitted),
+      ],
+      fn(job) {
+        let failed = store.transaction(s, jobs.failed(_, job))
+        let postponed = store.transaction(s, jobs.postpone(_, job, 1))
+        let assert Ok(_) = store.transaction(s, jobs.set_aside(_, job, "late"))
+        #(failed, postponed)
+      },
+    )
+  assert late == list.repeat(#(Ok(None), Ok(False)), 3)
+  assert jobs.aside() == Ok([])
 }
 
 /// A deadline leaves nothing in the caller's mailbox.

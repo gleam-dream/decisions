@@ -151,7 +151,11 @@ pub fn queue_order_test() {
   run("a queue keeps its order")
 }
 
+pub fn a_job_that_is_gone_test() {
+  run("a job that is gone")
+}
+
 /// Every scenario has a test above.
 pub fn every_scenario_is_run_test() {
-  assert list.length(stress.names()) == 31
+  assert list.length(stress.names()) == 32
 }

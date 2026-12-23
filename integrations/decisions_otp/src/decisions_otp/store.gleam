@@ -514,14 +514,14 @@ fn scan_kind(store: Store, buffer: Buffer, probe: Key) -> List(#(Key, Row)) {
   stable(store, fn() { rows.scan_kind(store.tables.rows, buffer, probe) })
 }
 
-/// The first `limit` rows of `scan`; every one when `limit` is 0.
+/// The first `limit` rows of `scan`; none when `limit` is below 1.
 fn scan_page(
   store: Store,
   buffer: Buffer,
   probe: Key,
   limit: Int,
 ) -> List(#(Key, Row)) {
-  use <- bool.lazy_guard(limit <= 0, fn() { scan(store, buffer, probe) })
+  use <- bool.guard(limit < 1, [])
   stable(store, fn() {
     rows.scan_limit(store.tables.rows, buffer, probe, limit)
   })
@@ -959,23 +959,25 @@ pub fn heads(store: Store) -> List(#(keys.Key, Head)) {
 /// those with no due time last, then in arrival order. Read from an
 /// index kept in queue order, so its cost grows with what it returns.
 pub fn queue(store: Store, set: String) -> List(keys.Key) {
-  queue_page(store, set, 0)
-}
-
-/// The first `limit` of `queue(store, set)`; every one when `limit` is 0.
-pub fn queue_page(store: Store, set: String, limit: Int) -> List(keys.Key) {
-  reading(store, fn(store, open) { indexed(store, open, set, limit) })
+  reading(store, fn(store, open) { waiting_for(store, open, set) })
   |> list.map(fn(entry) { stored_key(entry.1) })
 }
 
-fn indexed(
+/// The first `limit` of `queue(store, set)`; none when `limit` is below 1.
+pub fn queue_page(store: Store, set: String, limit: Int) -> List(keys.Key) {
+  reading(store, fn(store, open) {
+    scan_page(store, open.buffer, queue_probe(set), limit)
+    |> list.filter_map(queued)
+  })
+  |> list.map(fn(entry) { stored_key(entry.1) })
+}
+
+fn waiting_for(
   store: Store,
   open: Open,
   set: String,
-  limit: Int,
 ) -> List(#(QueueOrder, String)) {
-  scan_page(store, open.buffer, queue_probe(set), limit)
-  |> list.filter_map(queued)
+  scan(store, open.buffer, queue_probe(set)) |> list.filter_map(queued)
 }
 
 /// The place and the id a queue's row holds.
@@ -990,38 +992,31 @@ fn queued(pair: #(Key, Row)) -> Result(#(QueueOrder, String), Nil) {
 /// set they hold, not already approved by them, and not barred from them
 /// (`Head.may_not_decide`, such as the person who asked).
 pub fn queue_for(store: Store, validator: Validator) -> List(keys.Key) {
-  queue_page_for(store, validator, 0)
+  reading(store, fn(store, open) {
+    list.flat_map(list.unique(validator.holds), waiting_for(store, open, _))
+    |> list.sort(fn(a, b) { compare_order(a.0, b.0) })
+    |> list.map(fn(entry) { entry.1 })
+    |> list.unique
+    |> list.filter(allowed(store, open, validator, _))
+  })
+  |> list.map(stored_key)
 }
 
-/// The first `limit` of `queue_for(store, validator)`; every one when
-/// `limit` is 0. With a limit, it walks each held set's queue index in
-/// step, in queue order, and stops once it has `limit` that the validator
-/// may decide, so a page costs about what it returns.
+/// The first `limit` of `queue_for(store, validator)`; none when `limit`
+/// is below 1. It walks each held set's queue index in step, in queue
+/// order, and stops once it has `limit` that the validator may decide, so
+/// a page costs about what it returns.
 pub fn queue_page_for(
   store: Store,
   validator: Validator,
   limit: Int,
 ) -> List(keys.Key) {
   reading(store, fn(store, open) {
-    case limit > 0 {
-      True -> {
-        let chunk = int.max(16, limit)
-        let streams =
-          list.unique(validator.holds)
-          |> list.map(fn(set) {
-            Stream(set:, ahead: [], last: None, done: False)
-          })
-        merge(store, open, validator, streams, chunk, limit, set.new(), [])
-      }
-      False ->
-        list.flat_map(list.unique(validator.holds), fn(set) {
-          indexed(store, open, set, 0)
-        })
-        |> list.sort(fn(a, b) { compare_order(a.0, b.0) })
-        |> list.map(fn(entry) { entry.1 })
-        |> list.unique
-        |> list.filter(allowed(store, open, validator, _))
-    }
+    let chunk = int.max(16, limit)
+    let streams =
+      list.unique(validator.holds)
+      |> list.map(fn(set) { Stream(set:, ahead: [], last: None, done: False) })
+    merge(store, open, validator, streams, chunk, limit, set.new(), [])
   })
   |> list.map(stored_key)
 }
@@ -1143,8 +1138,8 @@ pub fn review_queue(store: Store) -> List(keys.Key) {
   |> list.map(stored_key)
 }
 
-/// `review_queue` of one point, by id, at most `limit` (every one when
-/// `limit` is 0).
+/// `review_queue` of one point, by id, at most `limit`; none when
+/// `limit` is below 1.
 pub fn review_queue_of(
   store: Store,
   point: String,
@@ -1565,16 +1560,7 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
     },
     deliver_notice: fn(tx, pending: Pending) {
       use store, open <- within(tx)
-      use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
-      case
-        rows.read(store.tables.rows, open.buffer, PendingKey(pending.id, 0))
-      {
-        Ok(_) -> {
-          rows.delete(open.buffer, PendingKey(pending.id, 0))
-          Ok(True)
-        }
-        Error(Nil) -> Ok(False)
-      }
+      take_off(store, open, NoticeJob(pending)) |> result.map(option.is_some)
     },
     submit: fn(tx, key, payload) {
       use store, open <- within(tx)
@@ -1617,21 +1603,16 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
     },
     finish_trigger: fn(tx, submitted: Submitted) {
       use store, open <- within(tx)
-      use Nil <- result.try(take(store, open, rows.TriggerLock(submitted.id)))
-      let key = TriggerKey(submitted.id, 0)
-      let found = rows.read(store.tables.rows, open.buffer, key)
-      rows.delete(open.buffer, key)
-      Ok(result.is_ok(found))
+      take_off(store, open, TriggerJob(submitted)) |> result.map(option.is_some)
     },
     release: fn(submitted: Submitted) {
       rows.unclaim(store.tables.claims, submitted.id)
     },
-    failed: fn(tx, job, _reason) {
+    failed: fn(tx, job) {
       use store, open <- within(tx)
       put_back(store, open, job, fn(attempts) {
         #(attempts + 1, later(store, attempts + 1))
       })
-      |> result.map(option.unwrap(_, 0))
     },
     postpone: fn(tx, job, failures) {
       use store, open <- within(tx)
@@ -1706,59 +1687,83 @@ fn wake_at_key(key: Key, row: Row) -> Result(Key, Nil) {
   }
 }
 
-/// Put a job back in its queue, under its lock. `next` is given how many
-/// attempts have failed and answers how many to keep and when the job is
-/// due again. The attempts kept, `None` when the job is gone.
+/// Lock a job and look for it in its queue: the attempts failed so far, or
+/// `None` when another delivery took it. Every verb that acts on a job asks
+/// here, so they agree on what "gone" means.
+fn find(store: Store, open: Open, job: Job) -> Result(Option(Int), StoreError) {
+  let read = rows.read(store.tables.rows, open.buffer, _)
+  case job {
+    WakeJob(wake:) -> {
+      use Nil <- result.map(take(store, open, OccurrenceLock(wake.occurrence)))
+      case read(wake_key(wake)) {
+        Ok(WakeRow(attempts:, ..)) -> Some(attempts)
+        _ -> None
+      }
+    }
+    NoticeJob(pending:) -> {
+      use Nil <- result.map(take(store, open, rows.NoticeLock(pending.id)))
+      // The notice's own row outlives its delivery; the pending one says
+      // whether it still waits.
+      case read(PendingKey(pending.id, 0)), read(NoticeKey(pending.id, 0)) {
+        Ok(_), Ok(NoticeRow(attempts:, ..)) -> Some(attempts)
+        _, _ -> None
+      }
+    }
+    TriggerJob(submitted:) -> {
+      use Nil <- result.map(take(store, open, rows.TriggerLock(submitted.id)))
+      case read(TriggerKey(submitted.id, 0)) {
+        Ok(TriggerRow(attempts:, ..)) -> Some(attempts)
+        _ -> None
+      }
+    }
+  }
+}
+
+/// Take a job off its queue. The attempts failed so far, `None` when the
+/// job is gone.
+fn take_off(
+  store: Store,
+  open: Open,
+  job: Job,
+) -> Result(Option(Int), StoreError) {
+  use found <- result.map(find(store, open, job))
+  use attempts <- option.map(found)
+  case job {
+    WakeJob(wake:) -> drop_wake(store, open, wake_key(wake))
+    NoticeJob(pending:) -> rows.delete(open.buffer, PendingKey(pending.id, 0))
+    TriggerJob(submitted:) ->
+      rows.delete(open.buffer, TriggerKey(submitted.id, 0))
+  }
+  attempts
+}
+
+/// Put a job back in its queue. `next` is given how many attempts have
+/// failed and answers how many to keep and when the job is due again. The
+/// attempts kept, `None` when the job is gone.
 fn put_back(
   store: Store,
   open: Open,
   job: Job,
   next: fn(Int) -> #(Int, Int),
 ) -> Result(Option(Int), StoreError) {
+  use found <- result.map(find(store, open, job))
+  use attempts <- option.map(found)
+  let #(attempts, not_before) = next(attempts)
   case job {
-    WakeJob(wake:) -> {
-      use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
-      let key = wake_key(wake)
-      case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(WakeRow(attempts:, ..)) -> {
-          let #(attempts, not_before) = next(attempts)
-          put_wake(store, open, key, WakeRow(attempts:, not_before:))
-          Ok(Some(attempts))
-        }
-        _ -> Ok(None)
-      }
+    WakeJob(wake:) ->
+      put_wake(store, open, wake_key(wake), WakeRow(attempts:, not_before:))
+    NoticeJob(pending: Pending(id:, notice:)) -> {
+      rows.put(open.buffer, NoticeKey(id, 0), NoticeRow(notice:, attempts:))
+      rows.put(open.buffer, PendingKey(id, 0), PendingRow(not_before:))
     }
-    NoticeJob(pending:) -> {
-      use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
-      let key = NoticeKey(pending.id, 0)
-      case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(NoticeRow(attempts:, ..) as row) -> {
-          let #(attempts, not_before) = next(attempts)
-          rows.put(open.buffer, key, NoticeRow(..row, attempts:))
-          // A notice already delivered stays delivered.
-          let waiting = PendingKey(pending.id, 0)
-          case rows.read(store.tables.rows, open.buffer, waiting) {
-            Ok(_) -> rows.put(open.buffer, waiting, PendingRow(not_before:))
-            Error(Nil) -> Nil
-          }
-          Ok(Some(attempts))
-        }
-        _ -> Ok(None)
-      }
-    }
-    TriggerJob(submitted:) -> {
-      use Nil <- result.try(take(store, open, rows.TriggerLock(submitted.id)))
-      let key = TriggerKey(submitted.id, 0)
-      case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(TriggerRow(attempts:, ..) as row) -> {
-          let #(attempts, not_before) = next(attempts)
-          rows.put(open.buffer, key, TriggerRow(..row, attempts:, not_before:))
-          Ok(Some(attempts))
-        }
-        _ -> Ok(None)
-      }
-    }
+    TriggerJob(submitted: Submitted(id:, key:, payload:)) ->
+      rows.put(
+        open.buffer,
+        TriggerKey(id, 0),
+        TriggerRow(key:, payload:, attempts:, not_before:),
+      )
   }
+  attempts
 }
 
 /// Take an occurrence out of its queues and `waiting`, and set aside its
@@ -1785,76 +1790,50 @@ fn set_aside_occurrence(
       )
       |> list.filter_map(wake_of)
       |> list.try_each(fn(wake) {
-        set_aside(store, open, WakeJob(wake), reason)
+        set_aside(store, open, WakeJob(wake), reason) |> result.replace(Nil)
       })
     }
     _ -> Ok(Nil)
   }
 }
 
+/// Take a job off its queue and keep it with the reason; `False` when it is
+/// gone.
 fn set_aside(
   store: Store,
   open: Open,
   job: Job,
   reason: String,
-) -> Result(Nil, StoreError) {
+) -> Result(Bool, StoreError) {
   let at = wire.milliseconds(now(store))
-  let keep = fn(aside, attempts) {
-    let id = rows.next(store.tables.counters, "aside")
-    rows.put(
-      open.buffer,
-      AsideKey(id, 0),
-      AsideRow(aside, reason, attempts, at),
-    )
+  use found <- result.map(take_off(store, open, job))
+  case found {
+    Some(attempts) -> {
+      let id = rows.next(store.tables.counters, "aside")
+      rows.put(
+        open.buffer,
+        AsideKey(id, 0),
+        AsideRow(kept(job), reason, attempts, at),
+      )
+      True
+    }
+    None -> False
   }
+}
+
+/// A job as its set-aside row keeps it; `aside_job` reads it back.
+fn kept(job: Job) -> rows.AsideJob {
   case job {
-    WakeJob(wake:) -> {
-      use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
-      let key = wake_key(wake)
-      let attempts = case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(WakeRow(attempts:, ..)) -> attempts
-        _ -> 0
-      }
-      drop_wake(store, open, key)
-      keep(
-        rows.AsideWake(wake.point, wake.occurrence, wire.milliseconds(wake.at)),
-        attempts,
+    WakeJob(wake:) ->
+      rows.AsideWake(wake.point, wake.occurrence, wire.milliseconds(wake.at))
+    NoticeJob(pending:) ->
+      rows.AsideNotice(
+        pending.id,
+        pending.notice.point,
+        pending.notice.occurrence,
       )
-      Ok(Nil)
-    }
-    NoticeJob(pending:) -> {
-      use Nil <- result.try(take(store, open, rows.NoticeLock(pending.id)))
-      let attempts = case
-        rows.read(store.tables.rows, open.buffer, NoticeKey(pending.id, 0))
-      {
-        Ok(NoticeRow(attempts:, ..)) -> attempts
-        _ -> 0
-      }
-      rows.delete(open.buffer, PendingKey(pending.id, 0))
-      keep(
-        rows.AsideNotice(
-          pending.id,
-          pending.notice.point,
-          pending.notice.occurrence,
-        ),
-        attempts,
-      )
-      Ok(Nil)
-    }
-    TriggerJob(submitted:) -> {
-      use Nil <- result.try(take(store, open, rows.TriggerLock(submitted.id)))
-      let key = TriggerKey(submitted.id, 0)
-      let attempts = case rows.read(store.tables.rows, open.buffer, key) {
-        Ok(TriggerRow(attempts:, ..)) -> attempts
-        _ -> 0
-      }
-      rows.delete(open.buffer, key)
-      keep(
-        rows.AsideTrigger(submitted.id, submitted.key, submitted.payload),
-        attempts,
-      )
-      Ok(Nil)
-    }
+    TriggerJob(submitted:) ->
+      rows.AsideTrigger(submitted.id, submitted.key, submitted.payload)
   }
 }
 

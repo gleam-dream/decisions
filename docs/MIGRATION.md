@@ -1,38 +1,166 @@
+# Migrating to the next breaking release
+
+### decisions: `disposition` answers a `Handling`
+
+`decisions.disposition(refusal)` answers the type `decisions.handling`
+already answered, and `Disposition` is removed. The class of each refusal is
+the same. Rename the variants where you match on them:
+
+| Before      | After       |
+| ----------- | ----------- |
+| `Transient` | `Redeliver` |
+| `Retry`     | `Backoff`   |
+| `Poisoned`  | `SetAside`  |
+| `Final`     | `Drop`      |
+
+### decisions: `evidence` and `holds` are read strictly
+
+A stored `attempt_failed` entry without `evidence`, and a stored `decided`
+entry without `holds`, no longer decode: the record is refused as
+`Unreadable`, where each was read as an empty list. Every release since 0.1
+writes both, also when they are empty, so only entries written or edited
+outside the library can lack one. To find them on PostgreSQL:
+
+```sql
+SELECT occurrence_id, seq, kind
+FROM decisions_entries
+WHERE (kind = 'attempt_failed' AND event::json -> 'evidence' IS NULL)
+   OR (kind = 'decided' AND event::json -> 'holds' IS NULL);
+```
+
+### decisions: three unused functions leave `decisions/wire`
+
+`wire.verdicts`, `wire.validator` and `wire.validator_decoder` are removed.
+Nothing the library stores or sends used them. An application that did
+writes the JSON itself:
+
+```gleam
+json.object([
+  #("subject", json.string(validator.subject)),
+  #("holds", json.array(validator.holds, json.string)),
+])
+```
+
+### decisions_otp: a page with a limit below 1 is empty
+
+`store.queue_page`, `store.queue_page_for` and `store.review_queue_of`
+answered every occurrence for a limit of 0 or less. They now answer none.
+Nothing else tells the two apart at compile time, so look for a limit that
+can be 0 and call the function without one:
+
+- `store.queue(store, set)` for `queue_page(store, set, 0)`;
+- `store.queue_for(store, validator)` for `queue_page_for(store, validator, 0)`;
+- for `review_queue_of(store, point, 0)`, pass the most you want to read.
+  `store.review_queue(store)` lists every point.
+
+### decisions_otp: `Backlog.failed` and `set_aside` say when a job is gone
+
+An application that implements `decisions_otp/backlog.Backlog` over its own
+store changes two functions. The compiler finds both. A store that this
+repository supplies needs no change.
+
+- `failed` answers `Some(attempts)`, the count with this failure included,
+  and `None` when the job is gone, where it answered `0`. It no longer
+  receives the failure's reason: the reason of a job set aside comes with
+  `set_aside`, and the reason of a counted failure is in the runtime's
+  telemetry.
+- `set_aside` answers `True`, and `False` when the job is gone, where it
+  answered `Nil`. It keeps nothing for a job that is gone.
+
+A job is gone once a delivery took it: a wake-up taken, a notice delivered,
+a trigger finished, or any of them set aside. Check that `failed` and
+`postpone` say so for a delivered notice, whose row a store may keep.
+
+`decisions_otp/stress` has a scenario that checks this over any `Backlog`,
+"a job that is gone is gone for every verb".
+
+The runtime no longer counts, drops, postpones or sets aside a job that is
+gone, and reports none of these, where it could emit `job_failed`,
+`job_dropped` or `job_set_aside` for one another delivery had finished. A
+transient store failure is still reported as `job_failed` with `attempts` 0,
+because the store then could not say whether the job is there.
+
+`runtime.Config.attempts` below 1 counts as 1: the first counted failure
+sets the job aside. No value is refused.
+
+```gleam
+// Before
+failed: fn(tx, job, reason) {
+  case locked(tx, job) {
+    False -> Ok(0)
+    True -> count(tx, job)
+  }
+}
+set_aside: fn(tx, job, reason) { keep(tx, job, reason) }
+
+// After
+failed: fn(tx, job) {
+  case locked(tx, job) {
+    False -> Ok(None)
+    True -> count(tx, job) |> result.map(Some)
+  }
+}
+set_aside: fn(tx, job, reason) {
+  case locked(tx, job) {
+    False -> Ok(False)
+    True -> keep(tx, job, reason) |> result.replace(True)
+  }
+}
+```
+
+### decisions_postgres: work is set aside in the transaction that ends its job
+
+`decisions_postgres` sets a wake-up or a notice aside, and abandons a
+trigger's key, in the transaction that ends the Grind job (ADR-0105).
+Nothing changes in the wiring, and there is no migration. What to check:
+
+- A job that runs out of attempts or snoozes now ends `Failed`, where it
+  ended `Discarded` (a trigger's job already ended failed after its last
+  attempt). Change a query, alert or dashboard that counts discarded
+  `decisions.wake`, `decisions.settlement` or trigger jobs.
+- `telemetry.set_aside` is emitted by a second job of the same worker, so
+  it comes a little later, may repeat, and in rare cases is lost. The queue has one more job,
+  succeeded, for each row set aside.
+- The reason of a wake-up or a notice at its snooze limit also gives the
+  last delivery's own.
+- The job of a trigger, wake-up or notice whose final write the database
+  refuses no longer ends. Grind tries again and reports
+  `[grind, diagnostic, ending_failed]`. After one to two leases the
+  delivery is replayed, up to `with_lease_replays` times (10 unless
+  set). Each replay runs a trigger's try again and can pay for another
+  model call, so a database that keeps refusing the write can cost 10
+  more calls, where it cost none before.
+- A trigger whose record no longer decodes sets that record aside, with
+  its wake-ups. Before, its job ended and the record stayed in its
+  queues; after an expired lease the job even ended succeeded.
+- `WakeJob` has a second variant, `WakeSetAside`, and `NoticeJob` has
+  `NoticeSetAside`. Code that matches on them handles both.
+- In a rolling deployment, a node on the previous release can take a job
+  that only reports a row set aside. It finds nothing to deliver and ends
+  it succeeded, so that one event is lost; the row stays set aside, and
+  `queue.set_aside` lists it. Stop the old nodes first when every event
+  must arrive.
+- Set no `worker.with_ending` of your own on these workers: it replaces
+  the package's.
+- It needs the Grind release with `worker.with_ending`. Read Grind's own
+  migration guide for its renamed read errors.
+
 # After decisions 0.8.0
 
-- `decisions_postgres` sets a wake-up or a notice aside, and abandons a
-  trigger's key, in the transaction that ends the Grind job (ADR-0105).
-  Nothing changes in the wiring, and there is no migration. What to check:
-  - A job that runs out of attempts or snoozes now ends `Failed`, where it
-    ended `Discarded` (a trigger's job already ended failed after its last
-    attempt). Change a query, alert or dashboard that counts discarded
-    `decisions.wake`, `decisions.settlement` or trigger jobs.
-  - `telemetry.set_aside` is emitted by a second job of the same worker, so
-    it comes a little later, may repeat, and in rare cases is lost. The queue has one more job,
-    succeeded, for each row set aside.
-  - The reason of a wake-up or a notice at its snooze limit also gives the
-    last delivery's own.
-  - The job of a trigger, wake-up or notice whose final write the database
-    refuses no longer ends. Grind tries again and reports
-    `[grind, diagnostic, ending_failed]`. After one to two leases the
-    delivery is replayed, up to `with_lease_replays` times (10 unless
-    set). Each replay runs a trigger's try again and can pay for another
-    model call, so a database that keeps refusing the write can cost 10
-    more calls, where it cost none before.
-  - A trigger whose record no longer decodes sets that record aside, with
-    its wake-ups. Before, its job ended and the record stayed in its
-    queues; after an expired lease the job even ended succeeded.
-  - `WakeJob` has a second variant, `WakeSetAside`, and `NoticeJob` has
-    `NoticeSetAside`. Code that matches on them handles both.
-  - In a rolling deployment, a node on the previous release can take a job
-    that only reports a row set aside. It finds nothing to deliver and ends
-    it succeeded, so that one event is lost; the row stays set aside, and
-    `queue.set_aside` lists it. Stop the old nodes first when every event
-    must arrive.
-  - Set no `worker.with_ending` of your own on these workers: it replaces
-    the package's.
-  - It needs the Grind release with `worker.with_ending`. Read Grind's own
-    migration guide for its renamed read errors.
+- `decisions_postgres` delivers and counts a wake-up once when two deliveries
+  of it meet, or when a verb cancels it while a delivery waits for the
+  occurrence. The later one now finds nothing pending. Before, it ran the
+  waker again, which released nothing twice, but it was counted by
+  `deliver_due` and reported by the `wake_delivered` telemetry.
+
+- `decisions_postgres.decide_with` keeps a verdict the policy denies
+  (`PolicyDenies`) on the record, as it keeps one the gated tool refused.
+  Before, the attempt was lost and nobody was told. Two things are new to a
+  caller: the record gains a `verdict_refused` entry whose `denied_by` names
+  the policy version, and a denied verdict whose entry could not be written
+  is answered `RefusedUnrecorded` in place of `Refused`. Code that calls
+  `record_refusal` itself after such a denial can stop; a second call
+  appends nothing.
 
 - `decisions.Unreadable` says why a stored entry does not decode, as in
   `entry handed_over at 1: $["x"]: expected an integer`, where it said only

@@ -630,3 +630,105 @@ pub fn a_notice_held_by_another_delivery_is_not_waited_for_test() {
     })
   assert kit.effects(env.db, "follow:" <> spec.name) == 1
 }
+
+/// Two deliveries of one wake-up at the same time: the second waits for
+/// the occurrence, finds the wake-up gone, and is no delivery.
+pub fn a_wake_up_delivered_meanwhile_is_not_delivered_again_test() {
+  let #(name, store) = kit.store()
+  let main = process.new_subject()
+  let spec =
+    kit.Spec(
+      ..kit.spec("meanwhile"),
+      policy: kit.proceed(),
+      hold: Some(duration.milliseconds(1)),
+      execute: fn(tx, released) {
+        let go = process.new_subject()
+        process.send(main, go)
+        let _ = process.receive(go, 10_000)
+        kit.record_effect(tx, released)
+      },
+    )
+  let desk = kit.desk(store, spec)
+  let #(events, watch) = deliveries_of(spec.name)
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let assert Ok(held) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  process.sleep(20)
+  let counts = process.new_subject()
+  let deliver = fn() {
+    process.spawn_unlinked(fn() {
+      let wakers = [decisions.waker(desk)]
+      process.send(
+        counts,
+        decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10),
+      )
+    })
+  }
+  let _ = deliver()
+  // The first is inside the tool, so it holds the occurrence.
+  let assert Ok(go) = process.receive(main, 10_000)
+  let _ = deliver()
+  process.sleep(300)
+  process.send(go, Nil)
+  let assert Ok(Ok(one)) = process.receive(counts, 10_000)
+  let assert Ok(Ok(other)) = process.receive(counts, 10_000)
+  let _ = sinal.detach(watch)
+  assert kit.effects_of(env.db, decisions.key_to_string(held.id)) == 1
+  assert one + other == 1
+  assert count_received(events, 0) == 1
+}
+
+/// A verb cancels a wake-up while a delivery of it waits for the
+/// occurrence: the delivery finds nothing pending.
+pub fn a_wake_up_cancelled_meanwhile_is_not_delivered_test() {
+  let #(name, store) = kit.store()
+  let spec =
+    kit.Spec(
+      ..kit.spec("cancelled"),
+      policy: kit.proceed(),
+      hold: Some(duration.milliseconds(1)),
+    )
+  let desk = kit.desk(store, spec)
+  let #(events, watch) = deliveries_of(spec.name)
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let assert Ok(held) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  let port = decisions_postgres.port(store)
+  process.sleep(20)
+  let counted = process.new_subject()
+  let assert Ok(_) =
+    kit.within(env, fn(tx) {
+      use _ <- result.try(port.load(tx, held.id))
+      process.spawn_unlinked(fn() {
+        let wakers = [decisions.waker(desk)]
+        process.send(
+          counted,
+          decisions_postgres.deliver_due(store, env.pool, wakers, limit: 10),
+        )
+      })
+      process.sleep(300)
+      port.schedule(tx, spec.name, held.id, [])
+    })
+  assert process.receive(counted, 10_000) == Ok(Ok(0))
+  let _ = sinal.detach(watch)
+  assert count_received(events, 0) == 0
+}
+
+fn deliveries_of(point: String) {
+  let events = process.new_subject()
+  let watch =
+    sinal.observe(telemetry.wake_delivered(), fn(_, wake) {
+      case wake.point == point {
+        True -> process.send(events, Nil)
+        False -> Nil
+      }
+    })
+  #(events, watch)
+}
+
+fn count_received(events: process.Subject(Nil), so_far: Int) -> Int {
+  case process.receive(events, 0) {
+    Ok(Nil) -> count_received(events, so_far + 1)
+    Error(Nil) -> so_far
+  }
+}

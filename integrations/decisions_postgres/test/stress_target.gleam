@@ -29,6 +29,7 @@ import decisions_otp/stress.{type Target, Target}
 import decisions_postgres
 import decisions_postgres/internal/sql
 import decisions_postgres/queue
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
@@ -282,7 +283,8 @@ fn backlog(
       |> rows(db)
       |> result.map(fn(found) {
         // Claimed, then checked again: a trigger another worker finished
-        // between the read and the claim is released and skipped.
+        // or set aside between the read and the claim is released and
+        // skipped.
         list.find(found, fn(submitted) {
           claim(claims, submitted.id)
           && case still_there(db, submitted.id) {
@@ -297,17 +299,20 @@ fn backlog(
       })
     },
     finish_trigger: fn(tx, submitted: Submitted) {
-      pog.query("DELETE FROM test_triggers WHERE id = $1 RETURNING id")
+      pog.query(
+        "DELETE FROM test_triggers WHERE id = $1 AND set_aside_at IS NULL
+         RETURNING id",
+      )
       |> pog.parameter(pog.int(submitted.id))
       |> pog.returning(decode.at([0], decode.int))
       |> rows(decisions_postgres.connection(tx))
       |> result.map(fn(found) { found != [] })
     },
     release: fn(submitted: Submitted) { unclaim(claims, submitted.id) },
-    failed: fn(tx, job, _reason) {
+    failed: fn(tx, job) {
       use present <- result.try(lock_job(tx, job))
       case present {
-        False -> Ok(0)
+        False -> Ok(None)
         True -> {
           let #(kind, key) = job_key(job)
           // Counted, and postponed by the backoff: `due`, `undelivered`
@@ -325,7 +330,7 @@ fn backlog(
           |> pog.parameter(pog.int(wire.milliseconds(now()) + retry_backoff_ms))
           |> pog.returning(decode.at([0], decode.int))
           |> rows(decisions_postgres.connection(tx))
-          |> result.map(fn(found) { list.first(found) |> result.unwrap(0) })
+          |> result.map(fn(found) { list.first(found) |> option.from_result })
         }
       }
     },
@@ -350,6 +355,8 @@ fn backlog(
       }
     },
     set_aside: fn(tx, job, reason) {
+      use present <- result.try(lock_job(tx, job))
+      use <- bool.guard(!present, Ok(False))
       case job {
         WakeJob(wake:) ->
           pog.query(
@@ -361,7 +368,7 @@ fn backlog(
           |> wake_parameters(wake)
           |> pog.parameter(pog.text(reason))
           |> rows(decisions_postgres.connection(tx))
-          |> result.replace(Nil)
+          |> result.replace(True)
         NoticeJob(pending:) ->
           pog.query(
             "UPDATE decisions_settled
@@ -371,7 +378,7 @@ fn backlog(
           |> pog.parameter(pog.int(pending.id))
           |> pog.parameter(pog.text(reason))
           |> rows(decisions_postgres.connection(tx))
-          |> result.replace(Nil)
+          |> result.replace(True)
         TriggerJob(submitted:) ->
           pog.query(
             "UPDATE test_triggers
@@ -381,7 +388,7 @@ fn backlog(
           |> pog.parameter(pog.int(submitted.id))
           |> pog.parameter(pog.text(reason))
           |> rows(decisions_postgres.connection(tx))
-          |> result.replace(Nil)
+          |> result.replace(True)
       }
     },
     // As the package's own wake-up worker does: the head is marked set
@@ -500,7 +507,9 @@ const retry_backoff_ms = 1000
 
 fn still_there(db: pog.Connection, id: Int) -> Bool {
   case
-    pog.query("SELECT 1 FROM test_triggers WHERE id = $1")
+    pog.query(
+      "SELECT 1 FROM test_triggers WHERE id = $1 AND set_aside_at IS NULL",
+    )
     |> pog.parameter(pog.int(id))
     |> pog.returning(decode.at([0], decode.int))
     |> pog.execute(db)
