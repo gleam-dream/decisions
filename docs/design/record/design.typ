@@ -221,6 +221,12 @@
     #then[The bundle's record holds a `returned` entry, unjudged by expiry, and the bundle waits for the operators with the invoice needing them again.]
     #then[If the bundle expires first, the delegate occurrence is expired as recalled and a later return is refused `NotHandedOver`.]
   ]
+  #behavior(title: "A refused recall leaves the bundle its wake-up", area: "Bundles", level: "boundary")[
+    #given[A bundle past its deadline with an item out, and a delegate desk that refuses the recall for good or whose record does not decode.]
+    #when[The bundle's wake-up is delivered.]
+    #then[The verb answers `RecallFailed` with the nested refusal in its reason; the delivery is a counted failure, and the bundle still waits and is not set aside.]
+    #then[When the attempts are used, the wake-up alone is set aside, with that reason.]
+  ]
   #behavior(title: "A list rejected outright releases nothing", area: "Bundles", level: "boundary")[
     #given[A bundle point's occurrence whose list the operator finds wrong in approach.]
     #when[The operator rejects it with `reject_bundle`.]
@@ -363,7 +369,7 @@
       [`ReasonMissing(item)`], [`decide_bundle` or `review_bundle` that corrects, removes or adds an item without a reason for it, or `decide_bundle` that overrides a pre-judgment without one.], [Drop], [Give a reason for every change and every override.],
       [`ItemUnjudged(item)`], [`decide_bundle` whose judgment leaves out an item the item policy left to a person.], [Drop], [Judge every item that needs a person.],
       [`BadJudgment(fault)`], [`decide_bundle` with a judgment that names an item the list does not hold, adds one it holds, or hands an item to a point the bundle point does not declare.], [Drop], [Build the judgment from the card again.],
-      [`ReservedParent(bundle)`], [`expect`, `attempt` or `settle` on a delegate occurrence's key, which belongs to its hand-over; a hand-over whose key was expected first is refused `KeyTaken` (#adr(98)). A proposal cannot hang from a bundle: `HangsFrom` has no bundle (#adr(101)).], [SetAside], [Leave the key to its hand-over.],
+      [`ReservedParent(bundle)`], [`expect`, `attempt` or `settle` on a delegate occurrence's key, which belongs to its hand-over; `take` refuses a hand-over whose key was expected first with `KeyTaken` (#adr(98)). A proposal cannot hang from a bundle: `HangsFrom` has no bundle (#adr(101)).], [SetAside], [Leave the key to its hand-over.],
       [`NothingLeft`], [`decide_bundle` with a judgment that removes every item.], [Drop], [Reject the list instead.],
       [`PolicyDenies(reason)`], [A verdict that would leave a list the policy denies.], [Drop], [Change the list or reject it; keep the attempt with `record_refusal`.],
       [`NotHandedOver(key)`], [`returned` with a return no item is out for under its delegate key: nothing was handed to that point under it, the item returned already or was handed over again since, or the bundle settled.], [Drop], [Drop the return.],
@@ -371,9 +377,9 @@
       [`ToolRefused(reason, rollback)`], [The guard, the release check or the gated tool answered `Refuse` in the verdict's transaction.], [Drop], [Roll back, then pass the rollback token to `record_refusal` in a new transaction.],
       [`ToolUnsure(reason)`], [The guard, the release check or the gated tool answered `Unsure`: it could not tell. Nothing is recorded as refused.], [Backoff], [Roll back and try again later.],
       [`ConsultFailed(point, reason)`], [The consult handler failed to ask the point.], [Backoff], [Roll back and try again later; a handler that is never wired is set aside when the attempts are used.],
-      [`HandOverFailed(point, reason)`], [The hand-over handler failed to recommend at the delegate point, or none is wired.], [Backoff], [Roll back and try again later.],
-      [`ReturnFailed(reason)`], [The delegate desk's `returning` handler failed with the application's own failure; a refusal of the nested `returned` is returned as itself.], [Backoff], [Roll back and try again later.],
-      [`RecallFailed(point, reason)`], [The bundle desk's recall handler failed with the application's own failure; a refusal of the nested `recall` is returned as itself.], [Backoff], [Roll back and try again later.],
+      [`HandOverFailed(point, reason)`], [The hand-over handler failed to recommend at the delegate point, or none is wired. A refusal of the nested `take`, such as `KeyTaken`, is in the reason.], [Backoff], [Roll back and try again later.],
+      [`ReturnFailed(reason)`], [The delegate desk's `returning` handler failed, or the nested `returned` refused, with that refusal in the reason.], [Backoff], [Roll back and try again later.],
+      [`RecallFailed(point, reason)`], [The bundle desk's recall handler failed, or the nested `recall` refused, with that refusal in the reason.], [Backoff], [Roll back and try again later.],
       [`NoPolicy(reason)`], [The policy could not be read.], [Backoff], [Roll back and try again later.],
       [`InvalidFacts(faults)`], [An answer with an undeclared fact or a fact of the wrong type.], [SetAside], [An operator fixes the consulted point's answer.],
       [`KeyTaken(point)`], [A key held by a record of another point, which it names.], [SetAside], [An operator fixes the key.],

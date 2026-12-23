@@ -18,9 +18,9 @@ import decisions/occurrence.{type Occurrence}
 import decisions/policy.{
   type Policy, Always, AnyoneHolding, Deny, Never, Proceed, Several, When,
 }
+import decisions/store
 import decisions/testing
 import decisions/view
-import decisions/store
 import decisions/vocabulary.{
   type Validator, Approve, Correct, Manifest, Reason, Recommendation, RuleFired,
   Rules, Trigger, Validator,
@@ -2100,13 +2100,16 @@ pub fn a_nested_refusal_is_the_handler_s_failure_test() {
     let _ = recommend(w, d, "order-150", order_77())
     let c = card(w, d, "order-150", ana)
     let assert Error(answer) =
-      world.in_tx(w, decisions.reject_bundle(
-        d,
-        _,
-        c,
-        reason: Reason("no", None),
-        reasons: [],
-      ))
+      world.in_tx(
+        w,
+        decisions.reject_bundle(
+          d,
+          _,
+          c,
+          reason: Reason("no", None),
+          reasons: [],
+        ),
+      )
     answer
   }
   list.each(

@@ -1317,7 +1317,10 @@ pub type Refusal {
   /// The handler wired with `consulting` failed to ask `point`.
   ConsultFailed(point: String, reason: String)
   /// The handler wired to hand an item over failed to ask the delegate
-  /// point `point`, or no handler is wired.
+  /// point `point`, or no handler is wired. When the desk it called
+  /// refused, `reason` describes that refusal, unless the refusal says to
+  /// redeliver: that one is returned as it is. `ReturnFailed` and
+  /// `RecallFailed` hold the same.
   HandOverFailed(point: String, reason: String)
   /// `decide_bundle` leaves out an item the item policy left to a person:
   /// every such item is judged explicitly.
@@ -1454,7 +1457,10 @@ pub fn handling(failure: HandlerFailure) -> Handling {
 }
 
 /// What to do after a refusal, without reading its text. Every variant is
-/// named here, so a new one cannot be classified by accident.
+/// named here, so a new one cannot be classified by accident. The answer is
+/// about the record the verb was called on: a refusal about another record
+/// that a handler met reaches the caller as `HandOverFailed`,
+/// `ReturnFailed` or `RecallFailed`.
 ///
 /// | Refusal | Handling | Why |
 /// | --- | --- | --- |
