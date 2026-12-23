@@ -46,42 +46,11 @@ const replays = 10
 /// The replays the workers' settlement authorises before it gives up.
 const authorized = 3
 
-/// Claim `job` for a node that never runs it, with its lease already
-/// expired, and let Grind move the attempt to its abandonment outcome.
-fn abandon(env: kit.Env, job: Int) -> Nil {
-  let schema = "\"" <> env.schema <> "\""
-  let assert Ok(pog.Returned(count: 1, ..)) =
-    pog.query("UPDATE " <> schema <> ".grind_jobs
-       SET state = 'executing',
-           attempt_id = nextval('" <> schema <> ".grind_attempts_id_seq'),
-           attempt_epoch = attempt_epoch + 1,
-           attempt_owner = 'a node that died',
-           lease_expires_at = clock_timestamp() - interval '1 millisecond',
-           attempt_count = attempt_count + 1,
-           delivery_count = delivery_count + 1
-       WHERE id = $1 AND state IN ('queued', 'scheduled', 'retryable')")
-    |> pog.parameter(pog.int(job))
-    |> pog.execute(env.db)
-  let assert Ok(_) = admin.quarantine_expired(env.jobs, limit: 100)
-  Nil
-}
-
 /// Abandon `job` until its replays are used up and Grind holds it
 /// uncertain.
 fn abandon_for_good(env: kit.Env, job: Int) -> Nil {
-  list.each(kit.int_range(replays + 1), fn(_) { abandon(env, job) })
+  list.each(kit.int_range(replays + 1), fn(_) { kit.expire_lease(env, job) })
   assert job_state(env, job) == Uncertain
-}
-
-/// One settlement try for each due job of the store's queue.
-fn settle(env: kit.Env) -> Nil {
-  let assert Ok(_) =
-    admin.settle_due(
-      env.jobs,
-      queue: decisions_postgres.default_queue,
-      limit: 100,
-    )
-  Nil
 }
 
 /// End the job's settlement mark, as a settlement that left the job for a
@@ -113,9 +82,9 @@ fn job_state(env: kit.Env, job: Int) -> State {
 /// is left under the abandonment policy.
 fn use_up_authorized_replays(env: kit.Env, job: Int) -> Nil {
   list.each(kit.int_range(authorized), fn(_) {
-    settle(env)
+    kit.settle_due(env)
     assert replayed(job_state(env, job))
-    abandon(env, job)
+    kit.expire_lease(env, job)
     assert job_state(env, job) == Uncertain
   })
 }
@@ -219,7 +188,7 @@ pub fn a_wake_up_abandoned_past_the_bound_is_set_aside_test() {
   use env, store, occurrence, job <- with_wake_up
   abandon_for_good(env, job)
   use_up_authorized_replays(env, job)
-  settle(env)
+  kit.settle_due(env)
   assert job_state(env, job) == BusinessFailed
   let assert #(_, Some(reason)) = wake_row(env, occurrence)
   // The reason counts both kinds of replay.
@@ -235,7 +204,7 @@ pub fn a_notice_abandoned_past_the_bound_is_set_aside_test() {
   use env, _store, occurrence, job <- with_notice
   abandon_for_good(env, job)
   use_up_authorized_replays(env, job)
-  settle(env)
+  kit.settle_due(env)
   assert job_state(env, job) == BusinessFailed
   let assert #(_, Some(reason)) = notice_row(env, occurrence)
   assert string.contains(reason, "abandoned")
@@ -250,7 +219,7 @@ pub fn a_cancelled_abandoned_wake_up_ends_and_sweep_replaces_it_test() {
   let assert Ok(handle) =
     grind.bind(env.jobs, decisions_postgres.wake_worker(store, []), job)
   let assert Ok(grind.AlreadyUncertain) = grind.cancel(env.jobs, handle)
-  settle(env)
+  kit.settle_due(env)
   assert job_state(env, job) == BusinessFailed
   assert string.contains(wake_job_error(env, store, job), "cancellation")
   assert wake_row(env, occurrence) == #(job, option.None)
@@ -269,7 +238,7 @@ pub fn a_wake_up_cancelled_past_the_bound_stays_pending_test() {
   let assert Ok(handle) =
     grind.bind(env.jobs, decisions_postgres.wake_worker(store, []), job)
   let assert Ok(grind.AlreadyUncertain) = grind.cancel(env.jobs, handle)
-  settle(env)
+  kit.settle_due(env)
   assert job_state(env, job) == BusinessFailed
   assert string.contains(wake_job_error(env, store, job), "cancellation")
   assert wake_row(env, occurrence) == #(job, option.None)
@@ -285,7 +254,7 @@ pub fn an_abandoned_wake_up_with_nothing_pending_succeeds_test() {
     pog.query("DELETE FROM decisions_wakes WHERE occurrence_id = $1")
     |> pog.parameter(pog.text(occurrence))
     |> pog.execute(env.db)
-  settle(env)
+  kit.settle_due(env)
   assert job_state(env, job) == Succeeded
   let assert Ok(handle) =
     grind.bind(env.jobs, decisions_postgres.wake_worker(store, []), job)
@@ -304,7 +273,7 @@ pub fn an_abandoned_notice_already_delivered_succeeds_test() {
     )
     |> pog.parameter(pog.text(occurrence))
     |> pog.execute(env.db)
-  settle(env)
+  kit.settle_due(env)
   assert job_state(env, job) == Succeeded
   let assert Ok(handle) =
     grind.bind(env.jobs, decisions_postgres.settlement_worker(store, []), job)

@@ -28,6 +28,7 @@ import gleam/string
 import gleam/time/duration.{type Duration}
 import gleam/time/timestamp
 import grind
+import grind/admin
 import grind/queue
 import grind/worker
 import json/blueprint/codec
@@ -323,6 +324,37 @@ pub fn jobs(env: Env, worker_id: String) -> List(#(String, Int)) {
     })
     |> pog.execute(env.db)
   returned.rows
+}
+
+/// Claim `job` for a node that never runs it, with its lease already
+/// expired, and let Grind move the attempt to its abandonment outcome.
+pub fn expire_lease(env: Env, job: Int) -> Nil {
+  let schema = "\"" <> env.schema <> "\""
+  let assert Ok(pog.Returned(count: 1, ..)) =
+    pog.query("UPDATE " <> schema <> ".grind_jobs
+       SET state = 'executing',
+           attempt_id = nextval('" <> schema <> ".grind_attempts_id_seq'),
+           attempt_epoch = attempt_epoch + 1,
+           attempt_owner = 'a node that died',
+           lease_expires_at = clock_timestamp() - interval '1 millisecond',
+           attempt_count = attempt_count + 1,
+           delivery_count = delivery_count + 1
+       WHERE id = $1 AND state IN ('queued', 'scheduled', 'retryable')")
+    |> pog.parameter(pog.int(job))
+    |> pog.execute(env.db)
+  let assert Ok(_) = admin.quarantine_expired(env.jobs, limit: 100)
+  Nil
+}
+
+/// One settlement try for each due job of the store's queue.
+pub fn settle_due(env: Env) -> Nil {
+  let assert Ok(_) =
+    admin.settle_due(
+      env.jobs,
+      queue: decisions_postgres.default_queue,
+      limit: 100,
+    )
+  Nil
 }
 
 pub fn stop(env: Env) -> Nil {
