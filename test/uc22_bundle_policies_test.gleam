@@ -1250,6 +1250,68 @@ pub fn a_hand_over_sent_again_differently_is_not_swallowed_test() {
     == Error(decisions.NotAwaiting)
 }
 
+/// A hand-over sent again with the same item changed to another command,
+/// for the same reason, is another act: the list it leaves differs.
+pub fn a_hand_over_that_leaves_another_list_is_not_a_retry_test() {
+  let w = world.new()
+  let d = order_desk(False)
+  let _ = recommend(w, d, "order-156", order_77())
+  let c = card(w, d, "order-156", ana)
+  let handing = fn(days) {
+    world.in_tx(w, decisions.decide_bundle(
+      d,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.change(
+          named("followup"),
+          to: ScheduleFollowup(days),
+          reason: Reason("sooner", None),
+        )
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  }
+  let assert Ok(_) = handing(3)
+  let assert Ok(_) = handing(3)
+  assert handing(4) == Error(decisions.NotAwaiting)
+}
+
+/// A hand-over asks the policy again, as a correction does, also when it
+/// leaves the list as shown and the point has no item policy: a policy
+/// published since that denies the list refuses it.
+pub fn a_hand_over_of_a_list_the_policy_now_denies_is_refused_test() {
+  let w = world.new()
+  let _ = recommend(w, plain_order_desk(Asked), "order-157", order_77())
+  let denying =
+    decisions.desk(
+      point()
+        |> decisions.hands_to("invoice-review")
+        |> decisions.valid_for(duration.hours(72)),
+      drives: silent_sender,
+      under: fn(_) {
+        Ok(policies.checked(
+          version: 4,
+          rules: [When(Always, Deny(no_invoices))],
+          otherwise: AnyoneHolding("ops"),
+        ))
+      },
+      over: memory.port(),
+    )
+    |> decisions.handing_over(hand: fn(_, _) { Ok(Nil) }, recall: fn(_, _) {
+      Ok(Nil)
+    })
+  let c = card(w, denying, "order-157", ana)
+  let assert Error(decisions.PolicyDenies(reason:, ..)) =
+    world.in_tx(w, decisions.decide_bundle(
+      denying,
+      _,
+      c,
+      decisions.judging(c)
+        |> bundle.hand_over(named("invoice"), to: "invoice-review"),
+    ))
+  assert reason == no_invoices
+}
+
 pub fn a_judgment_cannot_hand_over_and_judge_one_item_test() {
   let w = world.new()
   let d = order_desk(False)

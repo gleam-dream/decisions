@@ -3048,7 +3048,7 @@ pub fn decide(
   card: Card(o),
   verdict: Verdict(o),
 ) -> Result(Occurrence(o), Refusal) {
-  decide_with(desk, tx, card, verdict, no_reasons, [], [])
+  rule(desk, tx, card, plain(verdict))
 }
 
 /// A judgment of the bundle a card showed, naming nothing yet, to build
@@ -3127,12 +3127,8 @@ pub fn decide_bundle(
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
-  use #(verdict, checks, judged, to) <- result.try(judgment_verdict(
-    desk,
-    card,
-    judgment,
-  ))
-  decide_with(desk, tx, card, verdict, checks, judged, to)
+  use ruling <- result.try(ruling(desk, card, judgment))
+  rule(desk, tx, card, ruling)
 }
 
 /// What submitting a judgment would do, without writing anything (ADR
@@ -3146,21 +3142,9 @@ pub fn preview(
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
 ) -> Result(Preview(Bundle(o)), Refusal) {
-  use #(verdict, checks, judged, to) <- result.try(judgment_verdict(
-    desk,
-    card,
-    judgment,
-  ))
+  use ruling <- result.try(ruling(desk, card, judgment))
   use draft <- result.try(load(desk, tx, card.occurrence.id))
-  use given <- result.try(judge(
-    ground(desk, tx),
-    draft,
-    card,
-    verdict,
-    checks,
-    judged,
-    to,
-  ))
+  use given <- result.try(judge(ground(desk, tx), draft, card, ruling))
   Ok(case given {
     Stands(occurrence) -> AlreadyGiven(occurrence.status)
     Judged(draft:, ..) ->
@@ -3185,22 +3169,14 @@ pub type Preview(output) {
   AlreadyGiven(status: occurrence.Status(output))
 }
 
-/// The verdict a judgment gives on the card's list, the checks run on the
-/// record under the lock, and the items it judged; or a refusal its
+/// The act a judgment gives on the card's list: a hand-over when it hands
+/// an item to a delegate point, otherwise a verdict; or a refusal its
 /// mistakes earn before anything is loaded.
-fn judgment_verdict(
+fn ruling(
   desk: Desk(Bundle(o), Bundled, tx),
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
-) -> Result(
-  #(
-    Verdict(Bundle(o)),
-    fn(Occurrence(Bundle(o))) -> Result(List(#(Item, Reason)), Refusal),
-    List(entry.JudgedItem),
-    List(#(String, String)),
-  ),
-  Refusal,
-) {
+) -> Result(Ruling(Bundle(o)), Refusal) {
   let shown = shown_at(card)
   // A judgment answers one showing: started from another card, it is not
   // a judgment of the list this card showed.
@@ -3222,7 +3198,6 @@ fn judgment_verdict(
     list.map(bundle.handed_over(judgment), fn(pair) {
       #(vocabulary.item_name(pair.0), pair.1)
     })
-  let verdict = bundle_verdict(shown, final)
   // An item they kept with another command than the card showed is
   // changed: on a pre-approved item that overrides the pre-judgment.
   let judged =
@@ -3294,7 +3269,20 @@ fn judgment_verdict(
       Error(Nil) -> Ok(given)
     }
   }
-  Ok(#(verdict, checks, judged, to))
+  Ok(case to {
+    [] -> Rules(verdict: bundle_verdict(shown, final), reasons: checks, judged:)
+    [first, ..rest] ->
+      HandsOver(
+        list: case final == shown {
+          True -> AsShown
+          False -> Changed(output: final)
+        },
+        reasons: checks,
+        judged:,
+        first:,
+        rest:,
+      )
+  })
 }
 
 /// The rejection outright of a bundle, with a reason per item when the
@@ -3310,14 +3298,21 @@ pub fn reject_bundle(
   reasons reasons: List(#(Item, Reason)),
 ) -> Result(Occurrence(Bundle(o)), Refusal) {
   let shown = shown_at(card)
-  decide_with(
+  rule(
     desk,
     tx,
     card,
-    Reject(reason),
-    bundle_reasons(shown, shown, reasons, card.validator, required: False),
-    [],
-    [],
+    Rules(
+      verdict: Reject(reason),
+      reasons: bundle_reasons(
+        shown,
+        shown,
+        reasons,
+        card.validator,
+        required: False,
+      ),
+      judged: [],
+    ),
   )
 }
 
@@ -3378,12 +3373,16 @@ pub fn reject_reviewed_bundle(
 fn bundle_verdict(shown: Bundle(o), final: Bundle(o)) -> Verdict(Bundle(o)) {
   case final == shown {
     True -> Approve
-    False ->
-      Correct(
-        output: final,
-        reason: vocabulary.Reason(category: revised, note: None),
-      )
+    False -> revising(final)
   }
+}
+
+/// A correction of the whole bundle to `final`.
+fn revising(final: o) -> Verdict(o) {
+  Correct(
+    output: final,
+    reason: vocabulary.Reason(category: revised, note: None),
+  )
 }
 
 /// The output that stood when the card was shown: the output of the
@@ -3458,14 +3457,16 @@ fn no_reasons(_: Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal) {
   Ok([])
 }
 
-fn decide_with(
+/// The ruling of a verdict on an output with no items.
+fn plain(verdict: Verdict(o)) -> Ruling(o) {
+  Rules(verdict:, reasons: no_reasons, judged: [])
+}
+
+fn rule(
   desk: Desk(o, k, tx),
   tx: tx,
   card: Card(o),
-  verdict: Verdict(o),
-  item_reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
-  judged: List(entry.JudgedItem),
-  to: List(#(String, String)),
+  ruling: Ruling(o),
 ) -> Result(Occurrence(o), Refusal) {
   run(
     desk,
@@ -3475,10 +3476,7 @@ fn decide_with(
       ticket: ticket(card),
       by: card.validator,
       surface: card.surface,
-      verdict:,
-      reasons: item_reasons,
-      judged:,
-      to:,
+      ruling:,
     ),
   )
   |> result.try(begun)
@@ -3523,12 +3521,21 @@ fn hand_each(
   }
 }
 
-/// The list a verdict leaves: a correction's own, or the list the card
-/// showed.
-fn acted_on(verdict: Verdict(o), current: Occurrence(o), seen: Int) -> o {
-  case verdict {
-    Correct(output:, ..) -> output
-    _ -> occurrence.standing(at_showing(current, seen)).0
+/// The verdict a ruling is checked as and, when it is refused, kept as. A
+/// hand-over is an approval of the list it leaves.
+fn verdict_of(ruling: Ruling(o)) -> Verdict(o) {
+  case ruling {
+    Rules(verdict:, ..) -> verdict
+    HandsOver(list: AsShown, ..) -> Approve
+    HandsOver(list: Changed(output:), ..) -> revising(output)
+  }
+}
+
+/// The list a hand-over leaves on the record.
+fn left(list: Left(o), current: Occurrence(o), seen: Int) -> o {
+  case list {
+    Changed(output:) -> output
+    AsShown -> occurrence.standing(at_showing(current, seen)).0
   }
 }
 
@@ -3545,12 +3552,10 @@ fn judge(
   ground: Ground(o, k),
   draft: Draft(o),
   card: Card(o),
-  verdict: Verdict(o),
-  item_reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
-  judged: List(entry.JudgedItem),
-  to: List(#(String, String)),
+  ruling: Ruling(o),
 ) -> Result(Given(o), Refusal) {
   let point = ground.point
+  let verdict = verdict_of(ruling)
   let validator = card.validator
   let waiting = draft.occurrence
   // A card shown before someone else's correction is refused below, and
@@ -3560,7 +3565,7 @@ fn judge(
   // A refusal is returned below, after the card's own checks.
   let checked = case stale {
     True -> Error(OutputChanged)
-    False -> item_reasons(waiting)
+    False -> ruling.reasons(waiting)
   }
   // A retry is recognised by the checks as they ran when it was first
   // given, on the record as the card showed it: after a hand-over the
@@ -3572,53 +3577,44 @@ fn judge(
   // and the entry keeps the surface it was first given through.
   let given = case stale {
     True -> Error(OutputChanged)
-    False -> item_reasons(at_showing(waiting, card.seen))
+    False -> ruling.reasons(at_showing(waiting, card.seen))
   }
   let given_here =
     list.any(waiting.entries, fn(entry) {
-      case entry.event {
-        entry.Decided(
-          by:,
-          verdict: given_verdict,
-          seen:,
-          reasons:,
-          judged: was,
-          ..,
-        ) ->
-          to == []
-          && by == validator.subject
-          && given_verdict == verdict
+      case entry.event, ruling {
+        entry.Decided(by:, verdict: was, seen:, reasons:, judged:, ..),
+          Rules(..)
+        ->
+          by == validator.subject
+          && was == verdict
           && seen == card.seen
           && given == Ok(reasons)
-          && was == judged
-        entry.HandedOver(
-          by:,
-          seen:,
-          reasons:,
-          judged: was,
-          to: went,
-          standing:,
-          ..,
-        ) ->
-          to != []
-          && by == validator.subject
+          && judged == ruling.judged
+        entry.HandedOver(by:, seen:, reasons:, judged:, to:, standing:, ..),
+          HandsOver(list:, first:, rest:, ..)
+        ->
+          by == validator.subject
           && seen == card.seen
           && given == Ok(reasons)
-          && was == judged
-          && went == to
-          && standing == acted_on(verdict, waiting, card.seen)
-        _ -> False
+          && judged == ruling.judged
+          && to == [first, ..rest]
+          && standing == left(list, waiting, card.seen)
+        _, _ -> False
       }
     })
   // The same verdict on the same card, sent again, stands: once the
   // occurrence has moved on, while that approval still counts or, for a
   // hand-over, as the act that put the bundle where it is.
+  let hands_over = case ruling {
+    HandsOver(..) -> True
+    Rules(..) -> False
+  }
   let stands =
     given_here
     && {
       !occurrence.is_undecided(waiting.status)
       || list.contains(occurrence.standing(waiting).1, validator.subject)
-      || to != []
+      || hands_over
     }
   case stands, waiting.status {
     True, _ -> Ok(Stands(waiting))
@@ -3636,8 +3632,8 @@ fn judge(
       use Nil <- result.try(allowed_verdict(point, waiting, validator, verdict))
       use reasons <- result.try(checked)
       let draft =
-        add(draft, case to {
-          [] ->
+        add(draft, case ruling {
+          Rules(verdict:, judged:, ..) ->
             entry.Decided(
               by: validator.subject,
               verdict:,
@@ -3647,15 +3643,15 @@ fn judge(
               judged:,
               surface: card.surface,
             )
-          _ ->
+          HandsOver(list:, judged:, first:, rest:, ..) ->
             entry.HandedOver(
               by: validator.subject,
               seen: card.seen,
               holds: validator.holds,
               reasons:,
               judged:,
-              to:,
-              standing: acted_on(verdict, waiting, card.seen),
+              to: [first, ..rest],
+              standing: left(list, waiting, card.seen),
               surface: card.surface,
             )
         })
@@ -3669,7 +3665,7 @@ fn judge(
         Correct(..) -> True
         Approve ->
           occurrence.is_prejudged(waiting)
-          || to != []
+          || hands_over
           || option.is_some(occurrence.sent_back_to(waiting))
         Reject(_) -> False
       }
@@ -4913,6 +4909,34 @@ fn point_of_event(event: Event(o)) -> Result(String, Nil) {
   }
 }
 
+/// What a validator gives on a showing: a verdict, or a hand-over of some
+/// of a bundle's items. Each is kept as an entry of its own (`decided`,
+/// `handed_over`), and a rejection hands nothing over. `reasons` checks a
+/// bundle's item reasons on the loaded record, and `judged` holds the items
+/// the validator judged; an output with no items has neither.
+type Ruling(o) {
+  Rules(
+    verdict: Verdict(o),
+    reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
+    judged: List(entry.JudgedItem),
+  )
+  /// `first` and `rest` are the items handed over, each with its delegate
+  /// point, and `list` is the bundle left on the record.
+  HandsOver(
+    list: Left(o),
+    reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
+    judged: List(entry.JudgedItem),
+    first: #(String, String),
+    rest: List(#(String, String)),
+  )
+}
+
+/// The list a hand-over leaves: the one the card showed, or another.
+type Left(o) {
+  AsShown
+  Changed(output: o)
+}
+
 /// What the rules of one record are given: a turn's input, or an act only
 /// the desk gives, because it acts between records, carries what only a
 /// bundle has, or names a try a turn has no use for.
@@ -4928,16 +4952,12 @@ type Act(o) {
   Attempting
   /// `settle` of this try, fresh or stale (ADR 0094).
   Trying(attempt: Attempt, outcome: Outcome(o))
-  /// A verdict on a showing, with a bundle's item reasons, the items it
-  /// judged and the items it hands over.
+  /// What a validator gave on a showing.
   Judging(
     ticket: Ticket,
     by: Validator,
     surface: Option(Surface),
-    verdict: Verdict(o),
-    reasons: fn(Occurrence(o)) -> Result(List(#(Item, Reason)), Refusal),
-    judged: List(entry.JudgedItem),
-    to: List(#(String, String)),
+    ruling: Ruling(o),
   )
   /// A review on a showing, with a bundle's item reasons.
   Revising(
@@ -5097,36 +5117,20 @@ fn stepping(
     }
     Doing(Deciding(ticket:, by:, verdict:, through:)) -> {
       let surface = vocabulary.surface(name: through)
-      let judging =
-        Judging(
-          ticket:,
-          by:,
-          surface:,
-          verdict:,
-          reasons: no_reasons,
-          judged: [],
-          to: [],
-        )
+      let judging = Judging(ticket:, by:, surface:, ruling: plain(verdict))
       stepping(ground, key, entries, now, judging)
     }
-    Judging(ticket:, by:, surface:, verdict:, reasons:, judged:, to:) -> {
+    Judging(ticket:, by:, surface:, ruling:) -> {
       use draft <- result.try(loaded())
       use card <- result.try(card(draft, ticket, by, surface))
-      use given <- result.map(judge(
-        ground,
-        draft,
-        card,
-        verdict,
-        reasons,
-        judged,
-        to,
-      ))
-      case given, to {
+      use given <- result.map(judge(ground, draft, card, ruling))
+      case given, ruling {
         Stands(_), _ -> Unchanged
-        Judged(draft:, hold:), [] -> grew(given_draft(point, draft, hold))
-        Judged(draft:, hold:), _ ->
+        Judged(draft:, hold:), Rules(..) ->
+          grew(given_draft(point, draft, hold))
+        Judged(draft:, hold:), HandsOver(first:, rest:, ..) ->
           given_draft(point, draft, hold)
-          |> owe(OwesHandOver(to:))
+          |> owe(OwesHandOver(to: [first, ..rest]))
           |> grew
       }
     }
@@ -5541,14 +5545,13 @@ fn run(
           parent,
         ))
         use Nil <- result.try(case answer, act {
-          Error(Refuse(reason:)), Judging(ticket:, by:, surface:, verdict:, ..)
-          -> {
+          Error(Refuse(reason:)), Judging(ticket:, by:, surface:, ruling:) -> {
             use rollback <- result.try(rollback(
               desk.point,
               ticket,
               by,
               surface,
-              verdict,
+              verdict_of(ruling),
               reason,
               None,
             ))
