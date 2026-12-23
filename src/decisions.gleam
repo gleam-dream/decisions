@@ -5175,7 +5175,7 @@ fn stepping(
         Judged(draft:, hold:), [] -> grew(given_draft(point, draft, hold))
         Judged(draft:, hold:), _ ->
           given_draft(point, draft, hold)
-          |> owe(OwesHandOver(to:, unless_settled: False))
+          |> owe(OwesHandOver(to:))
           |> grew
       }
     }
@@ -5373,9 +5373,8 @@ type Owing {
   OwesRelease
   /// The policy consulted this point.
   OwesConsult(point: String)
-  /// These items go to these delegate points; `unless_settled` skips them
-  /// once the occurrence settled.
-  OwesHandOver(to: List(#(String, String)), unless_settled: Bool)
+  /// These items go to these delegate points, unless the occurrence settled.
+  OwesHandOver(to: List(#(String, String)))
 }
 
 /// What the rules of one record read besides the record: the point, and
@@ -5621,7 +5620,7 @@ fn run(
     Grew(owed:, ..) ->
       list.filter_map(owed, fn(owing) {
         case owing {
-          OwesHandOver(to:, unless_settled:) -> Ok(#(to, unless_settled))
+          OwesHandOver(to:) -> Ok(to)
           _ -> Error(Nil)
         }
       })
@@ -5641,7 +5640,7 @@ fn perform(
   tx: tx,
   key: Key,
   turned: Turned(o),
-  hand_overs: List(#(List(#(String, String)), Bool)),
+  hand_overs: List(List(#(String, String))),
 ) -> Result(Record(o), Refusal) {
   let port = desk.port
   let name = desk.point.name
@@ -5683,11 +5682,10 @@ fn perform(
       }
     }),
   )
-  list.try_fold(hand_overs, record, fn(record, hand_over) {
-    let #(to, unless_settled) = hand_over
+  list.try_fold(hand_overs, record, fn(record, to) {
     case record {
       Begun(current) ->
-        case unless_settled && occurrence.is_settled(current.status) {
+        case occurrence.is_settled(current.status) {
           True -> Ok(record)
           False -> hand_each(desk, tx, current, to) |> result.map(Begun)
         }
@@ -5858,7 +5856,6 @@ fn run_policy(
               _ -> Error(Nil)
             }
           }),
-          unless_settled: True,
         ),
       )
     None -> acted
