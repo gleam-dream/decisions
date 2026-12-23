@@ -26,9 +26,9 @@
 //// case decisions_postgres.transaction(db, decisions.recommend_once(refunds, _, key:, expectation:, proposal:)) {
 ////   Ok(standing) -> show(standing)
 ////   Error(refusal) -> case decisions.disposition(refusal) {
-////     decisions.Final -> explain(refusal)
-////     decisions.Transient | decisions.Retry -> try_later()
-////     decisions.Poisoned -> call_an_operator(refusal)
+////     decisions.Drop -> explain(refusal)
+////     decisions.Redeliver | decisions.Backoff -> try_later()
+////     decisions.SetAside -> call_an_operator(refusal)
 ////   }
 //// }
 //// ```
@@ -916,8 +916,8 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
 /// So `decisions.disposition` answers what to do for every error.
 ///
 /// A failed statement aborts the whole transaction, also when `body` ignores
-/// its error and returns `Ok`: the answer is then `Contended`, and nothing
-/// was written. Run a statement that may fail in a savepoint of its own, and
+/// its error and returns `Ok`: the answer is then `store.Contended`, and
+/// nothing was written. Run a statement that may fail in a savepoint of its own, and
 /// go back to it. `body` must not send `COMMIT` or `ROLLBACK` for the whole
 /// transaction, which this cannot notice. `transaction_with`, `decide` and
 /// `decide_with` do the same.
@@ -930,8 +930,9 @@ pub fn transaction(
 
 /// `transaction` for a body that also does the application's own work, such
 /// as writing its own rows, and fails with the application's own error type.
-/// `lift` says what a failure of the transaction itself is in that type; the
-/// body's own errors are returned as they are.
+/// `lift` says what a failure of the transaction itself is in that type. The
+/// body's own errors are returned as they are, unless the connection is lost
+/// while they roll back: the answer is then `lift(store.Unavailable(_))`.
 ///
 /// ```gleam
 /// type RequestError {
@@ -968,8 +969,11 @@ pub fn transaction_with(
   })
 }
 
-/// Why `decide` or `decide_with` did not take a verdict. Its transaction
-/// rolled back.
+/// Why `decide` or `decide_with` did not answer that a verdict was taken.
+/// Its transaction rolled back, with one exception: after
+/// `Refused(StoreFailed(store.Unavailable(_)))` the commit may have happened,
+/// and only its reply was lost. The same verdict given again on the same card
+/// then stands.
 pub type Undecided {
   /// The verb refused, or the store failed (`StoreFailed`).
   Refused(refusal: Refusal)

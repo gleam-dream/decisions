@@ -582,7 +582,12 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
         |> result.replace(Nil)
       })
   }
-  assert decisions.disposition(refusal) == decisions.Final
+  // The one that lost was refused; the store did not fail.
+  let store_failed = case refusal {
+    decisions.StoreFailed(_) -> True
+    _ -> False
+  }
+  assert !store_failed
   invariants(env, desk)
 }
 

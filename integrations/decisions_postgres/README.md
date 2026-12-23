@@ -150,7 +150,8 @@ and its `lift` says what a failure of the transaction is there. `decide` and
 `decide_with` return `Refused(refusal)`, or `RefusedUnrecorded(refusal,
 detail)` when the second transaction that keeps a refused verdict on the record
 failed (one the gated tool refused, or the policy denied). In every case the
-transaction rolled back.
+transaction rolled back, except after `StoreFailed(Unavailable)`: then the
+commit may have happened, and only its reply was lost.
 
 ## Delivery
 

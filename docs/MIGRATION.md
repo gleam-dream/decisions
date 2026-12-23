@@ -125,7 +125,8 @@ set_aside: fn(tx, job, reason) {
   case decisions_postgres.transaction(db, body) {
     Error(decisions_postgres.Contended(_)) -> try_again()
     Error(decisions_postgres.Refused(refusal)) -> refused(refusal)
-    ..
+    Error(_) -> outcome_unknown()
+    Ok(standing) -> show(standing)
   }
   decisions_postgres.transaction_with(db, fn(tx) {
     use made <- result.try(verb(tx) |> decisions_postgres.desk)
@@ -134,9 +135,15 @@ set_aside: fn(tx, job, reason) {
 
   // After, with an error type of your own: Desk(Refusal), NotSaved(..)
   case decisions_postgres.transaction(db, body) {
-    Error(decisions.StoreFailed(store.Contended(_))) -> try_again()
-    Error(refusal) -> refused(refusal)
-    ..
+    Ok(standing) -> show(standing)
+    Error(refusal) ->
+      case decisions.disposition(refusal) {
+        // Every `StoreFailed` is here. After `store.Unavailable` the commit
+        // may have happened, so do not tell the person it was refused.
+        decisions.Redeliver | decisions.Backoff -> try_again()
+        decisions.SetAside -> call_an_operator(refusal)
+        decisions.Drop -> refused(refusal)
+      }
   }
   decisions_postgres.transaction_with(
     db,
@@ -152,14 +159,41 @@ set_aside: fn(tx, job, reason) {
   `trigger.SubmitRefusal` needs no mapping: lift with
   `fn(error) { trigger.Refused(decisions.StoreFailed(error)) }`.
 
-  Check matches on the answer of `decide` and `decide_with`. It is an
-  `Undecided`, `Refused` or `RefusedUnrecorded`, and `Refused(_)` now also
-  holds `StoreFailed`. A match on `Refused(_)` and `_` still compiles, and
-  would take contention for a refusal: match `Refused(StoreFailed(_))` first.
+  Running a verb again after a store failure is safe: `recommend_once` finds
+  what it made, and the same verdict on the same card stands. For work of
+  your own, read what is there first.
+
+  **One change compiles and means something else.** `decide` and
+  `decide_with` answer an `Undecided`: `Refused` or `RefusedUnrecorded`.
+  `Refused(_)` now also holds `StoreFailed`, which had variants of its own.
+  This match compiles before and after, and now tells the person "refused"
+  when the store was only busy:
+
+  ```gleam
+  // Before
+  case decisions_postgres.decide(db, desk, card, Approve) {
+    Ok(decided) -> show(decided)
+    Error(decisions_postgres.Refused(refusal)) -> tell_the_person(refusal)
+    Error(_) -> try_later()
+  }
+
+  // After
+  case decisions_postgres.decide(db, desk, card, Approve) {
+    Ok(decided) -> show(decided)
+    Error(decisions_postgres.Refused(decisions.StoreFailed(_))) -> try_later()
+    Error(decisions_postgres.Refused(refusal)) -> tell_the_person(refusal)
+    Error(decisions_postgres.RefusedUnrecorded(refusal:, ..)) ->
+      tell_the_person(refusal)
+  }
+  ```
+
+  `decisions_postgres.describe` takes an `Undecided`. For an error of
+  `transaction`, use `decisions.describe`.
 
 - `decisions_postgres.transaction`, `transaction_with`, `decide`
-  and `decide_with` answer `Contended` when a statement in the body failed
-  and the body returned `Ok` all the same. PostgreSQL rolls such a
+  and `decide_with` answer `store.Contended` (inside `StoreFailed`, or as
+  `lift` says) when a statement in the body failed and the body returned `Ok`
+  all the same. PostgreSQL rolls such a
   transaction back, and before, the caller heard `Ok` though nothing was
   saved. Code that ignored an error of its own now hears one. To go on after a statement that may
   fail, run it in a savepoint and go back to it. Each of these transactions
