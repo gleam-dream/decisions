@@ -391,6 +391,40 @@ pub fn abandons_refused_until_the_attempts_run_out_leave_the_key_open_test() {
   kit.check(env, [desk])
 }
 
+/// The last counted attempt's abandon commits with the job's ending. An
+/// abandon the store refuses once is tried again, without running the try
+/// again, and the job ends only with its key.
+pub fn an_abandon_refused_at_the_last_attempt_is_tried_again_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_last_once"), policy: kit.proceed())
+  let #(port, handed) = contended(store, failing_tries: 0, failing_abandons: 1)
+  let desk = kit.desk_over(port, spec)
+  let triggers = trigger.new(grind.named(name)) |> trigger.with_attempts(1)
+  let tries = process.new_subject()
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.Options(..kit.delivering(), deadline: duration.seconds(2)),
+    working(triggers, desk, fn(_) {
+      process.send(tries, Nil)
+      panic as "the model is down"
+    }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-last-once", tries: 2)
+  let assert [#("business_failed", 1)] =
+    kit.finished_jobs(env, trigger.worker_id(desk))
+  let assert decisions.NotBegun(occurrence.Pending(
+    ended: Some(ending.Abandoned(reason)),
+    ..,
+  )) = standing(env, desk, "k-last-once")
+  assert string.starts_with(reason, "set aside: the try raised: ")
+  assert abandons(handed) == 2
+  assert process.receive(tries, 0) == Ok(Nil)
+  assert process.receive(tries, 0) == Error(Nil)
+  kit.check(env, [desk])
+}
+
 /// When only the last counted attempt's abandon commits, the key's reason
 /// says what happened to the job, not that an abandon failed.
 pub fn an_abandon_committed_on_the_last_attempt_keeps_the_limit_reason_test() {
