@@ -17,6 +17,7 @@ import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/set
 import gleam/time/duration
 import support/lab
@@ -356,6 +357,43 @@ pub fn a_wake_up_backing_off_is_not_taken_test() {
     store.transaction(s, fn(tx) { jobs.failed(tx, backlog.WakeJob(wake)) })
   assert store.transaction(s, fn(tx) { jobs.take_wake(tx, wake) }) == Ok(False)
   assert jobs.due(store.now(s), 10) == Ok([])
+}
+
+/// A job of each kind, taken by one delivery, is gone for every other: it
+/// is not counted, postponed or set aside.
+pub fn a_job_already_taken_is_gone_test() {
+  lab.quiet()
+  let s = lab.start()
+  let jobs = store.backlog(s)
+  let wake = port_types.Wake("p", "o-1", wire.from_milliseconds(1))
+  let assert Ok(Nil) =
+    store.transaction(s, fn(tx) {
+      let o1 = lab.key_of("o-1")
+      use Nil <- result.try(store.port().schedule(tx, "p", o1, [wake.at]))
+      use Nil <- result.try(store.port().settled(tx, "p", o1))
+      jobs.submit(tx, lab.key_of("t-1"), "")
+    })
+  let assert Ok([pending]) = jobs.undelivered(10)
+  let assert Ok(Some(submitted)) = jobs.claim_trigger()
+  let assert Ok(True) = store.transaction(s, jobs.take_wake(_, wake))
+  let assert Ok(True) = store.transaction(s, jobs.deliver_notice(_, pending))
+  let assert Ok(True) = store.transaction(s, jobs.finish_trigger(_, submitted))
+  let late =
+    list.map(
+      [
+        backlog.WakeJob(wake),
+        backlog.NoticeJob(pending),
+        backlog.TriggerJob(submitted),
+      ],
+      fn(job) {
+        let failed = store.transaction(s, jobs.failed(_, job))
+        let postponed = store.transaction(s, jobs.postpone(_, job, 1))
+        let assert Ok(_) = store.transaction(s, jobs.set_aside(_, job, "late"))
+        #(failed, postponed)
+      },
+    )
+  assert late == list.repeat(#(Ok(None), Ok(False)), 3)
+  assert jobs.aside() == Ok([])
 }
 
 /// A deadline leaves nothing in the caller's mailbox.
