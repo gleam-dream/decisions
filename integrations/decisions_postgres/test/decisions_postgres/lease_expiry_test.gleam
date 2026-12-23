@@ -29,6 +29,7 @@ import decisions_postgres
 import decisions_postgres/telemetry
 import gleam/dynamic/decode
 import gleam/erlang/process
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, Some}
 import gleam/result
@@ -37,7 +38,8 @@ import gleam/time/duration
 import grind
 import grind/admin
 import grind/job.{
-  type State, BusinessFailed, Cancelled, Queued, Scheduled, Succeeded, Uncertain,
+  type State, BusinessFailed, Cancelled, Executing, Queued, Scheduled, Succeeded,
+  Uncertain,
 }
 import kit
 import pog
@@ -258,6 +260,37 @@ pub fn a_notice_the_settlement_sets_aside_is_reported_test() {
       #(event.kind, event.reason)
     })
     == [#(telemetry.Notice, reason)]
+}
+
+/// A refused write leaves the settlement's answer standing. Grind tries the
+/// write again and does not ask the settlement again, so the job is not
+/// replayed.
+pub fn a_refused_set_aside_keeps_the_settlement_s_answer_test() {
+  use env, store, occurrence, job <- with_wake_up
+  abandon_for_good(env, job)
+  use_up_authorized_replays(env, job)
+  let constraint = "no_aside_" <> int.to_string(job)
+  let run = fn(sql) {
+    let assert Ok(_) = pog.query(sql) |> pog.execute(env.db)
+    Nil
+  }
+  run(
+    "ALTER TABLE decisions_wakes ADD CONSTRAINT "
+    <> constraint
+    <> " CHECK (set_aside_at IS NULL OR occurrence_id <> '"
+    <> occurrence
+    <> "') NOT VALID",
+  )
+  kit.settle_due(env)
+  // Answered and not over: nothing is written, and nothing is replayed.
+  let refused = #(job_state(env, job), wake_row(env, occurrence))
+  run("ALTER TABLE decisions_wakes DROP CONSTRAINT " <> constraint)
+  assert refused == #(Executing, #(job, option.None))
+  kit.retry_endings(env)
+  kit.settle_due(env)
+  assert job_state(env, job) == BusinessFailed
+  let assert #(_, Some(reason)) = wake_row(env, occurrence)
+  assert wake_job_error(env, store, job) == reason
 }
 
 /// Grind declines a replay under a pending cancellation, so the

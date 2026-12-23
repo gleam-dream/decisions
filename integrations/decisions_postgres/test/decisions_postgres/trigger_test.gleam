@@ -634,6 +634,37 @@ pub fn a_trigger_whose_lease_keeps_expiring_abandons_its_key_test() {
   kit.check(env, [desk])
 }
 
+/// The same with a cancellation pending: no `sweep` brings a trigger back,
+/// so the key does not wait for its `recommend_by`.
+pub fn a_cancelled_trigger_whose_lease_keeps_expiring_abandons_its_key_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_lease_off"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let triggers = trigger.new(grind.named(name))
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.options(),
+    working(triggers, desk, fn(_) { recommending(spec.name) }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-12", tries: 20)
+  let assert [job] = job_ids(env, trigger.worker_id(desk))
+  assert expiries_until_uncertain(env, job, 0) == 11
+  let assert Ok(pog.Returned(count: 1, ..)) =
+    pog.query("UPDATE \"" <> env.schema <> "\".grind_jobs
+       SET cancel_requested_at = clock_timestamp() WHERE id = $1")
+    |> pog.parameter(pog.int(job))
+    |> pog.execute(env.db)
+  kit.settle_due(env)
+  assert job_state(env, job) == "business_failed"
+  let assert decisions.NotBegun(occurrence.Pending(
+    ended: Some(ending.Abandoned(_)),
+    ..,
+  )) = standing(env, desk, "k-12")
+  kit.check(env, [desk])
+}
+
 @external(erlang, "kit_ffi", "copied_bytes")
 fn copied_bytes(term: a) -> Int
 

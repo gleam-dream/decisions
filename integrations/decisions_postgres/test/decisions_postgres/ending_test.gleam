@@ -4,7 +4,7 @@
 //// job beside a row still pending, and nobody told.
 
 import decisions
-import decisions/store.{Awaiting, Head, Stored, Unavailable}
+import decisions/store.{Awaiting, Contended, Head, Stored, Unavailable}
 import decisions_postgres
 import decisions_postgres/queue
 import decisions_postgres/telemetry
@@ -14,6 +14,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
 import kit
@@ -21,9 +22,20 @@ import pog
 import sinal
 
 /// Refuse the first update that sets one of `point`'s rows of `table`
-/// aside, as a lock timeout would, and accept every later one. Returns the
-/// sequence that counts the tries: a rollback does not undo it.
+/// aside, and accept every later one.
 fn refuse_once(env: kit.Env, table: String, point: String) -> String {
+  refuse(env, table, point, times: 1)
+}
+
+/// Refuse the first `times` updates that set one of `point`'s rows of
+/// `table` aside, as a lock timeout would, and accept every later one.
+/// Returns the sequence that counts the tries: a rollback does not undo it.
+fn refuse(
+  env: kit.Env,
+  table: String,
+  point: String,
+  times times: Int,
+) -> String {
   let name = "refuse_aside_" <> int.to_string(kit.unique())
   let run = fn(sql) {
     let assert Ok(_) = pog.query(sql) |> pog.execute(env.db)
@@ -32,7 +44,7 @@ fn refuse_once(env: kit.Env, table: String, point: String) -> String {
   run("CREATE SEQUENCE " <> name)
   run("CREATE FUNCTION " <> name <> "_check() RETURNS trigger
          LANGUAGE plpgsql AS $$ BEGIN
-         IF nextval('" <> name <> "') = 1 THEN
+         IF nextval('" <> name <> "') <= " <> int.to_string(times) <> " THEN
            RAISE EXCEPTION USING ERRCODE = 'lock_not_available',
              MESSAGE = 'canceling statement due to lock timeout';
          END IF;
@@ -63,24 +75,33 @@ fn aside_on_the_second_try(
   )
 }
 
-/// Grind tries a refused ending again a third of a lease later, and the
-/// lease is four storage deadlines: about 2.7 seconds here.
-fn quick() -> kit.Options {
-  kit.Options(..kit.delivering(), deadline: duration.seconds(2))
-}
-
 /// The events for `point`, once `expected` of them came and no more
-/// follow.
+/// follow. An ending refused meanwhile is tried again at once.
 fn told(
+  env: kit.Env,
   aside: process.Subject(telemetry.SetAside),
   expected: Int,
 ) -> List(telemetry.Kind) {
   let first =
     kit.int_range(expected)
-    |> list.filter_map(fn(_) { process.receive(aside, 15_000) })
+    |> list.filter_map(fn(_) { heard(env, aside, tries: 150) })
   let extra = process.receive(aside, 300) |> result.map(list.wrap)
   list.append(first, result.unwrap(extra, []))
   |> list.map(fn(record) { record.kind })
+}
+
+fn heard(
+  env: kit.Env,
+  aside: process.Subject(telemetry.SetAside),
+  tries tries: Int,
+) -> Result(telemetry.SetAside, Nil) {
+  case process.receive(aside, 100) {
+    Error(Nil) if tries > 0 -> {
+      kit.retry_endings(env)
+      heard(env, aside, tries: tries - 1)
+    }
+    received -> received
+  }
 }
 
 pub fn a_wake_up_whose_set_aside_is_refused_once_is_not_dropped_silently_test() {
@@ -94,11 +115,11 @@ pub fn a_wake_up_whose_set_aside_is_refused_once_is_not_dropped_silently_test() 
   let desk = kit.desk(store, spec)
   let #(aside, watch) = kit.watch_aside(spec.name)
   // No waker for the point: the worker sets its wake-up aside at once.
-  use env <- kit.run(name, store, quick(), [], [])
+  use env <- kit.run(name, store, kit.delivering(), [], [])
   let sequence = refuse_once(env, "decisions_wakes", spec.name)
   let assert Ok(_) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  assert told(aside, 1) == [telemetry.WakeUp]
+  assert told(env, aside, 1) == [telemetry.WakeUp]
   let _ = sinal.detach(watch)
   assert aside_on_the_second_try(env, sequence, "decisions_wakes", spec.name)
 }
@@ -118,11 +139,11 @@ pub fn a_notice_refused_its_set_aside_at_the_last_attempt_is_aside_later_test() 
     Error(decisions.ApplicationFailed("the mail server refused"))
   })
   let #(aside, watch) = kit.watch_aside(spec.name)
-  use env <- kit.run(name, store, quick(), [], [follower])
+  use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let sequence = refuse_once(env, "decisions_settled", spec.name)
   let assert Ok(_) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  assert told(aside, 1) == [telemetry.Notice]
+  assert told(env, aside, 1) == [telemetry.Notice]
   let _ = sinal.detach(watch)
   assert aside_on_the_second_try(env, sequence, "decisions_settled", spec.name)
   assert process.receive(ran, 0) == Ok(Nil)
@@ -141,13 +162,105 @@ pub fn a_notice_refused_its_set_aside_at_the_snooze_limit_is_aside_later_test() 
     Error(decisions.DeskRefused(decisions.StoreFailed(Unavailable("down"))))
   })
   let #(aside, watch) = kit.watch_aside(spec.name)
-  use env <- kit.run(name, store, quick(), [], [follower])
+  use env <- kit.run(name, store, kit.delivering(), [], [follower])
   let sequence = refuse_once(env, "decisions_settled", spec.name)
   let assert Ok(_) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  assert told(aside, 1) == [telemetry.Notice]
+  assert told(env, aside, 1) == [telemetry.Notice]
   let _ = sinal.detach(watch)
   assert aside_on_the_second_try(env, sequence, "decisions_settled", spec.name)
+}
+
+/// Refused again and again, the write is all that is tried again: the
+/// follower does not run, and the reason stays what its last delivery said.
+pub fn a_set_aside_refused_three_times_does_not_run_the_follower_again_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("refused_thrice"), policy: kit.proceed())
+  let store =
+    decisions_postgres.following(store, spec.name)
+    |> decisions_postgres.with_snooze_limit(1)
+  let desk = kit.desk(store, spec)
+  let ran = process.new_subject()
+  let follower = #(spec.name, fn(_tx, _id) {
+    process.send(ran, Nil)
+    Error(decisions.DeskRefused(decisions.StoreFailed(Unavailable("down"))))
+  })
+  let #(aside, watch) = kit.watch_aside(spec.name)
+  use env <- kit.run(name, store, kit.delivering(), [], [follower])
+  let sequence = refuse(env, "decisions_settled", spec.name, times: 3)
+  let assert Ok(_) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  assert told(env, aside, 1) == [telemetry.Notice]
+  let _ = sinal.detach(watch)
+  assert kit.scalar(
+      env.db,
+      "SELECT last_value FROM " <> sequence,
+      [],
+      decode.int,
+    )
+    == 4
+  // The first delivery and the one the snooze limit allows.
+  assert process.receive(ran, 0) == Ok(Nil)
+  assert process.receive(ran, 0) == Ok(Nil)
+  assert process.receive(ran, 0) == Error(Nil)
+  let reason =
+    kit.scalar(
+      env.db,
+      "SELECT set_aside_reason FROM decisions_settled WHERE point = $1",
+      [pog.text(spec.name)],
+      decode.string,
+    )
+  assert string.starts_with(
+    reason,
+    "delivered again 1 times without an outcome; the last: ",
+  )
+}
+
+/// The job that reports a row set aside names the row and does not copy the
+/// reason, which can fill a payload by itself: Grind would refuse that job
+/// every time, and the ending with it.
+pub fn a_reason_as_large_as_a_payload_is_still_set_aside_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("large_reason"), policy: kit.proceed())
+  let store =
+    decisions_postgres.following(store, spec.name)
+    |> decisions_postgres.with_settlement_attempts(1)
+  let desk = kit.desk(store, spec)
+  // Grind's payload limit is 1 MiB, and the error is this text in quotes.
+  let large = string.repeat("x", 1_048_576 - 2)
+  let follower = #(spec.name, fn(_tx, _id) {
+    Error(decisions.ApplicationFailed(large))
+  })
+  let #(aside, watch) = kit.watch_aside(spec.name)
+  use env <- kit.run(name, store, kit.delivering(), [], [follower])
+  let assert Ok(_) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  let heard = heard(env, aside, tries: 50)
+  let _ = sinal.detach(watch)
+  let assert Ok(event) = heard
+  assert event.reason == large
+}
+
+/// The job that reports a row set aside carries the correlation of the job
+/// that set it aside.
+pub fn the_report_keeps_the_correlation_of_its_job_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("correlated"), policy: kit.proceed())
+  let store = decisions_postgres.following(store, spec.name)
+  let desk = kit.desk(store, spec)
+  let #(aside, watch) = kit.watch_aside(spec.name)
+  // No follower for the point: the notice is set aside at once.
+  use env <- kit.run(name, store, kit.delivering(), [], [])
+  let assert Ok(_) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  assert told(env, aside, 1) == [telemetry.Notice]
+  let _ = sinal.detach(watch)
+  assert kit.scalar(env.db, "SELECT ARRAY[count(*), count(DISTINCT correlation)]
+       FROM \"" <> env.schema <> "\".grind_jobs
+       WHERE worker_id = 'decisions.settlement'", [], decode.list(decode.int)) == [
+      2,
+      1,
+    ]
 }
 
 /// A record that no longer decodes is set aside with the wake-up that found
@@ -159,7 +272,7 @@ pub fn a_record_whose_set_aside_is_refused_once_still_leaves_its_queue_test() {
   let desk = kit.desk(store, spec)
   let bad = kit.key_of(kit.tag("bad"))
   let #(aside, watch) = kit.watch_aside(spec.name)
-  use env <- kit.run(name, store, quick(), [decisions.waker(desk)], [])
+  use env <- kit.run(name, store, kit.delivering(), [decisions.waker(desk)], [])
   let sequence = refuse_once(env, "decisions_occurrences", spec.name)
   let port = decisions_postgres.port(store)
   let now = kit.now(env)
@@ -189,7 +302,7 @@ pub fn a_record_whose_set_aside_is_refused_once_still_leaves_its_queue_test() {
       use Nil <- result.try(port.append(tx, bad, head, [unreadable]))
       port.schedule(tx, spec.name, bad, [soon])
     })
-  assert told(aside, 2) == [telemetry.WakeUp, telemetry.Occurrence]
+  assert told(env, aside, 2) == [telemetry.WakeUp, telemetry.Occurrence]
   let _ = sinal.detach(watch)
   assert aside_on_the_second_try(
     env,
@@ -231,7 +344,7 @@ pub fn a_record_delivered_before_the_second_try_is_not_set_aside_test() {
       name,
       store,
       "tables_" <> int.to_string(kit.unique()),
-      quick(),
+      kit.delivering(),
       [older_node],
       [],
     )
@@ -356,7 +469,7 @@ pub fn a_delivery_without_a_job_sets_aside_and_reports_at_once_test() {
       limit: 100,
     )
     == Ok(0)
-  assert told(notices, 1) == [telemetry.Notice]
+  assert told(env, notices, 1) == [telemetry.Notice]
   let assert True =
     kit.eventually(5000, fn() {
       let assert Ok(0) =
@@ -369,7 +482,38 @@ pub fn a_delivery_without_a_job_sets_aside_and_reports_at_once_test() {
         decode.bool,
       )
     })
-  assert told(wakes, 1) == [telemetry.WakeUp]
+  assert told(env, wakes, 1) == [telemetry.WakeUp]
   let _ = sinal.detach(watch_notices)
   let _ = sinal.detach(watch_wakes)
+}
+
+/// Without a job nothing tries a refused write again, so the caller hears
+/// it. The row stays pending for its job.
+pub fn a_delivery_without_a_job_answers_a_refused_set_aside_test() {
+  let #(name, store) = kit.store()
+  let settled = kit.Spec(..kit.spec("unheard_notice"), policy: kit.proceed())
+  let held =
+    kit.Spec(
+      ..kit.spec("unheard_wake"),
+      policy: kit.proceed(),
+      hold: Some(duration.milliseconds(1)),
+    )
+  let store = decisions_postgres.following(store, settled.name)
+  use env <- kit.run_in_own_schema(name, store)
+  list.each([settled, held], fn(spec) {
+    let assert Ok(_) =
+      kit.tx(env, kit.recommend(
+        kit.desk(store, spec),
+        _,
+        kit.proposal(spec.name, kit.ana),
+      ))
+  })
+  refuse_once(env, "decisions_settled", settled.name)
+  refuse_once(env, "decisions_wakes", held.name)
+  // No follower and no waker: both rows are to be set aside.
+  let assert Error(Contended(_)) =
+    decisions_postgres.deliver_notices(store, env.pool, [], limit: 100)
+  process.sleep(20)
+  let assert Error(Contended(_)) =
+    decisions_postgres.deliver_due(store, env.pool, [], limit: 100)
 }
