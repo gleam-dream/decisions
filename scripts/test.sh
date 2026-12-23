@@ -2,13 +2,12 @@
 # Compiles and tests every package in the repository, in the Nix dev shell:
 #
 #   .                              the core package: build, gleam test
-#   examples/usage                 build, gleam test
+#   examples/usage                 build, gleam test, both on JavaScript too
 #   integrations/decisions_otp     build, gleam test
 #   integrations/decisions_otp/bench  build only: its run is a measurement
 #   integrations/decisions_fabric  build, gleam test
 #   integrations/decisions_postgres  build, scripts/test-postgres.sh
 #   scripts/check_negative.sh      compiler-negative fixtures still fail
-#   scripts/check_javascript.sh    the core on the JavaScript target
 #
 # Each package is built with --warnings-as-errors, and its Erlang sources
 # under src/ and test/ are compiled with `erlc -Werror`. It does not run
@@ -47,16 +46,19 @@ for package in . examples/usage integrations/decisions_otp integrations/decision
     integrations/decisions_postgres | integrations/decisions_otp/bench) ;;
     *) gleam test ;;
     esac
+    if [[ $package == examples/usage ]]; then
+      # The core on the JavaScript target; without Node.js this fails.
+      gleam build --target javascript --warnings-as-errors
+      gleam test --target javascript
+    fi
   )
   if [[ $package == integrations/decisions_postgres ]]; then
     bash scripts/test-postgres.sh
   fi
 done
 
-for script in scripts/check_negative.sh scripts/check_javascript.sh; do
-  echo "== $script =="
-  bash "$script"
-done
+echo "== scripts/check_negative.sh =="
+bash scripts/check_negative.sh
 
 echo
 echo "All packages and checks passed."

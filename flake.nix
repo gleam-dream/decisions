@@ -51,8 +51,7 @@
             gleam
             beam29Packages.erlang
             beam29Packages.rebar3
-            # The core package also compiles and runs its tests on the
-            # JavaScript target (scripts/check_javascript.sh).
+            # scripts/test.sh runs examples/usage on the JavaScript target.
             nodejs_24
             # A disposable PostgreSQL 16 for integrations/decisions_postgres
             # (scripts/test-postgres.sh).

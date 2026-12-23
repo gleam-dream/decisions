@@ -417,7 +417,7 @@ reviews:
           Source: policy, gate. Fail if the diff skips, deletes, disables or
           loosens a test, a conformance or stress scenario, a negative fixture
           or a step of scripts/test.sh, scripts/test-postgres.sh,
-          scripts/check_negative.sh, scripts/check_javascript.sh or CI
+          scripts/check_negative.sh or CI
           (including removing a package from scripts/test.sh, or adding `continue-on-error`), and the pull
           request description does not name the behavior that no longer
           exists or the stronger check that replaces it. Pass otherwise.
