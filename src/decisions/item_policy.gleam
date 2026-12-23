@@ -29,7 +29,7 @@
 
 import decisions/fact.{type Kind}
 import decisions/policy.{type Condition, type Fault}
-import decisions/vocabulary.{type Facts, type Reason, type Recommender, Reason}
+import decisions/vocabulary.{type Facts, type Reason, type Recommender}
 import decisions/wire
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
@@ -258,15 +258,7 @@ pub fn answer_decoder() -> Decoder(Answer) {
   use tag <- decode.field("t", decode.string)
   case tag {
     "pre_approve" -> decode.success(PreApprove)
-    "pre_deny" -> {
-      use category <- decode.field("category", decode.string)
-      use note <- decode.optional_field(
-        "note",
-        None,
-        decode.optional(decode.string),
-      )
-      decode.success(PreDeny(Reason(category:, note:)))
-    }
+    "pre_deny" -> decode.map(wire.reason_decoder(), PreDeny)
     "needs_operator" -> decode.success(NeedsOperator)
     "hand_to" -> {
       use point <- decode.field("point", decode.string)

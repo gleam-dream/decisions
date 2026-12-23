@@ -32,6 +32,7 @@ import decisions/vocabulary.{type Item, type Reason}
 import decisions/wire.{type Codec}
 import gleam/bool
 import gleam/dict
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -59,22 +60,19 @@ pub type Fault {
 /// The bundle of these items, in this order; refused when the list is
 /// empty or a name repeats.
 pub fn new(items: List(#(Item, o))) -> Result(Bundle(o), Fault) {
-  case
-    items,
-    repeated(list.map(items, fn(item) { vocabulary.item_name(item.0) }))
-  {
+  case items, repeated(list.map(items, fn(one) { one.0 })) {
     [], _ -> Error(Empty)
-    _, Ok(name) -> Error(RepeatedItem(name))
+    _, Ok(item) -> Error(RepeatedItem(vocabulary.item_name(item)))
     _, Error(Nil) -> Ok(Bundle(items:))
   }
 }
 
-/// The first name given twice.
-fn repeated(names: List(String)) -> Result(String, Nil) {
-  list.fold_until(names, #(set.new(), Error(Nil)), fn(acc, name) {
-    case set.contains(acc.0, name) {
-      True -> list.Stop(#(acc.0, Ok(name)))
-      False -> list.Continue(#(set.insert(acc.0, name), Error(Nil)))
+/// The first item given twice.
+fn repeated(items: List(Item)) -> Result(Item, Nil) {
+  list.fold_until(items, #(set.new(), Error(Nil)), fn(acc, item) {
+    case set.contains(acc.0, item) {
+      True -> list.Stop(#(acc.0, Ok(item)))
+      False -> list.Continue(#(set.insert(acc.0, item), Error(Nil)))
     }
   }).1
 }
@@ -82,6 +80,24 @@ fn repeated(names: List(String)) -> Result(String, Nil) {
 /// The bundle's items, in order.
 pub fn items(bundle: Bundle(o)) -> List(#(Item, o)) {
   bundle.items
+}
+
+/// The names of these items, in order.
+@internal
+pub fn names(items: List(#(Item, a))) -> List(String) {
+  list.map(items, fn(one) { vocabulary.item_name(one.0) })
+}
+
+/// What `items` hold for the item with this name, for a caller that has
+/// only the name a record keeps.
+@internal
+pub fn named(items: List(#(Item, a)), name: String) -> Result(a, Nil) {
+  list.find_map(items, fn(one) {
+    case vocabulary.item_name(one.0) == name {
+      True -> Ok(one.1)
+      False -> Error(Nil)
+    }
+  })
 }
 
 /// The JSON form of a bundle: an array of
@@ -206,42 +222,29 @@ pub fn is_moved(change: Change(o)) -> Bool {
 /// recommendation put second reads as moved.
 pub fn diff(recommended: Bundle(o), final: Bundle(o)) -> List(ItemDiff(o)) {
   let proposed = recommended.items
-  let names = fn(items: List(#(Item, o))) {
-    list.map(items, fn(item) { vocabulary.item_name(item.0) })
+  let items_of = fn(items: List(#(Item, o))) {
+    list.map(items, fn(one) { one.0 })
   }
-  let in_final = set.from_list(names(final.items))
-  let in_proposed = set.from_list(names(proposed))
-  let common_proposed = list.filter(names(proposed), set.contains(in_final, _))
+  let in_final = set.from_list(items_of(final.items))
+  let in_proposed = set.from_list(items_of(proposed))
+  let common_proposed =
+    list.filter(items_of(proposed), set.contains(in_final, _))
   let common_final =
-    list.filter(names(final.items), set.contains(in_proposed, _))
+    list.filter(items_of(final.items), set.contains(in_proposed, _))
   let staying = set.from_list(common_subsequence(common_proposed, common_final))
   let ahead =
     list.map(final.items, fn(item) {
       let #(name, command) = item
-      case list.find(proposed, fn(pair) { pair.0 == name }) {
-        Ok(#(_, was)) if was == command ->
-          ItemDiff(
-            name,
-            Kept(
-              command,
-              moved: !set.contains(staying, vocabulary.item_name(name)),
-            ),
-          )
-        Ok(#(_, was)) ->
-          ItemDiff(
-            name,
-            Corrected(
-              from: was,
-              to: command,
-              moved: !set.contains(staying, vocabulary.item_name(name)),
-            ),
-          )
-        Error(Nil) -> ItemDiff(name, Added(command))
-      }
+      let moved = !set.contains(staying, name)
+      ItemDiff(name, case list.key_find(proposed, name) {
+        Ok(was) if was == command -> Kept(command, moved:)
+        Ok(was) -> Corrected(from: was, to: command, moved:)
+        Error(Nil) -> Added(command)
+      })
     })
   let removed =
     list.filter_map(proposed, fn(item) {
-      case set.contains(in_final, vocabulary.item_name(item.0)) {
+      case set.contains(in_final, item.0) {
         True -> Error(Nil)
         False -> Ok(ItemDiff(item.0, Removed(item.1)))
       }
@@ -249,14 +252,11 @@ pub fn diff(recommended: Bundle(o), final: Bundle(o)) -> List(ItemDiff(o)) {
   list.append(ahead, removed)
 }
 
-/// The names of a longest common subsequence of two lists of the same
-/// distinct names, preferring the names that come earliest in `proposed`
-/// when several are equally long. With distinct names it is the longest
-/// increasing run of `final`'s names by their place in `proposed`.
-fn common_subsequence(
-  proposed: List(String),
-  final: List(String),
-) -> List(String) {
+/// A longest common subsequence of two lists of the same distinct items,
+/// preferring the items that come earliest in `proposed` when several are
+/// equally long. With distinct items it is the longest increasing run of
+/// `final`'s items by their place in `proposed`.
+fn common_subsequence(proposed: List(Item), final: List(Item)) -> List(Item) {
   let place =
     list.index_fold(proposed, dict.new(), fn(table, name, i) {
       dict.insert(table, name, i)
@@ -265,12 +265,12 @@ fn common_subsequence(
     list.map(final, fn(name) {
       #(name, dict.get(place, name) |> result.unwrap(0))
     })
-  // Each name with the length of the longest increasing run that starts
+  // Each item with the length of the longest increasing run that starts
   // at it, in `final`'s order.
   let scored =
     list.fold(list.reverse(placed), [], fn(later, item) {
       let longest =
-        list.fold(later, 0, fn(best, after: #(String, Int, Int)) {
+        list.fold(later, 0, fn(best, after: #(Item, Int, Int)) {
           case after.1 > item.1 && after.2 > best {
             True -> after.2
             False -> best
@@ -278,18 +278,18 @@ fn common_subsequence(
         })
       [#(item.0, item.1, longest + 1), ..later]
     })
-  let need = list.fold(scored, 0, fn(best, item) { int_max(best, item.2) })
+  let need = list.fold(scored, 0, fn(best, item) { int.max(best, item.2) })
   pick(scored, -1, need, [])
 }
 
-/// Choose, among the names after the last one chosen, the one placed
+/// Choose, among the items after the last one chosen, the one placed
 /// earliest in `proposed` that still starts a run of `need`.
 fn pick(
-  rest: List(#(String, Int, Int)),
+  rest: List(#(Item, Int, Int)),
   last: Int,
   need: Int,
-  chosen: List(String),
-) -> List(String) {
+  chosen: List(Item),
+) -> List(Item) {
   let candidates =
     list.filter(rest, fn(item) { item.1 > last && item.2 == need })
   case
@@ -307,13 +307,6 @@ fn pick(
       pick(after, next.1, need - 1, [next.0, ..chosen])
     }
     _, _ -> list.reverse(chosen)
-  }
-}
-
-fn int_max(a: Int, b: Int) -> Int {
-  case a > b {
-    True -> a
-    False -> b
   }
 }
 
@@ -527,14 +520,10 @@ fn apply_keep(
 ) -> Applied(o) {
   let name = vocabulary.item_name(item)
   let judgment = with_reason(judgment, item, reason)
-  case holds(judgment.items, name) {
+  case holds(judgment.items, item) {
     True -> judged(judgment, name)
     False ->
-      case
-        list.find(judgment.set_aside, fn(one) {
-          vocabulary.item_name(one.0.0) == name
-        })
-      {
+      case list.find(judgment.set_aside, fn(one) { one.0.0 == item }) {
         Ok(#(command, before)) ->
           Applied(
             ..judged(judgment, name),
@@ -552,16 +541,11 @@ fn apply_change(
   reason: Reason,
 ) -> Applied(o) {
   let name = vocabulary.item_name(item)
-  case holds(judgment.items, name) {
+  case holds(judgment.items, item) {
     True ->
       Applied(
         ..judged(with_reason(judgment, item, Some(reason)), name),
-        items: list.map(judgment.items, fn(one) {
-          case vocabulary.item_name(one.0) == name {
-            True -> #(one.0, command)
-            False -> one
-          }
-        }),
+        items: list.key_set(judgment.items, item, command),
       )
     False -> fault(judgment, NotInList(name))
   }
@@ -573,15 +557,10 @@ fn apply_remove(
   reason: Reason,
 ) -> Applied(o) {
   let name = vocabulary.item_name(item)
-  case holds(judgment.items, name) {
-    True ->
-      Applied(
-        ..judged(with_reason(judgment, item, Some(reason)), name),
-        items: list.filter(judgment.items, fn(one) {
-          vocabulary.item_name(one.0) != name
-        }),
-      )
-    False -> fault(judgment, NotInList(name))
+  case list.key_pop(judgment.items, item) {
+    Ok(#(_, items)) ->
+      Applied(..judged(with_reason(judgment, item, Some(reason)), name), items:)
+    Error(Nil) -> fault(judgment, NotInList(name))
   }
 }
 
@@ -593,10 +572,10 @@ fn apply_add(
   reason: Reason,
 ) -> Applied(o) {
   let name = vocabulary.item_name(item)
-  case holds(judgment.items, name), after {
+  case holds(judgment.items, item), after {
     True, _ -> fault(judgment, AlreadyInList(name))
     False, Some(before) ->
-      case holds(judgment.items, vocabulary.item_name(before)) {
+      case holds(judgment.items, before) {
         True ->
           Applied(
             ..judged(with_reason(judgment, item, Some(reason)), name),
@@ -622,19 +601,14 @@ fn apply_move(
   after: Option(Item),
 ) -> Applied(o) {
   let name = vocabulary.item_name(item)
-  case
-    list.find(judgment.items, fn(one) { vocabulary.item_name(one.0) == name })
-  {
+  case list.key_pop(judgment.items, item) {
     Error(Nil) -> fault(judgment, NotInList(name))
-    Ok(moving) -> {
-      let rest =
-        list.filter(judgment.items, fn(one) {
-          vocabulary.item_name(one.0) != name
-        })
+    Ok(#(command, rest)) -> {
+      let moving = #(item, command)
       case after {
         None -> Applied(..judged(judgment, name), items: [moving, ..rest])
         Some(before) ->
-          case holds(rest, vocabulary.item_name(before)) {
+          case holds(rest, before) {
             True ->
               Applied(
                 ..judged(judgment, name),
@@ -661,7 +635,7 @@ fn apply_hand_over(
     fault(judgment, NotADelegate(point))
   })
   case
-    holds(judgment.items, name),
+    holds(judgment.items, item),
     list.contains(judgment.out, name),
     list.contains(judgment.judged, name)
   {
@@ -671,9 +645,7 @@ fn apply_hand_over(
       Applied(
         ..judgment,
         hand_over: list.append(
-          list.filter(judgment.hand_over, fn(one) {
-            vocabulary.item_name(one.0) != name
-          }),
+          list.filter(judgment.hand_over, fn(one) { one.0 != item }),
           [#(item, point)],
         ),
       )
@@ -690,7 +662,9 @@ pub fn outcome(judgment: Applied(o)) -> Result(Bundle(o), Fault) {
 /// Every item the judgment named, in the order first named, and whether it
 /// is in the list the judgment leaves.
 pub fn judged_items(judgment: Applied(o)) -> List(#(String, Bool)) {
-  list.map(judgment.judged, fn(name) { #(name, holds(judgment.items, name)) })
+  list.map(judgment.judged, fn(name) {
+    #(name, result.is_ok(named(judgment.items, name)))
+  })
 }
 
 /// The reasons the judgment gave, by item, in the order given.
@@ -708,16 +682,14 @@ pub fn faults(judgment: Applied(o)) -> List(JudgmentFault) {
   judgment.faults
 }
 
-fn holds(items: List(#(Item, o)), name: String) -> Bool {
-  list.any(items, fn(one) { vocabulary.item_name(one.0) == name })
+fn holds(items: List(#(Item, o)), item: Item) -> Bool {
+  result.is_ok(list.key_find(items, item))
 }
 
 fn judged(judgment: Applied(o), name: String) -> Applied(o) {
-  let handed =
-    list.any(judgment.hand_over, fn(one) { vocabulary.item_name(one.0) == name })
   case
     list.contains(judgment.out, name),
-    handed,
+    result.is_ok(named(judgment.hand_over, name)),
     list.contains(judgment.judged, name)
   {
     True, _, _ -> fault(judgment, ItemIsOut(name))
@@ -770,21 +742,14 @@ fn apply_whole(
   final: Bundle(o),
   reasons: List(#(Item, Reason)),
 ) -> Applied(o) {
-  let names =
-    list.append(judgment.items, final.items)
-    |> list.map(fn(one) { vocabulary.item_name(one.0) })
-    |> list.unique
-  let find = fn(items: List(#(Item, o)), name) {
-    list.find(items, fn(one) { vocabulary.item_name(one.0) == name })
-    |> result.map(fn(one) { one.1 })
-  }
+  let names = list.append(judgment.items, final.items) |> names |> list.unique
   // An item out with a delegate point is left unjudged, and must stand
   // in `final` as it is.
   let judgment =
     list.fold(names, judgment, fn(judgment, name) {
       case list.contains(judgment.out, name) {
         True ->
-          case find(judgment.items, name) == find(final.items, name) {
+          case named(judgment.items, name) == named(final.items, name) {
             True -> judgment
             False -> fault(judgment, ItemIsOut(name))
           }

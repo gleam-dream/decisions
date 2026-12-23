@@ -56,7 +56,7 @@
 
 import decisions/fact.{type Key, type Kind}
 import decisions/vocabulary.{
-  type Fact, type Facts, type Reason, type Recommender, Number, Person, Reason,
+  type Fact, type Facts, type Reason, type Recommender, Number, Person,
 }
 import decisions/wire
 import gleam/bit_array
@@ -745,15 +745,7 @@ pub fn outcome_decoder() -> Decoder(Outcome) {
       use point <- decode.field("point", decode.string)
       decode.success(Consult(point:))
     }
-    "deny" -> {
-      use category <- decode.field("category", decode.string)
-      use note <- decode.optional_field(
-        "note",
-        None,
-        decode.optional(decode.string),
-      )
-      decode.success(Deny(Reason(category:, note:)))
-    }
+    "deny" -> decode.map(wire.reason_decoder(), Deny)
     _ -> decode.failure(Proceed(Never, None), "Outcome")
   }
 }

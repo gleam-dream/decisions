@@ -112,7 +112,6 @@ import decisions/vocabulary.{
 import decisions/wire.{type Codec}
 import gleam/bit_array
 import gleam/bool
-import gleam/crypto
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -244,9 +243,7 @@ pub fn bundle_point(
   name: String,
   of codec: Codec(o),
 ) -> Point(Bundle(o), Bundled) {
-  let names = fn(list: Bundle(o)) {
-    list.map(bundle.items(list), fn(one) { vocabulary.item_name(one.0) })
-  }
+  let names = fn(list: Bundle(o)) { bundle.names(bundle.items(list)) }
   let without = fn(list: Bundle(o), left_out: List(String)) {
     bundle.items(list)
     |> list.filter(fn(one) {
@@ -282,9 +279,8 @@ pub fn item_fact(
 ) -> Point(Bundle(o), Bundled) {
   let name = fact.name(key)
   let compute = fn(list: Bundle(o), item: String) {
-    bundle.items(list)
-    |> list.find(fn(one) { vocabulary.item_name(one.0) == item })
-    |> result.map(fn(one) { fact.wrap(key, from(one.1)) })
+    bundle.named(bundle.items(list), item)
+    |> result.map(fn(command) { fact.wrap(key, from(command)) })
   }
   case point.after_correction {
     KeepsTheAnswer -> point
@@ -882,13 +878,7 @@ fn delegate_key(bundle: Key, item: String, n: Int) -> Key {
     Ok(key) -> key
     Error(_) -> {
       // 74 bytes of ASCII: always a key.
-      let assert Ok(key) =
-        keys.new(
-          "hand-over:"
-          <> crypto.hash(crypto.Sha256, bit_array.from_string(readable))
-          |> bit_array.base16_encode
-          |> string.lowercase,
-        )
+      let assert Ok(key) = keys.new("hand-over:" <> model.digest(readable))
       key
     }
   }
@@ -931,14 +921,10 @@ pub fn handing_over(
 ) -> Desk(Bundle(o), Bundled, tx) {
   let handing = fn(tx, current: Occurrence(Bundle(o)), name: String, point) {
     let standing = occurrence.standing(current).0
-    case
-      list.find(bundle.items(standing), fn(one) {
-        vocabulary.item_name(one.0) == name
-      })
-    {
+    case bundle.named(bundle.items(standing), name) {
       Error(Nil) ->
         Error(ApplicationFailed("the bundle holds no item " <> name))
-      Ok(#(_, command)) ->
+      Ok(command) ->
         hand(
           tx,
           HandOver(
@@ -2076,7 +2062,8 @@ fn expected_event(
     |> option.unwrap(by)
     |> whole_milliseconds
   use Nil <- result.try(check(
-    holdable(by) && option.map(expectation.decide_by, holdable) != Some(False),
+    entry.holdable(by)
+      && option.map(expectation.decide_by, entry.holdable) != Some(False),
     BadDeadline,
   ))
   Ok(#(
@@ -2502,12 +2489,6 @@ fn standing_of(key: Key, pending: occurrence.Pending) -> Standing(o) {
         recommend_by: pending.recommend_by,
       ))
   }
-}
-
-/// Whether a store can hold the instant: before the end of the year 9999.
-fn holdable(at: Timestamp) -> Bool {
-  let #(seconds, _) = timestamp.to_unix_seconds_and_nanoseconds(at)
-  seconds < 253_402_300_800
 }
 
 /// `Ok(Nil)` when the reads, taken together, give each read one content;
@@ -3138,13 +3119,7 @@ fn applied(
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
 ) -> bundle.Applied(o) {
-  let at_showing =
-    occurrence.Occurrence(
-      ..card.occurrence,
-      entries: list.filter(card.occurrence.entries, fn(entry) {
-        entry.seq <= card.seen
-      }),
-    )
+  let at_showing = at_showing(card.occurrence, card.seen)
   let denied =
     list.filter_map(occurrence.item_states(at_showing), fn(pair) {
       case pair.1 {
@@ -3153,7 +3128,7 @@ fn applied(
       }
     })
   let recommended = bundle.items(card.occurrence.recommendation.output)
-  let names = list.map(recommended, fn(one) { vocabulary.item_name(one.0) })
+  let names = bundle.names(recommended)
   let set_aside =
     list.index_fold(recommended, [], fn(set_aside, one, index) {
       case list.contains(denied, vocabulary.item_name(one.0)) {
@@ -3299,24 +3274,21 @@ fn judgment_verdict(
   let verdict = bundle_verdict(shown, final)
   // An item they kept with another command than the card showed is
   // changed: on a pre-approved item that overrides the pre-judgment.
-  let command_in = fn(list: Bundle(o), name: String) {
-    list.find(bundle.items(list), fn(one) {
-      vocabulary.item_name(one.0) == name
-    })
-    |> result.map(fn(one) { one.1 })
-  }
   let judged =
     list.map(bundle.judged_items(judgment), fn(pair) {
       let #(name, kept) = pair
-      entry.JudgedItem(item: name, how: case kept, command_in(shown, name) {
-        False, _ -> entry.Removed
-        True, Ok(was) ->
-          case command_in(final, name) == Ok(was) {
-            True -> entry.Kept
-            False -> entry.Changed
-          }
-        True, Error(Nil) -> entry.Kept
-      })
+      entry.JudgedItem(
+        item: name,
+        how: case kept, bundle.named(bundle.items(shown), name) {
+          False, _ -> entry.Removed
+          True, Ok(was) ->
+            case bundle.named(bundle.items(final), name) == Ok(was) {
+              True -> entry.Kept
+              False -> entry.Changed
+            }
+          True, Error(Nil) -> entry.Kept
+        },
+      )
     })
   let reasons = bundle.reasons(judgment)
   let reasons_checked =
@@ -3364,9 +3336,7 @@ fn judgment_verdict(
           Ok(occurrence.PreJudged(item_policy.PreDeny(_))) -> True
           _ -> False
         }
-        && !list.any(given, fn(pair) {
-          vocabulary.item_name(pair.0) == one.item
-        })
+        && result.is_error(bundle.named(given, one.item))
       })
     case overridden {
       Ok(one) -> Error(ReasonMissing(one.item))
@@ -3471,13 +3441,16 @@ fn bundle_verdict(shown: Bundle(o), final: Bundle(o)) -> Verdict(Bundle(o)) {
 /// record as it is now, so the verdict a retry computes is the one the
 /// first call computed.
 fn shown_at(card: Card(o)) -> o {
+  at_showing(card.occurrence, card.seen) |> occurrence.reviewed
+}
+
+/// The occurrence with the entries its record held at the showing numbered
+/// `seen`. Its other fields stay as they are now.
+fn at_showing(current: Occurrence(o), seen: Int) -> Occurrence(o) {
   occurrence.Occurrence(
-    ..card.occurrence,
-    entries: list.filter(card.occurrence.entries, fn(entry) {
-      entry.seq <= card.seen
-    }),
+    ..current,
+    entries: list.filter(current.entries, fn(entry) { entry.seq <= seen }),
   )
-  |> occurrence.reviewed
 }
 
 /// The check of a bundle verdict's item reasons, run on the record loaded
@@ -3493,32 +3466,20 @@ fn bundle_reasons(
   required required: Bool,
 ) -> fn(Occurrence(Bundle(o))) -> Result(List(#(Item, Reason)), Refusal) {
   fn(current) {
-    let named = fn(items) {
-      list.map(bundle.items(items), fn(item) { vocabulary.item_name(item.0) })
-    }
-    let known = list.append(named(shown), named(final))
-    let noted =
-      list.any(occurrence.notes(current), fn(note) {
-        note.0 == validator.subject
-      })
+    let known = list.append(bundle.items(shown), bundle.items(final))
     use given <- result.try(
       list.try_fold(reasons, [], fn(given, pair) {
         let #(item, reason) = pair
         let name = vocabulary.item_name(item)
         use Nil <- result.try(check(
-          list.contains(known, name),
+          result.is_ok(list.key_find(known, item)),
           UnknownItem(name),
         ))
         use Nil <- result.try(check(
           result.is_error(list.key_find(given, item)),
           ReasonGivenTwice(name),
         ))
-        use Nil <- result.try(case string.trim(reason.category) {
-          "" -> Error(ReasonRequired)
-          category if category == missing_context && !noted ->
-            Error(NoteRequired)
-          _ -> Ok(Nil)
-        })
+        use Nil <- result.try(reason_given(current, validator, reason))
         Ok(list.append(given, [pair]))
       }),
     )
@@ -3612,13 +3573,7 @@ fn hand_each(
 fn acted_on(verdict: Verdict(o), current: Occurrence(o), seen: Int) -> o {
   case verdict {
     Correct(output:, ..) -> output
-    _ ->
-      occurrence.Occurrence(
-        ..current,
-        entries: list.filter(current.entries, fn(entry) { entry.seq <= seen }),
-      )
-      |> occurrence.standing
-      |> fn(standing) { standing.0 }
+    _ -> occurrence.standing(at_showing(current, seen)).0
   }
 }
 
@@ -3662,15 +3617,7 @@ fn judge(
   // and the entry keeps the surface it was first given through.
   let given = case stale {
     True -> Error(OutputChanged)
-    False ->
-      item_reasons(
-        occurrence.Occurrence(
-          ..waiting,
-          entries: list.filter(waiting.entries, fn(entry) {
-            entry.seq <= card.seen
-          }),
-        ),
-      )
+    False -> item_reasons(at_showing(waiting, card.seen))
   }
   let given_here =
     list.any(waiting.entries, fn(entry) {
@@ -4281,13 +4228,7 @@ pub fn subject_lock(point point: String, subject subject: Subject) -> Key {
   }
   let body = part(point) <> part(subject.kind) <> part(subject.id)
   // 87 bytes of ASCII: always a key.
-  let assert Ok(lock) =
-    keys.new(
-      subject_lock_prefix
-      <> crypto.hash(crypto.Sha256, bit_array.from_string(body))
-      |> bit_array.base16_encode
-      |> string.lowercase,
-    )
+  let assert Ok(lock) = keys.new(subject_lock_prefix <> model.digest(body))
   lock
 }
 
@@ -4429,23 +4370,15 @@ fn return_to(
     }
     |> result.replace_error(NotHandedOver(sent.key)),
   )
-  let name = vocabulary.item_name(item)
   let #(result, items) = case sent.outcome {
     ReturnApproved -> #(entry.DelegateApproved, bundle.items(standing))
     ReturnCorrected(command:, reason:) -> #(
       entry.DelegateCorrected(reason),
-      list.map(bundle.items(standing), fn(one) {
-        case vocabulary.item_name(one.0) == name {
-          True -> #(one.0, command)
-          False -> one
-        }
-      }),
+      list.key_set(bundle.items(standing), item, command),
     )
     ReturnRejected(reason:) -> #(
       entry.DelegateRejected(reason),
-      list.filter(bundle.items(standing), fn(one) {
-        vocabulary.item_name(one.0) != name
-      }),
+      list.filter(bundle.items(standing), fn(one) { one.0 != item }),
     )
     ReturnUnjudged(cause:) -> #(
       entry.DelegateUnjudged(cause),
@@ -4820,11 +4753,10 @@ pub fn read_record(
   use #(entries, _) <- result.try(
     fetch(desk, tx, key) |> result.map_error(by_id),
   )
-  case occurrence.fold(key, entries) {
-    Ok(found) -> mine(desk.point, found) |> result.map(Begun)
-    Error(occurrence.NotYet(pending)) -> Ok(NotBegun(pending))
-    Error(occurrence.NoEntries) -> Error(UnknownOccurrence)
-    Error(occurrence.NoRecommendation) -> Error(not_a_record())
+  use record <- result.try(record_of(key, entries))
+  case record {
+    Begun(found) -> mine(desk.point, found) |> result.replace(record)
+    NotBegun(_) -> Ok(record)
   }
 }
 
@@ -5243,7 +5175,7 @@ fn stepping(
         Judged(draft:, hold:), [] -> grew(given_draft(point, draft, hold))
         Judged(draft:, hold:), _ ->
           given_draft(point, draft, hold)
-          |> owe(OwesHandOver(to:, unless_settled: False))
+          |> owe(OwesHandOver(to:))
           |> grew
       }
     }
@@ -5441,9 +5373,8 @@ type Owing {
   OwesRelease
   /// The policy consulted this point.
   OwesConsult(point: String)
-  /// These items go to these delegate points; `unless_settled` skips them
-  /// once the occurrence settled.
-  OwesHandOver(to: List(#(String, String)), unless_settled: Bool)
+  /// These items go to these delegate points, unless the occurrence settled.
+  OwesHandOver(to: List(#(String, String)))
 }
 
 /// What the rules of one record read besides the record: the point, and
@@ -5689,7 +5620,7 @@ fn run(
     Grew(owed:, ..) ->
       list.filter_map(owed, fn(owing) {
         case owing {
-          OwesHandOver(to:, unless_settled:) -> Ok(#(to, unless_settled))
+          OwesHandOver(to:) -> Ok(to)
           _ -> Error(Nil)
         }
       })
@@ -5709,7 +5640,7 @@ fn perform(
   tx: tx,
   key: Key,
   turned: Turned(o),
-  hand_overs: List(#(List(#(String, String)), Bool)),
+  hand_overs: List(List(#(String, String))),
 ) -> Result(Record(o), Refusal) {
   let port = desk.port
   let name = desk.point.name
@@ -5751,11 +5682,10 @@ fn perform(
       }
     }),
   )
-  list.try_fold(hand_overs, record, fn(record, hand_over) {
-    let #(to, unless_settled) = hand_over
+  list.try_fold(hand_overs, record, fn(record, to) {
     case record {
       Begun(current) ->
-        case unless_settled && occurrence.is_settled(current.status) {
+        case occurrence.is_settled(current.status) {
           True -> Ok(record)
           False -> hand_each(desk, tx, current, to) |> result.map(Begun)
         }
@@ -5926,7 +5856,6 @@ fn run_policy(
               _ -> Error(Nil)
             }
           }),
-          unless_settled: True,
         ),
       )
     None -> acted
@@ -6319,17 +6248,31 @@ fn allowed_verdict(
   validator: Validator,
   verdict: Verdict(o),
 ) -> Result(Nil, Refusal) {
-  let noted =
-    list.any(occurrence.notes(current), fn(note) { note.0 == validator.subject })
   case verdict, point.verdicts {
     Approve, _ -> Ok(Nil)
     Correct(..), ApproveOrReject -> Error(VerdictNotAllowed)
     Reject(reason:), _ | Correct(reason:, ..), _ ->
-      case string.trim(reason.category) {
-        "" -> Error(ReasonRequired)
-        category if category == missing_context && !noted -> Error(NoteRequired)
-        _ -> Ok(Nil)
-      }
+      reason_given(current, validator, reason)
+  }
+}
+
+/// A reason names a category, and one on missing context comes with a note
+/// of the validator's.
+fn reason_given(
+  current: Occurrence(o),
+  validator: Validator,
+  reason: Reason,
+) -> Result(Nil, Refusal) {
+  case string.trim(reason.category) {
+    "" -> Error(ReasonRequired)
+    category if category == missing_context ->
+      check(
+        list.any(occurrence.notes(current), fn(note) {
+          note.0 == validator.subject
+        }),
+        NoteRequired,
+      )
+    _ -> Ok(Nil)
   }
 }
 

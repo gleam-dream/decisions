@@ -470,13 +470,13 @@ fn head_to_json(head: Head) -> Json {
     #("subject", wire.subject(head.subject)),
     #("status", json.string(store.status_name(head.status))),
     #("awaiting", json.array(head.awaiting, json.string)),
-    #("due", wire.optional(head.due, wire.time)),
+    #("due", json.nullable(head.due, wire.time)),
     #("arrived", wire.time(head.arrived)),
     #("approved", json.array(head.approved, json.string)),
     #("may_not_decide", json.array(head.may_not_decide, json.string)),
     #("review_pending", json.bool(head.review_pending)),
-    #("ended", wire.optional(store.ending_of(head.status), ending.to_json)),
-    #("failures", wire.optional(head.failures, failures_to_json)),
+    #("ended", json.nullable(store.ending_of(head.status), ending.to_json)),
+    #("failures", json.nullable(head.failures, failures_to_json)),
   ])
 }
 

@@ -228,33 +228,16 @@ pub fn fold(
       [entry.Entry(event: entry.Expected(trigger:, subject:, ..), ..), ..]
     ->
       case late_start(prefix) {
-        // A recommendation after the expectation lapsed, was abandoned or
-        // given up is kept on the record, and the occurrence starts
-        // expired with that cause: inert, nothing runs, shows or releases.
-        Ok(Some(cause)) ->
-          Ok(apply_all(
-            Occurrence(
-              id:,
-              point:,
-              entries: list.append(prefix, [first]),
-              attempts:,
-              trigger:,
-              parent:,
-              subject:,
-              requester:,
-              context:,
-              recommendation:,
-              valid_until:,
-              informed: [],
-              policy_version: None,
-              later: [],
-              sampled: False,
-              status: Expired(cause),
-            ),
-            later,
-          ))
         Error(Nil) -> Error(NoRecommendation)
-        Ok(None) ->
+        Ok(ended) -> {
+          let status = case ended {
+            // A recommendation after the expectation lapsed, was abandoned
+            // or given up is kept on the record, and the occurrence starts
+            // expired with that cause: inert, nothing runs, shows or
+            // releases.
+            Some(cause) -> Expired(cause)
+            None -> Recommended(consulting: None)
+          }
           Ok(apply_all(
             Occurrence(
               id:,
@@ -272,10 +255,11 @@ pub fn fold(
               policy_version: None,
               later: [],
               sampled: False,
-              status: Recommended(consulting: None),
+              status:,
             ),
             later,
           ))
+        }
       }
     _, _ -> Error(NoRecommendation)
   }
@@ -355,16 +339,14 @@ fn pending(
 /// The record's own deadline: the earliest `recommend_by` among the
 /// record's expectations. `first` is the first expectation's.
 fn prefix_recommend_by(first: Timestamp, prefix: List(Entry(o))) -> Timestamp {
-  list.fold(prefix, first, fn(earliest, entry) {
+  list.filter_map(prefix, fn(entry) {
     case entry.event {
-      entry.Expected(recommend_by: at, ..) ->
-        case timestamp.compare(at, earliest) {
-          order.Lt -> at
-          _ -> earliest
-        }
-      _ -> earliest
+      entry.Expected(recommend_by: at, ..) -> Ok(at)
+      _ -> Error(Nil)
     }
   })
+  |> earliest
+  |> option.unwrap(first)
 }
 
 /// The decision deadline the record's expectations carry: the earliest
@@ -757,8 +739,8 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
           False -> list.append(given, [#(by, holds)])
         }
       entry.Decided(by:, verdict: Correct(..), holds:, ..) -> [#(by, holds)]
-      // The list or its judgments changed: no earlier approval counts, as
-      // `standing` says (ADR 0078).
+      // The list or its judgments changed: no approval given before counts
+      // after (ADR 0078).
       entry.HandedOver(..)
       | entry.Returned(..)
       | entry.PolicyApplied(standing: Some(_), ..) -> []
@@ -932,27 +914,22 @@ pub fn recommended_at(occurrence: Occurrence(o)) -> Timestamp {
 /// order. A correction replaces the output and counts as its corrector's
 /// approval; approvals of the earlier output no longer count.
 pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
-  list.fold(
-    events(occurrence),
-    #(occurrence.recommendation.output, []),
-    fn(standing, event) {
-      case event {
-        entry.Decided(by:, verdict: Approve, ..) ->
-          case list.contains(standing.1, by) {
-            True -> standing
-            False -> #(standing.0, list.append(standing.1, [by]))
-          }
-        entry.Decided(by:, verdict: Correct(output:, ..), ..) -> #(output, [by])
-        // The item policy left out the items it pre-denied.
-        entry.PolicyApplied(standing: Some(output), ..) -> #(output, [])
-        // A hand-over and a return change the list or its judgments: no
-        // approval given before counts after (ADR 0078).
-        entry.HandedOver(standing: output, ..)
-        | entry.Returned(standing: output, ..) -> #(output, [])
-        _ -> standing
-      }
-    },
-  )
+  let output =
+    list.fold(
+      events(occurrence),
+      occurrence.recommendation.output,
+      fn(standing, event) {
+        case event {
+          entry.Decided(verdict: Correct(output:, ..), ..) -> output
+          // The item policy left out the items it pre-denied.
+          entry.PolicyApplied(standing: Some(output), ..) -> output
+          entry.HandedOver(standing: output, ..)
+          | entry.Returned(standing: output, ..) -> output
+          _ -> standing
+        }
+      },
+    )
+  #(output, list.map(approvals(occurrence), fn(given) { given.0 }))
 }
 
 /// Where one item of a bundle stands, as the record says.

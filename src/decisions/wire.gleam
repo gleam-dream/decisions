@@ -198,10 +198,7 @@ pub fn tagged(tag: String, fields: List(#(String, Json))) -> Json {
 
 /// `null` for `None`, the encoded value otherwise.
 pub fn optional(item: Option(a), encode: fn(a) -> Json) -> Json {
-  case item {
-    Some(item) -> encode(item)
-    None -> json.null()
-  }
+  json.nullable(item, encode)
 }
 
 /// Whole milliseconds since the Unix epoch, rounded down.
@@ -538,7 +535,7 @@ pub fn decode_recommendation(
 pub fn reason(reason: Reason) -> Json {
   json.object([
     #("category", json.string(reason.category)),
-    #("note", optional(reason.note, json.string)),
+    #("note", json.nullable(reason.note, json.string)),
   ])
 }
 

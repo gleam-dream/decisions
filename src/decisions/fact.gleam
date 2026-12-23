@@ -126,9 +126,15 @@ pub fn overridden() -> Key(Float) {
 /// point is refused by `decisions.publishable`.
 pub fn judgment_counts() -> List(String) {
   [
-    "pending", "pre_approved", "approved_by_person", "pre_denied",
-    "denied_by_person", "handed_over", "overridden",
+    pending(),
+    pre_approved(),
+    approved_by_person(),
+    pre_denied(),
+    denied_by_person(),
+    handed_over(),
+    overridden(),
   ]
+  |> list.map(name)
 }
 
 /// The key's name.

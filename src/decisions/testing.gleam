@@ -61,7 +61,7 @@ import gleam/time/timestamp.{type Timestamp}
 pub opaque type Audit(tx) {
   Audit(
     point: String,
-    read: fn(tx, Key) -> Result(Option(Seen), String),
+    read: fn(tx, Key) -> Result(Seen, String),
     effects: fn(tx) -> Result(Option(Int), String),
   )
 }
@@ -117,8 +117,8 @@ fn build(
   let point = decisions.name(decisions.point_of(desk))
   Audit(point:, effects:, read: fn(tx, id) {
     case decisions.read_record(desk, tx, key: id) {
-      Ok(decisions.Begun(known)) -> Ok(Some(see(known)))
-      Ok(decisions.NotBegun(pending)) -> Ok(Some(see_pending(pending)))
+      Ok(decisions.Begun(known)) -> Ok(see(known))
+      Ok(decisions.NotBegun(pending)) -> Ok(see_pending(pending))
       Error(refusal) -> Error(decisions.describe(refusal))
     }
   })
@@ -166,8 +166,7 @@ fn check_point(
         list.map(ids, fn(id) {
           use id <- with_key(id, fn(reason) { broken("readable", None, reason) })
           case audit.read(tx, id), inspect.head(tx, id) {
-            Ok(None), _ -> #(Error(Nil), [])
-            Ok(Some(seen)), Ok(head) -> #(
+            Ok(seen), Ok(head) -> #(
               Ok(seen),
               stored(audit.point, seen, head, wakes, notices),
             )

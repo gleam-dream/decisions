@@ -34,6 +34,7 @@ import decisions/vocabulary.{
 }
 import decisions/wire.{type Codec}
 import gleam/dynamic/decode.{type Decoder}
+import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -419,18 +420,20 @@ pub fn from_stored(
     "entry "
     <> stored.kind
     <> " at "
-    <> int_text(stored.seq)
+    <> int.to_string(stored.seq)
     <> " does not decode with this point's codec",
   )
-}
-
-fn int_text(value: Int) -> String {
-  json.to_string(json.int(value))
 }
 
 /// The first millisecond of the year 10000: a deadline in a member of its
 /// own is before it, both when written and when read.
 const deadline_bound = 253_402_300_800_000
+
+/// Whether a store can hold the instant: before the end of the year 9999.
+@internal
+pub fn holdable(at: Timestamp) -> Bool {
+  wire.milliseconds(at) < deadline_bound
+}
 
 /// A deadline of an `expected` entry: whole milliseconds
 /// before the end of the year 9999, the latest instant a store holds.
@@ -471,7 +474,7 @@ fn split_deadline(
   member: String,
   at: Timestamp,
 ) -> Result(#(String, Json), String) {
-  case wire.milliseconds(at) < deadline_bound {
+  case holdable(at) {
     True -> Ok(#(member, wire.time(at)))
     False -> Error("an expected entry with " <> member <> " past the year 9999")
   }
@@ -523,12 +526,12 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
       exact_object(
         [
           #("point", json.string(point)),
-          #("parent", wire.optional(parent, wire.parent)),
-          #("requester", wire.optional(requester, json.string)),
+          #("parent", json.nullable(parent, wire.parent)),
+          #("requester", json.nullable(requester, json.string)),
           #("context", wire.manifest(context)),
         ],
         #("recommendation", recommendation),
-        [#("valid_until", wire.optional(valid_until, wire.time))],
+        [#("valid_until", json.nullable(valid_until, wire.time))],
       )
     }
     Informed(from:, facts:) ->
