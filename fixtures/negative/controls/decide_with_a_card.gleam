@@ -1,4 +1,4 @@
-// Control for decide_without_a_card and a_card_of_another_point.
+// Control for decide_without_a_card and a_card_of_another_output_type.
 import decisions.{type Card}
 import decisions/memory.{type Tx}
 import decisions/vocabulary.{Approve}
