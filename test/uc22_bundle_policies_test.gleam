@@ -21,8 +21,8 @@ import decisions/policy.{
 import decisions/testing
 import decisions/view
 import decisions/vocabulary.{
-  type Item, type Validator, Approve, Correct, Manifest, Reason, Recommendation,
-  RuleFired, Rules, Trigger, Validator,
+  type Validator, Approve, Correct, Manifest, Reason, Recommendation, RuleFired,
+  Rules, Trigger, Validator,
 }
 import decisions/wire
 import gleam/bit_array
@@ -36,6 +36,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import json/blueprint/codec
+import support/bundles.{bundle_of as order, card, kinds, named}
 import support/held
 import support/policies
 import support/proposing
@@ -127,37 +128,52 @@ fn deny_policy() -> Policy {
   )
 }
 
+/// The tool that keeps the names of the items it was handed under "sent".
+fn name_sender(_: Bundle(Command)) -> decisions.Gated(Bundle(Command), Tx) {
+  Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
+    Ok(world.push(
+      tx,
+      "sent",
+      string.join(
+        list.map(bundle.items(decisions.output(out)), fn(item) {
+          vocabulary.item_name(item.0)
+        }),
+        ",",
+      ),
+    ))
+  })
+}
+
+/// The tool that keeps each item it was handed with its command.
+fn sender(_: Bundle(Command)) -> decisions.Gated(Bundle(Command), Tx) {
+  Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
+    Ok(world.push(
+      tx,
+      "sent",
+      string.join(
+        list.map(bundle.items(decisions.output(out)), fn(item) {
+          vocabulary.item_name(item.0) <> "=" <> show(item.1)
+        }),
+        ",",
+      ),
+    ))
+  })
+}
+
+/// The tool that keeps nothing, where no test reads what was sent.
+fn silent_sender(_: Bundle(Command)) -> decisions.Gated(Bundle(Command), Tx) {
+  Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
+    Ok(Nil)
+  })
+}
+
 fn desk_under(policy: Policy) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     point(),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
-        Ok(world.push(
-          tx,
-          "sent",
-          string.join(
-            list.map(bundle.items(decisions.output(out)), fn(item) {
-              vocabulary.item_name(item.0)
-            }),
-            ",",
-          ),
-        ))
-      })
-    },
+    drives: name_sender,
     under: fn(_) { Ok(policy) },
     over: memory.port(),
   )
-}
-
-fn named(name: String) -> Item {
-  let assert Ok(item) = vocabulary.item(name:)
-  item
-}
-
-fn order(items: List(#(String, Command))) -> Bundle(Command) {
-  let assert Ok(made) =
-    bundle.new(list.map(items, fn(pair) { #(named(pair.0), pair.1) }))
-  made
 }
 
 fn proposal(
@@ -197,30 +213,6 @@ fn recommend(
   known
 }
 
-fn card(
-  w: World,
-  d: Desk(Bundle(Command), Bundled, Tx),
-  key: String,
-  by: Validator,
-) -> decisions.Card(Bundle(Command)) {
-  let assert Ok(card) =
-    world.in_tx(
-      w,
-      decisions.open(
-        d,
-        _,
-        occurrence: proposing.key_of(key),
-        by:,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
-  card
-}
-
-fn kinds(known: Occurrence(o)) -> List(String) {
-  list.map(known.entries, fn(e) { entry.kind(e.event) })
-}
-
 // -- Deny -------------------------------------------------------------------------
 
 pub fn a_deny_at_admission_rejects_by_the_policy_test() {
@@ -241,16 +233,13 @@ pub fn a_deny_at_admission_rejects_by_the_policy_test() {
     == occurrence.Denied(version: 1, reason: denial)
   // No card: nobody can pass a deny.
   let assert Error(_) =
-    world.in_tx(
-      w,
-      decisions.open(
-        d,
-        _,
-        occurrence: proposing.key_of("order-81"),
-        by: ana,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      d,
+      _,
+      occurrence: proposing.key_of("order-81"),
+      by: ana,
+      latest: world.unchanged,
+    ))
   assert world.all(w.db, "sent") == []
   world.invariants_hold(w, [testing.audit_record(d)])
 }
@@ -425,20 +414,7 @@ fn bundle_rules() -> Policy {
 fn itemised_desk(bundle_policy: Policy) -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     itemised(),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
-        Ok(world.push(
-          tx,
-          "sent",
-          string.join(
-            list.map(bundle.items(decisions.output(out)), fn(item) {
-              vocabulary.item_name(item.0)
-            }),
-            ",",
-          ),
-        ))
-      })
-    },
+    drives: name_sender,
     under: fn(_) { Ok(bundle_policy) },
     over: memory.port(),
   )
@@ -708,20 +684,7 @@ fn order_desk_with(
     itemised()
       |> decisions.hands_to("invoice-review")
       |> decisions.valid_for(duration.hours(72)),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
-        Ok(world.push(
-          tx,
-          "sent",
-          string.join(
-            list.map(bundle.items(decisions.output(out)), fn(item) {
-              vocabulary.item_name(item.0) <> "=" <> show(item.1)
-            }),
-            ",",
-          ),
-        ))
-      })
-    },
+    drives: sender,
     under: fn(_) {
       Ok(case strict {
         True ->
@@ -782,16 +745,13 @@ fn order_77() -> Bundle(Command) {
 
 fn open_review(w: World, hand_large: Bool, key: String) {
   let assert Ok(c) =
-    world.in_tx(
-      w,
-      decisions.open(
-        review_desk(hand_large),
-        _,
-        occurrence: proposing.key_of(key),
-        by: bo,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      review_desk(hand_large),
+      _,
+      occurrence: proposing.key_of(key),
+      by: bo,
+      latest: world.unchanged,
+    ))
   c
 }
 
@@ -813,16 +773,13 @@ pub fn a_handed_over_item_is_judged_alone_and_returns_test() {
   assert occurrence.status_name(handed.status) == "recommended"
   assert occurrence.outstanding(handed) == [#("invoice", "invoice-review")]
   // Nobody judges the bundle while the invoice is out.
-  assert world.in_tx(
-      w,
-      decisions.open(
-        d,
-        _,
-        occurrence: proposing.key_of("order-77"),
-        by: ana,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+  assert world.in_tx(w, decisions.open(
+      d,
+      _,
+      occurrence: proposing.key_of("order-77"),
+      by: ana,
+      latest: world.unchanged,
+    ))
     == Error(decisions.NotAwaiting)
   // Finance sees the invoice, the bundle's context and a reference to the
   // bundle's record, with the other commands as recommended.
@@ -1152,16 +1109,13 @@ fn review_by_bo(
   verdict,
 ) {
   let assert Ok(c) =
-    world.in_tx(
-      w,
-      decisions.open(
-        desk,
-        _,
-        occurrence: proposing.key_of(key),
-        by: bo,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      desk,
+      _,
+      occurrence: proposing.key_of(key),
+      by: bo,
+      latest: world.unchanged,
+    ))
   world.in_tx(w, decisions.decide(desk, _, c, verdict))
 }
 
@@ -1574,21 +1528,6 @@ pub fn a_judgment_answers_the_card_it_was_started_from_test() {
 
 fn credit_ok() -> Key(Bool) {
   fact.flag("credit_ok")
-}
-
-fn sender(_: Bundle(Command)) -> decisions.Gated(Bundle(Command), Tx) {
-  Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(tx, out) {
-    Ok(world.push(
-      tx,
-      "sent",
-      string.join(
-        list.map(bundle.items(decisions.output(out)), fn(item) {
-          vocabulary.item_name(item.0) <> "=" <> show(item.1)
-        }),
-        ",",
-      ),
-    ))
-  })
 }
 
 /// The delegate point, returning to the bundle desk `target` builds.
@@ -2413,16 +2352,13 @@ pub fn an_answer_is_read_with_the_output_the_consulted_point_was_sent_test() {
     ))
   // Ana corrects it to 150; a second approval is still needed.
   let assert Ok(c) =
-    world.in_tx(
-      w,
-      decisions.open(
-        d,
-        _,
-        occurrence: proposing.key_of("invoice-50"),
-        by: ana,
-        latest: fn(ref) { ref.revision },
-      ),
-    )
+    world.in_tx(w, decisions.open(
+      d,
+      _,
+      occurrence: proposing.key_of("invoice-50"),
+      by: ana,
+      latest: world.unchanged,
+    ))
   let assert Ok(corrected) =
     world.in_tx(w, decisions.decide(
       d,
@@ -2659,15 +2595,13 @@ pub fn a_delegate_keeps_what_the_bundles_model_received_test() {
   // either: a widened delegate example counts nothing (ADR 0086).
   let assert Ok(_) =
     world.in_tx(w, fn(tx) {
-      use c <- result.try(
-        decisions.open(
-          review_desk(False),
-          tx,
-          occurrence: proposing.key_of("order-150/invoice/1"),
-          by: bo,
-          latest: fn(ref) { ref.revision },
-        ),
-      )
+      use c <- result.try(decisions.open(
+        review_desk(False),
+        tx,
+        occurrence: proposing.key_of("order-150/invoice/1"),
+        by: bo,
+        latest: world.unchanged,
+      ))
       decisions.expand(
         review_desk(False),
         tx,
@@ -2993,11 +2927,7 @@ const rhea = Validator(subject: "rhea", holds: ["auditors"])
 fn sampled_desk() -> Desk(Bundle(Command), Bundled, Tx) {
   decisions.desk(
     point() |> decisions.reviewed_by("auditors"),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-        Ok(Nil)
-      })
-    },
+    drives: silent_sender,
     under: fn(_) {
       Ok(policies.checked(
         version: 1,
@@ -3240,11 +3170,7 @@ fn plain_order_desk_after(
     point()
       |> decisions.hands_to("invoice-review")
       |> decisions.valid_for(duration.hours(72)),
-    drives: fn(_) {
-      Gated(name: "sender", guard: fn(_, _) { Ok([]) }, execute: fn(_, _) {
-        Ok(Nil)
-      })
-    },
+    drives: silent_sender,
     under: fn(_) {
       Ok(policies.checked(
         version: 3,

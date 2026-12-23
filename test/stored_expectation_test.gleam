@@ -16,6 +16,7 @@ import gleam/time/timestamp
 import support/expecting
 import support/proposing
 import support/replies
+import support/world
 
 const point = "replies"
 
@@ -25,7 +26,7 @@ fn expected(
 ) -> entry.Entry(String) {
   entry.Entry(
     seq: 1,
-    at: replies.t0(),
+    at: world.t0(),
     event: entry.Expected(
       point:,
       trigger: Trigger("replies", "k"),
@@ -44,7 +45,7 @@ fn stored_text(entry: entry.Entry(String)) -> String {
 
 fn decoded(text: String) -> Result(entry.Entry(String), Nil) {
   entry.from_stored(
-    Stored(seq: 1, at: replies.t0(), kind: "expected", event: text),
+    Stored(seq: 1, at: world.t0(), kind: "expected", event: text),
     wire.text(),
   )
   |> result.replace_error(Nil)
@@ -106,7 +107,7 @@ pub fn an_expectation_without_recommend_by_does_not_decode_test() {
 /// and the occurrence recommended before it is decided by `decide_by`.
 pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test() {
   let memory = memory.new()
-  memory.set_clock(memory, replies.t0())
+  memory.set_clock(memory, world.t0())
   let desk = replies.desk()
   let recommend_by = at(1_800_000_900_000)
   let decide_by = at(1_800_014_400_000)
@@ -121,7 +122,7 @@ pub fn recommend_by_ends_the_expectation_and_decide_by_bounds_the_decision_test(
           decide_by: Some(decide_by),
           tries: proposing.tries(20),
         )
-      let entries = [entry.Entry(seq: 1, at: replies.t0(), event:)]
+      let entries = [entry.Entry(seq: 1, at: world.t0(), event:)]
       let assert Error(occurrence.NotYet(pending)) =
         occurrence.fold(proposing.key_of("split"), entries)
       let assert Ok(stored) =

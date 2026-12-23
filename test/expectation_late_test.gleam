@@ -13,6 +13,7 @@ import decisions/store
 import decisions/vocabulary.{Agent, Recommendation, RuleFired}
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import support/expecting.{
@@ -439,7 +440,7 @@ pub fn audit_of_a_good_output_after_a_give_up_test() {
     == occurrence.Expired(ending.GaveUp(expecting.gave_up_failure()))
   // As of the give-up, nothing was recommended.
   assert occurrence.as_of(late, t(minutes(3)))
-    |> result_is_error
+    |> result.is_error
   // The learning export takes it; it is judged by nobody.
   let assert Ok(example) =
     learning.example(late, as_of: t(minutes(4)), from: archive())
@@ -454,13 +455,6 @@ pub fn audit_of_a_good_output_after_a_give_up_test() {
   // The export refuses a time before the recommendation.
   assert learning.example(late, as_of: t(minutes(3)), from: archive())
     == Error(learning.NotYetRecommended)
-}
-
-fn result_is_error(r: Result(a, b)) -> Bool {
-  case r {
-    Ok(_) -> False
-    Error(_) -> True
-  }
 }
 
 fn echo_model() -> model.Model(String) {
@@ -602,18 +596,11 @@ pub fn give_up_and_happened_in_one_transaction_test() {
       let assert Ok(Ended(ending.GaveUp(_))) =
         decisions.settle(desk(), tx, attempt: a, with: gave_up())
       decisions.happened(desk(), tx, expecting.event, about: ana)
-      |> result_map(fn(s) { s.not_begun })
+      |> result.map(fn(s) { s.not_begun })
     })
   assert not_begun == []
   assert kinds(w) == ["expected", "attempt_failed", "expired"]
   assert notices(w) == 1
-}
-
-fn result_map(r: Result(a, e), f: fn(a) -> b) -> Result(b, e) {
-  case r {
-    Ok(v) -> Ok(f(v))
-    Error(e) -> Error(e)
-  }
 }
 
 /// A stale GaveUp after a recommendation writes nothing (and does not end

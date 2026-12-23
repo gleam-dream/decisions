@@ -52,16 +52,9 @@ pub fn write(memory: Memory, key: String, events: List(Event(String))) -> Nil {
   Nil
 }
 
-/// An expectation for `key` whose two deadlines coincide.
+/// An expectation for `key` whose two deadlines coincide, with 20 tries.
 pub fn expected(key: String, by: Timestamp) -> Event(String) {
-  entry.Expected(
-    point:,
-    trigger: Trigger("replies", key),
-    subject: Subject("person", key),
-    recommend_by: by,
-    decide_by: Some(by),
-    tries: proposing.tries(20),
-  )
+  expected_with(key, by, 20)
 }
 
 /// An expectation for `key` whose two deadlines coincide, with `tries`.

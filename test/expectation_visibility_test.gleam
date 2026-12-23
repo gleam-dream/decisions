@@ -16,10 +16,11 @@ import gleam/time/duration
 import gleam/time/timestamp
 import support/proposing
 import support/replies as written
+import support/world
 
 fn store() -> Memory {
   let memory = memory.new()
-  memory.set_clock(memory, written.t0())
+  memory.set_clock(memory, world.t0())
   memory
 }
 
@@ -112,7 +113,7 @@ pub fn every_ending_is_on_the_head_test() {
       with: decisions.Recommend(
         proposing.bare(proposing.valid_until(
           written.proposal("own"),
-          at: timestamp.add(written.t0(), duration.minutes(10)),
+          at: timestamp.add(world.t0(), duration.minutes(10)),
         )),
       ),
     ))

@@ -39,6 +39,7 @@ import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/order
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
@@ -293,14 +294,7 @@ type State {
 }
 
 fn m(state: State, key: String) -> M {
-  dict.get(state.model, key) |> result_unwrap(Empty)
-}
-
-fn result_unwrap(r: Result(a, b), default: a) -> a {
-  case r {
-    Ok(v) -> v
-    Error(_) -> default
-  }
+  dict.get(state.model, key) |> result.unwrap(Empty)
 }
 
 /// The store clock a verb on `key` runs at: never earlier than the record's

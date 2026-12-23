@@ -14,15 +14,8 @@ import gleam/int
 import gleam/list
 import gleam/result
 import gleam/string
+import support/ffi.{type Counter, new_counter, next, stash, unstash}
 import support/held
-
-type Counter
-
-@external(erlang, "decisions_test_ffi", "new_counter")
-fn new_counter() -> Counter
-
-@external(erlang, "decisions_test_ffi", "next")
-fn next(counter: Counter) -> Int
 
 @external(erlang, "decisions_test_ffi", "in_another_process")
 fn in_another_process(body: fn() -> a) -> a
@@ -31,12 +24,6 @@ fn in_another_process(body: fn() -> a) -> a
 /// the order they arrived.
 @external(erlang, "decisions_test_ffi", "all_at_once")
 fn all_at_once(count: Int, body: fn() -> a) -> List(a)
-
-@external(erlang, "decisions_test_ffi", "stash")
-fn stash(value: a) -> Nil
-
-@external(erlang, "decisions_test_ffi", "unstash")
-fn unstash() -> a
 
 /// A source whose content changes every time it is asked: the n-th call
 /// answers `v<n>`.

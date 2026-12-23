@@ -18,6 +18,7 @@ import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
 import support/expecting
+import support/ffi.{stash, unstash}
 import support/held
 import support/policies
 import support/proposing
@@ -396,12 +397,6 @@ pub fn defect_9_a_changed_read_is_flagged_test() {
 @external(erlang, "decisions_test_ffi", "table_count")
 fn table_count() -> Int
 
-@external(erlang, "decisions_test_ffi", "stash")
-fn stash(value: a) -> Nil
-
-@external(erlang, "decisions_test_ffi", "unstash")
-fn unstash() -> fn(String, String) -> Result(String, model.Failure)
-
 /// A model that raises leaves nothing behind and is a typed failure, and a
 /// read made after the model returned does not crash.
 pub fn defect_10_a_raising_model_is_contained_test() {
@@ -439,7 +434,7 @@ pub fn defect_10_a_raising_model_is_contained_test() {
     })
   let assert Ok(recommendation) = model.run(leaky, context, sources)
   assert recommendation.reads == vocabulary.no_reads
-  let late = unstash()
+  let late: fn(String, String) -> Result(String, model.Failure) = unstash()
   assert late("balance", "late") == Ok("balance late")
   assert table_count() == before
 }

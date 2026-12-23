@@ -229,6 +229,7 @@ pub fn reads(world: World) -> fn(Explanation) -> List(Ref) {
   }
 }
 
+/// A `latest` under which every input is at the revision the model read.
 pub fn unchanged(ref: Ref) -> String {
   ref.revision
 }

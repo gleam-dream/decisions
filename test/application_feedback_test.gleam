@@ -1,11 +1,11 @@
 //// What three applications built on the library showed the core must do.
 
-import decisions.{type Desk, type Ordinary, Gated}
+import decisions.{Gated}
 import decisions/ending
 import decisions/fact
 import decisions/key.{type Key}
 import decisions/learning
-import decisions/memory.{type Memory, type Tx}
+import decisions/memory.{type Memory}
 import decisions/model
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding, Either, Never, Proceed, Several, When}
@@ -28,6 +28,7 @@ import json/blueprint/codec as blueprint
 import support/expecting
 import support/policies
 import support/proposing
+import support/text_desk
 import support/world
 
 const felipe = Validator("felipe", ["finance"])
@@ -35,22 +36,6 @@ const felipe = Validator("felipe", ["finance"])
 const bia = Validator("bia", ["finance"])
 
 const dora = Validator("dora", ["head_of_finance"])
-
-fn tool() {
-  Gated(name: "pay", guard: fn(_, _) { Ok([]) }, execute: fn(tx, released) {
-    world.push(tx, "paid", decisions.output(released))
-    Ok(Nil)
-  })
-}
-
-fn desk(point, p) -> Desk(String, Ordinary, Tx) {
-  decisions.desk(
-    point,
-    drives: fn(_) { tool() },
-    under: fn(_) { Ok(p) },
-    over: memory.port(),
-  )
-}
 
 fn base_point() {
   decisions.point("app.payout", wire.text())
@@ -86,10 +71,6 @@ fn decide(db: Memory, desk, id: Key, who, verdict) {
   memory.transaction(db, world.open_and_decide(desk, _, id, who, verdict))
 }
 
-fn same(ref: Ref) -> String {
-  ref.revision
-}
-
 // -- `Either` around `Several` --------------------------------------------------
 
 fn finance_or_head() {
@@ -105,7 +86,7 @@ fn finance_or_head() {
 
 pub fn a_one_finance_approval_is_not_enough_two_are_test() {
   let db = world.new().db
-  let d = desk(base_point(), finance_or_head())
+  let d = text_desk.over(base_point(), finance_or_head())
   let w = recommend(db, d, "12000")
   let assert Ok(after_one) = decide(db, d, w.id, felipe, Approve)
   let assert occurrence.Awaiting(_) = after_one.status
@@ -125,7 +106,7 @@ pub fn a_one_finance_approval_is_not_enough_two_are_test() {
 
 pub fn a_one_head_approval_is_enough_test() {
   let db = world.new().db
-  let d = desk(base_point(), finance_or_head())
+  let d = text_desk.over(base_point(), finance_or_head())
   let w = recommend(db, d, "12000")
   let assert Ok(done) = decide(db, d, w.id, dora, Approve)
   let assert occurrence.Released(..) = done.status
@@ -133,7 +114,7 @@ pub fn a_one_head_approval_is_enough_test() {
 
 pub fn a_a_correction_voids_earlier_approvals_test() {
   let db = world.new().db
-  let d = desk(base_point(), finance_or_head())
+  let d = text_desk.over(base_point(), finance_or_head())
   let w = recommend(db, d, "12000")
   let assert Ok(_) = decide(db, d, w.id, felipe, Approve)
   // Bia corrects: her correction is one approval of the new amount, and
@@ -151,7 +132,7 @@ pub fn a_a_correction_voids_earlier_approvals_test() {
 pub fn b_finance_may_withdraw_what_the_policy_let_proceed_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       base_point()
         |> decisions.signal(fact_small())
         |> decisions.withdrawn_by("finance"),
@@ -201,7 +182,7 @@ pub fn b_finance_may_withdraw_what_the_policy_let_proceed_test() {
 pub fn b_without_withdrawn_by_only_the_decider_may_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       base_point() |> decisions.with_hold(duration.minutes(30)),
       policies.checked(1, [], AnyoneHolding("finance")),
     )
@@ -228,7 +209,7 @@ pub fn b_without_withdrawn_by_only_the_decider_may_test() {
 pub fn c_a_proceed_hold_takes_the_place_of_the_points_hold_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       base_point()
         |> decisions.signal(fact_small())
         |> decisions.with_hold(duration.minutes(5)),
@@ -296,7 +277,9 @@ pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
     decisions.desk(
       base_point(),
       drives: fn(_) {
-        Gated(..tool(), execute: fn(_, _) { Error(vocabulary.Refuse("closed")) })
+        Gated(..text_desk.tool(), execute: fn(_, _) {
+          Error(vocabulary.Refuse("closed"))
+        })
       },
       under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("finance"))) },
       over: memory.port(),
@@ -313,7 +296,7 @@ pub fn d_a_handler_failure_says_what_a_runtime_does_test() {
 pub fn f_the_card_document_has_a_codec_and_a_schema_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       base_point(),
       policies.checked(1, [], Several(2, AnyoneHolding("finance"))),
     )
@@ -326,7 +309,7 @@ pub fn f_the_card_document_has_a_codec_and_a_schema_test() {
       _,
       occurrence: w.id,
       by: bia,
-      latest: same,
+      latest: world.unchanged,
     ))
   let shown = view.of(card, content: fn(ref: Ref) { Ok("request " <> ref.id) })
   let card_codec = view.codec(wire.text())
@@ -345,7 +328,7 @@ pub fn f_the_card_document_has_a_codec_and_a_schema_test() {
 pub fn g_the_account_and_who_decided_over_every_status_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       base_point()
         |> decisions.with_hold(duration.minutes(5))
         |> decisions.valid_for(duration.hours(1)),
@@ -356,7 +339,7 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
       decisions.point("app.refusing", wire.text())
         |> decisions.allowing(ApproveRejectOrCorrect),
       drives: fn(_) {
-        Gated(..tool(), execute: fn(_, _) {
+        Gated(..text_desk.tool(), execute: fn(_, _) {
           Error(vocabulary.Refuse("account closed"))
         })
       },
@@ -464,7 +447,7 @@ pub fn i_a_release_check_records_its_evidence_test() {
   let db = world.new().db
   let balance = Ref("balance", "clinica-x", "r7")
   let d =
-    desk(
+    text_desk.over(
       base_point(),
       policies.checked(
         1,
@@ -535,7 +518,7 @@ pub fn k_sampling_is_uniform_over_sequential_and_random_keys_test() {
   // The desk samples by the same rule.
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       base_point(),
       policies.checked(
         1,
@@ -559,7 +542,11 @@ pub fn k_sampling_is_uniform_over_sequential_and_random_keys_test() {
 
 pub fn l_open_refuses_a_card_nobody_can_use_test() {
   let db = world.new().db
-  let d = desk(base_point(), policies.checked(1, [], AnyoneHolding("finance")))
+  let d =
+    text_desk.over(
+      base_point(),
+      policies.checked(1, [], AnyoneHolding("finance")),
+    )
   let w = recommend(db, d, "a")
   let assert Ok(_) = decide(db, d, w.id, felipe, Approve)
   assert memory.transaction(db, decisions.open(
@@ -567,12 +554,12 @@ pub fn l_open_refuses_a_card_nobody_can_use_test() {
       _,
       occurrence: w.id,
       by: bia,
-      latest: same,
+      latest: world.unchanged,
     ))
     |> result.replace(Nil)
     == Error(decisions.AlreadyDecided("felipe"))
   let proceeding =
-    desk(
+    text_desk.over(
       base_point(),
       policies.checked(
         1,
@@ -586,7 +573,7 @@ pub fn l_open_refuses_a_card_nobody_can_use_test() {
       _,
       occurrence: p.id,
       by: bia,
-      latest: same,
+      latest: world.unchanged,
     ))
     |> result.replace(Nil)
     == Error(decisions.NotSampled)
@@ -595,7 +582,7 @@ pub fn l_open_refuses_a_card_nobody_can_use_test() {
 // -- The superseding window and the recipe that closes it --------------------------------
 
 fn superseded_desk() {
-  desk(
+  text_desk.over(
     base_point() |> decisions.superseded_by("newer_message"),
     policies.checked(1, [], AnyoneHolding("finance")),
   )
@@ -706,7 +693,8 @@ pub fn n_what_a_candidate_policy_would_do_with_an_example_test() {
         Error(Nil) -> 0.0
       }
     })
-  let d = desk(point, policies.checked(1, [], AnyoneHolding("finance")))
+  let d =
+    text_desk.over(point, policies.checked(1, [], AnyoneHolding("finance")))
   let w = recommend(db, d, "80")
   let assert Ok(done) = decide(db, d, w.id, felipe, Approve)
   let assert Ok(example) =
@@ -734,7 +722,7 @@ pub fn n_what_a_candidate_policy_would_do_with_an_example_test() {
 pub fn o_a_release_check_reads_the_context_test() {
   let db = world.new().db
   let d =
-    desk(
+    text_desk.over(
       base_point(),
       policies.checked(
         1,

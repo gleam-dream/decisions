@@ -1,12 +1,12 @@
 //// Corrections, consults, holds and reviews at their edges. Each test fails
 //// without the rule it states.
 
-import decisions.{type Desk, type Ordinary, Gated}
+import decisions.{Gated}
 import decisions/ending
 import decisions/entry
 import decisions/fact
 import decisions/learning
-import decisions/memory.{type Memory, type Tx}
+import decisions/memory
 import decisions/model
 import decisions/occurrence
 import decisions/policy.{
@@ -17,7 +17,7 @@ import decisions/store
 import decisions/testing
 import decisions/view
 import decisions/vocabulary.{
-  type Ref, Approve, ApproveRejectOrCorrect, Correct, Manifest, Person, Reason,
+  Approve, ApproveRejectOrCorrect, Correct, Manifest, Person, Reason,
   Recommendation, Ref, Reject, RuleFired, Rules, Subject, Text, Trigger,
   Validator,
 }
@@ -32,6 +32,7 @@ import gleam/time/timestamp
 import support/held
 import support/policies
 import support/proposing
+import support/text_desk.{at, effects, proposal}
 import support/world
 
 const ana = Validator("ana", ["finance"])
@@ -40,73 +41,26 @@ const bia = Validator("bia", ["finance"])
 
 const caio = Validator("caio", ["finance"])
 
-fn effects(db: Memory) -> List(String) {
-  world.all(db, "effects")
-}
-
-fn tool() {
-  Gated(
-    name: "probe_tool",
-    guard: fn(_, _) { Ok([]) },
-    execute: fn(tx, released) {
-      world.push(tx, "effects", decisions.output(released))
-      Ok(Nil)
-    },
-  )
-}
-
-fn desk_with(point, p) -> Desk(String, Ordinary, Tx) {
-  decisions.desk(
-    point,
-    drives: fn(_) { tool() },
-    under: fn(_) { Ok(p) },
-    over: memory.port(),
-  )
-}
-
 fn base_point() {
   decisions.point("probe.point", wire.text())
   |> decisions.allowing(ApproveRejectOrCorrect)
 }
 
-fn proposal(output: String) {
-  proposing.proposal(
-    trigger: Trigger("t", output),
-    about: Subject("company", "x"),
-    context: Manifest(refs: [Ref("m", "1", "1")], renderer: "r"),
-    recommending: Recommendation(
-      output:,
-      by: Rules("r", "1"),
-      explanation: RuleFired("r"),
-      signals: [],
-      reads: vocabulary.no_reads,
-    ),
-  )
-}
-
-fn fresh() -> Memory {
-  let db = memory.new()
-  memory.set_clock(db, world.t0())
-  db
-}
-
-fn same(ref: Ref) -> String {
-  ref.revision
-}
-
-fn at(db: Memory, minutes: Int) -> Nil {
-  memory.set_clock(db, timestamp.add(world.t0(), duration.minutes(minutes)))
-}
-
 fn four_eyes() {
-  desk_with(
+  text_desk.over(
     base_point(),
     policies.checked(1, [], Several(2, AnyoneHolding("finance"))),
   )
 }
 
 fn open(db, desk, id, who) {
-  memory.transaction(db, decisions.open(desk, _, id, by: who, latest: same))
+  memory.transaction(db, decisions.open(
+    desk,
+    _,
+    id,
+    by: who,
+    latest: world.unchanged,
+  ))
 }
 
 fn decide(db, desk, card, verdict) {
@@ -117,7 +71,7 @@ fn decide(db, desk, card, verdict) {
 /// output, fresh or through its ticket; the view shows the output that stands
 /// and who approved it.
 pub fn c1_a_stale_card_cannot_approve_a_correction_test() {
-  let db = fresh()
+  let db = world.new().db
   let desk = four_eyes()
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
@@ -158,7 +112,7 @@ pub fn c1_a_stale_card_cannot_approve_a_correction_test() {
 /// A later answer that consults asks the consulted point, and a wake-up never
 /// names a time already past.
 pub fn c2_a_consulting_step_asks_and_wake_never_loops_test() {
-  let db = fresh()
+  let db = world.new().db
   let asked = fn(tx, consultation: decisions.Consultation(String)) {
     world.push(tx, "consulted", consultation.point)
     Ok(Nil)
@@ -172,7 +126,7 @@ pub fn c2_a_consulting_step_asks_and_wake_never_loops_test() {
       ],
       AnyoneHolding("finance"),
     )
-  let desk = desk_with(base_point(), p) |> decisions.consulting(asked)
+  let desk = text_desk.over(base_point(), p) |> decisions.consulting(asked)
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   at(db, 31)
@@ -194,9 +148,9 @@ pub fn c2_a_consulting_step_asks_and_wake_never_loops_test() {
 /// Once the hold has ended by the store's clock, the decider can no longer
 /// withdraw, whether or not the wake-up was delivered.
 pub fn c3_withdraw_after_the_hold_ended_is_refused_test() {
-  let db = fresh()
+  let db = world.new().db
   let desk =
-    desk_with(
+    text_desk.over(
       base_point() |> decisions.with_hold(duration.minutes(5)),
       policies.checked(1, [], AnyoneHolding("finance")),
     )
@@ -216,9 +170,9 @@ pub fn c3_withdraw_after_the_hold_ended_is_refused_test() {
 /// After the validity passed, no verb shows or writes on the occurrence,
 /// delivered wake-up or not.
 pub fn c4_nothing_is_shown_or_written_after_the_deadline_test() {
-  let db = fresh()
+  let db = world.new().db
   let desk =
-    desk_with(
+    text_desk.over(
       base_point() |> decisions.valid_for(duration.hours(1)),
       policies.checked(1, [], AnyoneHolding("finance")),
     )
@@ -252,12 +206,12 @@ pub fn c4_nothing_is_shown_or_written_after_the_deadline_test() {
 /// A refusal is recorded only from the token the desk made, with the
 /// validator, the verdict and the showing it was given on.
 pub fn c5_a_refusal_is_recorded_only_from_its_token_test() {
-  let db = fresh()
+  let db = world.new().db
   let refusing =
     decisions.desk(
       base_point(),
       drives: fn(_) {
-        Gated(..tool(), execute: fn(_, _) {
+        Gated(..text_desk.tool(), execute: fn(_, _) {
           Error(vocabulary.Refuse("the ledger is closed"))
         })
       },
@@ -273,7 +227,7 @@ pub fn c5_a_refusal_is_recorded_only_from_its_token_test() {
   )) = decide(db, refusing, card, Approve)
   // Another point's desk does not accept it.
   let other =
-    desk_with(
+    text_desk.over(
       decisions.point("probe.other", wire.text()),
       policies.checked(
         1,
@@ -301,7 +255,7 @@ pub fn c5_a_refusal_is_recorded_only_from_its_token_test() {
 /// shown as a card to decide on; `inform` takes the answer only from the
 /// consulted point, with declared facts of the declared type.
 pub fn c6_only_a_recorded_showing_decides_and_only_the_consulted_point_answers_test() {
-  let db = fresh()
+  let db = world.new().db
   let risk = fact.text("risk")
   let p =
     policies.checked(
@@ -313,7 +267,7 @@ pub fn c6_only_a_recorded_showing_decides_and_only_the_consulted_point_answers_t
       policy.AnyoneHolding("nobody"),
     )
   let desk =
-    desk_with(base_point() |> decisions.answer(risk, from: "risk"), p)
+    text_desk.over(base_point() |> decisions.answer(risk, from: "risk"), p)
     |> decisions.consulting(fn(_, _) { Ok(Nil) })
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
@@ -354,9 +308,9 @@ pub fn c6_only_a_recorded_showing_decides_and_only_the_consulted_point_answers_t
 /// Under `SomeoneElseHolding`, neither the person who asked nor a person
 /// recommending their own act may approve.
 pub fn c7_four_eyes_cannot_be_bypassed_with_asked_by_test() {
-  let db = fresh()
+  let db = world.new().db
   let desk =
-    desk_with(
+    text_desk.over(
       base_point(),
       policies.checked(1, [], SomeoneElseHolding("finance")),
     )
@@ -387,7 +341,7 @@ pub fn c7_four_eyes_cannot_be_bypassed_with_asked_by_test() {
 
 /// Every verb reads the clock after the port's `load` returns.
 pub fn c8_the_clock_is_read_after_the_lock_test() {
-  let db = fresh()
+  let db = world.new().db
   let base = memory.port()
   let logged =
     store.Port(
@@ -404,7 +358,7 @@ pub fn c8_the_clock_is_read_after_the_lock_test() {
   let desk =
     decisions.desk(
       base_point(),
-      drives: fn(_) { tool() },
+      drives: fn(_) { text_desk.tool() },
       under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("finance"))) },
       over: logged,
     )
@@ -422,7 +376,7 @@ pub fn c8_the_clock_is_read_after_the_lock_test() {
   let assert ["load", "now", ..] = first()
   let verbs = [
     fn(tx) {
-      decisions.open(desk, tx, w.id, by: ana, latest: same)
+      decisions.open(desk, tx, w.id, by: ana, latest: world.unchanged)
       |> result.replace(Nil)
     },
     fn(tx) { decisions.wake(desk, tx, w.id) |> result.replace(Nil) },
@@ -438,14 +392,14 @@ pub fn c8_the_clock_is_read_after_the_lock_test() {
 /// The checker sees a dropped policy-step wake-up and a head that disagrees
 /// with its record.
 pub fn c10_the_checker_sees_missing_wake_ups_and_a_wrong_head_test() {
-  let db = fresh()
+  let db = world.new().db
   let p =
     policies.checked(
       1,
       [When(policy.waited(60), Proceed(Never, None))],
       AnyoneHolding("finance"),
     )
-  let desk = desk_with(base_point(), p)
+  let desk = text_desk.over(base_point(), p)
   let assert Ok(_) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(_) =
@@ -461,7 +415,7 @@ pub fn c10_the_checker_sees_missing_wake_ups_and_a_wrong_head_test() {
       testing.check(_, memory.inspection(), [testing.audit_record(desk)]),
     )
 
-  let db = fresh()
+  let db = world.new().db
   let base = memory.port()
   let wrong =
     store.Port(..base, append: fn(tx, id, head, entries) {
@@ -470,7 +424,7 @@ pub fn c10_the_checker_sees_missing_wake_ups_and_a_wrong_head_test() {
   let skewed =
     decisions.desk(
       base_point(),
-      drives: fn(_) { tool() },
+      drives: fn(_) { text_desk.tool() },
       under: fn(_) { Ok(p) },
       over: wrong,
     )
@@ -487,7 +441,7 @@ pub fn c10_the_checker_sees_missing_wake_ups_and_a_wrong_head_test() {
 /// recommender proposed: an approval after a correction is not agreement, and
 /// two approvals are one judgement.
 pub fn c11_each_occurrence_is_judged_once_test() {
-  let db = fresh()
+  let db = world.new().db
   let desk = four_eyes()
   let assert Ok(a) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
@@ -509,10 +463,10 @@ pub fn c11_each_occurrence_is_judged_once_test() {
 /// One review per reviewer, never by whoever decided, asked or recommended
 /// it, and only by the point's reviewers when it names them.
 pub fn c12_reviews_have_an_eligibility_test() {
-  let db = fresh()
+  let db = world.new().db
   let point = base_point() |> decisions.reviewed_by("audit")
   let desk =
-    desk_with(
+    text_desk.over(
       point,
       policies.checked(
         1,
@@ -537,7 +491,7 @@ pub fn c12_reviews_have_an_eligibility_test() {
         tx,
         w.id,
         by: who,
-        latest: same,
+        latest: world.unchanged,
       ))
       decisions.review(desk, tx, card, verdict)
     })
@@ -554,7 +508,7 @@ pub fn c12_reviews_have_an_eligibility_test() {
 /// A consulted point's answer applies the policy current then, and the entry
 /// records that version.
 pub fn c13_inform_applies_and_records_the_current_version_test() {
-  let db = fresh()
+  let db = world.new().db
   let risk = fact.text("risk")
   let version = fn(n) {
     policies.checked(
@@ -568,8 +522,9 @@ pub fn c13_inform_applies_and_records_the_current_version_test() {
   }
   let point = base_point() |> decisions.answer(risk, from: "risk")
   let first =
-    desk_with(point, version(1)) |> decisions.consulting(fn(_, _) { Ok(Nil) })
-  let second = desk_with(point, version(2))
+    text_desk.over(point, version(1))
+    |> decisions.consulting(fn(_, _) { Ok(Nil) })
+  let second = text_desk.over(point, version(2))
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(first, _, proposal("100")))
   let assert Ok(asked) =
@@ -592,9 +547,9 @@ pub fn c13_inform_applies_and_records_the_current_version_test() {
 /// A failed consult handler, a key another point holds, the tool on the
 /// release, and the reads of a cascade.
 pub fn c14_interface_corrections_test() {
-  let db = fresh()
+  let db = world.new().db
   let failing =
-    desk_with(
+    text_desk.over(
       base_point(),
       policies.checked(
         1,
@@ -608,9 +563,12 @@ pub fn c14_interface_corrections_test() {
     == Error(decisions.ConsultFailed(point: "risk", reason: "the queue is down"))
 
   let a =
-    desk_with(base_point(), policies.checked(1, [], AnyoneHolding("finance")))
+    text_desk.over(
+      base_point(),
+      policies.checked(1, [], AnyoneHolding("finance")),
+    )
   let b =
-    desk_with(
+    text_desk.over(
       decisions.point("probe.other", wire.text()),
       policies.checked(1, [], AnyoneHolding("finance")),
     )
@@ -638,7 +596,7 @@ pub fn c14_interface_corrections_test() {
     == Error(decisions.UnknownOccurrence)
 
   let released =
-    desk_with(
+    text_desk.over(
       base_point(),
       policies.checked(
         1,
@@ -649,7 +607,7 @@ pub fn c14_interface_corrections_test() {
   let assert Ok(done) =
     memory.transaction(db, proposing.recommend(released, _, proposal("1")))
   let assert Ok(last) = list.last(done.entries)
-  let assert entry.Released(tool: "probe_tool", ..) = last.event
+  let assert entry.Released(tool: "pay", ..) = last.event
 
   // A stage that read and then abstained leaves no read on the
   // recommendation; its reads are in the explanation (ADR 0079).
@@ -738,12 +696,13 @@ pub fn c15_documented_behaviour_holds_test() {
       policy.AnyoneHolding("nobody"),
     ))
 
-  let db = fresh()
+  let db = world.new().db
   let point =
     base_point()
     |> decisions.valid_for(duration.hours(1))
     |> decisions.superseded_by("new")
-  let desk = desk_with(point, policies.checked(1, [], AnyoneHolding("finance")))
+  let desk =
+    text_desk.over(point, policies.checked(1, [], AnyoneHolding("finance")))
   let assert Ok(_) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   at(db, 600)
@@ -756,9 +715,9 @@ pub fn c15_documented_behaviour_holds_test() {
     ))
   assert e.status == occurrence.Expired(ending.DeadlinePassed)
 
-  let db = fresh()
+  let db = world.new().db
   let holding =
-    desk_with(
+    text_desk.over(
       base_point()
         |> decisions.with_hold(duration.minutes(5))
         |> decisions.superseded_by("new"),
