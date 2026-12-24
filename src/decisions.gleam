@@ -4099,7 +4099,10 @@ pub type Supersession(output) {
 /// that does not decode cannot be recalled, so its bundle cannot end, and the
 /// event stops for the whole subject until the record is repaired. On
 /// PostgreSQL an operator can take the bundle out of the way with
-/// `decisions_postgres.set_aside`: the event then passes it by.
+/// `decisions_postgres.set_aside`: the event then passes it by. Nothing
+/// undoes that call. It also sets aside the bundle's pending wake-ups, so no
+/// wake-up ends the bundle at its deadline, and it changes none of its
+/// delegates: each keeps its own state and deadline.
 ///
 /// Locks are taken in one order: the subject lock, then the records in the
 /// order `waiting` returns. In a transaction that also expects a key, call
