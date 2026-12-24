@@ -204,6 +204,10 @@ pub fn a_wake_up_scheduled_after_its_end_test() {
   run("a wake-up scheduled again after its end")
 }
 
+pub fn a_version_is_never_given_twice_test() {
+  run("a version is never given twice")
+}
+
 pub fn a_move_and_a_write_meet_test() {
   run("a move and a write to its occurrence meet")
 }
@@ -226,5 +230,5 @@ pub fn a_job_gone_is_left_alone_test() {
 
 /// Every scenario has a test above.
 pub fn every_scenario_is_run_test() {
-  assert list.length(stress.names()) == 39
+  assert list.length(stress.names()) == 40
 }

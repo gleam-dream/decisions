@@ -35,6 +35,7 @@
 //// | queue order | a decision set's queue is the soonest due first, a deadline in the year 2300 before none at all; an occurrence set aside leaves the queue and `waiting`, and neither a later append nor a restart brings it back |
 //// | a job moves once | a wake-up, a notice and a trigger, each received by two workers: of every pair of moves, late or while the first has not committed, one counts, and the job is where that one put it |
 //// | scheduled again | a wake-up scheduled again keeps its version, its failures and its backoff; one scheduled again after it was delivered or cancelled is new work, which no late worker can move |
+//// | one version each | wake-ups written together, removed and added again in one transaction, and again after a restart: no version is given twice |
 //// | move and write | a move, and a cancel, a `schedule`, an `add_wake` or a `set_aside_occurrence` about its occurrence, each waiting for the other: both commit, and the wake-up is where that order puts it; setting a wake-up aside with its occurrence does not deadlock with a verb |
 //// | stored job | `move` writes the store's own job, whatever else the caller handed it |
 //// | backoff | it doubles after each failure, at most 64 times, for `Failed` and `NotYet` alike |
@@ -276,6 +277,7 @@ pub fn scenarios() -> List(Scenario(tx)) {
       "a runtime leaves alone a job that is gone",
       a_job_gone_is_left_alone,
     ),
+    Scenario("a version is never given twice", versions_never_repeat),
   ]
 }
 
@@ -5458,6 +5460,48 @@ fn scheduled_after_its_end_is_another(
       <> string.inspect(next)
       <> " of a late worker left "
       <> string.inspect(now),
+  )
+}
+
+/// A store that takes a version from a clock repeats it within a
+/// millisecond, and one that counts in memory repeats it after a restart. So
+/// many wake-ups are written at once, removed and added again in one
+/// transaction, and once more after a restart.
+fn versions_never_repeat(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let id = unique(target, "version")
+  let at = list.map(numbers(1, 50), fn(n) { seconds_from_now(target, -n) })
+  let again = fn(target: Target(tx), found) {
+    use Nil <- result.try(
+      transaction(target, fn(tx) {
+        use Nil <- result.try(
+          list.try_each(found, fn(job) {
+            target.backlog.move(tx, job, backlog.Remove) |> store_text
+          }),
+        )
+        reschedule(target, tx, id, id, at)
+      }),
+    )
+    received_now(target, id)
+  }
+  use first <- result.try(again(target, []))
+  use second <- result.try(again(target, first))
+  use target <- result.try(target.restart())
+  let third = again(target, second)
+  target.adapter.cleanup()
+  use third <- result.try(third)
+  let versions =
+    list.flatten([first, second, third])
+    |> list.map(fn(found) { found.version })
+  use Nil <- result.try(expect(
+    list.length(versions) == 150,
+    "wake-ups were lost: " <> string.inspect(versions),
+  ))
+  expect(
+    list.unique(versions) == versions,
+    "a version was given twice: " <> string.inspect(versions),
   )
 }
 

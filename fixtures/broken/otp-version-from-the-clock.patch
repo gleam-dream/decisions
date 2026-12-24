@@ -1,0 +1,18 @@
+Rule: A version is never given twice. Here the in-memory store takes it from its clock, in milliseconds.
+Runs: otp
+Fails: a_version_is_never_given_twice_test
+Fails: a version was given twice
+
+diff --git a/integrations/decisions_otp/src/decisions_otp/store.gleam b/integrations/decisions_otp/src/decisions_otp/store.gleam
+index ec025d0..f4c0cdb 100644
+--- a/integrations/decisions_otp/src/decisions_otp/store.gleam
++++ b/integrations/decisions_otp/src/decisions_otp/store.gleam
+@@ -1691,7 +1691,7 @@ fn wake_at_key(key: Key, row: Row) -> Result(Key, Nil) {
+ /// A version no job of this store had or will have. The counter is not
+ /// rolled back and a restart keeps it.
+ fn fresh(store: Store) -> Int {
+-  rows.next(store.tables.counters, "job_version")
++  wire.milliseconds(now(store))
+ }
+ 
+ /// A job as the store holds it: its attempts failed so far and its version.
