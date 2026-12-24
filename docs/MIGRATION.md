@@ -171,8 +171,12 @@ sets the job aside. No value is refused.
   cannot be recalled. On PostgreSQL, `decisions_postgres.set_aside` on its
   bundle lets the event pass. Nothing undoes that call. It also sets aside
   the bundle's pending wake-ups, so no wake-up ends the bundle at its
-  deadline, and it changes none of its delegates. `unreadable` holds only records that could not
-  be read, as `Unreadable` or `UnknownOccurrence`. No type changed.
+  deadline, and it changes none of its delegates. It does not close the
+  bundle: a delegate that is repaired and settles still returns to it, and the
+  bundle can then release an output that the event made outdated. Once the
+  delegate is repaired, reject the bundle before the delegate settles.
+  `unreadable` holds only records that could not be read, as `Unreadable` or
+  `UnknownOccurrence`. No type changed.
 - `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
   each ending it covers: released, rejected, withdrawn and expired. It names
   the one a store cannot reach. Before, any three statuses were enough, so a
