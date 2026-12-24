@@ -120,7 +120,9 @@ set_aside: fn(tx, job, reason) {
   always fails now stops the event for every record about that subject until
   it is repaired. So does a damaged delegate: a record that does not decode
   cannot be recalled. On PostgreSQL, `decisions_postgres.set_aside` on its
-  bundle lets the event pass. `unreadable` holds only records that could not
+  bundle lets the event pass. Nothing undoes that call. It also sets aside
+  the bundle's pending wake-ups, so no wake-up ends the bundle at its
+  deadline, and it changes none of its delegates. `unreadable` holds only records that could not
   be read, as `Unreadable` or `UnknownOccurrence`. No type changed.
 - `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
   each ending it covers: released, rejected, withdrawn and expired. It names
