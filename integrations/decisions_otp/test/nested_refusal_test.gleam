@@ -147,6 +147,17 @@ pub fn a_recall_refused_for_good_is_counted_test() {
   counted(handed_out(desk), desk, "order-1")
 }
 
+/// The bundle recalls at a desk of the wrong point, which knows no such
+/// delegate. The bundle must not end at its deadline without it.
+pub fn a_recall_at_the_wrong_desk_is_counted_test() {
+  let desk =
+    orders("orders", fn(tx, recall) {
+      decisions.recall(orders("elsewhere", fn(_, _) { Ok(Nil) }), tx, recall)
+      |> result.map_error(DeskRefused)
+    })
+  counted(handed_out(desk), desk, "order-1")
+}
+
 /// The delegate returns to a desk of the wrong point, which knows no such
 /// bundle.
 pub fn a_return_refused_for_good_is_counted_test() {

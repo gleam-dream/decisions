@@ -1457,10 +1457,13 @@ pub fn handling(failure: HandlerFailure) -> Handling {
 }
 
 /// What to do after a refusal, without reading its text. Every variant is
-/// named here, so a new one cannot be classified by accident. The answer is
-/// about the record the verb was called on: a refusal about another record
-/// that a handler met reaches the caller as `HandOverFailed`,
-/// `ReturnFailed` or `RecallFailed`.
+/// named here, so a new one cannot be classified by accident. The answer
+/// speaks about the record that refused. When the desk of the other record
+/// refuses a hand-over, a recall or a return, the verb answers
+/// `HandOverFailed`, `RecallFailed` or `ReturnFailed`, so the answer still
+/// speaks about the verb's own record. Only a refusal that says `Redeliver`
+/// comes back as it is. A settlement follower has no such rule: `handling`
+/// classifies the refusal it returns, also when another record refused.
 ///
 /// | Refusal | Handling | Why |
 /// | --- | --- | --- |
@@ -4099,7 +4102,10 @@ pub type Supersession(output) {
 /// that does not decode cannot be recalled, so its bundle cannot end, and the
 /// event stops for the whole subject until the record is repaired. On
 /// PostgreSQL an operator can take the bundle out of the way with
-/// `decisions_postgres.set_aside`: the event then passes it by.
+/// `decisions_postgres.set_aside`: the event then passes it by. Nothing
+/// undoes that call. It also sets aside the bundle's pending wake-ups, so no
+/// wake-up ends the bundle at its deadline, and it changes none of its
+/// delegates: each keeps its own state and deadline.
 ///
 /// Locks are taken in one order: the subject lock, then the records in the
 /// order `waiting` returns. In a transaction that also expects a key, call
@@ -4429,7 +4435,9 @@ fn every_item_rejected(point: Point(o, k), current: Occurrence(o)) -> Bool {
 /// refuse a late return. The bundle desk's `recall` handler calls it. A
 /// delegate occurrence already settled, or never recommended, is left as
 /// it is, and so is any occurrence under that key that is not this
-/// bundle's delegate.
+/// bundle's delegate. A desk of another point than the recall names
+/// (`recall_point`) is refused `RecallFailed`: it cannot tell whether the
+/// delegate still waits.
 pub fn recall(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -5029,6 +5037,14 @@ fn admitted(point: Point(o, k), act: Act(o)) -> Result(Nil, Refusal) {
         HandOverFailed(
           point: hand_over.point,
           reason: "the hand-over was given to the desk of " <> point.name,
+        ),
+      )
+    Recalling(recall:) ->
+      check(
+        point.name == recall.point,
+        RecallFailed(
+          point: recall.point,
+          reason: "the recall was given to the desk of " <> point.name,
         ),
       )
     RecordingRefusal(rollback:) ->
@@ -5751,9 +5767,11 @@ fn handler_refusal(
 ) -> Refusal {
   case failure {
     ApplicationFailed(reason) -> failed(reason)
-    // `take` refused the hand-over itself, and no other record: it is
-    // already this verb's failure, and is not described twice.
-    DeskRefused(HandOverFailed(reason:, ..)) -> failed(reason)
+    // `take` refused the hand-over itself, or `recall` the recall, and no
+    // other record: it is already this verb's failure, and is not described
+    // twice.
+    DeskRefused(HandOverFailed(reason:, ..))
+    | DeskRefused(RecallFailed(reason:, ..)) -> failed(reason)
     DeskRefused(refusal) ->
       case disposition(refusal) {
         Redeliver -> refusal

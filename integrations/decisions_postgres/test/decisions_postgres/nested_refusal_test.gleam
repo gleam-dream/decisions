@@ -167,6 +167,29 @@ pub fn a_recall_refused_for_good_keeps_the_bundles_wake_up_test() {
     == #("awaiting", "expired")
 }
 
+/// The bundle recalls at a desk of the wrong point, which knows no such
+/// delegate. The bundle must not end at its deadline without it.
+pub fn a_recall_at_the_wrong_desk_keeps_the_bundles_wake_up_test() {
+  let #(name, store) = kit.store()
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let names = Names(kit.tag("orders"), kit.tag("review"))
+  let recall_at = fn(point) {
+    fn(tx, recall) {
+      let at = review(env.store, Names(..names, review: point), names.orders)
+      decisions.recall(at, tx, recall) |> result.map_error(DeskRefused)
+    }
+  }
+  let id = handed_out(env, orders(env.store, names, recalled))
+  let desk = orders(later(env), names, _)
+  assert delivered(
+      env,
+      id,
+      desk(recall_at(kit.tag("elsewhere"))),
+      desk(recall_at(names.review)),
+    )
+    == #("awaiting", "expired")
+}
+
 /// The delegate returns to a desk of the wrong point, which knows no such
 /// bundle.
 pub fn a_return_refused_for_good_keeps_the_delegates_wake_up_test() {

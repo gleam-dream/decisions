@@ -2118,7 +2118,7 @@ pub fn a_nested_refusal_is_the_handler_s_failure_test() {
       decisions.UnknownOccurrence,
       decisions.Unreadable("entry recommended at 1"),
       decisions.StoreFailed(store.Conflict("two writers")),
-      decisions.RecallFailed("risk", "closed"),
+      decisions.ReturnFailed("closed"),
     ],
     fn(refusal) {
       assert refused_with(refusal)

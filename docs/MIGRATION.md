@@ -129,6 +129,12 @@ set_aside: fn(tx, job, reason) {
     worker's attempts (20 unless set), where it cost one. Set fewer attempts
     for a point whose tries are dear.
 
+- `decisions.recall` on the desk of another point than the recall names
+  (`decisions.recall_point`) is refused `RecallFailed`. Before, it answered
+  `Ok`, so the bundle ended while its delegate still waited. A `recall`
+  handler that passes every recall to one desk now needs one desk for each
+  delegate point.
+
 - `decisions.happened` answers `Error` when the handler that recalls a
   bundle's items (`handing_over`) or returns a delegate's result
   (`returning`) refuses, as every other verb does. Before, it answered `Ok`
@@ -139,7 +145,9 @@ set_aside: fn(tx, job, reason) {
   always fails now stops the event for every record about that subject until
   it is repaired. So does a damaged delegate: a record that does not decode
   cannot be recalled. On PostgreSQL, `decisions_postgres.set_aside` on its
-  bundle lets the event pass. `unreadable` holds only records that could not
+  bundle lets the event pass. Nothing undoes that call. It also sets aside
+  the bundle's pending wake-ups, so no wake-up ends the bundle at its
+  deadline, and it changes none of its delegates. `unreadable` holds only records that could not
   be read, as `Unreadable` or `UnknownOccurrence`. No type changed.
 - `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
   each ending it covers: released, rejected, withdrawn and expired. It names
