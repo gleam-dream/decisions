@@ -231,6 +231,38 @@ pub fn a_return_to_the_wrong_desk_is_tried_again_test() {
     == [proposing.key_of("order-1/refund/1")]
 }
 
+/// The bundle recalls its item at the desk of another point, which holds no
+/// such delegate. An `Ok` would end the bundle while the delegate still
+/// waits.
+pub fn a_recall_at_the_wrong_desk_is_tried_again_test() {
+  let w = world.new()
+  handed_out(w, "order-1")
+  let keys = ["order-1", "order-1/refund/1"]
+  let before = list.map(keys, stored(w, _))
+  let miswired =
+    orders(
+      Handlers(..wired(), recall: fn(tx, recall) {
+        decisions.recall(orders(wired()), tx, recall)
+        |> result.map_error(DeskRefused)
+      }),
+    )
+  let assert Error(refusal) = happened(w, miswired)
+  assert refusal
+    == decisions.RecallFailed(
+      point: "review",
+      reason: "the recall was given to the desk of orders",
+    )
+  assert decisions.disposition(refusal) == decisions.Backoff
+  assert list.map(keys, stored(w, _)) == before
+
+  let assert Ok(done) = happened(w, orders(wired()))
+  assert list.map(done.expired, fn(known) { known.id })
+    == [proposing.key_of("order-1")]
+  let out = proposing.key_of("order-1/refund/1")
+  assert world.read(w, review(wired()), out).status
+    == occurrence.Expired(ending.Recalled)
+}
+
 /// The event ends the delegate, whose return fails: the bundle would wait
 /// for an item that never comes back.
 pub fn a_return_that_fails_is_the_answer_and_nothing_ends_test() {

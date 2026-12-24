@@ -4432,7 +4432,9 @@ fn every_item_rejected(point: Point(o, k), current: Occurrence(o)) -> Bool {
 /// refuse a late return. The bundle desk's `recall` handler calls it. A
 /// delegate occurrence already settled, or never recommended, is left as
 /// it is, and so is any occurrence under that key that is not this
-/// bundle's delegate.
+/// bundle's delegate. A desk of another point than the recall names
+/// (`recall_point`) is refused `RecallFailed`: it cannot tell whether the
+/// delegate still waits.
 pub fn recall(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -5032,6 +5034,14 @@ fn admitted(point: Point(o, k), act: Act(o)) -> Result(Nil, Refusal) {
         HandOverFailed(
           point: hand_over.point,
           reason: "the hand-over was given to the desk of " <> point.name,
+        ),
+      )
+    Recalling(recall:) ->
+      check(
+        point.name == recall.point,
+        RecallFailed(
+          point: recall.point,
+          reason: "the recall was given to the desk of " <> point.name,
         ),
       )
     RecordingRefusal(rollback:) ->
@@ -5754,9 +5764,11 @@ fn handler_refusal(
 ) -> Refusal {
   case failure {
     ApplicationFailed(reason) -> failed(reason)
-    // `take` refused the hand-over itself, and no other record: it is
-    // already this verb's failure, and is not described twice.
-    DeskRefused(HandOverFailed(reason:, ..)) -> failed(reason)
+    // `take` refused the hand-over itself, or `recall` the recall, and no
+    // other record: it is already this verb's failure, and is not described
+    // twice.
+    DeskRefused(HandOverFailed(reason:, ..))
+    | DeskRefused(RecallFailed(reason:, ..)) -> failed(reason)
     DeskRefused(refusal) ->
       case disposition(refusal) {
         Redeliver -> refusal

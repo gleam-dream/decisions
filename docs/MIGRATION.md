@@ -129,6 +129,12 @@ set_aside: fn(tx, job, reason) {
     worker's attempts (20 unless set), where it cost one. Set fewer attempts
     for a point whose tries are dear.
 
+- `decisions.recall` on the desk of another point than the recall names
+  (`decisions.recall_point`) is refused `RecallFailed`. Before, it answered
+  `Ok`, so the bundle ended while its delegate still waited. A `recall`
+  handler that passes every recall to one desk now needs one desk for each
+  delegate point.
+
 - `decisions.happened` answers `Error` when the handler that recalls a
   bundle's items (`handing_over`) or returns a delegate's result
   (`returning`) refuses, as every other verb does. Before, it answered `Ok`
