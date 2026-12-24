@@ -279,7 +279,7 @@ pub fn an_application_failure_is_counted_then_set_aside_test() {
   let assert True =
     kit.eventually(5000, fn() {
       case kit.jobs(env, "decisions.settlement") {
-        [#("discarded", _)] -> True
+        [#("business_failed", _)] -> True
         _ -> False
       }
     })
@@ -544,7 +544,7 @@ pub fn a_wake_up_that_cannot_consult_is_counted_and_set_aside_test() {
   let assert True =
     kit.eventually(5000, fn() {
       case kit.jobs(env, "decisions.wake") {
-        [#("discarded", _)] -> True
+        [#("business_failed", _)] -> True
         _ -> False
       }
     })

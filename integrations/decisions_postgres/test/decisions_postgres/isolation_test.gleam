@@ -89,7 +89,7 @@ pub fn a_delivery_not_read_committed_is_counted_test() {
     )
   let assert True =
     kit.eventually(10_000, fn() {
-      kit.jobs(env, "decisions.wake") == [#("discarded", 2)]
+      kit.jobs(env, "decisions.wake") == [#("business_failed", 2)]
     })
   let reason =
     kit.scalar(

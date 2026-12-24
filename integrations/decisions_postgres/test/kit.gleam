@@ -345,13 +345,15 @@ fn start_in(
 }
 
 /// The jobs of a worker in this runtime's Grind schema, as
-/// `#(state, delivery_count)`, oldest first.
+/// `#(state, delivery_count)`, oldest first, without the jobs that report a
+/// row set aside.
 pub fn jobs(env: Env, worker_id: String) -> List(#(String, Int)) {
   let assert Ok(returned) =
     pog.query(
       "SELECT state, delivery_count FROM \""
       <> env.schema
-      <> "\".grind_jobs WHERE worker_id = $1 ORDER BY id",
+      <> "\".grind_jobs WHERE worker_id = $1
+           AND input->'set_aside' IS NULL ORDER BY id",
     )
     |> pog.parameter(pog.text(worker_id))
     |> pog.returning({
@@ -394,10 +396,22 @@ pub fn settle_due(env: Env) -> Nil {
   Nil
 }
 
-/// The counted attempts of a worker's one job.
+/// Make every refused ending due again now. Grind waits a lease before it
+/// tries one again, twice as long each time, and no test waits for that.
+pub fn retry_endings(env: Env) -> Nil {
+  let assert Ok(_) =
+    pog.query("UPDATE \"" <> env.schema <> "\".grind_jobs
+       SET settle_at = clock_timestamp()
+       WHERE state = 'executing' AND attempt_owner IS NULL
+         AND settle_at > clock_timestamp()")
+    |> pog.execute(env.db)
+  Nil
+}
+
+/// The counted attempts of a worker's one job, as `jobs` lists them.
 pub fn attempts_of(env: Env, worker_id: String) -> Int {
   scalar(env.db, "SELECT attempt_count FROM \"" <> env.schema <> "\".grind_jobs
-     WHERE worker_id = $1", [pog.text(worker_id)], decode.int)
+     WHERE worker_id = $1 AND input->'set_aside' IS NULL", [pog.text(worker_id)], decode.int)
 }
 
 /// Every `set_aside` event about `point`, sent to the returned subject
@@ -775,6 +789,7 @@ pub fn finished_jobs(env: Env, worker_id: String) -> List(#(String, Int)) {
   }
   let assert True =
     eventually(10_000, fn() {
+      retry_endings(env)
       list.all(jobs(env, worker_id), fn(job) { finished(job.0) })
     })
   jobs(env, worker_id)

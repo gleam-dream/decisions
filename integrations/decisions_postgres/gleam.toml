@@ -15,7 +15,7 @@ gleam_otp = ">= 1.0.0 and < 2.0.0"
 gleam_json = ">= 3.1.0 and < 4.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
 json_blueprint = ">= 4.0.0 and < 5.0.0"
-grind = ">= 0.3.0 and < 0.5.0"
+grind = { git = "https://github.com/gleam-dream/grind.git", ref = "1096c2a2dd5532d2761f0e129822d9358f8bfd9c" }
 sinal = ">= 0.2.0 and < 0.4.0"
 # Pinned tight, not the usual `>= x.y.0 and < (x+1).0.0`: an application
 # shares one pog/pgo pool between itself, Grind and this package, and Grind
