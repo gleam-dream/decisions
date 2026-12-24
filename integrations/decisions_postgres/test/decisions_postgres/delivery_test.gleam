@@ -395,7 +395,7 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
   assert !list.any(page, fn(card) { card.occurrence == kit.key_of(bad) })
   let assert Ok(set_aside) = queue.set_aside(env.pool, limit: 100)
   assert list.any(set_aside, fn(record) { record.occurrence == kit.key_of(bad) })
-  let assert Error(decisions_postgres.Refused(decisions.Unreadable(_))) =
+  let assert Error(decisions.Unreadable(_)) =
     kit.tx(env, decisions.read(poisoned_desk, _, occurrence: kit.key_of(bad)))
   kit.check(env, [desk])
 }

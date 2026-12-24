@@ -110,7 +110,7 @@ fn append_head(env: kit.Env, id: String, head: store.Head) -> String {
     )
   {
     Ok(Nil) -> "accepted"
-    Error(decisions_postgres.OwnFailed(store.Conflict(reason))) ->
+    Error(store.Conflict(reason)) ->
       case string.split(reason, ":") {
         ["constraint " <> constraint, ..] -> constraint
         _ -> reason
@@ -195,11 +195,7 @@ pub fn the_port_refuses_a_head_that_breaks_the_record_test() {
         Stored(1, at, "expected", "{}"),
       ]),
     )
-    == Error(
-      decisions_postgres.OwnFailed(store.Conflict(
-        "the record's first entry holds no trigger",
-      )),
-    )
+    == Error(store.Conflict("the record's first entry holds no trigger"))
   assert decisions_postgres.head(env.pool, kit.key_of(untriggered)) == Ok(None)
   let valid = kit.tag("valid")
   assert append_head(env, valid, pending) == "accepted"
