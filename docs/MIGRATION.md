@@ -189,10 +189,8 @@ sets the job aside. No value is refused.
   bundle lets the event pass. Nothing undoes that call. It also sets aside
   the bundle's pending wake-ups, so no wake-up ends the bundle at its
   deadline, and it changes none of its delegates. It does not close the
-  bundle: when the last delegate returns by the bundle's deadline, the policy
-  is asked again and can release an output that the event made outdated. The
-  documentation of `happened` says how to prevent that, and how to end the
-  bundle after its deadline.
+  bundle: a repaired delegate can still return to it, and the policy can then
+  release an output that the event made outdated.
   `unreadable` holds only records that could not be read, as `Unreadable` or
   `UnknownOccurrence`. No type changed.
 - `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
