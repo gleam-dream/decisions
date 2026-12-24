@@ -37,7 +37,7 @@ pub fn a_corrected_invoice_is_issued_once_and_settled_by_reading_back_test() {
 
   // Felipe corrects the service code. The release happens in the verdict's
   // transaction, and the executor applies the tax context's command once.
-  let assert Ok(released) =
+  let assert Ok(decisions.Taken(released)) =
     world.in_tx(w, world.open_and_decide(
       invoice.desk(),
       _,
@@ -90,9 +90,10 @@ pub fn a_refusal_in_the_verdicts_transaction_rolls_both_back_and_is_recorded_tes
     world.in_tx(w, world.open(invoice.desk(), _, recommended.id, world.felipe))
   let ticket = decisions.ticket(card)
 
-  // Second request: the tax context refuses. Felipe sees why, and the
-  // verdict and the release roll back together.
-  let refused =
+  // Second request: the tax context refuses. Felipe sees why. Nothing is
+  // released, and his verdict is on the record. It changes no status: the
+  // occurrence still waits.
+  let assert Ok(decisions.TurnedDown(refusal:, occurrence: kept)) =
     world.in_tx(w, fn(tx) {
       use card <- result.try(decisions.resume(
         invoice.desk(),
@@ -102,18 +103,11 @@ pub fn a_refusal_in_the_verdicts_transaction_rolls_both_back_and_is_recorded_tes
       ))
       decisions.decide(invoice.desk(), tx, card, corrected())
     })
-  let assert Error(decisions.ToolRefused(reason:, rollback:)) = refused
-  assert reason == "the taker's tax id is held by another party"
-  let still = world.read(w, invoice.desk(), recommended.id)
-  let assert occurrence.Awaiting(_) = still.status
-  assert occurrence.verdict(still) == None
-  assert occurrence.refusals(still) == []
+  assert refusal
+    == decisions.ToolRefused("the taker's tax id is held by another party")
+  assert world.read(w, invoice.desk(), recommended.id).entries == kept.entries
+  assert occurrence.verdict(kept) == None
   assert world.all(w.db, "effects") == []
-
-  // In a transaction of its own, the refusal is kept on the record. It
-  // changes no status: the occurrence still waits.
-  let assert Ok(kept) =
-    world.in_tx(w, decisions.record_refusal(invoice.desk(), _, rollback))
   let assert [
     #("felipe", Correct(..), "the taker's tax id is held by another party"),
   ] = occurrence.refusals(kept)

@@ -89,7 +89,7 @@ pub fn a_verdict_ends_the_showing_test() {
   let w = world.new()
   let drafted = reply.draft(w, "m4", "run-4", context("m4"))
   let assert Ok(card) = open(w, drafted.id, world.felipe)
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     world.in_tx(w, decisions.decide(reply.desk(), _, card, Approve))
   assert showing(w, drafted.id, world.felipe) == None
   assert open(w, drafted.id, world.felipe)

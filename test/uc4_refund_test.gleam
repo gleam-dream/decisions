@@ -53,7 +53,7 @@ pub fn a_small_refund_proceeds_and_a_large_one_needs_someone_else_test() {
     == Error(decisions.NotEligible)
   assert refund.refunds(w) == ["fee-small:8000"]
 
-  let assert Ok(approved) =
+  let assert Ok(decisions.Taken(approved)) =
     world.in_tx(w, world.open_and_decide(desk, _, large.id, world.caio, Approve))
   let assert occurrence.Released(..) = approved.status
   assert refund.refunds(w) == ["fee-small:8000", "fee-large:90000"]

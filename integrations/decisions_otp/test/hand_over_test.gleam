@@ -148,7 +148,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
   let waiting = read(s, orders(), "order-1")
   assert waiting.status == occurrence.WaitingForReturns
   assert occurrence.outstanding(waiting) == [#("invoice", "invoice-review")]
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     store.transaction(s, fn(tx) {
       use card <- result.try(
         decisions.open(

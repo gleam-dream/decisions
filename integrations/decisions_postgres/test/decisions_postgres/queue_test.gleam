@@ -92,7 +92,7 @@ pub fn a_page_orders_by_due_time_and_leaves_out_what_is_not_mine_test() {
         |> kit.asked_by(caio.subject),
     ))
   // Bia gives the first of two approvals.
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     kit.tx(env, kit.open_and_decide(
       four_desk,
       _,
@@ -177,7 +177,7 @@ pub fn counts_subjects_reviews_and_positions_test() {
       made.id
     })
   let assert [one, ..] = made
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     kit.tx(env, kit.open_and_decide(
       waiting_desk,
       _,
@@ -290,7 +290,7 @@ pub fn point_pages_reviews_and_exports_test() {
   let since = kit.now(env)
   let decided =
     list.map(list.take(mine, 3), fn(id) {
-      let assert Ok(_) =
+      let assert Ok(decisions.Taken(_)) =
         kit.tx(env, kit.open_and_decide(
           one_desk,
           _,

@@ -359,7 +359,7 @@ pub fn a_poisoned_occurrence_is_set_aside_and_blocks_nothing_test() {
   assert list.any(page, fn(card) { card.occurrence == kit.key_of(bad) })
   // The first good one is decided; the other two expire at their deadline.
   let assert [first, ..] = good
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     kit.tx(env, kit.open_and_decide(
       desk,
       _,

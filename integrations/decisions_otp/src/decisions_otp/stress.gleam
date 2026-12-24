@@ -781,7 +781,7 @@ pub fn open_and_decide(
   id: String,
   validator: vocabulary.Validator,
   verdict: vocabulary.Verdict(String),
-) -> Result(occurrence.Occurrence(String), Refusal) {
+) -> Result(decisions.Decided(String), Refusal) {
   use card <- result.try(
     decisions.open(
       desk,
@@ -1023,7 +1023,8 @@ fn a2(target: Target(tx), load: Load) -> Result(Nil, String) {
       list.shuffle(keys)
       |> list.try_fold(0, fn(done, key) {
         case within(target, open_and_decide(desk, _, key, validator, Approve)) {
-          Ok(_) -> Ok(done + 1)
+          Ok(decisions.Taken(_)) -> Ok(done + 1)
+          Ok(decisions.TurnedDown(..)) -> Error("a verdict was turned down")
           Error(Refused(decisions.AlreadyDecided(_)))
           | Error(Refused(decisions.NotAwaiting)) -> Ok(done)
           Error(other) -> Error(said(other))
@@ -2677,14 +2678,16 @@ fn b2(target: Target(tx), _load: Load) -> Result(Nil, String) {
     status == "awaiting",
     "the occurrence is " <> status,
   ))
-  use released <- result.try(
-    within(target, open_and_decide(sound, _, key, bia, Approve))
-    |> result.map_error(said),
+  use Nil <- result.try(
+    case within(target, open_and_decide(sound, _, key, bia, Approve)) {
+      Ok(decisions.Taken(occurrence.Occurrence(
+        status: occurrence.Released(..),
+        ..,
+      ))) -> Ok(Nil)
+      Ok(other) -> Error("the second verdict ended " <> string.inspect(other))
+      Error(failure) -> Error(said(failure))
+    },
   )
-  use Nil <- result.try(case released.status {
-    occurrence.Released(..) -> Ok(Nil)
-    other -> Error("the second verdict ended " <> occurrence.status_name(other))
-  })
   use rows <- result.try(effects(target, sound))
   use Nil <- result.try(expect(
     list.length(rows) == 1,

@@ -131,7 +131,7 @@ pub fn run() -> List(#(String, ReadTally)) {
   let assert Ok(Nil) = attempt(store, "fee-a", True)
   let assert Ok(Nil) = attempt(store, "fee-b", True)
   let decide = fn(fee: String, verdict) {
-    let assert Ok(decided) =
+    let assert Ok(decisions.Taken(decided)) =
       memory.transaction(store, fn(tx) {
         use card <- result.try(
           decisions.open(

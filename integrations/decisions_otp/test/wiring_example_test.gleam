@@ -47,7 +47,7 @@ pub fn the_wiring_example_follows_a_refund_test() {
         ),
       ),
     ))
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     store.transaction(s, lab.open_and_decide(
       desk,
       _,

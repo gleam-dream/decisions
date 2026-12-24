@@ -170,7 +170,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
         ),
       ),
     ))
-  let assert Ok(judged) =
+  let assert Ok(decisions.Taken(judged)) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(
         decisions.open(

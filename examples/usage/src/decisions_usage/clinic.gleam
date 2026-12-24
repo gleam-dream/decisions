@@ -7,7 +7,7 @@ import decisions.{type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
 import decisions/policy.{type Policy}
-import decisions/vocabulary.{ApproveRejectOrCorrect, Subject, Validator}
+import decisions/vocabulary.{ApproveRejectOrCorrect, Refuse, Subject, Validator}
 import decisions/wire
 import gleam/int
 import json/blueprint/codec
@@ -49,8 +49,13 @@ pub fn refund_fee() -> Gated(Refund, Tx) {
     guard: fn(_tx, _subject) { Ok([]) },
     execute: fn(tx, released) {
       let refund: Refund = decisions.output(released)
-      memory.put(tx, "refunded:" <> refund.fee, int.to_string(refund.cents))
-      Ok(Nil)
+      case memory.get(tx, "refunded:" <> refund.fee) {
+        Ok(_) -> Error(Refuse("this fee was refunded already"))
+        Error(Nil) -> {
+          memory.put(tx, "refunded:" <> refund.fee, int.to_string(refund.cents))
+          Ok(Nil)
+        }
+      }
     },
   )
 }

@@ -42,16 +42,19 @@ pub fn approve(
   id: decisions.Key,
   by validator: Validator,
 ) -> String {
-  memory.transaction(store, fn(tx) {
+  let answer = {
+    use tx <- memory.transaction(store)
     use card <- result.try(
       decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
         ref.revision
       }),
     )
     decisions.decide(desk(), tx, card, Approve)
-  })
-  |> result.map(fn(known) { occurrence.status_name(known.status) })
-  |> result.unwrap("refused")
+  }
+  case answer {
+    Ok(decisions.Taken(known)) -> occurrence.status_name(known.status)
+    Ok(decisions.TurnedDown(..)) | Error(_) -> "refused"
+  }
 }
 
 // snips-end: either-several

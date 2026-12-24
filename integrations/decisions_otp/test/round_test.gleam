@@ -136,7 +136,7 @@ pub fn occurrences_are_read_in_pages_test() {
   store.advance(s, duration.seconds(1))
   let midway = store.now(s)
   store.advance(s, duration.seconds(1))
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     store.transaction(s, lab.open_and_decide(
       asked,
       _,

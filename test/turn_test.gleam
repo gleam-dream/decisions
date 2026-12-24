@@ -728,7 +728,7 @@ pub fn the_desk_and_the_turn_keep_the_same_record_for_a_verdict_and_a_hold_test(
       latest: world.unchanged,
     ))
   memory.set_clock(db, at(duration.minutes(2)))
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     memory.transaction(db, decisions.decide(desk, _, card, correction))
   memory.set_clock(db, at(duration.minutes(3)))
   let assert Ok(decisions.Woken(_)) =

@@ -13,7 +13,7 @@ import decisions/page
 import decisions/store
 import decisions/vocabulary.{Approve}
 import decisions/wire
-import decisions_postgres.{Refused}
+import decisions_postgres
 import decisions_postgres/queue
 import decisions_postgres/telemetry
 import gleam/dynamic/decode
@@ -37,37 +37,110 @@ fn writes_then_refuses(
   Error(vocabulary.Refuse("the registry refuses"))
 }
 
-/// The verdict's transaction rolls back with the tool's write, and a
-/// second transaction keeps the refused verdict on the record.
-pub fn a_tool_that_writes_then_refuses_a_verdict_leaves_nothing_test() {
+/// One transaction holds the application's own row, the card and the
+/// verdict. The tool writes a row, one of its statements fails, and it
+/// refuses. The commit keeps the application's row, the showing and the
+/// refused verdict; only the tool's row is undone.
+pub fn a_refused_verdict_commits_with_the_hosts_earlier_rows_test() {
   let #(name, store) = kit.store()
-  let spec = kit.Spec(..kit.spec("refuses"), execute: writes_then_refuses)
+  let spec =
+    kit.Spec(..kit.spec("refuses"), execute: fn(tx, released) {
+      use Nil <- result.try(kit.record_effect(tx, released))
+      let assert Error(_) =
+        pog.query("SELECT 1 / 0")
+        |> pog.execute(decisions_postgres.connection(tx))
+      Error(vocabulary.Refuse("the registry refuses"))
+    })
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
-  let bia = kit.finance("bia")
   let assert Ok(waiting) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  // The card is opened in one request and decided in another.
-  let assert Ok(ticket) =
+  let id = decisions.key_to_string(waiting.id)
+  let assert Ok(#(ticket, decisions.TurnedDown(refusal:, occurrence: told))) =
     kit.tx(env, fn(tx) {
-      decisions.open(desk, tx, occurrence: waiting.id, by: bia, latest: fn(ref) {
-        ref.revision
-      })
-      |> result.map(decisions.ticket)
+      let assert Ok(Nil) = kit.record_followed(tx, spec.name, waiting.id)
+      use card <- result.try(open_by_bia(desk, tx, waiting.id))
+      decisions.decide(desk, tx, decisions.through(card, "desk"), Approve)
+      |> result.map(fn(answer) { #(decisions.ticket(card), answer) })
     })
-  let assert Error(Refused(decisions.ToolRefused(..))) =
-    decisions_postgres.decide(
-      env.pool,
-      desk,
-      decisions.resume(desk, _, ticket, by: bia),
-      Approve,
-    )
-  assert kit.effects_of(env.db, decisions.key_to_string(waiting.id)) == 0
+  assert refusal == decisions.ToolRefused("the registry refuses")
+  assert kit.effects(env.db, spec.name) == 0
+  assert kit.effects(env.db, "follow:" <> spec.name) == 1
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: waiting.id))
+  assert known.entries == told.entries
   let assert occurrence.Awaiting(_) = known.status
   let assert Ok(last) = list.last(known.entries)
-  assert entry.kind(last.event) == "verdict_refused"
+  let assert entry.VerdictRefused(
+    by: "bia",
+    verdict: Approve,
+    seen:,
+    reason: "the registry refuses",
+    denied_by: None,
+    surface: Some(_),
+  ) = last.event
+  assert seen == ticket.seen
+  // Sent again from the ticket in a later request: nothing is appended.
+  let assert Ok(decisions.TurnedDown(occurrence: again, ..)) =
+    kit.tx(env, fn(tx) {
+      use card <- result.try(decisions.resume(
+        desk,
+        tx,
+        ticket,
+        by: kit.finance("bia"),
+      ))
+      decisions.decide(desk, tx, card, Approve)
+    })
+  assert again.entries == known.entries
+  assert kit.effects_of(env.db, id) == 1
+  kit.check(env, [desk])
+}
+
+fn open_by_bia(desk, tx, id) {
+  decisions.open(
+    desk,
+    tx,
+    occurrence: id,
+    by: kit.finance("bia"),
+    latest: fn(ref) { ref.revision },
+  )
+}
+
+/// Undoing the tool's rows does not give the record's lock back: a second
+/// verdict waits until the first transaction commits its refusal, and finds
+/// it on the record.
+pub fn no_verdict_comes_between_a_refusal_and_its_record_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.spec("between")
+  let refusing = kit.desk(store, kit.Spec(..spec, execute: writes_then_refuses))
+  let desk = kit.desk(store, spec)
+  use env <- kit.run(name, store, kit.options(), [], [])
+  let assert Ok(waiting) =
+    kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  let second = process.new_subject()
+  let assert Ok(decisions.TurnedDown(..)) =
+    kit.tx(env, fn(tx) {
+      use card <- result.try(open_by_bia(refusing, tx, waiting.id))
+      use answer <- result.map(decisions.decide(refusing, tx, card, Approve))
+      process.spawn(fn() {
+        process.send(
+          second,
+          kit.tx(env, kit.open_and_decide(
+            desk,
+            _,
+            decisions.key_to_string(waiting.id),
+            kit.finance("caio"),
+            Approve,
+          )),
+        )
+      })
+      kit.await_blocked(env)
+      answer
+    })
+  let assert Ok(Ok(decisions.Taken(released))) = process.receive(second, 5000)
+  assert list.map(released.entries, fn(e) { entry.kind(e.event) })
+    |> list.drop(3)
+    == ["opened", "verdict_refused", "opened", "decided", "released"]
   kit.check(env, [desk])
 }
 
@@ -429,7 +502,7 @@ pub fn a_verb_that_waited_for_the_lock_is_stamped_after_it_test() {
   let begun =
     kit.scalar(env.db, "SELECT decisions_ms(clock_timestamp())", [], decode.int)
   // This transaction starts now, then waits about 300 ms for the lock.
-  let assert Ok(decided) =
+  let assert Ok(decisions.Taken(decided)) =
     kit.tx(env, kit.open_and_decide(
       desk,
       _,

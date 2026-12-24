@@ -104,8 +104,8 @@ pub type Outcome {
   Consult(point: String)
   /// Reject without a person, and let no person pass it: a first answer
   /// rejects the occurrence by the policy, and a verdict that would leave
-  /// an output the policy denies is refused `decisions.PolicyDenies`. Only
-  /// a new policy version lifts it. Stored as `"deny"` with the reason's
+  /// an output the policy denies is turned down (`decisions.PolicyDenies`).
+  /// Only a new policy version lifts it. Stored as `"deny"` with the reason's
   /// category and note.
   Deny(reason: Reason)
 }

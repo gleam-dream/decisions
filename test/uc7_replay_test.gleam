@@ -56,7 +56,7 @@ pub fn a_candidate_is_scored_on_the_record_before_it_is_published_test() {
       True -> Correct("payroll", Reason("wrong_fact", None))
       False -> Approve
     }
-    let assert Ok(_) =
+    let assert Ok(decisions.Taken(_)) =
       world.in_tx(w, world.open_and_decide(desk, _, o.id, world.felipe, verdict))
   })
   // And four assessments, three weeks later.

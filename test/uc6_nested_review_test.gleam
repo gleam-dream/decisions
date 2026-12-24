@@ -178,7 +178,7 @@ pub fn a_rejecting_review_sends_it_to_a_person_test() {
   assert asked.status == occurrence.Awaiting(AnyoneHolding("finance"))
   assert refund.refunds(w) == []
 
-  let assert Ok(approved) =
+  let assert Ok(decisions.Taken(approved)) =
     world.in_tx(w, world.open_and_decide(
       outer(),
       _,

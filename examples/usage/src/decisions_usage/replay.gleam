@@ -94,7 +94,7 @@ pub fn run() -> #(Replay, Replay) {
         Error(model.failure(model.NotRecorded(name, argument)))
       })
     let assert Ok(recommendation) = model.run(whole_fee("1"), context, sources)
-    let assert Ok(decided) =
+    let assert Ok(decisions.Taken(decided)) =
       memory.transaction(store, fn(tx: Tx) {
         use key <- result.try(decisions.new_key(first_point.desk(), tx))
         use waiting <- result.try(

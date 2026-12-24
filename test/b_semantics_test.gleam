@@ -61,13 +61,13 @@ pub fn a_verdict_sent_again_stands_and_another_is_told_who_decided_test() {
       decisions.decide(desk, tx, card, Approve)
     })
   }
-  let assert Ok(released) = send()
+  let assert Ok(decisions.Taken(released)) = send()
   let assert occurrence.Released(..) = released.status
   let entries = memory.entries(w.db, waiting.id)
 
   // The reply was lost. Bia sends the same verdict on the same card: it
   // stood, and nothing was appended.
-  let assert Ok(again) = send()
+  let assert Ok(decisions.Taken(again)) = send()
   let assert occurrence.Released(..) = again.status
   assert payout.payouts(w) == ["clinica-x:50000"]
   assert memory.entries(w.db, waiting.id) == entries

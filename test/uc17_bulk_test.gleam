@@ -65,7 +65,9 @@ fn waiting(w: World) -> List(String) {
   list.map(ids, decisions.key_to_string)
 }
 
-pub fn in_one_transaction_a_bulk_verdict_is_all_or_nothing_test() {
+/// A host that wants all the verdicts or none makes `TurnedDown` an error of
+/// its transaction. The refusal then rolls back with the other verdicts.
+pub fn in_one_transaction_a_host_makes_a_bulk_verdict_all_or_nothing_test() {
   let w = world.new()
   let ids = waiting(w)
   world.commit(w.db, memory.put(_, "closed:clinica-y", "yes"))
@@ -73,17 +75,23 @@ pub fn in_one_transaction_a_bulk_verdict_is_all_or_nothing_test() {
   let all_at_once =
     world.in_tx(w, fn(tx) {
       list.try_map(ids, fn(id) {
-        world.open_and_decide(
-          desk(),
-          tx,
-          proposing.key_of(id),
-          world.caio,
-          Approve,
-        )
+        case
+          world.open_and_decide(
+            desk(),
+            tx,
+            proposing.key_of(id),
+            world.caio,
+            Approve,
+          )
+        {
+          Ok(decisions.Taken(..)) -> Ok(Nil)
+          Ok(decisions.TurnedDown(refusal:, ..)) -> Error(refusal)
+          Error(refusal) -> panic as decisions.describe(refusal)
+        }
       })
     })
-  assert result.map_error(all_at_once, decisions.describe)
-    == Error("the books of clinica-y are closed")
+  assert all_at_once
+    == Error(decisions.ToolRefused("the books of clinica-y are closed"))
   // Nothing was decided and nothing was stored. Every record is whole.
   assert classify.classes(w) == []
   assert list.length(memory.queue(w.db, "finance")) == 200
@@ -104,10 +112,14 @@ pub fn one_transaction_each_decides_199_and_refuses_one_test() {
         Approve,
       ))
     })
-  let #(decided, refused) = result.partition(outcomes)
-  assert list.length(decided) == 199
-  assert list.map(refused, decisions.describe)
-    == ["the books of clinica-y are closed"]
+  let refused =
+    list.filter_map(outcomes, fn(outcome) {
+      case outcome {
+        Ok(decisions.TurnedDown(refusal:, ..)) -> Ok(refusal)
+        _ -> Error(Nil)
+      }
+    })
+  assert refused == [decisions.ToolRefused("the books of clinica-y are closed")]
   assert list.length(classify.classes(w)) == 199
   // The one that was refused still waits, with no verdict on it.
   let assert [left] = memory.queue(w.db, "finance")

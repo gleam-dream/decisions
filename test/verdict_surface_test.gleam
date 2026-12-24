@@ -111,7 +111,7 @@ pub fn a_verdict_records_its_surface_test() {
   let db = world.new().db
   let d = desk(ok_tool, asking())
   let w = propose(db, d, "a")
-  let assert Ok(decided) =
+  let assert Ok(decisions.Taken(decided)) =
     give(db, d, w.id, Some(agent), Approve, decisions.decide)
   let assert Ok(entry) =
     list.find(decided.entries, fn(e) {
@@ -163,7 +163,7 @@ pub fn a_card_has_no_surface_until_told_test() {
   assert name(decisions.surface(expanded)) == Some(agent)
   let retold = decisions.through(expanded, "desk")
   assert name(decisions.surface(retold)) == Some("desk")
-  let assert Ok(decided) =
+  let assert Ok(decisions.Taken(decided)) =
     memory.transaction(db, decisions.decide(d, _, retold, Approve))
   let assert entry.Decided(surface:, ..) = last_decided(decided).event
   assert name(surface) == Some("desk")
@@ -182,7 +182,7 @@ pub fn an_empty_surface_is_no_surface_test() {
       card |> decisions.through(agent) |> decisions.through(""),
     )
     == None
-  let assert Ok(decided) =
+  let assert Ok(decisions.Taken(decided)) =
     give(db, d, w.id, Some(""), Approve, decisions.decide)
   let assert entry.Decided(surface: None, ..) = last_decided(decided).event
   assert !string.contains(stored_text(last_decided(decided)), "surface")
@@ -202,7 +202,7 @@ pub fn a_long_surface_is_cut_test() {
   let db = world.new().db
   let d = desk(ok_tool, asking())
   let w = propose(db, d, "a")
-  let assert Ok(decided) =
+  let assert Ok(decisions.Taken(decided)) =
     give(db, d, w.id, Some(string.repeat("x", 5000)), Approve, decisions.decide)
   let assert entry.Decided(surface:, ..) = last_decided(decided).event
   assert name(surface) == Some(string.repeat("x", 255))
@@ -221,7 +221,7 @@ pub fn a_surface_cut_to_nothing_is_no_surface_test() {
   let w = propose(db, d, "a")
   let assert Ok(card) = memory.transaction(db, world.open(d, _, w.id, bia))
   assert name(decisions.surface(decisions.through(card, long))) == None
-  let assert Ok(decided) =
+  let assert Ok(decisions.Taken(decided)) =
     give(db, d, w.id, Some(long), Approve, decisions.decide)
   assert !string.contains(stored_text(last_decided(decided)), "surface")
 }
@@ -253,7 +253,8 @@ pub fn a_verdict_without_a_surface_is_stored_as_before_test() {
   let db = world.new().db
   let d = desk(ok_tool, asking())
   let w = propose(db, d, "a")
-  let assert Ok(decided) = give(db, d, w.id, None, Approve, decisions.decide)
+  let assert Ok(decisions.Taken(decided)) =
+    give(db, d, w.id, None, Approve, decisions.decide)
   let assert entry.Decided(surface: None, ..) = last_decided(decided).event
   assert stored_text(last_decided(decided))
     == "{\"by\":\"bia\",\"verdict\":{\"t\":\"approve\"},\"seen\":4,\"holds\":[\"finance\"]}"
@@ -329,10 +330,8 @@ pub fn a_refused_verdict_keeps_its_surface_test() {
   let db = world.new().db
   let refusing = desk(fn(_, _) { Error(vocabulary.Refuse("closed")) }, asking())
   let w = propose(db, refusing, "a")
-  let assert Error(decisions.ToolRefused(rollback:, ..)) =
+  let assert Ok(decisions.TurnedDown(occurrence: recorded, ..)) =
     give(db, refusing, w.id, Some(agent), Approve, decisions.decide)
-  let assert Ok(recorded) =
-    memory.transaction(db, decisions.record_refusal(refusing, _, rollback))
   let assert entry.VerdictRefused(surface:, ..) = last(recorded).event
   assert name(surface) == Some(agent)
 }
@@ -345,14 +344,14 @@ pub fn a_verdict_sent_again_through_another_surface_keeps_the_first_test() {
   let d = desk(ok_tool, asking())
   let w = propose(db, d, "a")
   let assert Ok(card) = memory.transaction(db, world.open(d, _, w.id, bia))
-  let assert Ok(decided) =
+  let assert Ok(decisions.Taken(decided)) =
     memory.transaction(db, decisions.decide(
       d,
       _,
       decisions.through(card, agent),
       Approve,
     ))
-  let assert Ok(again) =
+  let assert Ok(decisions.Taken(again)) =
     memory.transaction(db, fn(tx) {
       use card <- result.try(decisions.resume(
         d,
@@ -413,10 +412,10 @@ pub fn the_export_carries_the_surface_test() {
     document
   }
   let through_agent = propose(db, d, "a")
-  let assert Ok(through_agent) =
+  let assert Ok(decisions.Taken(through_agent)) =
     give(db, d, through_agent.id, Some(agent), Approve, decisions.decide)
   let at_desk = propose(db, d, "b")
-  let assert Ok(at_desk) =
+  let assert Ok(decisions.Taken(at_desk)) =
     give(db, d, at_desk.id, None, Approve, decisions.decide)
   assert string.contains(
     export(through_agent),

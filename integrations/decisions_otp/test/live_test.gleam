@@ -66,7 +66,7 @@ pub fn the_other_validator_is_told_when_the_card_is_decided_test() {
     })
   })
   let assert Ok("open") = process.receive(report, 1000)
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     store.transaction(s, lab.open_and_decide(
       desk,
       _,
@@ -132,7 +132,7 @@ pub fn a_queue_subscriber_is_told_when_a_card_enters_and_leaves_test() {
   refund(s, "refund-3")
   assert process.receive(hints, 500)
     == Ok(Changed("billing.fee_refund", lab.key_of("refund-3"), "awaiting"))
-  let assert Ok(_) =
+  let assert Ok(decisions.Taken(_)) =
     store.transaction(s, lab.open_and_decide(
       desk,
       _,

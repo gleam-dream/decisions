@@ -172,7 +172,7 @@ pub fn r6_a_step_re_evaluates_the_standing_approvals_test() {
   let desk = text_desk.over(base_point(), p)
   let assert Ok(w) = recommend(db, desk, "100")
   at(db, 10)
-  let assert Ok(after_ana) = approve(db, desk, w.id, ana)
+  let assert Ok(decisions.Taken(after_ana)) = approve(db, desk, w.id, ana)
   let assert occurrence.Awaiting(..) = after_ana.status
   at(db, 61)
   let assert Ok(decisions.Woken(woken)) =
@@ -191,7 +191,7 @@ pub fn r7_an_expired_partial_quorum_is_not_already_decided_test() {
       policies.checked(1, [], Several(2, AnyoneHolding("finance"))),
     )
   let assert Ok(w) = recommend(db, desk, "100")
-  let assert Ok(_) = approve(db, desk, w.id, ana)
+  let assert Ok(decisions.Taken(_)) = approve(db, desk, w.id, ana)
   at(db, 31)
   let assert Ok(decisions.Woken(expired)) =
     memory.transaction(db, decisions.wake(desk, _, w.id))
@@ -218,7 +218,7 @@ pub fn r8_the_card_reports_approvals_per_alternative_test() {
     )
   let desk = text_desk.over(base_point(), p)
   let assert Ok(w) = recommend(db, desk, "100")
-  let assert Ok(_) = approve(db, desk, w.id, ana)
+  let assert Ok(decisions.Taken(_)) = approve(db, desk, w.id, ana)
   let assert Ok(card) =
     memory.transaction(db, decisions.open(
       desk,
@@ -244,7 +244,7 @@ pub fn r9_the_tally_judges_only_what_people_let_through_test() {
       policies.checked(1, [], Several(2, AnyoneHolding("finance"))),
     )
   let assert Ok(w) = recommend(db, quorum, "100")
-  let assert Ok(_) = approve(db, quorum, w.id, ana)
+  let assert Ok(decisions.Taken(_)) = approve(db, quorum, w.id, ana)
   at(db, 31)
   let assert Ok(decisions.Woken(expired)) =
     memory.transaction(db, decisions.wake(quorum, _, w.id))
@@ -254,7 +254,7 @@ pub fn r9_the_tally_judges_only_what_people_let_through_test() {
       policies.checked(1, [], AnyoneHolding("finance")),
     )
   let assert Ok(h) = recommend(db, held, "200")
-  let assert Ok(_) = approve(db, held, h.id, ana)
+  let assert Ok(decisions.Taken(_)) = approve(db, held, h.id, ana)
   let assert Ok(withdrawn) =
     memory.transaction(db, decisions.withdraw(
       held,
@@ -278,12 +278,15 @@ pub fn r12_cross_alternative_approvals_do_not_add_up_test() {
   let desk = text_desk.over(base_point(), p)
   let db = world.new().db
   let assert Ok(w) = recommend(db, desk, "1")
-  let assert Ok(_) = approve(db, desk, w.id, Validator("x", ["a"]))
-  let assert Ok(after) = approve(db, desk, w.id, Validator("y", ["b"]))
+  let assert Ok(decisions.Taken(_)) =
+    approve(db, desk, w.id, Validator("x", ["a"]))
+  let assert Ok(decisions.Taken(after)) =
+    approve(db, desk, w.id, Validator("y", ["b"]))
   let assert occurrence.Awaiting(..) = after.status
   let db = world.new().db
   let assert Ok(w) = recommend(db, desk, "1")
-  let assert Ok(one) = approve(db, desk, w.id, Validator("z", ["a", "b"]))
+  let assert Ok(decisions.Taken(one)) =
+    approve(db, desk, w.id, Validator("z", ["a", "b"]))
   let assert occurrence.Awaiting(..) = one.status
   let assert Error(_) = approve(db, desk, w.id, Validator("z", ["a", "b"]))
 }
@@ -308,8 +311,10 @@ pub fn r12_the_requester_is_credited_only_where_admitted_test() {
       _,
       proposal("1") |> proposing.asked_by("req"),
     ))
-  let assert Ok(_) = approve(db, desk, w.id, Validator("req", ["f", "h"]))
-  let assert Ok(after) = approve(db, desk, w.id, Validator("o", ["f"]))
+  let assert Ok(decisions.Taken(_)) =
+    approve(db, desk, w.id, Validator("req", ["f", "h"]))
+  let assert Ok(decisions.Taken(after)) =
+    approve(db, desk, w.id, Validator("o", ["f"]))
   let assert occurrence.Awaiting(..) = after.status
 }
 
@@ -398,7 +403,7 @@ fn unsure_at_wake_up(flaky: Flaky, reason: String) -> Nil {
   let db = world.new().db
   let desk = flaky_desk(flaky)
   let assert Ok(w) = recommend(db, desk, "100")
-  let assert Ok(_) = approve(db, desk, w.id, ana)
+  let assert Ok(decisions.Taken(_)) = approve(db, desk, w.id, ana)
   world.commit(db, memory.put(_, "db_down", "1"))
   at(db, 6)
   let before = memory.entries(db, w.id)
