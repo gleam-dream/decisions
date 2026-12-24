@@ -25,9 +25,11 @@
 //// // A request: the verb runs in a transaction of its own.
 //// case decisions_postgres.transaction(db, decisions.recommend_once(refunds, _, key:, expectation:, proposal:)) {
 ////   Ok(standing) -> show(standing)
-////   Error(decisions_postgres.Refused(refusal)) -> explain(refusal)
-////   Error(decisions_postgres.Conflict(_)) -> retry()
-////   Error(_) -> try_later()
+////   Error(refusal) -> case decisions.disposition(refusal) {
+////     decisions.Drop -> explain(refusal)
+////     decisions.Redeliver | decisions.Backoff -> try_later()
+////     decisions.SetAside -> call_an_operator(refusal)
+////   }
 //// }
 //// ```
 ////
@@ -66,7 +68,7 @@
 ////
 //// The port's transaction value is `Tx`, the connection of a transaction
 //// this package opened. Only the transaction helpers (`transaction`,
-//// `transaction_with`, `refusing`, `decide`) and the workers make one, so
+//// `transaction_with`, `decide`) and the workers make one, so
 //// a verb's lock, the gated tool's writes and the entry that records the
 //// release always commit together. The helpers take a `Pool`, which is
 //// made from the pool's name and is never a transaction's connection, so
@@ -883,12 +885,99 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
 
 // -- The transaction helper ----------------------------------------------------------
 
-/// Why a verb run through `transaction` or `decide` did not do what was
-/// asked. In every case its transaction rolled back.
-pub type Failure {
-  /// The verb refused: the occurrence is not waiting, the validator may
-  /// not decide it, the gated tool refused, and so on. Retrying the same
-  /// call gives the same answer until something else changes.
+/// Run `body` in a transaction of its own on the pool: commit on `Ok`,
+/// roll back on `Error` or a crash. `body` is usually one verb, such as
+/// `decisions.recommend_once(desk, _, key:, expectation:, proposal:)`, with any writes of the
+/// application's own that must commit with it (run them on
+/// `connection(tx)`). It is also the `in:` of `decisions.work`:
+///
+/// ```gleam
+/// decisions.work(desk, in: decisions_postgres.transaction(db, _), key:, try:)
+/// ```
+///
+/// A refusal the body returns is returned as it is. A failure of the
+/// transaction itself is `StoreFailed`:
+///
+/// - `store.Conflict`: the database refused a write that breaks the
+///   record's rules. Running the whole call again is safe: it reads the
+///   record again. A conflict that repeats points at a writer that does not
+///   take the lock.
+/// - `store.Contended`: contention, or another failure after which nothing
+///   was written: a deadlock, a serialization failure, a lock wait that
+///   timed out, a statement the server cancelled, a statement in an aborted
+///   transaction, or no connection to be had. Running the call again is
+///   safe.
+/// - `store.Unavailable`: the outcome may be unknown: a lost connection, a
+///   query timeout, or a failure in the reply to the commit, after which the
+///   commit may have happened. The verbs are safe to send again on what they
+///   find (`recommend_once` finds what it made, the same verdict on the same
+///   card stands); read the record first for anything else.
+///
+/// So `decisions.disposition` answers what to do for every error.
+///
+/// A failed statement aborts the whole transaction, also when `body` ignores
+/// its error and returns `Ok`: the answer is then `store.Contended`, and
+/// nothing was written. Run a statement that may fail in a savepoint of its own, and
+/// go back to it. `body` must not send `COMMIT` or `ROLLBACK` for the whole
+/// transaction, which this cannot notice. `transaction_with`, `decide` and
+/// `decide_with` do the same.
+pub fn transaction(
+  db: Pool,
+  body: fn(Tx) -> Result(a, Refusal),
+) -> Result(a, Refusal) {
+  transaction_with(db, lift: decisions.StoreFailed, body:)
+}
+
+/// `transaction` for a body that also does the application's own work, such
+/// as writing its own rows, and fails with the application's own error type.
+/// `lift` says what a failure of the transaction itself is in that type. The
+/// body's own errors are returned as they are, unless the connection is lost
+/// while they roll back: the answer is then `lift(store.Unavailable(_))`.
+///
+/// ```gleam
+/// type RequestError {
+///   Desk(decisions.Refusal)
+///   NotSaved(String)
+/// }
+///
+/// let lift = fn(error) { Desk(decisions.StoreFailed(error)) }
+/// decisions_postgres.transaction_with(db, lift:, body: fn(tx) {
+///   use key <- result.try(
+///     decisions.new_key(desk, tx) |> result.map_error(Desk),
+///   )
+///   use standing <- result.try(
+///     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+///     |> result.map_error(Desk),
+///   )
+///   let own = decisions_postgres.connection(tx)
+///   use Nil <- result.map(
+///     save_request(own, decisions.key_to_string(key))
+///     |> result.map_error(NotSaved),
+///   )
+///   standing
+/// })
+/// ```
+pub fn transaction_with(
+  db: Pool,
+  lift lift: fn(StoreError) -> error,
+  body body: fn(Tx) -> Result(a, error),
+) -> Result(a, error) {
+  in_transaction(db, body)
+  |> result.map_error(fn(error) {
+    case error {
+      pog.TransactionRolledBack(error) -> error
+      pog.TransactionQueryError(error) -> lift(sql.store_error(error))
+    }
+  })
+}
+
+/// Why `decide` or `decide_with` did not answer that a verdict was taken.
+/// Its transaction rolled back, with one exception: after
+/// `Refused(StoreFailed(store.Unavailable(_)))` the commit may have happened,
+/// and only its reply was lost. The same verdict given again on the same card
+/// then stands.
+pub type Undecided {
+  /// The verb refused, or the store failed (`StoreFailed`).
   Refused(refusal: Refusal)
   /// The verb refused, and the second transaction that keeps the refusal
   /// on the record (`decisions.record_refusal`) failed with `detail`. The
@@ -896,148 +985,14 @@ pub type Failure {
   /// that transaction's commit, it may. `record_refusal` is safe to repeat
   /// with the same `Rollback`: it appends once.
   RefusedUnrecorded(refusal: Refusal, detail: String)
-  /// The database refused a write that breaks the record's rules. Running
-  /// the whole call again is safe: it reads the record again. A conflict
-  /// that repeats points at a writer that does not take the lock.
-  Conflict(detail: String)
-  /// Contention, or another failure after which nothing was written: a
-  /// deadlock, a serialization failure, a lock wait that timed out, a
-  /// statement the server cancelled, a statement in an aborted
-  /// transaction, or no connection to be had. Running the call again is
-  /// safe.
-  Contended(detail: String)
-  /// The database could not do it and the outcome may be unknown: a lost
-  /// connection, a query timeout, or a failure in the reply to the commit,
-  /// after which the commit may have happened. The verbs are safe to send
-  /// again on what they find (`recommend_once` finds what it made, the
-  /// same verdict on the same card stands); read the record first for
-  /// anything else.
-  Unavailable(detail: String)
 }
 
-/// The failure as one line, for a person or a log.
-pub fn describe(failure: Failure) -> String {
-  case failure {
+/// Why a verdict was not taken as one line, for a person or a log.
+pub fn describe(undecided: Undecided) -> String {
+  case undecided {
     Refused(refusal:) -> decisions.describe(refusal)
     RefusedUnrecorded(refusal:, detail:) ->
       decisions.describe(refusal) <> " (not recorded: " <> detail <> ")"
-    Conflict(detail:) -> "conflict: " <> detail
-    Contended(detail:) -> "contention, nothing written: " <> detail
-    Unavailable(detail:) -> "store unavailable: " <> detail
-  }
-}
-
-/// Run `body` in a transaction of its own on the pool: commit on `Ok`,
-/// roll back on `Error` or a crash. `body` is usually one verb, such as
-/// `decisions.recommend_once(desk, _, key:, expectation:, proposal:)`, with any writes of the
-/// application's own that must commit with it (run them on
-/// `connection(tx)`).
-///
-/// A failed statement aborts the whole transaction, also when `body` ignores
-/// its error and returns `Ok`: the answer is then `Contended`, and nothing
-/// was written. Run a statement that may fail in a savepoint of its own, and
-/// go back to it. `body` must not send `COMMIT` or `ROLLBACK` for the whole
-/// transaction, which this cannot notice. `transaction_with`, `refusing`,
-/// `decide` and `decide_with` do the same.
-pub fn transaction(
-  db: Pool,
-  body: fn(Tx) -> Result(a, Refusal),
-) -> Result(a, Failure) {
-  refusing(db, body) |> result.map_error(failure_of)
-}
-
-/// A store failure by its kind, whichever statement met it; any other
-/// refusal as it is.
-fn failure_of(refusal: Refusal) -> Failure {
-  case refusal {
-    decisions.StoreFailed(store.Conflict(detail:)) -> Conflict(detail:)
-    decisions.StoreFailed(store.Contended(detail:)) -> Contended(detail:)
-    decisions.StoreFailed(store.Unavailable(detail:)) -> Unavailable(detail:)
-    _ -> Refused(refusal:)
-  }
-}
-
-/// Why a body run by `transaction_with` ended without committing: a verb
-/// of the desk refused, or the application's own work failed with its own
-/// error. (Not to be confused with `vocabulary.Stop`, what a guard or a
-/// gated tool answers.)
-pub type BodyFailure(error) {
-  /// A verb refused, or the store failed under it.
-  Desk(refusal: Refusal)
-  /// The application's own error, kept as its type.
-  Own(error: error)
-}
-
-/// A verb's result as a step of a `transaction_with` body:
-///
-/// ```gleam
-/// decisions_postgres.transaction_with(db, fn(tx) {
-///   let key = decisions.new_key(desk, tx)
-///   use standing <- result.try(
-///     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
-///     |> decisions_postgres.desk,
-///   )
-///   let own = decisions_postgres.connection(tx)
-///   use Nil <- result.try(
-///     save_request(own, decisions.key_to_string(key)) |> result.map_error(Own),
-///   )
-///   Ok(standing)
-/// })
-/// ```
-pub fn desk(result: Result(a, Refusal)) -> Result(a, BodyFailure(error)) {
-  result.map_error(result, Desk)
-}
-
-/// Why `transaction_with` did not commit.
-pub type Failed(error) {
-  /// The library's failure, as `transaction` reports it: a refusal, a
-  /// conflict, contention, or an unavailable store.
-  LibraryFailed(failure: Failure)
-  /// The application's own error. The transaction rolled back.
-  OwnFailed(error: error)
-}
-
-/// `transaction` for a body that also does the application's own work,
-/// such as writing its own rows, and can fail with the application's own
-/// error. Both kinds of failure stay typed: a verb's refusal (lift it with
-/// `desk`) becomes `LibraryFailed`, classified exactly as `transaction`
-/// classifies it; the application's error (`Own`) becomes
-/// `OwnFailed`. The transaction commits on `Ok` and rolls back
-/// otherwise.
-pub fn transaction_with(
-  db: Pool,
-  body: fn(Tx) -> Result(a, BodyFailure(error)),
-) -> Result(a, Failed(error)) {
-  case in_transaction(db, body) {
-    Ok(value) -> Ok(value)
-    Error(pog.TransactionRolledBack(Own(error:))) -> Error(OwnFailed(error:))
-    Error(pog.TransactionRolledBack(Desk(refusal:))) ->
-      Error(LibraryFailed(failure_of(refusal)))
-    Error(pog.TransactionQueryError(error)) ->
-      Error(
-        LibraryFailed(failure_of(decisions.StoreFailed(sql.store_error(error)))),
-      )
-  }
-}
-
-/// `transaction` in the shape of a verb: its failure is a `Refusal`, as
-/// `decisions.work` wants for its `in:`. A refusal the body returns is returned as it is (its
-/// transaction rolled back); a failure of the transaction itself becomes
-/// `StoreFailed` with its classification kept: contention stays
-/// `Contended`, a lost connection or an unknown commit stays `Unavailable`.
-///
-/// ```gleam
-/// decisions.work(desk, in: decisions_postgres.refusing(db, _), key:, try:)
-/// ```
-pub fn refusing(
-  db: Pool,
-  body: fn(Tx) -> Result(a, Refusal),
-) -> Result(a, Refusal) {
-  case in_transaction(db, body) {
-    Ok(value) -> Ok(value)
-    Error(pog.TransactionRolledBack(refusal)) -> Error(refusal)
-    Error(pog.TransactionQueryError(error)) ->
-      Error(decisions.StoreFailed(sql.store_error(error)))
   }
 }
 
@@ -1059,7 +1014,7 @@ pub fn decide(
   desk: Desk(o, Ordinary, Tx),
   card: fn(Tx) -> Result(Card(o), Refusal),
   verdict: Verdict(o),
-) -> Result(Occurrence(o), Failure) {
+) -> Result(Occurrence(o), Undecided) {
   decide_with(db, desk, fn(tx) {
     use card <- result.try(card(tx))
     decisions.decide(desk, tx, card, verdict)
@@ -1081,17 +1036,17 @@ pub fn decide_with(
   db: Pool,
   desk: Desk(o, k, Tx),
   give: fn(Tx) -> Result(Occurrence(o), Refusal),
-) -> Result(Occurrence(o), Failure) {
-  case refusing(db, give) {
+) -> Result(Occurrence(o), Undecided) {
+  case transaction(db, give) {
     Ok(decided) -> Ok(decided)
     Error(decisions.ToolRefused(rollback:, ..) as refusal)
     | Error(decisions.PolicyDenies(rollback:, ..) as refusal) ->
       case transaction(db, decisions.record_refusal(desk, _, rollback)) {
         Ok(_) -> Error(Refused(refusal:))
         Error(failure) ->
-          Error(RefusedUnrecorded(refusal:, detail: describe(failure)))
+          Error(RefusedUnrecorded(refusal:, detail: decisions.describe(failure)))
       }
-    Error(refusal) -> Error(failure_of(refusal))
+    Error(refusal) -> Error(Refused(refusal:))
   }
 }
 

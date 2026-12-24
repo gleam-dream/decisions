@@ -131,7 +131,7 @@ pub fn a_recommender_killed_mid_transaction_leaves_nothing_test() {
   process.kill(victim)
   // This load waits for the killed transaction's lock on the key, so it
   // answers only once that transaction rolled back.
-  let assert Error(decisions_postgres.Refused(decisions.UnknownOccurrence)) =
+  let assert Error(decisions.UnknownOccurrence) =
     kit.tx(env, decisions.read(desk, _, occurrence: kit.key_of(key)))
   assert kit.effects_of(env.db, key) == 0
   let again = proposal_with(spec.name <> "@again")

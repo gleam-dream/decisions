@@ -2419,7 +2419,7 @@ pub fn start(pool: pog.Config) -> Result(Wired, String) {
 <!-- prettier-ignore-end -->
 
 Run each verb through `decisions_postgres.transaction`, `transaction_with` (a
-body that also fails with your own error), `refusing` or `decide`. They take
+body that also fails with your own error) or `decide`. They take
 the pool (`decisions_postgres.pool(name)`) and hand the body a `Tx`, the only
 value the port accepts, so a verb can never run outside a transaction, where
 its lock, the gated tool's writes and the release would commit apart; and no
