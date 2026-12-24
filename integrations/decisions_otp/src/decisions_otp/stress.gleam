@@ -98,6 +98,8 @@ pub type Target(tx) {
     /// scenarios read and write only inside transactions.
     adapter: Adapter(tx),
     /// The store's backlog, for the scenarios that run the runtime.
+    /// A job that failed once waits at most two seconds. The scenarios move
+    /// the clock three minutes to pass the longest wait, 64 times the first.
     backlog: Backlog(tx),
     /// Add a row to an application table, in the caller's transaction. A
     /// gated tool writes its effects with it.
@@ -324,7 +326,8 @@ pub fn run_scenario(
 }
 
 /// A target over a new process-safe in-memory store, started with
-/// `config` and linked to the caller.
+/// `config` and linked to the caller. Its `retry_backoff` is at most two
+/// seconds, as `Target.backlog` asks.
 pub fn in_memory(config: memory.Config) -> Result(Target(memory.Tx), String) {
   memory.start(config)
   |> result.replace_error("the store did not start")
