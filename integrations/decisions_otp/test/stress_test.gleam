@@ -216,6 +216,10 @@ pub fn setting_aside_does_not_deadlock_test() {
   run("a job set aside with its occurrence")
 }
 
+pub fn an_occurrence_without_a_record_is_set_aside_test() {
+  run("an occurrence without a record")
+}
+
 pub fn a_move_writes_the_stored_job_test() {
   run("a move writes the store's own job")
 }
@@ -230,5 +234,5 @@ pub fn a_job_gone_is_left_alone_test() {
 
 /// Every scenario has a test above.
 pub fn every_scenario_is_run_test() {
-  assert list.length(stress.names()) == 40
+  assert list.length(stress.names()) == 41
 }

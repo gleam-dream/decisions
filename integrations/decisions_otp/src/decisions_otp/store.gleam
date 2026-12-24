@@ -1867,23 +1867,19 @@ fn set_aside_occurrence(
         from: listed(occurrence, head, aside),
         to: listed(occurrence, head, True),
       )
-      rows.scan(
-        store.tables.rows,
-        open.buffer,
-        WakeKey(#(head.point, occurrence), 0),
-      )
-      |> list.filter_map(wake_of)
-      |> list.try_each(fn(wake) {
-        use found <- result.map(find(store, open, WakeJob(wake)))
-        case found {
-          Some(Found(job:, attempts:, ..)) ->
-            put_aside(store, open, job, attempts, reason)
-          None -> Nil
-        }
-      })
     }
-    _ -> Ok(Nil)
+    _ -> Nil
   }
+  wakes_in(store, open)
+  |> list.filter(fn(wake) { wake.occurrence == occurrence })
+  |> list.try_each(fn(wake) {
+    use found <- result.map(find(store, open, WakeJob(wake)))
+    case found {
+      Some(Found(job:, attempts:, ..)) ->
+        put_aside(store, open, job, attempts, reason)
+      None -> Nil
+    }
+  })
 }
 
 /// A job as its set-aside row keeps it; `aside_job` reads it back.

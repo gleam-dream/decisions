@@ -37,6 +37,7 @@
 //// | scheduled again | a wake-up scheduled again keeps its version, its failures and its backoff; one scheduled again after it was delivered or cancelled is new work, which no late worker can move |
 //// | one version each | wake-ups written together, removed and added again in one transaction, and again after a restart: no version is given twice |
 //// | move and write | a move, and a cancel, a `schedule`, an `add_wake` or a `set_aside_occurrence` about its occurrence, each waiting for the other: both commit, and the wake-up is where that order puts it; setting a wake-up aside with its occurrence does not deadlock with a verb |
+//// | no record | `set_aside_occurrence` sets aside the wake-ups of an occurrence that has no record |
 //// | stored job | `move` writes the store's own job, whatever else the caller handed it |
 //// | backoff | it doubles after each failure, at most 64 times, for `Failed` and `NotYet` alike |
 //// | a job that is gone | another delivery takes a job from the runtime before it moves it: nothing is reported, counted, set aside or abandoned, whatever the handler answered |
@@ -278,6 +279,10 @@ pub fn scenarios() -> List(Scenario(tx)) {
       a_job_gone_is_left_alone,
     ),
     Scenario("a version is never given twice", versions_never_repeat),
+    Scenario(
+      "an occurrence without a record is set aside",
+      set_aside_without_a_record,
+    ),
   ]
 }
 
@@ -5655,6 +5660,31 @@ fn setting_aside_does_not_deadlock(
   expect(
     now == Standing([], []) && waiting,
     "it was left " <> string.inspect(#(now, waiting)),
+  )
+}
+
+/// A wake-up can be there without a record. `set_aside_occurrence` sets it
+/// aside all the same.
+fn set_aside_without_a_record(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let id = unique(target, "bare")
+  let wake =
+    store.Wake(point: id, occurrence: id, at: seconds_from_now(target, -1))
+  use Nil <- result.try(
+    transaction(target, reschedule(target, _, id, id, [wake.at])),
+  )
+  use Nil <- result.try(
+    transaction(target, fn(tx) {
+      target.backlog.set_aside_occurrence(tx, id, "no record") |> store_text
+    }),
+  )
+  use found <- result.try(received(target, id))
+  use now <- result.try(standing(target, found, backlog.WakeJob(wake)))
+  expect(
+    now == Standing([], [#("no record", 0)]),
+    "it was left " <> string.inspect(now),
   )
 }
 
