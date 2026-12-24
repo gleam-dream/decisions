@@ -171,8 +171,8 @@ pub fn a_recall_that_fails_is_the_answer_and_nothing_ends_test() {
   assert list.map(done.expired, fn(known) { known.id })
     == [proposing.key_of("order-1"), proposing.key_of("order-2")]
   assert done.unreadable == []
-  let out = proposing.key_of("order-2/refund/1")
-  assert world.read(w, review(wired()), out).status
+  use out <- list.each(["order-1/refund/1", "order-2/refund/1"])
+  assert world.read(w, review(wired()), proposing.key_of(out)).status
     == occurrence.Expired(ending.Recalled)
 }
 
