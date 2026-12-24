@@ -157,7 +157,7 @@ pub type Event(output) {
     judged: List(JudgedItem),
     surface: Option(Surface),
   )
-  /// A verdict that was turned down: the guard, the release check or the
+  /// A verdict that was refused: the guard, the release check or the
   /// gated tool refused its release, or the policy denies the list it would
   /// leave. The verdict's own transaction appends it. It changes no status.
   VerdictRefused(

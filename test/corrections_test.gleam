@@ -78,7 +78,7 @@ pub fn c1_a_stale_card_cannot_approve_a_correction_test() {
   let assert Ok(ana_card) = open(db, desk, w.id, ana)
   let ticket = decisions.ticket(ana_card)
   let assert Ok(bia_card) = open(db, desk, w.id, bia)
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     decide(db, desk, bia_card, Correct("999", Reason("amount", None)))
   assert decide(db, desk, ana_card, Approve) == Error(decisions.OutputChanged)
   assert memory.transaction(db, fn(tx) {
@@ -88,7 +88,7 @@ pub fn c1_a_stale_card_cannot_approve_a_correction_test() {
   assert effects(db) == []
 
   // Bia's own card is not stale: her correction, sent again, stands.
-  let assert Ok(decisions.Taken(again)) =
+  let assert Ok(decisions.VerdictStands(again)) =
     decide(db, desk, bia_card, Correct("999", Reason("amount", None)))
   let assert occurrence.Awaiting(_) = again.status
 
@@ -105,7 +105,8 @@ pub fn c1_a_stale_card_cannot_approve_a_correction_test() {
   let document = json.to_string(document)
   assert string.contains(document, "\"standing_output\":\"999\"")
   assert string.contains(document, "\"by\":[\"bia\"]")
-  let assert Ok(decisions.Taken(done)) = decide(db, desk, caio_card, Approve)
+  let assert Ok(decisions.VerdictStands(done)) =
+    decide(db, desk, caio_card, Approve)
   let assert occurrence.Released(final: "999", ..) = done.status
 }
 
@@ -157,7 +158,7 @@ pub fn c3_withdraw_after_the_hold_ended_is_refused_test() {
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(card) = open(db, desk, w.id, ana)
-  let assert Ok(decisions.Taken(_)) = decide(db, desk, card, Approve)
+  let assert Ok(decisions.VerdictStands(_)) = decide(db, desk, card, Approve)
   at(db, 60)
   assert memory.transaction(db, decisions.withdraw(desk, _, w.id, by: "ana"))
     == Error(decisions.NotHeld)
@@ -221,7 +222,7 @@ pub fn c5_a_refusal_is_recorded_with_its_showing_test() {
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(refusing, _, proposal("100")))
   let assert Ok(card) = open(db, refusing, w.id, ana)
-  let assert Ok(decisions.TurnedDown(
+  let assert Ok(decisions.VerdictRefused(
     refusal: decisions.ToolRefused(reason: "the ledger is closed"),
     occurrence: kept,
   )) = decide(db, refusing, card, Approve)
@@ -286,7 +287,7 @@ pub fn c6_only_a_recorded_showing_decides_and_only_the_consulted_point_answers_t
   let assert Ok(asked) = inform("risk", [fact.set(risk, "low")])
   let assert occurrence.Awaiting(_) = asked.status
   let assert Ok(card) = open(db, desk, w.id, ana)
-  let assert Ok(decisions.Taken(done)) = decide(db, desk, card, Approve)
+  let assert Ok(decisions.VerdictStands(done)) = decide(db, desk, card, Approve)
   let assert occurrence.Released(..) = done.status
 }
 
@@ -320,7 +321,8 @@ pub fn c7_four_eyes_cannot_be_bypassed_with_asked_by_test() {
   assert open(db, desk, w.id, bia) |> result.replace(Nil)
     == Error(decisions.NotEligible)
   let assert Ok(ana_card) = open(db, desk, w.id, ana)
-  let assert Ok(decisions.Taken(done)) = decide(db, desk, ana_card, Approve)
+  let assert Ok(decisions.VerdictStands(done)) =
+    decide(db, desk, ana_card, Approve)
   let assert occurrence.Released(..) = done.status
 }
 
@@ -431,16 +433,18 @@ pub fn c11_each_occurrence_is_judged_once_test() {
   let assert Ok(a) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(c1) = open(db, desk, a.id, ana)
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     decide(db, desk, c1, Correct("999", Reason("amount", None)))
   let assert Ok(c2) = open(db, desk, a.id, bia)
-  let assert Ok(decisions.Taken(corrected)) = decide(db, desk, c2, Approve)
+  let assert Ok(decisions.VerdictStands(corrected)) =
+    decide(db, desk, c2, Approve)
   let assert Ok(b) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("200")))
   let assert Ok(c3) = open(db, desk, b.id, ana)
-  let assert Ok(decisions.Taken(_)) = decide(db, desk, c3, Approve)
+  let assert Ok(decisions.VerdictStands(_)) = decide(db, desk, c3, Approve)
   let assert Ok(c4) = open(db, desk, b.id, bia)
-  let assert Ok(decisions.Taken(approved)) = decide(db, desk, c4, Approve)
+  let assert Ok(decisions.VerdictStands(approved)) =
+    decide(db, desk, c4, Approve)
   let tally = learning.total(learning.tally([corrected, approved]))
   assert #(tally.agreed, tally.judged) == #(1, 2)
 }
@@ -649,7 +653,7 @@ pub fn c14_interface_corrections_test() {
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(desk, _, proposal("100")))
   let assert Ok(card) = open(db, desk, w.id, ana)
-  let assert Ok(decisions.Taken(_)) = decide(db, desk, card, Approve)
+  let assert Ok(decisions.VerdictStands(_)) = decide(db, desk, card, Approve)
   assert decide(db, desk, card, Reject(Reason("x", None)))
     == Error(decisions.NotEligible)
 }

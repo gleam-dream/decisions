@@ -237,7 +237,7 @@ pub fn a_verdict_is_followed_once_test() {
       by: Rules("rules", "1"),
       score: 0.5,
     ))
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     store.transaction(s, lab.open_and_decide(
       desk,
       _,

@@ -347,7 +347,7 @@ pub type Validator {
 /// happen.
 pub type Stop {
   /// It refuses this release, for good. What it wrote is undone. With
-  /// a validator present the verdict is turned down (`ToolRefused`) and the
+  /// a validator present the verdict is refused (`ToolRefused`) and the
   /// occurrence still waits; with nobody waiting the occurrence ends
   /// `Refused`.
   Refuse(reason: String)

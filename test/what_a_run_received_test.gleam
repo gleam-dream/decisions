@@ -758,7 +758,7 @@ pub fn the_export_holds_what_abstaining_stages_read_test() {
   let w = world.new()
   let assert Ok(recommended) = model.run(cascade(), context(), sources())
   let _ = recommend(w, "k4", recommended)
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     world.in_tx(w, world.open_and_decide(
       desk(),
       _,
@@ -899,7 +899,7 @@ pub fn read_tally_counts_reads_per_name_by_judgment_test() {
   let w = world.new()
   let finance = world.felipe
   let decide = fn(key, verdict) {
-    let assert Ok(decisions.Taken(_)) =
+    let assert Ok(decisions.VerdictStands(_)) =
       world.in_tx(w, world.open_and_decide(desk(), _, key, finance, verdict))
     Nil
   }

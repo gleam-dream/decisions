@@ -88,14 +88,15 @@ pub fn a_one_finance_approval_is_not_enough_two_are_test() {
   let db = world.new().db
   let d = text_desk.over(base_point(), finance_or_head())
   let w = recommend(db, d, "12000")
-  let assert Ok(decisions.Taken(after_one)) =
+  let assert Ok(decisions.VerdictStands(after_one)) =
     decide(db, d, w.id, felipe, Approve)
   let assert occurrence.Awaiting(_) = after_one.status
   assert world.all(db, "paid") == []
   // The head still sees the card; Felipe does not.
   assert memory.queue_for(db, felipe) == []
   assert memory.queue_for(db, dora) == [w.id]
-  let assert Ok(decisions.Taken(after_two)) = decide(db, d, w.id, bia, Approve)
+  let assert Ok(decisions.VerdictStands(after_two)) =
+    decide(db, d, w.id, bia, Approve)
   let assert occurrence.Released(..) = after_two.status
   assert world.all(db, "paid") == ["12000"]
   let assert Ok(_) =
@@ -109,7 +110,8 @@ pub fn a_one_head_approval_is_enough_test() {
   let db = world.new().db
   let d = text_desk.over(base_point(), finance_or_head())
   let w = recommend(db, d, "12000")
-  let assert Ok(decisions.Taken(done)) = decide(db, d, w.id, dora, Approve)
+  let assert Ok(decisions.VerdictStands(done)) =
+    decide(db, d, w.id, dora, Approve)
   let assert occurrence.Released(..) = done.status
 }
 
@@ -117,14 +119,16 @@ pub fn a_a_correction_voids_earlier_approvals_test() {
   let db = world.new().db
   let d = text_desk.over(base_point(), finance_or_head())
   let w = recommend(db, d, "12000")
-  let assert Ok(decisions.Taken(_)) = decide(db, d, w.id, felipe, Approve)
+  let assert Ok(decisions.VerdictStands(_)) =
+    decide(db, d, w.id, felipe, Approve)
   // Bia corrects: her correction is one approval of the new amount, and
   // Felipe's approval of the old one no longer counts.
-  let assert Ok(decisions.Taken(corrected)) =
+  let assert Ok(decisions.VerdictStands(corrected)) =
     decide(db, d, w.id, bia, Correct("11000", Reason("amount", None)))
   let assert occurrence.Awaiting(_) = corrected.status
   assert occurrence.standing(corrected) == #("11000", ["bia"])
-  let assert Ok(decisions.Taken(done)) = decide(db, d, w.id, felipe, Approve)
+  let assert Ok(decisions.VerdictStands(done)) =
+    decide(db, d, w.id, felipe, Approve)
   let assert occurrence.Released(final: "11000", ..) = done.status
 }
 
@@ -188,7 +192,8 @@ pub fn b_without_withdrawn_by_only_the_decider_may_test() {
       policies.checked(1, [], AnyoneHolding("finance")),
     )
   let w = recommend(db, d, "80")
-  let assert Ok(decisions.Taken(held)) = decide(db, d, w.id, felipe, Approve)
+  let assert Ok(decisions.VerdictStands(held)) =
+    decide(db, d, w.id, felipe, Approve)
   let assert occurrence.Held(..) = held.status
   assert memory.transaction(db, decisions.withdraw_as(
       d,
@@ -232,7 +237,7 @@ pub fn c_a_proceed_hold_takes_the_place_of_the_points_hold_test() {
   assert until == timestamp.add(world.t0(), duration.minutes(30))
   // ... and the point's hold applies to what a person accepted.
   let w = recommend(db, d, "900")
-  let assert Ok(decisions.Taken(by_person)) =
+  let assert Ok(decisions.VerdictStands(by_person)) =
     decide(db, d, w.id, felipe, Approve)
   let assert occurrence.Held(until: person_until, ..) = by_person.status
   assert person_until == timestamp.add(world.t0(), duration.minutes(5))
@@ -285,7 +290,7 @@ pub fn f_the_card_document_has_a_codec_and_a_schema_test() {
       policies.checked(1, [], Several(2, AnyoneHolding("finance"))),
     )
   let w = recommend(db, d, "12000")
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     decide(db, d, w.id, felipe, Correct("11000", Reason("amount", None)))
   let assert Ok(card) =
     memory.transaction(db, decisions.open(
@@ -342,12 +347,13 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   assert occurrence.decided_by(waiting) == None
   // Held, then released with an effect that is still uncertain, then known.
   let held = recommend(db, d, "b")
-  let assert Ok(decisions.Taken(held)) = decide(db, d, held.id, felipe, Approve)
+  let assert Ok(decisions.VerdictStands(held)) =
+    decide(db, d, held.id, felipe, Approve)
   assert occurrence.account(held) == occurrence.Undecided
   assert occurrence.decided_by(held) == Some(occurrence.APerson("felipe"))
   // Rejected.
   let rejected = recommend(db, d, "c")
-  let assert Ok(decisions.Taken(rejected)) =
+  let assert Ok(decisions.VerdictStands(rejected)) =
     decide(
       db,
       d,
@@ -360,7 +366,7 @@ pub fn g_the_account_and_who_decided_over_every_status_test() {
   assert occurrence.decided_by(rejected) == Some(occurrence.APerson("bia"))
   // Withdrawn.
   let withdrawn = recommend(db, d, "d")
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     decide(db, d, withdrawn.id, felipe, Approve)
   let assert Ok(withdrawn) =
     memory.transaction(db, decisions.withdraw(
@@ -533,7 +539,8 @@ pub fn l_open_refuses_a_card_nobody_can_use_test() {
       policies.checked(1, [], AnyoneHolding("finance")),
     )
   let w = recommend(db, d, "a")
-  let assert Ok(decisions.Taken(_)) = decide(db, d, w.id, felipe, Approve)
+  let assert Ok(decisions.VerdictStands(_)) =
+    decide(db, d, w.id, felipe, Approve)
   assert memory.transaction(db, decisions.open(
       d,
       _,
@@ -681,7 +688,8 @@ pub fn n_what_a_candidate_policy_would_do_with_an_example_test() {
   let d =
     text_desk.over(point, policies.checked(1, [], AnyoneHolding("finance")))
   let w = recommend(db, d, "80")
-  let assert Ok(decisions.Taken(done)) = decide(db, d, w.id, felipe, Approve)
+  let assert Ok(decisions.VerdictStands(done)) =
+    decide(db, d, w.id, felipe, Approve)
   let assert Ok(example) =
     learning.example(
       done,

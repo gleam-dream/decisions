@@ -919,7 +919,7 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
 /// go back to it. `body` must not send `COMMIT` or `ROLLBACK` for the whole
 /// transaction, which this cannot notice. `transaction_with` does the same.
 ///
-/// A verdict is given in one such transaction. `Ok(TurnedDown(..))` commits
+/// A verdict is given in one such transaction. `Ok(VerdictRefused(..))` commits
 /// it, and with it the refused verdict:
 ///
 /// ```gleam

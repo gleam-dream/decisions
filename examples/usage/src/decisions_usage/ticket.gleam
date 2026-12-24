@@ -6,7 +6,8 @@ import gleam/list
 
 // snips-start: ticket
 import decisions.{
-  type Decided, type Ticket, PolicyDenies, Taken, ToolRefused, TurnedDown,
+  type Ticket, type VerdictAnswer, PolicyDenies, ToolRefused, VerdictRefused,
+  VerdictStands,
 }
 import decisions/memory.{type Memory}
 import decisions/occurrence
@@ -41,7 +42,7 @@ pub fn approve(
   store: Memory,
   ticket: Ticket,
   by validator: Validator,
-) -> Result(Decided(Refund), decisions.Refusal) {
+) -> Result(VerdictAnswer(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(decisions.resume(
       first_point.desk(),
@@ -53,15 +54,17 @@ pub fn approve(
   })
 }
 
-/// What the page tells the validator. A verdict that was turned down is on
-/// the record, and the refund still waits for one.
-pub fn says(answer: Result(Decided(Refund), decisions.Refusal)) -> String {
+/// What the page tells the validator. A refused verdict is on the record, and
+/// the refund still waits for one.
+pub fn says(
+  answer: Result(VerdictAnswer(Refund), decisions.Refusal),
+) -> String {
   case answer {
-    Ok(Taken(refund)) ->
+    Ok(VerdictStands(refund)) ->
       "the refund is " <> occurrence.status_name(refund.status)
-    Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) ->
+    Ok(VerdictRefused(refusal: ToolRefused(reason:), ..)) ->
       "not refunded: " <> reason
-    Ok(TurnedDown(refusal: PolicyDenies(reason:), ..)) ->
+    Ok(VerdictRefused(refusal: PolicyDenies(reason:), ..)) ->
       "not allowed: "
       <> reason.category
       <> case reason.note {
@@ -96,7 +99,7 @@ pub fn refunded_elsewhere() -> #(String, List(#(String, String))) {
 /// The whole topic: Felipe cannot use Bia's ticket; Bia's verdict names
 /// the showing.
 pub fn run() -> #(
-  Result(Decided(Refund), decisions.Refusal),
+  Result(VerdictAnswer(Refund), decisions.Refusal),
   List(#(String, Int)),
   Int,
 ) {
@@ -104,6 +107,6 @@ pub fn run() -> #(
   let assert Ok(waiting) = first_point.recommend(store)
   let assert Ok(ticket) = show(store, waiting.id, to: clinic.bia)
   let felipe = approve(store, ticket, by: clinic.felipe)
-  let assert Ok(Taken(decided)) = approve(store, ticket, by: clinic.bia)
+  let assert Ok(VerdictStands(decided)) = approve(store, ticket, by: clinic.bia)
   #(felipe, occurrence.seen(decided), ticket.seen)
 }

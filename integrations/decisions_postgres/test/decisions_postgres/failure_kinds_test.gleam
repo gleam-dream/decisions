@@ -157,7 +157,7 @@ pub fn a_verdict_whose_transaction_rolled_back_is_no_success_test() {
   let assert Error(decisions.StoreFailed(store.Contended(_))) = give(fails)
   let effects = fn() { kit.effects_of(env.db, id) }
   assert effects() == 0
-  let assert Ok(decisions.Taken(decided)) = give(fn(_) { Nil })
+  let assert Ok(decisions.VerdictStands(decided)) = give(fn(_) { Nil })
   let assert occurrence.Released(..) = decided.status
   assert effects() == 1
 }

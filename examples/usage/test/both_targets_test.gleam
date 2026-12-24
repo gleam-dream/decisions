@@ -60,7 +60,8 @@ pub fn a_released_record_passes_the_invariant_check_test() {
     view.of(card, content: fn(_) { Ok("olá") })
     |> view.to_json(decisions.codec(clinic.refund_point()))
   assert string.contains(json.to_string(document), "\"output_schema\":{")
-  let assert Ok(decisions.Taken(_)) = first_point.approve(store, waiting.id)
+  let assert Ok(decisions.VerdictStands(_)) =
+    first_point.approve(store, waiting.id)
   let assert Ok(_) =
     memory.transaction(
       store,

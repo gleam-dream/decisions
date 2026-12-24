@@ -110,7 +110,7 @@ fn arrive(w: World, policy: Policy, n: Int) -> Occurrence(String) {
 
 /// Caio's one screen.
 fn caio(w: World, policy: Policy, id: String, n: Int) -> Occurrence(String) {
-  let assert Ok(decisions.Taken(decided)) =
+  let assert Ok(decisions.VerdictStands(decided)) =
     world.in_tx(w, fn(tx) {
       let desk = classify.desk(policy)
       let assert Ok(card) =

@@ -344,7 +344,7 @@ pub fn an_application_role_cannot_rewrite_the_record_test() {
       _,
       kit.proposal(spec.name, kit.ana),
     ))
-  let assert Ok(decisions.Taken(released)) =
+  let assert Ok(decisions.VerdictStands(released)) =
     decisions_postgres.transaction(app, kit.open_and_decide(
       desk,
       _,

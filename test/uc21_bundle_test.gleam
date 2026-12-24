@@ -254,7 +254,7 @@ fn decide_on(
   card: decisions.Card(Bundle(Command)),
   final: Bundle(Command),
   reasons: List(#(String, String)),
-) -> Result(decisions.Decided(Bundle(Command)), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(Bundle(Command)), decisions.Refusal) {
   world.in_tx(w, decisions.decide_bundle(
     d,
     _,
@@ -268,7 +268,7 @@ fn judge(
   key: String,
   final: Bundle(Command),
   reasons: List(#(String, String)),
-) -> Result(decisions.Decided(Bundle(Command)), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(Bundle(Command)), decisions.Refusal) {
   decide_on(w, desk(), card(w, desk(), key, world.felipe), final, reasons)
 }
 
@@ -298,7 +298,7 @@ fn reject(w: World, key: String) -> Occurrence(Bundle(Command)) {
 pub fn the_worked_example_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-9", deploy_9())
-  let assert Ok(decisions.Taken(judged)) =
+  let assert Ok(decisions.VerdictStands(judged)) =
     judge(w, "deploy-9", deploy_9_final(), [
       #("build", "needs the release flag"),
       #("deploy", "deploys tomorrow"),
@@ -361,7 +361,8 @@ pub fn the_worked_example_test() {
 pub fn a_list_approved_as_proposed_is_an_approval_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-11", deploy_9())
-  let assert Ok(decisions.Taken(judged)) = judge(w, "deploy-11", deploy_9(), [])
+  let assert Ok(decisions.VerdictStands(judged)) =
+    judge(w, "deploy-11", deploy_9(), [])
   let assert [occurrence.Given(by: "felipe", verdict: Approve, ..)] =
     occurrence.verdicts(judged)
   let assert occurrence.Released(..) = judged.status
@@ -425,7 +426,8 @@ pub fn a_move_marks_only_the_minimal_moved_item_test() {
   // reason.
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-12", recommended)
-  let assert Ok(decisions.Taken(judged)) = judge(w, "deploy-12", final, [])
+  let assert Ok(decisions.VerdictStands(judged)) =
+    judge(w, "deploy-12", final, [])
   let assert [#(_, tally)] = learning.bundle_tally([judged])
   assert tally.modified == 1
   assert tally.kept == 4
@@ -606,7 +608,7 @@ pub fn an_item_reason_that_names_no_item_does_not_decode_test() {
 pub fn the_tally_over_three_proposals_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-9", deploy_9())
-  let assert Ok(decisions.Taken(nine)) =
+  let assert Ok(decisions.VerdictStands(nine)) =
     judge(w, "deploy-9", deploy_9_final(), [
       #("build", "needs the release flag"),
       #("deploy", "deploys tomorrow"),
@@ -683,7 +685,7 @@ pub fn an_added_large_invoice_waits_for_finance_test() {
   // An operator adds a 50 000 invoice: the policy, asked again on the
   // final list, demands finance, which the operator does not hold.
   let shown = card(w, desk(), "reply-1", oscar)
-  let assert Ok(decisions.Taken(corrected)) =
+  let assert Ok(decisions.VerdictStands(corrected)) =
     decide_on(w, desk(), shown, reply_and_bill(), [#("bill", "owed")])
   assert corrected.status == occurrence.Awaiting(AnyoneHolding("finance"))
   assert world.all(w.db, "deployed") == []
@@ -691,11 +693,11 @@ pub fn an_added_large_invoice_waits_for_finance_test() {
   let assert Ok(entry.Entry(event: entry.PolicyApplied(version: 1, ..), ..)) =
     list.last(corrected.entries)
   // Sending the same verdict on the same card again writes nothing more.
-  let assert Ok(decisions.Taken(again)) =
+  let assert Ok(decisions.VerdictStands(again)) =
     decide_on(w, desk(), shown, reply_and_bill(), [#("bill", "owed")])
   assert list.length(again.entries) == list.length(corrected.entries)
   // A finance holder approves the corrected list, and it is released.
-  let assert Ok(decisions.Taken(released)) =
+  let assert Ok(decisions.VerdictStands(released)) =
     decide_on(
       w,
       desk(),
@@ -715,7 +717,7 @@ pub fn an_added_large_invoice_waits_for_finance_test() {
 pub fn a_change_that_keeps_the_policys_answer_releases_at_once_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "deploy-20", deploy_9())
-  let assert Ok(decisions.Taken(judged)) =
+  let assert Ok(decisions.VerdictStands(judged)) =
     decide_on(w, desk(), card(w, desk(), "deploy-20", oscar), deploy_9_final(), [
       #("build", "needs the release flag"),
       #("deploy", "deploys tomorrow"),
@@ -732,7 +734,7 @@ pub fn a_stale_card_is_refused_test() {
   let _ = recommend(w, two_operators(), "deploy-21", deploy_9())
   let old = card(w, two_operators(), "deploy-21", oscar)
   // Otto corrects the list after Oscar's card was shown.
-  let assert Ok(decisions.Taken(waiting)) =
+  let assert Ok(decisions.VerdictStands(waiting)) =
     decide_on(
       w,
       two_operators(),
@@ -748,7 +750,7 @@ pub fn a_stale_card_is_refused_test() {
 pub fn two_operators_approve_a_corrected_list_test() {
   let w = world.new()
   let _ = recommend(w, two_operators(), "deploy-22", deploy_9())
-  let assert Ok(decisions.Taken(one)) =
+  let assert Ok(decisions.VerdictStands(one)) =
     decide_on(
       w,
       two_operators(),
@@ -763,7 +765,7 @@ pub fn two_operators_approve_a_corrected_list_test() {
   // The correction counts as Otto's approval; one more is needed.
   assert one.status
     == occurrence.Awaiting(Several(2, AnyoneHolding("operators")))
-  let assert Ok(decisions.Taken(two)) =
+  let assert Ok(decisions.VerdictStands(two)) =
     decide_on(
       w,
       two_operators(),
@@ -787,7 +789,7 @@ pub fn a_reason_is_required_for_every_change_test() {
     ])
     == Error(decisions.ReasonMissing("deploy"))
   // A reason for an unchanged item is kept.
-  let assert Ok(decisions.Taken(judged)) =
+  let assert Ok(decisions.VerdictStands(judged)) =
     judge(w, "deploy-23", deploy_9_final(), [
       #("migrate", "fine as is"),
       #("build", "needs the release flag"),
@@ -988,7 +990,7 @@ pub fn a_retry_after_resume_gives_the_same_verdict_test() {
     #("deploy", "deploys tomorrow"),
     #("smoke", "missed the smoke test"),
   ]
-  let assert Ok(decisions.Taken(first)) =
+  let assert Ok(decisions.VerdictStands(first)) =
     decide_on(w, desk(), shown, deploy_9_final(), changes)
   let assert occurrence.Released(..) = first.status
   // The reply was lost: the card is resumed from its ticket and the same
@@ -1000,7 +1002,7 @@ pub fn a_retry_after_resume_gives_the_same_verdict_test() {
       decisions.ticket(shown),
       by: oscar,
     ))
-  let assert Ok(decisions.Taken(again)) =
+  let assert Ok(decisions.VerdictStands(again)) =
     decide_on(w, desk(), resumed, deploy_9_final(), changes)
   assert again.entries == first.entries
   // Other item reasons are another verdict, not a retry.
@@ -1016,7 +1018,7 @@ pub fn a_corrector_waiting_for_another_set_may_resume_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "reply-30", reply_only())
   let shown = card(w, desk(), "reply-30", oscar)
-  let assert Ok(decisions.Taken(waiting)) =
+  let assert Ok(decisions.VerdictStands(waiting)) =
     decide_on(w, desk(), shown, reply_and_bill(), [#("bill", "owed")])
   assert waiting.status == occurrence.Awaiting(AnyoneHolding("finance"))
   // Oscar holds no finance set, yet his recorded verdict on that showing
@@ -1028,7 +1030,7 @@ pub fn a_corrector_waiting_for_another_set_may_resume_test() {
       decisions.ticket(shown),
       by: oscar,
     ))
-  let assert Ok(decisions.Taken(again)) =
+  let assert Ok(decisions.VerdictStands(again)) =
     decide_on(w, desk(), resumed, reply_and_bill(), [#("bill", "owed")])
   assert again.entries == waiting.entries
   // A holder with a showing but no verdict there is still held to the
@@ -1067,7 +1069,7 @@ pub fn a_reask_that_proceeds_with_a_hold_holds_test() {
   let w = world.new()
   let waiting = recommend(w, holding_desk(), "deploy-31", reply_and_bill())
   assert waiting.status == occurrence.Awaiting(AnyoneHolding("finance"))
-  let assert Ok(decisions.Taken(held)) =
+  let assert Ok(decisions.VerdictStands(held)) =
     decide_on(
       w,
       holding_desk(),
@@ -1125,7 +1127,7 @@ pub fn a_later_consultation_sends_the_corrected_list_test() {
   let w = world.new()
   let d = consulting_desk()
   let _ = recommend(w, d, "deploy-32", reply_only())
-  let assert Ok(decisions.Taken(corrected)) =
+  let assert Ok(decisions.VerdictStands(corrected)) =
     decide_on(w, d, card(w, d, "deploy-32", otto), reply_and_bill(), [
       #("bill", "owed"),
     ])
@@ -1163,7 +1165,7 @@ pub fn a_review_on_a_showing_before_a_correction_is_refused_test() {
   let _ = recommend(w, d, "deploy-33", reply_and_bill())
   let old = card(w, d, "deploy-33", rhea_too)
   // Fiona removes the invoice; the policy asked again proceeds, sampled.
-  let assert Ok(decisions.Taken(released)) =
+  let assert Ok(decisions.VerdictStands(released)) =
     decide_on(w, d, card(w, d, "deploy-33", fiona), reply_only(), [
       #("bill", "not owed"),
     ])
@@ -1209,10 +1211,10 @@ pub fn a_retry_after_a_review_correction_is_refused_test() {
   let correct = fn() {
     decide_on(w, d, hers, reply_only(), [#("bill", "not owed")])
   }
-  let assert Ok(decisions.Taken(released)) = correct()
+  let assert Ok(decisions.VerdictStands(released)) = correct()
   let assert occurrence.Released(..) = released.status
   // The same verdict sent again on the same card stands and writes nothing.
-  let assert Ok(decisions.Taken(again)) = correct()
+  let assert Ok(decisions.VerdictStands(again)) = correct()
   assert again.entries == released.entries
   // Rhea's review puts the invoice back.
   let assert Ok(_) =
@@ -1241,23 +1243,24 @@ pub fn a_retry_on_a_superseded_showing_is_refused_test() {
   let w = world.new()
   let _ = recommend(w, d, "deploy-40", deploy_9())
   let first = card(w, d, "deploy-40", otto)
-  let assert Ok(decisions.Taken(_)) = decide_on(w, d, first, deploy_9(), [])
+  let assert Ok(decisions.VerdictStands(_)) =
+    decide_on(w, d, first, deploy_9(), [])
   // Bia corrects the list; Otto approves the corrected list on a fresh card.
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     decide_on(w, d, card(w, d, "deploy-40", world.bia), deploy_9_final(), [
       #("build", "needs the release flag"),
       #("deploy", "deploys tomorrow"),
       #("smoke", "missed the smoke test"),
     ])
   let fresh = card(w, d, "deploy-40", otto)
-  let assert Ok(decisions.Taken(two)) =
+  let assert Ok(decisions.VerdictStands(two)) =
     decide_on(w, d, fresh, deploy_9_final(), [])
   let assert occurrence.Awaiting(..) = two.status
   // His approval from the first card no longer counts toward anything.
   assert decide_on(w, d, first, deploy_9(), [])
     == Error(decisions.OutputChanged)
   // The same approval on the current card is still a retry.
-  let assert Ok(decisions.Taken(again)) =
+  let assert Ok(decisions.VerdictStands(again)) =
     decide_on(w, d, fresh, deploy_9_final(), [])
   assert again.entries == two.entries
 }
@@ -1285,7 +1288,7 @@ pub fn a_reask_that_falls_back_from_a_consult_keeps_its_later_steps_test() {
   let waiting = recommend(w, d, "reply-40", reply_only())
   assert waiting.status
     == occurrence.Awaiting(Several(3, AnyoneHolding("finance")))
-  let assert Ok(decisions.Taken(corrected)) =
+  let assert Ok(decisions.VerdictStands(corrected)) =
     decide_on(w, d, card(w, d, "reply-40", fiona), reply_and_bill(), [
       #("bill", "owed"),
     ])
@@ -1374,7 +1377,7 @@ pub fn a_correction_after_a_consultation_drops_the_answer_test() {
   // 100, not this one: the policy asked again finds it unknown, and its
   // consult asks the default. Read with the stale answer, the rule would
   // have asked the operators, and the corrector's own approval released.
-  let assert Ok(decisions.Taken(corrected)) =
+  let assert Ok(decisions.VerdictStands(corrected)) =
     decide_on(w, d, card(w, d, "bill-1", oscar), large_bill(), [
       #("bill", "the contract says 50 000"),
     ])
@@ -1425,7 +1428,7 @@ pub fn a_correction_drops_the_recommenders_signals_test() {
     ))
   assert waiting.status == occurrence.Awaiting(AnyoneHolding("operators"))
   // The score was the model's confidence in the list it recommended.
-  let assert Ok(decisions.Taken(corrected)) =
+  let assert Ok(decisions.VerdictStands(corrected)) =
     decide_on(w, d, card(w, d, "bill-2", oscar), large_bill(), [
       #("bill", "the contract says 50 000"),
     ])
@@ -1437,7 +1440,7 @@ pub fn a_reask_that_makes_an_acceptance_wait_replays_test() {
   let w = world.new()
   let _ = recommend(w, desk(), "reply-50", reply_only())
   world.at(w, duration.minutes(5))
-  let assert Ok(decisions.Taken(corrected)) =
+  let assert Ok(decisions.VerdictStands(corrected)) =
     decide_on(w, desk(), card(w, desk(), "reply-50", oscar), reply_and_bill(), [
       #("bill", "owed"),
     ])
@@ -1491,7 +1494,7 @@ pub fn a_point_that_allows_no_correction_refuses_a_changed_list_test() {
     world.in_tx(w, decisions.read(d, _, proposing.key_of("deploy-60")))
   assert occurrence.verdicts(waiting) == []
   assert world.all(w.db, "deployed") == []
-  let assert Ok(decisions.Taken(approved)) =
+  let assert Ok(decisions.VerdictStands(approved)) =
     decide_on(w, d, shown, deploy_9(), [])
   let assert occurrence.Released(final:, ..) = approved.status
   assert final == deploy_9()

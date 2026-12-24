@@ -1,5 +1,5 @@
 // Must not compile: a caller that takes every `Ok` of `decide` for a verdict
-// that stands. A verdict turned down is `Ok` too, so the answer is matched
+// that stands. A refused verdict is `Ok` too, so the answer is matched
 // first.
 import decisions
 import decisions/occurrence

@@ -201,7 +201,7 @@ fn h2(
       let validator = kit.finance("validator-" <> int.to_string(n))
       list.map(share, fn(id) {
         let begun = kit.monotonic_us()
-        let assert Ok(decisions.Taken(_)) =
+        let assert Ok(decisions.VerdictStands(_)) =
           kit.tx(env, kit.open_and_decide(
             desk,
             _,

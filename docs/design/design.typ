@@ -148,7 +148,7 @@
     [Ana complains about a late fee. A support agent reads her fee history and proposes a refund of 80.00. The worker admits it with `recommend_once` under a key the trigger owns, so a second delivery of the same message finds the same occurrence. The policy has no rule that matches, so its default asks `finance`.],
     [Bia holds `finance`. She opens the card in one request and gets a ticket; the card shows the complaint, the fee history as the model read it, and any input whose revision changed since. Caio does not hold `finance` and is refused with `NotEligible`.],
     [In a later request Bia resumes the card from its ticket and corrects the amount to 60.00 with a reason. The correction completes the acceptance, the point has no hold, and the guard and the gated tool run in her transaction inside a savepoint. The refund of 60.00, the `decided` and `released` entries, the head and the settlement notice commit together. The record keeps both amounts.],
-    [Had the tool refused, the savepoint would undo what the tool wrote, her verdict would be `TurnedDown`, and the same transaction would keep the refused verdict on the record. The occurrence would still wait.],
+    [Had the tool refused, the savepoint would undo what the tool wrote, her verdict would be `VerdictRefused`, and the same transaction would keep the refused verdict on the record. The occurrence would still wait.],
     [The settlement notice is delivered once to the point's follower, which starts a fresh run with the outcome in its context. The first run was ended when the occurrence was recorded and never continues. Later an assessment can record whether 60.00 was right, and a replay can score a new model against Bia's verdict.],
   )
 ])

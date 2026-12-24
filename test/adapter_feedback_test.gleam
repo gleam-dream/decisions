@@ -88,7 +88,7 @@ pub fn the_head_says_who_may_not_decide_test() {
 
   // Under `Several`, an approver may not decide that output again.
   let #(db, desk, w) = ask(Several(2, SomeoneElseHolding("finance")))
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     memory.transaction(db, world.open_and_decide(desk, _, w.id, bia, Approve))
   assert head_of(db, w.id).may_not_decide == ["felipe", "caio", "bia"]
   assert memory.queue_for(db, bia) == []

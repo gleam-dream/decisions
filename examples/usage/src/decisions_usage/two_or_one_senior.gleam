@@ -52,8 +52,8 @@ pub fn approve(
     decisions.decide(desk(), tx, card, Approve)
   }
   case answer {
-    Ok(decisions.Taken(known)) -> occurrence.status_name(known.status)
-    Ok(decisions.TurnedDown(..)) | Error(_) -> "refused"
+    Ok(decisions.VerdictStands(known)) -> occurrence.status_name(known.status)
+    Ok(decisions.VerdictRefused(..)) | Error(_) -> "refused"
   }
 }
 

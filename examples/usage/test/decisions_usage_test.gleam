@@ -51,7 +51,7 @@ pub fn a_ticket_carries_a_card_across_requests_test() {
   assert seen == [#("bia", shown)]
 }
 
-pub fn a_page_tells_why_a_verdict_was_turned_down_test() {
+pub fn a_page_tells_why_a_verdict_was_refused_test() {
   assert ticket.refunded_elsewhere()
     == #("not refunded: this fee was refunded already", [
       #("bia", "this fee was refunded already"),

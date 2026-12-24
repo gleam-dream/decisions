@@ -1,7 +1,7 @@
 //// A verdict the gated tool refuses is kept in the transaction that gave
 //// it, over the process-safe store.
 
-import decisions.{Taken, ToolRefused, TurnedDown}
+import decisions.{ToolRefused, VerdictRefused, VerdictStands}
 import decisions/entry
 import decisions/occurrence
 import decisions/vocabulary.{Approve, Refuse, Rules}
@@ -41,7 +41,7 @@ pub fn a_refused_verdict_commits_with_the_hosts_earlier_rows_test() {
   let s = lab.start()
   let desk = refusing("ledger")
   let id = made(s, "ledger")
-  let assert Ok(#(card, TurnedDown(refusal:, occurrence: once))) =
+  let assert Ok(#(card, VerdictRefused(refusal:, occurrence: once))) =
     store.transaction(s, fn(tx) {
       store.add(tx, "requests", "before the verdict")
       let assert Ok(card) =
@@ -57,7 +57,7 @@ pub fn a_refused_verdict_commits_with_the_hosts_earlier_rows_test() {
   let assert [#("bia", Approve, "the ledger is closed")] =
     occurrence.refusals(once)
   assert list.length(store.entries(s, id)) == list.length(once.entries)
-  let assert Ok(TurnedDown(occurrence: twice, ..)) =
+  let assert Ok(VerdictRefused(occurrence: twice, ..)) =
     store.transaction(s, decisions.decide(desk, _, card, Approve))
   assert twice.entries == once.entries
 }
@@ -68,7 +68,7 @@ pub fn no_verdict_comes_between_a_refusal_and_its_record_test() {
   let s = lab.start()
   let id = made(s, "ledger")
   let second = process.new_subject()
-  let assert Ok(TurnedDown(..)) =
+  let assert Ok(VerdictRefused(..)) =
     store.transaction(s, fn(tx) {
       let answer =
         lab.open_and_decide(refusing("ledger"), tx, id, lab.bia, Approve)
@@ -88,7 +88,7 @@ pub fn no_verdict_comes_between_a_refusal_and_its_record_test() {
       assert lab.wait_until(fn() { store.blocked(s) }, within: 5000)
       answer
     })
-  let assert Ok(Ok(Taken(released))) = process.receive(second, 5000)
+  let assert Ok(Ok(VerdictStands(released))) = process.receive(second, 5000)
   assert list.map(released.entries, fn(e) { entry.kind(e.event) })
     |> list.drop(3)
     == ["opened", "verdict_refused", "opened", "decided", "released"]

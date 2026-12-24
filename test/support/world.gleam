@@ -5,7 +5,7 @@
 //// runs. `outside` is everything beyond the platform; it never rolls back.
 
 import decisions.{
-  type Card, type Decided, type Desk, type Ordinary, type Refusal,
+  type Card, type Desk, type Ordinary, type Refusal, type VerdictAnswer,
 }
 import decisions/conformance
 import decisions/key.{type Key}
@@ -253,7 +253,7 @@ pub fn open_and_decide(
   id: Key,
   validator: Validator,
   verdict: Verdict(o),
-) -> Result(Decided(o), Refusal) {
+) -> Result(VerdictAnswer(o), Refusal) {
   use card <- result.try(open(desk, tx, id, validator))
   decisions.decide(desk, tx, card, verdict)
 }

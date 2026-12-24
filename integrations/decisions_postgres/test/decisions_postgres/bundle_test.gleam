@@ -159,7 +159,7 @@ pub fn a_bundle_round_trips_through_the_store_test() {
       key: id,
       proposal: proposal(recommended),
     ))
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     judge(env, desk, id, final, [
       #("build", "needs the release flag"),
       #("deploy", "deploys tomorrow"),
@@ -315,7 +315,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
       ),
     ))
   // The operator hands the invoice to finance.
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     kit.tx(env, fn(tx) {
       use card <- result.try(
         decisions.open(
@@ -337,7 +337,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
   let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
   assert waiting.status == occurrence.WaitingForReturns
   // Finance corrects the invoice; the bundle's next wake-up releases it.
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     kit.tx(env, fn(tx) {
       use card <- result.try(
         decisions.open(
@@ -564,7 +564,7 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
           card,
           vocabulary.Approve,
         ))
-        let assert decisions.Taken(_) = answer
+        let assert decisions.VerdictStands(_) = answer
         Nil
       })
     _ ->
@@ -631,7 +631,7 @@ pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
       decode.string,
     )
   assert bit_array.byte_size(bit_array.from_string(refund)) <= 255
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     kit.tx(env, fn(tx) {
       use card <- result.try(
         decisions.open(
@@ -719,7 +719,7 @@ pub fn a_denied_verdict_is_kept_with_the_bundle_it_was_given_on_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let desk = one_item_only(env, kit.tag("denied"))
   let id = kit.tag("denied")
-  let assert Ok(decisions.TurnedDown(refusal: decisions.PolicyDenies(_), ..)) =
+  let assert Ok(decisions.VerdictRefused(refusal: decisions.PolicyDenies(_), ..)) =
     kit.tx(env, fn(tx) {
       use _ <- result.try(kit.recommend_once(
         desk,

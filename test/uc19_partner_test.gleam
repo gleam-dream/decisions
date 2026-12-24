@@ -96,9 +96,9 @@ fn callback(
     decisions.decide(desk(), tx, card, verdict)
     |> result.map(fn(decided) {
       case decided {
-        decisions.Taken(occurrence:) ->
+        decisions.VerdictStands(occurrence:) ->
           occurrence.status_name(occurrence.status)
-        decisions.TurnedDown(..) -> "turned down"
+        decisions.VerdictRefused(..) -> "refused"
       }
     })
     |> result.map_error(decisions.describe)

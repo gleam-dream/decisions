@@ -56,7 +56,7 @@ pub fn a_refused_verdict_commits_with_the_hosts_earlier_rows_test() {
   let assert Ok(waiting) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let id = decisions.key_to_string(waiting.id)
-  let assert Ok(#(ticket, decisions.TurnedDown(refusal:, occurrence: told))) =
+  let assert Ok(#(ticket, decisions.VerdictRefused(refusal:, occurrence: told))) =
     kit.tx(env, fn(tx) {
       let assert Ok(Nil) = kit.record_followed(tx, spec.name, waiting.id)
       use card <- result.try(open_by_bia(desk, tx, waiting.id))
@@ -81,7 +81,7 @@ pub fn a_refused_verdict_commits_with_the_hosts_earlier_rows_test() {
   ) = last.event
   assert seen == ticket.seen
   // Sent again from the ticket in a later request: nothing is appended.
-  let assert Ok(decisions.TurnedDown(occurrence: again, ..)) =
+  let assert Ok(decisions.VerdictRefused(occurrence: again, ..)) =
     kit.tx(env, fn(tx) {
       use card <- result.try(decisions.resume(
         desk,
@@ -118,7 +118,7 @@ pub fn no_verdict_comes_between_a_refusal_and_its_record_test() {
   let assert Ok(waiting) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let second = process.new_subject()
-  let assert Ok(decisions.TurnedDown(..)) =
+  let assert Ok(decisions.VerdictRefused(..)) =
     kit.tx(env, fn(tx) {
       use card <- result.try(open_by_bia(refusing, tx, waiting.id))
       use answer <- result.map(decisions.decide(refusing, tx, card, Approve))
@@ -137,7 +137,8 @@ pub fn no_verdict_comes_between_a_refusal_and_its_record_test() {
       kit.await_blocked(env)
       answer
     })
-  let assert Ok(Ok(decisions.Taken(released))) = process.receive(second, 5000)
+  let assert Ok(Ok(decisions.VerdictStands(released))) =
+    process.receive(second, 5000)
   assert list.map(released.entries, fn(e) { entry.kind(e.event) })
     |> list.drop(3)
     == ["opened", "verdict_refused", "opened", "decided", "released"]
@@ -502,7 +503,7 @@ pub fn a_verb_that_waited_for_the_lock_is_stamped_after_it_test() {
   let begun =
     kit.scalar(env.db, "SELECT decisions_ms(clock_timestamp())", [], decode.int)
   // This transaction starts now, then waits about 300 ms for the lock.
-  let assert Ok(decisions.Taken(decided)) =
+  let assert Ok(decisions.VerdictStands(decided)) =
     kit.tx(env, kit.open_and_decide(
       desk,
       _,

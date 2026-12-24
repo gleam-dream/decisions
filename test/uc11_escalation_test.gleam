@@ -97,7 +97,7 @@ pub fn an_unanswered_refund_reaches_managers_after_four_hours_test() {
   assert escalated.policy_version == Some(4)
 
   // Dora decides it.
-  let assert Ok(decisions.Taken(released)) = open_as_manager()
+  let assert Ok(decisions.VerdictStands(released)) = open_as_manager()
   let assert occurrence.Released(..) = released.status
   assert refund.refunds(w) == ["fee-1:90000"]
   world.invariants_hold(w, [

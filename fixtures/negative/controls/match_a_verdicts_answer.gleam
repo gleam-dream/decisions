@@ -6,10 +6,10 @@ import decisions_usage/first_point
 
 pub fn approve(tx, card) {
   case decisions.decide(first_point.desk(), tx, card, Approve) {
-    Ok(decisions.Taken(refund)) -> occurrence.status_name(refund.status)
-    Ok(decisions.TurnedDown(refusal: decisions.ToolRefused(reason:), ..)) ->
+    Ok(decisions.VerdictStands(refund)) -> occurrence.status_name(refund.status)
+    Ok(decisions.VerdictRefused(refusal: decisions.ToolRefused(reason:), ..)) ->
       reason
-    Ok(decisions.TurnedDown(refusal: decisions.PolicyDenies(reason:), ..)) ->
+    Ok(decisions.VerdictRefused(refusal: decisions.PolicyDenies(reason:), ..)) ->
       reason.category
     Error(refusal) -> decisions.describe(refusal)
   }

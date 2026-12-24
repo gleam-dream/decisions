@@ -166,7 +166,7 @@ fn approved(w: World, key: String) -> String {
       by: "felipe",
       payout: Payout("clinica-x", 50_000),
     ))
-  let assert Ok(decisions.Taken(released)) =
+  let assert Ok(decisions.VerdictStands(released)) =
     world.in_tx(w, world.open_and_decide(
       desk(),
       _,
@@ -209,14 +209,14 @@ pub fn a_provider_that_is_down_refuses_the_release_and_says_so_test() {
     ))
   }
   let refused = fn() {
-    let assert Ok(decisions.TurnedDown(refusal:, ..)) = decide()
+    let assert Ok(decisions.VerdictRefused(refusal:, ..)) = decide()
     refusal
   }
   assert refused()
     == decisions.ToolRefused(
       "nobody has asked the provider whether the account is open",
     )
-  // The verdict was turned down: the occurrence still waits.
+  // The verdict was refused: the occurrence still waits.
   assert memory.queue(w.db, "finance") == [proposing.key_of("payout-21")]
 
   // The provider returns. Stale evidence is refused too.
@@ -226,7 +226,7 @@ pub fn a_provider_that_is_down_refuses_the_release_and_says_so_test() {
   assert refused()
     == decisions.ToolRefused("the provider's answer is older than 5 minutes")
   let assert Ok(_) = check_account(w)
-  let assert Ok(decisions.Taken(released)) = decide()
+  let assert Ok(decisions.VerdictStands(released)) = decide()
   let assert occurrence.Released(..) = released.status
 }
 

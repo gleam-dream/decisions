@@ -65,7 +65,7 @@ fn waiting(w: World) -> List(String) {
   list.map(ids, decisions.key_to_string)
 }
 
-/// A host that wants all the verdicts or none makes `TurnedDown` an error of
+/// A host that wants all the verdicts or none makes `VerdictRefused` an error of
 /// its transaction. The refusal then rolls back with the other verdicts.
 pub fn in_one_transaction_a_host_makes_a_bulk_verdict_all_or_nothing_test() {
   let w = world.new()
@@ -84,8 +84,8 @@ pub fn in_one_transaction_a_host_makes_a_bulk_verdict_all_or_nothing_test() {
             Approve,
           )
         {
-          Ok(decisions.Taken(..)) -> Ok(Nil)
-          Ok(decisions.TurnedDown(refusal:, ..)) -> Error(refusal)
+          Ok(decisions.VerdictStands(..)) -> Ok(Nil)
+          Ok(decisions.VerdictRefused(refusal:, ..)) -> Error(refusal)
           Error(refusal) -> panic as decisions.describe(refusal)
         }
       })
@@ -115,7 +115,7 @@ pub fn one_transaction_each_decides_199_and_refuses_one_test() {
   let refused =
     list.filter_map(outcomes, fn(outcome) {
       case outcome {
-        Ok(decisions.TurnedDown(refusal:, ..)) -> Ok(refusal)
+        Ok(decisions.VerdictRefused(refusal:, ..)) -> Ok(refusal)
         _ -> Error(Nil)
       }
     })

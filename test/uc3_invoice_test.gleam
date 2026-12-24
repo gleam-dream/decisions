@@ -37,7 +37,7 @@ pub fn a_corrected_invoice_is_issued_once_and_settled_by_reading_back_test() {
 
   // Felipe corrects the service code. The release happens in the verdict's
   // transaction, and the executor applies the tax context's command once.
-  let assert Ok(decisions.Taken(released)) =
+  let assert Ok(decisions.VerdictStands(released)) =
     world.in_tx(w, world.open_and_decide(
       invoice.desk(),
       _,
@@ -93,7 +93,7 @@ pub fn a_refusal_in_the_verdicts_transaction_rolls_both_back_and_is_recorded_tes
   // Second request: the tax context refuses. Felipe sees why. Nothing is
   // released, and his verdict is on the record. It changes no status: the
   // occurrence still waits.
-  let assert Ok(decisions.TurnedDown(refusal:, occurrence: kept)) =
+  let assert Ok(decisions.VerdictRefused(refusal:, occurrence: kept)) =
     world.in_tx(w, fn(tx) {
       use card <- result.try(decisions.resume(
         invoice.desk(),

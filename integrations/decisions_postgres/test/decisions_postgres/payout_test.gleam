@@ -75,7 +75,7 @@ pub fn a_follower_killed_after_the_provider_accepted_pays_once_test() {
     |> pog.execute(env.db)
   let assert Ok(waiting) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
-  let assert Ok(decisions.Taken(released)) =
+  let assert Ok(decisions.VerdictStands(released)) =
     kit.tx(env, kit.open_and_decide(
       desk,
       _,

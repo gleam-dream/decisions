@@ -1,9 +1,10 @@
-//// A verdict the gated tool refuses is turned down: `decide` keeps it on
+//// A verdict the gated tool refuses is `VerdictRefused`: `decide` keeps it on
 //// the record in the caller's own transaction, and the occurrence still
 //// waits.
 
 import decisions.{
-  type Desk, type Ordinary, Gated, PolicyDenies, Taken, ToolRefused, TurnedDown,
+  type Desk, type Ordinary, Gated, PolicyDenies, ToolRefused, VerdictRefused,
+  VerdictStands,
 }
 import decisions/bundle.{type Bundle}
 import decisions/entry
@@ -71,7 +72,7 @@ pub fn a_refused_verdict_and_its_showing_commit_with_the_same_transaction_test()
   let desk = desk("ledger", closed)
   let made = waiting(w, desk)
   let verdict: Verdict(String) = Correct("90", Reason("too much", None))
-  let assert Ok(TurnedDown(refusal:, occurrence: told)) =
+  let assert Ok(VerdictRefused(refusal:, occurrence: told)) =
     world.in_tx(w, fn(tx) {
       use card <- result.try(world.open(desk, tx, made.id, world.bia))
       decisions.decide(desk, tx, decisions.through(card, agent), verdict)
@@ -103,7 +104,7 @@ pub fn the_tools_rows_are_undone_and_the_hosts_earlier_rows_stay_test() {
   let w = world.new()
   let desk = desk("ledger", closed)
   let made = waiting(w, desk)
-  let assert Ok(TurnedDown(..)) =
+  let assert Ok(VerdictRefused(..)) =
     world.in_tx(w, fn(tx) {
       world.push(tx, "requests", "before the verdict")
       world.open_and_decide(desk, tx, made.id, world.bia, Approve)
@@ -120,24 +121,24 @@ pub fn a_host_that_fails_its_transaction_keeps_no_refusal_test() {
   let assert Error(ToolRefused(_)) =
     world.in_tx(w, fn(tx) {
       case world.open_and_decide(desk, tx, made.id, world.bia, Approve) {
-        Ok(TurnedDown(refusal:, ..)) -> Error(refusal)
+        Ok(VerdictRefused(refusal:, ..)) -> Error(refusal)
         _ -> Ok(Nil)
       }
     })
   assert world.read(w, desk, made.id) == made
 }
 
-/// The tool allows the same verdict on the same card later: it is taken,
+/// The tool allows the same verdict on the same card later: it stands,
 /// and the record keeps both.
-pub fn a_verdict_turned_down_once_can_be_taken_later_test() {
+pub fn a_verdict_refused_once_can_stand_later_test() {
   let w = world.new()
   let made = waiting(w, desk("ledger", closed))
   let card = bundles.card_of(w, desk("ledger", closed), made.id, world.bia)
   let give = fn(says) {
     world.in_tx(w, decisions.decide(desk("ledger", says), _, card, Approve))
   }
-  let assert Ok(TurnedDown(..)) = give(closed)
-  let assert Ok(Taken(released)) = give(paid)
+  let assert Ok(VerdictRefused(..)) = give(closed)
+  let assert Ok(VerdictStands(released)) = give(paid)
   let assert occurrence.Released(..) = released.status
   assert occurrence.refusals(released)
     == [#("bia", Approve, "the ledger is closed")]
@@ -151,7 +152,7 @@ pub fn a_retry_from_the_ticket_records_no_second_refusal_test() {
   let desk = desk("ledger", closed)
   let made = waiting(w, desk)
   let give = fn(card) {
-    let assert Ok(TurnedDown(occurrence: told, ..)) =
+    let assert Ok(VerdictRefused(occurrence: told, ..)) =
       world.in_tx(w, decisions.decide(desk, _, card, Approve))
     list.length(occurrence.refusals(told))
   }
@@ -190,7 +191,7 @@ pub fn an_error_before_the_append_records_nothing_test() {
   assert gives(fn(_) { Error(Contended("busy")) }, card)
     == decisions.StoreFailed(store.Contended("busy"))
   let own = desk("ledger", paid)
-  let assert Ok(Taken(_)) =
+  let assert Ok(VerdictStands(_)) =
     world.in_tx(w, decisions.decide(own, _, card, Approve))
   let taken = world.read(w, own, made.id)
   let assert Ok(Error(decisions.AlreadyDecided(by: "bia"))) =
@@ -240,10 +241,10 @@ fn review() -> Desk(String, Ordinary, Tx) {
   })
 }
 
-/// The verdict on an item that is out runs no tool, so it is taken. Once it
-/// returned, the judgment of the whole list is turned down by the bundle's
+/// The verdict on an item that is out runs no tool, so it stands. Once it
+/// returned, the judgment of the whole list is refused by the bundle's
 /// tool, and a later rejection of the same card recalls nothing.
-pub fn a_bundle_with_a_returned_item_is_turned_down_by_its_tool_test() {
+pub fn a_bundle_with_a_returned_item_is_refused_by_its_tool_test() {
   let w = world.new()
   let desk = orders(closed)
   let list: Bundle(String) =
@@ -256,7 +257,7 @@ pub fn a_bundle_with_a_returned_item_is_turned_down_by_its_tool_test() {
       proposal: bundle_proposal(list),
     ))
   let card = bundles.card(w, desk, "order", world.bia)
-  let assert Ok(Taken(out)) =
+  let assert Ok(VerdictStands(out)) =
     world.in_tx(w, decisions.decide_bundle(
       desk,
       _,
@@ -267,7 +268,7 @@ pub fn a_bundle_with_a_returned_item_is_turned_down_by_its_tool_test() {
     ))
   assert out.status == occurrence.WaitingForReturns
   let handed = proposing.key_of("order/b/1")
-  let assert Ok(Taken(returned)) =
+  let assert Ok(VerdictStands(returned)) =
     world.in_tx(w, world.open_and_decide(
       review(),
       _,
@@ -285,11 +286,12 @@ pub fn a_bundle_with_a_returned_item_is_turned_down_by_its_tool_test() {
       |> bundle.keep(bundles.named("b"), reason: None)
     world.in_tx(w, decisions.decide_bundle(desk, _, card, judgment))
   }
-  let assert Ok(TurnedDown(refusal: ToolRefused(_), occurrence: once)) = judge()
+  let assert Ok(VerdictRefused(refusal: ToolRefused(_), occurrence: once)) =
+    judge()
   let assert occurrence.Awaiting(_) = once.status
   assert occurrence.refusals(once)
     == [#("bia", Approve, "the ledger is closed")]
-  let assert Ok(TurnedDown(occurrence: twice, ..)) = judge()
+  let assert Ok(VerdictRefused(occurrence: twice, ..)) = judge()
   assert twice.entries == once.entries
   assert world.all(w.db, "sent") == []
   let assert Ok(rejected) =
@@ -328,7 +330,7 @@ fn bundle_proposal(list: Bundle(String)) -> proposing.Proposed(Bundle(String)) {
 
 // -- A verdict inside another verb ------------------------------------------------
 
-/// The tool of `payments` gives a verdict at `ledger`, which turns it down.
+/// The tool of `payments` gives a verdict at `ledger`, which refuses it.
 /// When the tool refuses too, its savepoint takes the inner refusal back
 /// with its other writes, and the outer refusal is kept. When the tool goes
 /// on, both records are kept.
@@ -338,7 +340,7 @@ pub fn a_verdict_a_tool_gives_is_kept_only_when_the_tool_goes_on_test() {
   let inner = waiting(w, ledger)
   let payments = fn(then) {
     desk("payments", fn(tx) {
-      let assert Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) =
+      let assert Ok(VerdictRefused(refusal: ToolRefused(reason:), ..)) =
         world.open_and_decide(ledger, tx, inner.id, world.bia, Approve)
       then(reason)
     })
@@ -348,19 +350,19 @@ pub fn a_verdict_a_tool_gives_is_kept_only_when_the_tool_goes_on_test() {
   let give = fn(desk) {
     world.in_tx(w, world.open_and_decide(desk, _, outer.id, world.bia, Approve))
   }
-  let assert Ok(TurnedDown(occurrence: kept, ..)) = give(passes_on)
+  let assert Ok(VerdictRefused(occurrence: kept, ..)) = give(passes_on)
   assert occurrence.refusals(kept)
     == [#("bia", Approve, "the ledger is closed")]
   assert world.read(w, ledger, inner.id) == inner
 
-  let assert Ok(Taken(_)) = give(payments(fn(_) { Ok(Nil) }))
+  let assert Ok(VerdictStands(_)) = give(payments(fn(_) { Ok(Nil) }))
   let assert [_] = occurrence.refusals(world.read(w, ledger, inner.id))
   invariants(w, ledger)
   invariants(w, passes_on)
 }
 
 /// The outer tool answers for each thing the inner verdict can come to, so
-/// its own output is released only when the inner verdict is taken.
+/// its own output is released only when the inner verdict stands.
 pub fn a_tool_is_not_released_when_the_verdict_it_gives_is_refused_test() {
   let w = world.new()
   let inner = waiting(w, desk("ledger", paid))
@@ -368,10 +370,10 @@ pub fn a_tool_is_not_released_when_the_verdict_it_gives_is_refused_test() {
     desk("payments", fn(tx) {
       let ledger = desk("ledger", says)
       case world.open_and_decide(ledger, tx, inner.id, world.bia, Approve) {
-        Ok(Taken(_)) -> Ok(Nil)
-        Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) ->
+        Ok(VerdictStands(_)) -> Ok(Nil)
+        Ok(VerdictRefused(refusal: ToolRefused(reason:), ..)) ->
           Error(Refuse(reason))
-        Ok(TurnedDown(refusal: PolicyDenies(reason:), ..)) ->
+        Ok(VerdictRefused(refusal: PolicyDenies(reason:), ..)) ->
           Error(Refuse(reason.category))
         Error(refusal) -> Error(decisions.stop_for(refusal))
       }
@@ -387,19 +389,19 @@ pub fn a_tool_is_not_released_when_the_verdict_it_gives_is_refused_test() {
       Approve,
     ))
   }
-  let assert Ok(TurnedDown(refusal:, occurrence: kept)) = give(closed)
+  let assert Ok(VerdictRefused(refusal:, occurrence: kept)) = give(closed)
   assert refusal == ToolRefused("the ledger is closed")
   let assert occurrence.Awaiting(_) = kept.status
   assert world.all(w.db, "paid") == []
   let assert Error(decisions.ToolUnsure(_)) =
     give(fn(_) { Error(Unsure("no answer")) })
   assert world.all(w.db, "paid") == []
-  let assert Ok(Taken(released)) = give(paid)
+  let assert Ok(VerdictStands(released)) = give(paid)
   let assert occurrence.Released(..) = released.status
   assert list.length(world.all(w.db, "paid")) == 2
 }
 
-/// A handler that gives a verdict at another point gets `TurnedDown` as any
+/// A handler that gives a verdict at another point gets `VerdictRefused` as any
 /// caller does. The refusal commits with the verb that ran the handler.
 pub fn a_refusal_inside_a_handler_commits_with_the_outer_verb_test() {
   let w = world.new()
@@ -414,7 +416,7 @@ pub fn a_refusal_inside_a_handler_commits_with_the_outer_verb_test() {
   let asking =
     text_desk.over(decisions.point("asking", wire.text()), consults)
     |> decisions.consulting(with: fn(tx, _) {
-      let assert Ok(TurnedDown(..)) =
+      let assert Ok(VerdictRefused(..)) =
         world.open_and_decide(ledger, tx, inner.id, world.bia, Approve)
       Ok(Nil)
     })

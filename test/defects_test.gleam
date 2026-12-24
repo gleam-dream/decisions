@@ -142,7 +142,7 @@ pub fn defect_3_an_early_wake_up_says_when_to_come_back_test() {
   let w = world.new()
   let drafted =
     reply.draft(w, "m1", "run-1", Manifest(refs: [], renderer: "reply-1"))
-  let assert Ok(decisions.Taken(held)) =
+  let assert Ok(decisions.VerdictStands(held)) =
     world.in_tx(w, world.open_and_decide(
       reply.desk(),
       _,
@@ -297,7 +297,7 @@ pub fn defect_7_the_head_carries_due_arrival_and_approvals_test() {
       ),
     )
   let waiting = request(desk, w, "fee-7")
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     world.in_tx(w, world.open_and_decide(
       desk,
       _,

@@ -76,10 +76,10 @@ fn within(
   })
 }
 
-/// One transaction whose verdict must be taken.
+/// One transaction whose verdict must stand.
 fn decided(
   target: Target(tx),
-  body: fn(tx) -> Result(decisions.Decided(String), decisions.Refusal),
+  body: fn(tx) -> Result(decisions.VerdictAnswer(String), decisions.Refusal),
 ) -> Result(Nil, String) {
   use answer <- result.try(
     stress.transaction(target, fn(tx) {
@@ -87,8 +87,8 @@ fn decided(
     }),
   )
   case answer {
-    decisions.Taken(_) -> Ok(Nil)
-    decisions.TurnedDown(..) -> Error("a verdict was turned down")
+    decisions.VerdictStands(_) -> Ok(Nil)
+    decisions.VerdictRefused(..) -> Error("a verdict was refused")
   }
 }
 

@@ -137,7 +137,7 @@ pub fn a_policy_hold_holds_only_what_the_policy_lets_proceed_test() {
       ),
     )
   let assert Ok(asked) = memory.transaction(db, proposing.recommend(d, _, own))
-  let assert Ok(decisions.Taken(released)) =
+  let assert Ok(decisions.VerdictStands(released)) =
     memory.transaction(db, world.open_and_decide(d, _, asked.id, ana, Approve))
   let assert occurrence.Released(..) = released.status
 }
@@ -182,7 +182,7 @@ pub fn a_held_human_approval_is_superseded_and_released_never_test() {
     )
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(d, _, proposal("80")))
-  let assert Ok(decisions.Taken(held)) =
+  let assert Ok(decisions.VerdictStands(held)) =
     memory.transaction(db, world.open_and_decide(d, _, w.id, ana, Approve))
   let assert occurrence.Held(..) = held.status
   let assert Ok(decisions.Supersession(expired: [superseded], ..)) =
@@ -364,7 +364,7 @@ pub fn a_candidate_is_judged_under_a_candidate_policy_test() {
     text_desk.over(point(), policies.checked(1, [], AnyoneHolding("finance")))
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(d, _, proposal("80")))
-  let assert Ok(decisions.Taken(done)) =
+  let assert Ok(decisions.VerdictStands(done)) =
     memory.transaction(db, world.open_and_decide(d, _, w.id, ana, Approve))
   let assert Ok(example) =
     learning.example(

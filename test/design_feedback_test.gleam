@@ -100,8 +100,8 @@ pub fn a_verdict_refused_again_is_recorded_once_test() {
   let give = fn() {
     memory.transaction(db, decisions.decide(refusing, _, card, Approve))
   }
-  let assert Ok(decisions.TurnedDown(occurrence: once, ..)) = give()
-  let assert Ok(decisions.TurnedDown(refusal:, occurrence: twice)) = give()
+  let assert Ok(decisions.VerdictRefused(occurrence: once, ..)) = give()
+  let assert Ok(decisions.VerdictRefused(refusal:, occurrence: twice)) = give()
   assert refusal == decisions.ToolRefused("closed")
   assert list.length(occurrence.refusals(twice)) == 1
   assert twice.entries == once.entries
@@ -164,7 +164,7 @@ pub fn assess_needs_a_settled_occurrence_test() {
   assert assess(waiting.id) == Error(decisions.NotSettled)
   assert decisions.disposition(decisions.NotSettled) == decisions.Drop
   let rejected = propose(db, d, "b", Rules("echo", "1"))
-  let assert Ok(decisions.Taken(_)) =
+  let assert Ok(decisions.VerdictStands(_)) =
     decide(db, d, rejected.id, Reject(Reason("no", None)))
   assert assess(rejected.id) == Ok(Nil)
   memory.set_clock(db, timestamp.add(memory.now(db), duration.hours(2)))
@@ -196,12 +196,13 @@ pub fn tally_and_replay_judge_alike_test() {
     )
   let echo_by = Rules("echo", "1")
   let approved = propose(db, d, "a", echo_by)
-  let assert Ok(decisions.Taken(approved)) = decide(db, d, approved.id, Approve)
+  let assert Ok(decisions.VerdictStands(approved)) =
+    decide(db, d, approved.id, Approve)
   let corrected = propose(db, d, "b", echo_by)
-  let assert Ok(decisions.Taken(corrected)) =
+  let assert Ok(decisions.VerdictStands(corrected)) =
     decide(db, d, corrected.id, Correct("z", Reason("x", None)))
   let rejected = propose(db, d, "c", echo_by)
-  let assert Ok(decisions.Taken(rejected)) =
+  let assert Ok(decisions.VerdictStands(rejected)) =
     decide(db, d, rejected.id, Reject(Reason("no", None)))
   let own = propose(db, d, "d", Person("caio"))
   let reviewed = propose(db, sampled, "e", echo_by)

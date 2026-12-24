@@ -41,7 +41,7 @@
 ////
 //// // Another request: Bia opens the card and approves. The refund is
 //// // released to the gated tool in her verdict's transaction.
-//// let assert Ok(decisions.Taken(released)) =
+//// let assert Ok(decisions.VerdictStands(released)) =
 ////   memory.transaction(store, fn(tx) {
 ////     use card <- result.try(decisions.open(desk, tx, waiting.id, by: bia, latest: unchanged))
 ////     decisions.decide(desk, tx, card, Approve)
@@ -87,7 +87,7 @@
 //// back. A try's failure is kept by `settle`, which runs in whatever
 //// transaction the caller gives it, apart from the one the try ran in. A
 //// verdict the policy or the gated tool refused is no `Error`: `decide`
-//// records it and answers `Ok(TurnedDown(..))`, which the caller commits.
+//// records it and answers `Ok(VerdictRefused(..))`, which the caller commits.
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
@@ -1502,15 +1502,15 @@ pub fn disposition(refusal: Refusal) -> Handling {
 /// | any other `Redeliver` or `Backoff` refusal | `Unsure`: the outer verb fails with `ToolUnsure` |
 /// | a `SetAside` or `Drop` refusal | `Refuse` |
 ///
-/// A verdict given in the tool can also be turned down, which is `Ok` and
-/// never reaches this function. A tool that ignores that answer releases its
-/// own output although the inner verdict was refused, so match on it:
+/// A verdict given in the tool can also be refused, which is `Ok` and never
+/// reaches this function. A tool that ignores that answer releases its own
+/// output although the inner verdict was refused, so match on it:
 ///
 /// ```gleam
 /// case decisions.decide(inner, tx, card, Approve) {
-///   Ok(Taken(_)) -> Ok(Nil)
-///   Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) -> Error(Refuse(reason))
-///   Ok(TurnedDown(refusal: PolicyDenies(reason:), ..)) ->
+///   Ok(VerdictStands(_)) -> Ok(Nil)
+///   Ok(VerdictRefused(refusal: ToolRefused(reason:), ..)) -> Error(Refuse(reason))
+///   Ok(VerdictRefused(refusal: PolicyDenies(reason:), ..)) ->
 ///     Error(Refuse(reason.category))
 ///   Error(refusal) -> Error(decisions.stop_for(refusal))
 /// }
@@ -3008,17 +3008,17 @@ fn is_stale(current: Occurrence(o), validator: Validator, seen: Int) -> Bool {
 
 /// What became of a verdict given with `decide` or `decide_bundle`. Either
 /// way the record keeps it once the caller's transaction commits.
-pub type Decided(output) {
+pub type VerdictAnswer(output) {
   /// The verdict stands, and the occurrence is as it left it: rejected,
   /// waiting for more approvals, held or released.
-  Taken(occurrence: Occurrence(output))
+  VerdictStands(occurrence: Occurrence(output))
   /// The verdict was refused, and the occurrence still waits as before. The
   /// refused verdict is on the record as a `verdict_refused` entry, with who
   /// gave it, on which showing and why.
-  TurnedDown(refusal: VerdictRefusal, occurrence: Occurrence(output))
+  VerdictRefused(refusal: VerdictRefusal, occurrence: Occurrence(output))
 }
 
-/// Why a verdict was turned down.
+/// Why a verdict was refused.
 pub type VerdictRefusal {
   /// The guard, the release check or the gated tool refused the release.
   /// What it wrote is undone.
@@ -3035,8 +3035,8 @@ pub type VerdictRefusal {
 ///
 /// When one of them refuses, what the tool wrote is undone and the refused
 /// verdict goes on the record in this same transaction, under the lock the
-/// verb holds: the answer is `Ok(TurnedDown(refusal, occurrence))`. Commit
-/// it as you commit `Ok(Taken(occurrence))`.
+/// verb holds: the answer is `Ok(VerdictRefused(refusal, occurrence))`. Commit
+/// it as you commit `Ok(VerdictStands(occurrence))`.
 ///
 /// On `Error`, roll the transaction back, as for every verb: nothing is
 /// recorded then. Committing after an `Error` can keep half an act, because
@@ -3045,28 +3045,26 @@ pub type VerdictRefusal {
 ///
 /// Only the tool's own writes are undone. Rows the caller wrote earlier in
 /// this transaction commit beside the refusal, so write what depends on the
-/// verdict after `Taken`. A caller that turns `TurnedDown` into an error of
-/// its transaction rolls the refusal back with it.
+/// verdict after `VerdictStands`. A caller that turns `VerdictRefused` into an
+/// error of its transaction rolls the refusal back with it.
 ///
 /// The card must be a recorded showing to its holder (`NeverShown`), shown
 /// after the last correction by anyone else (`OutputChanged`), and the
 /// validity must not have passed (`NotAwaiting`), whether or not the
 /// wake-up that expires it was delivered.
 ///
-/// The same verdict sent again on the same card is `Taken` again and
-/// runs nothing, unless someone else corrected the output since, by a
+/// The same verdict sent again on the same card answers `VerdictStands` again
+/// and runs nothing, unless someone else corrected the output since, by a
 /// verdict or a review: the card is then refused with `OutputChanged`, as
 /// `resume` refuses its ticket, whatever the occurrence has become. Under
-/// `Several`, a validator gives one verdict per output
-/// that stands: after approving, they may not reject or correct the same
-/// output (`NotEligible`); after someone else corrects it, they decide
-/// again on the new output.
+/// `Several`, a validator gives one verdict per output that stands: after
+/// approving, they may not reject or correct the same output (`NotEligible`);
+/// after someone else corrects it, they decide again on the new output.
 ///
-/// A verdict that was turned down is tried again when it is sent again. When
-/// it is refused for the same reason on the same showing, nothing more is
-/// written. A retry that opens the card again is given on a new showing, so
-/// its refusal is recorded again; a retry that resumes the card from its
-/// ticket is not.
+/// A refused verdict is tried again when it is sent again. When it is refused
+/// for the same reason on the same showing, nothing more is written. A retry
+/// that opens the card again is given on a new showing, so its refusal is
+/// recorded again; a retry that resumes the card from its ticket is not.
 ///
 /// The entry keeps the card's surface (`through`). A verdict sent again
 /// through another surface still stands, or is still that refusal, and keeps
@@ -3080,15 +3078,15 @@ pub fn decide(
   tx: tx,
   card: Card(o),
   verdict: Verdict(o),
-) -> Result(Decided(o), Refusal) {
-  rule(desk, tx, card, plain(verdict)) |> result.try(decided)
+) -> Result(VerdictAnswer(o), Refusal) {
+  rule(desk, tx, card, plain(verdict)) |> result.try(answered)
 }
 
-fn decided(ran: Ran(o)) -> Result(Decided(o), Refusal) {
+fn answered(ran: Ran(o)) -> Result(VerdictAnswer(o), Refusal) {
   use occurrence <- result.map(begun(ran))
   case ran.refused {
-    Some(refusal) -> TurnedDown(refusal:, occurrence:)
-    None -> Taken(occurrence:)
+    Some(refusal) -> VerdictRefused(refusal:, occurrence:)
+    None -> VerdictStands(occurrence:)
   }
 }
 
@@ -3158,9 +3156,9 @@ fn applied(
 /// without a note (`NoteRequired`).
 ///
 /// A list the policy denies (`PolicyDenies`), or whose release the tool
-/// refuses, is `TurnedDown` and kept on the record, and on `Error` the
-/// transaction must be rolled back, as `decide` says. A judgment that hands
-/// an item over is kept as an approval of the list it leaves. So a denied
+/// refuses, is `VerdictRefused` and kept on the record, and on `Error` the
+/// transaction must be rolled back, as `decide` says. A judgment that hands an
+/// item over is kept as an approval of the list it leaves. So a denied
 /// hand-over and a denied judgment that keeps the same item are the same
 /// refused verdict: on one showing, for one reason, they give one entry.
 ///
@@ -3173,9 +3171,9 @@ pub fn decide_bundle(
   tx: tx,
   card: Card(Bundle(o)),
   judgment: bundle.Judgment(o),
-) -> Result(Decided(Bundle(o)), Refusal) {
+) -> Result(VerdictAnswer(Bundle(o)), Refusal) {
   use ruling <- result.try(ruling(desk, card, judgment))
-  rule(desk, tx, card, ruling) |> result.try(decided)
+  rule(desk, tx, card, ruling) |> result.try(answered)
 }
 
 /// What submitting a judgment would do, without writing anything (ADR
@@ -3214,7 +3212,7 @@ pub type Preview(output) {
   WouldWait(for: Eligible)
   /// The list would wait for the items out with their delegate points.
   WouldWaitForReturns
-  /// The policy denies the list: `decide_bundle` would turn it down
+  /// The policy denies the list: `decide_bundle` would refuse the verdict
   /// (`PolicyDenies`).
   WouldBeDenied(reason: Reason)
   /// The same judgment was given already, and the occurrence stands so.
@@ -3342,7 +3340,7 @@ fn ruling(
 /// of `decide`, the item reasons kept on the `decided` entry. Each reason must name an item of
 /// the list shown (`UnknownItem`), once (`ReasonGivenTwice`), with the
 /// category and note rules of `decide_bundle`. No item reason is required.
-/// A rejection asks no policy and runs no tool, so it is never turned down.
+/// A rejection asks no policy and runs no tool, so the verdict is never refused.
 pub fn reject_bundle(
   desk: Desk(Bundle(o), Bundled, tx),
   tx: tx,
@@ -3832,11 +3830,11 @@ fn denial_text(reason: Reason) -> String {
   }
 }
 
-/// A verdict turned down on the record that still waits for one: the
-/// refused verdict is appended, and nothing else changes. The same verdict
-/// refused on the same showing for the same reason is on the record once,
-/// also when it came again through another surface.
-fn turning_down(
+/// A refused verdict on a record that still waits for one: the entry is
+/// appended, and nothing else changes. The same verdict refused on the same
+/// showing for the same reason is on the record once, also when it came again
+/// through another surface.
+fn refusing_verdict(
   waiting: Draft(o),
   ticket: Ticket,
   by: Validator,
@@ -4860,9 +4858,9 @@ pub type Turned(output) {
 /// desk performs the release before it stores anything, stores the refused
 /// verdict in place of the accepted one, and the record still waits.
 ///
-/// Superseding (`happened`), bundles and verdicts turned down
-/// (`TurnedDown`) stay with the desk. An occurrence a bundle handed
-/// over is refused `ReservedParent`.
+/// Superseding (`happened`), bundles and refused verdicts (`VerdictRefused`)
+/// stay with the desk. An occurrence a bundle handed over is refused
+/// `ReservedParent`.
 pub fn turn(
   point: Point(o, Ordinary),
   under policy: Policy,
@@ -5154,7 +5152,7 @@ fn stepping(
         Stands(_), _ -> Unchanged
         Denied(reason:, version:), _ -> {
           let denies = PolicyDenies(reason:)
-          turning_down(draft, ticket, by, surface, ruling, denies, version)
+          refusing_verdict(draft, ticket, by, surface, ruling, denies, version)
         }
         Judged(draft:, hold:), Rules(..) ->
           grew(given_draft(point, draft, hold))
@@ -5355,7 +5353,7 @@ type Owing {
   OwesConsult(point: String)
   /// These items go to these delegate points, unless the occurrence settled.
   OwesHandOver(to: List(#(String, String)))
-  /// Whoever gave the verdict is told that it was turned down.
+  /// Whoever gave the verdict is told that it was refused.
   OwesRefusal(refusal: VerdictRefusal)
 }
 
@@ -5516,7 +5514,7 @@ fn encode(
 /// What the desk did with one act on one record: the record as it stands
 /// after the effects (a consulted point or a delegate may write to it in
 /// the same transaction), whether the act changed anything, the time it ran
-/// at, and why a verdict was turned down.
+/// at, and why a verdict was refused.
 type Ran(o) {
   Ran(
     record: Record(o),
@@ -5543,7 +5541,7 @@ fn begun(ran: Ran(o)) -> Result(Occurrence(o), Refusal) {
 /// rules its answer (`ToolRan`), and appends the verdict and the release
 /// together, so it never stores `accepted`. When the tool refuses a verdict
 /// a validator gave (`Judging`), it appends the refused verdict instead
-/// (`turning_down`), and the occurrence still waits.
+/// (`refusing_verdict`), and the occurrence still waits.
 fn run(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -5603,7 +5601,15 @@ fn prepare(
               occurrence.fold(key, entries),
             ))
             let refuses = ToolRefused(reason:)
-            turning_down(waiting, ticket, by, surface, ruling, refuses, None)
+            refusing_verdict(
+              waiting,
+              ticket,
+              by,
+              surface,
+              ruling,
+              refuses,
+              None,
+            )
           }
           _, _ -> {
             let #(after, owed) = case change {

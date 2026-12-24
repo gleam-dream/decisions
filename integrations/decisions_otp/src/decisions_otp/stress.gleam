@@ -395,15 +395,17 @@ fn receive(subject: process.Subject(a)) -> a {
 type Said {
   Refused(Refusal)
   StoreSaid(String)
-  /// `decide` answered `TurnedDown`, which no tool or policy here asks for.
-  WasTurnedDown
+  /// `decide` answered `VerdictRefused`, which no tool or policy here asks for.
+  VerdictWasRefused
 }
 
-/// Require that a verdict which committed was taken.
-fn taken(answer: Result(decisions.Decided(String), Said)) -> Result(Nil, Said) {
+/// Require that a verdict which committed stands.
+fn stands(
+  answer: Result(decisions.VerdictAnswer(String), Said),
+) -> Result(Nil, Said) {
   case answer {
-    Ok(decisions.Taken(_)) -> Ok(Nil)
-    Ok(decisions.TurnedDown(..)) -> Error(WasTurnedDown)
+    Ok(decisions.VerdictStands(_)) -> Ok(Nil)
+    Ok(decisions.VerdictRefused(..)) -> Error(VerdictWasRefused)
     Error(said) -> Error(said)
   }
 }
@@ -545,7 +547,7 @@ fn said(said: Said) -> String {
   case said {
     Refused(refusal) -> "refused: " <> decisions.describe(refusal)
     StoreSaid(reason) -> "the store said: " <> reason
-    WasTurnedDown -> "a verdict was turned down"
+    VerdictWasRefused -> "a verdict was refused"
   }
 }
 
@@ -793,7 +795,7 @@ pub fn open_and_decide(
   id: String,
   validator: vocabulary.Validator,
   verdict: vocabulary.Verdict(String),
-) -> Result(decisions.Decided(String), Refusal) {
+) -> Result(decisions.VerdictAnswer(String), Refusal) {
   use card <- result.try(
     decisions.open(
       desk,
@@ -915,7 +917,7 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
               let validator =
                 Validator(subject: "v" <> int.to_string(n), holds: ["finance"])
               within(target, open_and_decide(desk, _, key, validator, verdict))
-              |> taken
+              |> stands
             }
             _ if n <= 48 ->
               within(target, decisions.wake(desk, _, occurrence: to_key(key)))
@@ -944,8 +946,8 @@ fn a1(target: Target(tx), load: Load) -> Result(Nil, String) {
         list.count(rows, fn(row) { string.starts_with(row, decisions_key(key)) })
       let deciders = list.take(results, 40)
       use Nil <- result.try(expect(
-        !list.contains(deciders, Error(WasTurnedDown)),
-        said(WasTurnedDown) <> " on " <> key,
+        !list.contains(deciders, Error(VerdictWasRefused)),
+        said(VerdictWasRefused) <> " on " <> key,
       ))
       let stood = list.count(deciders, result.is_ok)
       use Nil <- result.try(expect(
@@ -1039,8 +1041,8 @@ fn a2(target: Target(tx), load: Load) -> Result(Nil, String) {
       list.shuffle(keys)
       |> list.try_fold(0, fn(done, key) {
         case within(target, open_and_decide(desk, _, key, validator, Approve)) {
-          Ok(decisions.Taken(_)) -> Ok(done + 1)
-          Ok(decisions.TurnedDown(..)) -> Error("a verdict was turned down")
+          Ok(decisions.VerdictStands(_)) -> Ok(done + 1)
+          Ok(decisions.VerdictRefused(..)) -> Error("a verdict was refused")
           Error(Refused(decisions.AlreadyDecided(_)))
           | Error(Refused(decisions.NotAwaiting)) -> Ok(done)
           Error(other) -> Error(said(other))
@@ -1208,7 +1210,7 @@ fn a4(target: Target(tx), load: Load) -> Result(Nil, String) {
             |> result.replace(Nil)
           2 | 3 ->
             within(target, open_and_decide(desk, _, id, who(), Approve))
-            |> taken
+            |> stands
           4 ->
             within(
               target,
@@ -1217,7 +1219,7 @@ fn a4(target: Target(tx), load: Load) -> Result(Nil, String) {
                 _ -> Correct("edited", Reason("tone", None))
               }),
             )
-            |> taken
+            |> stands
           5 ->
             within(target, decisions.withdraw(
               desk,
@@ -1249,7 +1251,7 @@ fn a4(target: Target(tx), load: Load) -> Result(Nil, String) {
             |> result.replace(Nil)
         }
         case outcome {
-          Error(StoreSaid(_) as failed) | Error(WasTurnedDown as failed) ->
+          Error(StoreSaid(_) as failed) | Error(VerdictWasRefused as failed) ->
             Error(said(failed))
           _ ->
             case step % 20 {
@@ -1298,7 +1300,7 @@ fn end_as(
   }
   let decide = fn(verdict) {
     within(target, open_and_decide(desk, _, id, judge, verdict))
-    |> taken
+    |> stands
     |> ran
   }
   use Nil <- result.try(
@@ -2152,14 +2154,14 @@ fn no_deadlock(target: Target(tx), _load: Load) -> Result(Nil, String) {
             Validator("v" <> int.to_string(n), ["finance"]),
             Approve,
           ))
-          |> taken
+          |> stands
         }
       }
     })
   use Nil <- result.try(
     list.try_each(results, fn(outcome) {
       case outcome {
-        Error(StoreSaid(_) as failed) | Error(WasTurnedDown as failed) ->
+        Error(StoreSaid(_) as failed) | Error(VerdictWasRefused as failed) ->
           Error(said(failed))
         Error(Refused(decisions.StoreFailed(error))) ->
           Error("a verb failed: " <> store.describe(error))
@@ -2700,7 +2702,7 @@ fn b2(target: Target(tx), _load: Load) -> Result(Nil, String) {
   ))
   use Nil <- result.try(
     case within(target, open_and_decide(sound, _, key, bia, Approve)) {
-      Ok(decisions.Taken(occurrence.Occurrence(
+      Ok(decisions.VerdictStands(occurrence.Occurrence(
         status: occurrence.Released(..),
         ..,
       ))) -> Ok(Nil)
@@ -3068,7 +3070,7 @@ fn every_notice(target: Target(tx), _load: Load) -> Result(Nil, String) {
         Reject(Reason("no", None)),
       )
     })
-    |> taken
+    |> stands
     |> result.map_error(said),
   )
   use late_try <- result.try(
@@ -3424,7 +3426,7 @@ fn validate(
       let assert [id, ..] = list.shuffle(waiting)
       let answer =
         within(target, open_and_decide(desk, _, id, validator, Approve))
-      assert taken(answer) != Error(WasTurnedDown)
+      assert stands(answer) != Error(VerdictWasRefused)
     }
     _ -> process.sleep(3)
   }

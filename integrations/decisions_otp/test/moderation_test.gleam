@@ -52,7 +52,7 @@ pub fn moderation_at_volume_test() {
   // Support approves every waiting one.
   let dora = Validator("dora", ["support"])
   list.each(waiting, fn(id) {
-    let assert Ok(decisions.Taken(_)) =
+    let assert Ok(decisions.VerdictStands(_)) =
       store.transaction(s, lab.open_and_decide(desk, _, id, dora, Approve))
   })
   let before = tally(s, desk)

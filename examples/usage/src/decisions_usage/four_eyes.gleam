@@ -83,7 +83,7 @@ pub fn approve(
   store: Memory,
   id: decisions.Key,
   by validator: Validator,
-) -> Result(decisions.Decided(Refund), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
       decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
@@ -123,11 +123,11 @@ pub fn run() -> List(String) {
     )
   }
   let describe = fn(
-    outcome: Result(decisions.Decided(Refund), decisions.Refusal),
+    outcome: Result(decisions.VerdictAnswer(Refund), decisions.Refusal),
   ) {
     case outcome {
-      Ok(decisions.Taken(known)) -> occurrence.status_name(known.status)
-      Ok(decisions.TurnedDown(..)) -> "turned down"
+      Ok(decisions.VerdictStands(known)) -> occurrence.status_name(known.status)
+      Ok(decisions.VerdictRefused(..)) -> "refused"
       Error(refusal) -> decisions.describe(refusal)
     }
   }

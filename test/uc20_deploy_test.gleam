@@ -139,7 +139,7 @@ pub fn production_asks_and_an_incident_during_the_canary_stops_it_test() {
   let assert occurrence.Awaiting(AnyoneHolding("release-managers")) =
     production.status
 
-  let assert Ok(decisions.Taken(held)) =
+  let assert Ok(decisions.VerdictStands(held)) =
     world.in_tx(w, world.open_and_decide(
       desk(),
       _,

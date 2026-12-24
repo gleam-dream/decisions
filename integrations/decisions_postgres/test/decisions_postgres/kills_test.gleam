@@ -94,7 +94,7 @@ pub fn killed_inside_the_verdict_after_the_tool_wrote_test() {
   let assert Ok(known) =
     kit.tx(env, decisions.read(desk, _, occurrence: waiting.id))
   assert list.length(known.entries) == 3
-  let assert Ok(decisions.Taken(released)) =
+  let assert Ok(decisions.VerdictStands(released)) =
     kit.tx(env, kit.open_and_decide(
       desk,
       _,

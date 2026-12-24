@@ -73,12 +73,12 @@ pub fn recommend(
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs
-/// here. If the tool refused, the answer would be `Ok(TurnedDown(..))`, and
+/// here. If the tool refused, the answer would be `Ok(VerdictRefused(..))`, and
 /// the same transaction would keep her refused verdict on the record.
 pub fn approve(
   store: Memory,
   id: decisions.Key,
-) -> Result(decisions.Decided(Refund), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
       decisions.open(
@@ -99,7 +99,7 @@ pub fn approve(
 pub fn run() -> #(String, String, Result(Int, Nil)) {
   let store = memory.new()
   let assert Ok(waiting) = recommend(store)
-  let assert Ok(decisions.Taken(released)) = approve(store, waiting.id)
+  let assert Ok(decisions.VerdictStands(released)) = approve(store, waiting.id)
   #(
     occurrence.status_name(waiting.status),
     occurrence.status_name(released.status),
