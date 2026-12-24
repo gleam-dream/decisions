@@ -1317,7 +1317,10 @@ pub type Refusal {
   /// The handler wired with `consulting` failed to ask `point`.
   ConsultFailed(point: String, reason: String)
   /// The handler wired to hand an item over failed to ask the delegate
-  /// point `point`, or no handler is wired.
+  /// point `point`, or no handler is wired. When the desk it called
+  /// refused, `reason` describes that refusal, unless the refusal says to
+  /// redeliver: that one is returned as it is. `ReturnFailed` and
+  /// `RecallFailed` hold the same.
   HandOverFailed(point: String, reason: String)
   /// `decide_bundle` leaves out an item the item policy left to a person:
   /// every such item is judged explicitly.
@@ -1454,7 +1457,13 @@ pub fn handling(failure: HandlerFailure) -> Handling {
 }
 
 /// What to do after a refusal, without reading its text. Every variant is
-/// named here, so a new one cannot be classified by accident.
+/// named here, so a new one cannot be classified by accident. The answer
+/// speaks about the record that refused. When the desk of the other record
+/// refuses a hand-over, a recall or a return, the verb answers
+/// `HandOverFailed`, `RecallFailed` or `ReturnFailed`, so the answer still
+/// speaks about the verb's own record. Only a refusal that says `Redeliver`
+/// comes back as it is. A settlement follower has no such rule: `handling`
+/// classifies the refusal it returns, also when another record refused.
 ///
 /// | Refusal | Handling | Why |
 /// | --- | --- | --- |
@@ -4037,8 +4046,10 @@ pub type Supersession(output) {
     /// already passed: it expired as `DeadlinePassed`, and a later
     /// recommendation is recorded expired.
     not_begun: List(Key),
-    /// The occurrences about the subject that could not be read, with why.
-    /// The others were still superseded.
+    /// The occurrences about the subject that could not be read, with why:
+    /// `Unreadable` for one that does not decode, and `UnknownOccurrence` for
+    /// an id under which the store holds no record of this point. Nothing was
+    /// written about them. The others were still superseded.
     unreadable: List(#(Key, Refusal)),
     /// The ids `waiting` returned that are not keys, as the store holds
     /// them: corrupt records, which nothing supersedes. The others were
@@ -4077,6 +4088,28 @@ pub type Supersession(output) {
 /// point does not declare takes no lock. A store error while waiting for
 /// the lock is `StoreFailed` (`Contended` after a long wait), so the
 /// delivery is tried again.
+///
+/// **A handler that refuses.** A bundle that ends recalls the items it
+/// handed over, and a delegate that ends returns to its bundle. When that
+/// handler refuses, `happened` answers its refusal, as every verb does
+/// (`RecallFailed`, `ReturnFailed`, or `StoreFailed` when the store was busy or
+/// lost). The library does not roll back: the transaction is yours. Roll it back, with
+/// everything the event did to the subject's other records, and deliver the
+/// event again: committing after it would keep an ending whose other half is
+/// missing.
+///
+/// A handler can also refuse because the other record is damaged: a delegate
+/// that does not decode cannot be recalled, so its bundle cannot end, and the
+/// event stops for the whole subject until the record is repaired. On
+/// PostgreSQL an operator can take the bundle out of the way with
+/// `decisions_postgres.set_aside`: the event then passes it by. Nothing
+/// undoes that call. It also sets aside the bundle's pending wake-ups, so no
+/// wake-up ends the bundle at its deadline, and it changes none of its
+/// delegates: each keeps its own state and deadline.
+///
+/// It does not close the bundle. A repaired delegate can still return to it, and
+/// the policy can then release an output that the event made outdated. Before
+/// acting on such a bundle, read its status.
 ///
 /// Locks are taken in one order: the subject lock, then the records in the
 /// order `waiting` returns. In a transaction that also expects a key, call
@@ -4131,7 +4164,9 @@ pub fn happened(
 }
 
 /// `done` with the record under `id` superseded by `event`, or reported
-/// unreadable. A store error stops `happened`.
+/// unreadable when nothing was written about it. A store error stops
+/// `happened`, and so does any refusal after the ending was written: the
+/// ending and its recall, or its return, stay together or not at all.
 fn superseded(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -4139,15 +4174,20 @@ fn superseded(
   id: Key,
   event: String,
 ) -> Result(Supersession(o), Refusal) {
-  case run(desk, tx, id, Superseding(event:)) {
+  case prepare(desk, tx, id, Superseding(event:)) {
     Error(StoreFailed(error)) -> Error(StoreFailed(error))
     Error(refusal) ->
       Ok(Supersession(..done, unreadable: [#(id, refusal), ..done.unreadable]))
-    Ok(Ran(moved: False, ..)) -> Ok(done)
-    Ok(Ran(record: Begun(expired), ..)) ->
-      Ok(Supersession(..done, expired: [expired, ..done.expired]))
-    Ok(Ran(record: NotBegun(_), ..)) ->
-      Ok(Supersession(..done, not_begun: [id, ..done.not_begun]))
+    Ok(ready) -> {
+      use ran <- result.map(carry_out(desk, tx, id, ready))
+      case ran {
+        Ran(moved: False, ..) -> done
+        Ran(record: Begun(expired), ..) ->
+          Supersession(..done, expired: [expired, ..done.expired])
+        Ran(record: NotBegun(_), ..) ->
+          Supersession(..done, not_begun: [id, ..done.not_begun])
+      }
+    }
   }
 }
 
@@ -4399,7 +4439,9 @@ fn every_item_rejected(point: Point(o, k), current: Occurrence(o)) -> Bool {
 /// refuse a late return. The bundle desk's `recall` handler calls it. A
 /// delegate occurrence already settled, or never recommended, is left as
 /// it is, and so is any occurrence under that key that is not this
-/// bundle's delegate.
+/// bundle's delegate. A desk of another point than the recall names
+/// (`recall_point`) is refused `RecallFailed`: it cannot tell whether the
+/// delegate still waits.
 pub fn recall(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -5001,6 +5043,14 @@ fn admitted(point: Point(o, k), act: Act(o)) -> Result(Nil, Refusal) {
           reason: "the hand-over was given to the desk of " <> point.name,
         ),
       )
+    Recalling(recall:) ->
+      check(
+        point.name == recall.point,
+        RecallFailed(
+          point: recall.point,
+          reason: "the recall was given to the desk of " <> point.name,
+        ),
+      )
     RecordingRefusal(rollback:) ->
       check(rollback.point == point.name, UnknownOccurrence)
     _ -> Ok(Nil)
@@ -5518,6 +5568,29 @@ fn run(
   key: Key,
   act: Act(o),
 ) -> Result(Ran(o), Refusal) {
+  use ready <- result.try(prepare(desk, tx, key, act))
+  carry_out(desk, tx, key, ready)
+}
+
+/// An act that was not refused, with nothing appended yet.
+type Ready(o) {
+  Ready(
+    turned: Turned(o),
+    hand_overs: List(List(#(String, String))),
+    moved: Bool,
+    now: Timestamp,
+  )
+}
+
+/// The first half of `run`, up to the append: a refusal here appended
+/// nothing. An act that owes a release runs the gated tool here, so the tool
+/// may have written rows of its own. Superseding never owes one.
+fn prepare(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key: Key,
+  act: Act(o),
+) -> Result(Ready(o), Refusal) {
   use Nil <- result.try(admitted(desk.point, act))
   use #(entries, now) <- result.try(case by_key(act) {
     True -> fetch(desk, tx, key)
@@ -5571,7 +5644,7 @@ fn run(
       _ -> Ok(change)
     },
   )
-  use turned <- result.try(turned_of(desk.point, key, entries, change))
+  use turned <- result.map(turned_of(desk.point, key, entries, change))
   let hand_overs = case change {
     Grew(owed:, ..) ->
       list.filter_map(owed, fn(owing) {
@@ -5582,8 +5655,21 @@ fn run(
       })
     Unchanged -> []
   }
+  Ready(turned:, hand_overs:, moved: change != Unchanged, now:)
+}
+
+/// The second half of `run`: append, and perform what is owed. A refusal
+/// here can leave part of the act in the transaction, so the verb must
+/// refuse with it: only the caller's rollback takes that part back.
+fn carry_out(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  key: Key,
+  ready: Ready(o),
+) -> Result(Ran(o), Refusal) {
+  let Ready(turned:, hand_overs:, moved:, now:) = ready
   use record <- result.map(perform(desk, tx, key, turned, hand_overs))
-  Ran(record:, moved: change != Unchanged, now:)
+  Ran(record:, moved:, now:)
 }
 
 /// Perform a turn in the caller's transaction: append its entries under
@@ -5674,16 +5760,27 @@ fn consultation(
   )
 }
 
-/// A handler's failure as the verb's refusal: a refusal of the nested verb
-/// keeps its own disposition, so contention there is retried as
-/// contention; the application's own failure becomes `failed`.
+/// A handler's failure as the verb's refusal. A refusal of the nested verb
+/// is about another record, and `disposition` speaks about the verb's own,
+/// so it becomes `failed`, with its description as the reason. One keeps its
+/// meaning: `Redeliver`, since trying again is the right answer whichever
+/// record was busy.
 fn handler_refusal(
   failure: HandlerFailure,
   failed: fn(String) -> Refusal,
 ) -> Refusal {
   case failure {
-    DeskRefused(refusal) -> refusal
     ApplicationFailed(reason) -> failed(reason)
+    // `take` refused the hand-over itself, or `recall` the recall, and no
+    // other record: it is already this verb's failure, and is not described
+    // twice.
+    DeskRefused(HandOverFailed(reason:, ..))
+    | DeskRefused(RecallFailed(reason:, ..)) -> failed(reason)
+    DeskRefused(refusal) ->
+      case disposition(refusal) {
+        Redeliver -> refusal
+        Backoff | SetAside | Drop -> failed(describe(refusal))
+      }
   }
 }
 

@@ -18,6 +18,7 @@ import decisions/occurrence.{type Occurrence}
 import decisions/policy.{
   type Policy, Always, AnyoneHolding, Deny, Never, Proceed, Several, When,
 }
+import decisions/store
 import decisions/testing
 import decisions/view
 import decisions/vocabulary.{
@@ -2074,7 +2075,68 @@ pub fn a_hand_over_is_taken_only_at_its_point_and_key_test() {
       key: "order-138",
       proposal: proposal("order-138", reply_and_invoice()),
     ))
-    == Error(decisions.KeyTaken("invoice-review"))
+    == Error(decisions.HandOverFailed(
+      point: "invoice-review",
+      reason: "the key is taken by a record of invoice-review",
+    ))
+}
+
+/// A refusal of the desk the recall calls is about the delegate's record,
+/// and the verb's own refusal speaks about the bundle: only one that says to
+/// try again soon passes through as it is.
+pub fn a_nested_refusal_is_the_handler_s_failure_test() {
+  let refused_with = fn(refusal) {
+    let w = world.new()
+    let d =
+      order_desk(True)
+      |> decisions.handing_over(
+        hand: fn(tx, h) {
+          decisions.take(review_desk(True), tx, h)
+          |> result.replace(Nil)
+          |> result.map_error(decisions.DeskRefused)
+        },
+        recall: fn(_, _) { Error(decisions.DeskRefused(refusal)) },
+      )
+    let _ = recommend(w, d, "order-150", order_77())
+    let c = card(w, d, "order-150", ana)
+    let assert Error(answer) =
+      world.in_tx(
+        w,
+        decisions.reject_bundle(
+          d,
+          _,
+          c,
+          reason: Reason("no", None),
+          reasons: [],
+        ),
+      )
+    answer
+  }
+  list.each(
+    [
+      decisions.NotAwaiting,
+      decisions.UnknownOccurrence,
+      decisions.Unreadable("entry recommended at 1"),
+      decisions.StoreFailed(store.Conflict("two writers")),
+      decisions.ReturnFailed("closed"),
+    ],
+    fn(refusal) {
+      assert refused_with(refusal)
+        == decisions.RecallFailed(
+          point: "invoice-review",
+          reason: decisions.describe(refusal),
+        )
+    },
+  )
+  list.each(
+    [
+      decisions.StoreFailed(store.Contended("lock timeout")),
+      decisions.StoreFailed(store.Unavailable("closed")),
+    ],
+    fn(refusal) {
+      assert refused_with(refusal) == refusal
+    },
+  )
 }
 
 /// What makes an occurrence a delegate is its parent, `ParentBundle`,
@@ -4036,7 +4098,10 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
       key: "order-140",
       proposal: proposal("order-140", reply_and_invoice()),
     ))
-    == Error(decisions.KeyTaken(point: "invoice-review"))
+    == Error(decisions.HandOverFailed(
+      point: "invoice-review",
+      reason: "the key is taken by a record of invoice-review",
+    ))
   // Expected at another point and not begun, the key is refused to the
   // hand-over too, naming the point that holds it (S17).
   let elsewhere = "order-141/invoice/1"
@@ -4058,5 +4123,8 @@ pub fn a_hand_over_key_is_not_the_application_s_to_expect_test() {
       key: "order-141",
       proposal: proposal("order-141", reply_and_invoice()),
     ))
-    == Error(decisions.KeyTaken(point: "order.reply"))
+    == Error(decisions.HandOverFailed(
+      point: "invoice-review",
+      reason: "the key is taken by a record of order.reply",
+    ))
 }
