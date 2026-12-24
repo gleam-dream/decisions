@@ -1,0 +1,26 @@
+Rule: The occurrence is locked before its wake-ups. Here the PostgreSQL target locks it after them.
+Runs: a job set aside with its occurrence and a verb do not deadlock
+Fails: deadlock_detected
+
+diff --git a/integrations/decisions_postgres/test/stress_target.gleam b/integrations/decisions_postgres/test/stress_target.gleam
+index b1860ac..8dff32d 100644
+--- a/integrations/decisions_postgres/test/stress_target.gleam
++++ b/integrations/decisions_postgres/test/stress_target.gleam
+@@ -444,12 +444,11 @@ fn write_wakes(
+   write: pog.Query(a),
+ ) -> Result(List(a), StoreError) {
+   let connection = decisions_postgres.connection(tx)
+-  use _ <- result.try(
+-    pog.query("SELECT count(*) FROM decisions_load($1, NULL)")
+-    |> pog.parameter(pog.text(occurrence))
+-    |> rows(connection),
+-  )
+-  rows(write, connection)
++  use written <- result.try(rows(write, connection))
++  pog.query("SELECT count(*) FROM decisions_load($1, NULL)")
++  |> pog.parameter(pog.text(occurrence))
++  |> rows(connection)
++  |> result.replace(written)
+ }
+ 
+ /// The table a job is in, what names it there, and its name.

@@ -3,6 +3,7 @@
 
 import decisions
 import decisions/fact
+import decisions/page
 import decisions/policy.{SomeoneElseHolding}
 import decisions/store as port_types
 import decisions/vocabulary.{Manifest, Recommendation, RuleFired, Rules, Trigger}
@@ -177,7 +178,8 @@ pub fn the_asker_does_not_see_their_own_card_test() {
     })
   assert store.queue(s, "finance") == [lab.key_of("refund-1")]
   assert store.queue_for(s, lab.bia) == []
-  assert store.queue_page_for(s, lab.felipe, 50) == [lab.key_of("refund-1")]
+  assert store.queue_page_for(s, lab.felipe, page.size(50))
+    == [lab.key_of("refund-1")]
 }
 
 /// A lock granted just as the wait times out leaves no message behind in
@@ -308,6 +310,6 @@ pub fn a_merged_queue_puts_no_deadline_last_test() {
   let undated = ask("finance", "undated", fn(expectation) { expectation })
   let dated = ask("support", "dated", decisions.decided_by(_, at: far))
   assert store.queue_for(s, lab.bia) == [dated, undated]
-  assert store.queue_page_for(s, lab.bia, 1) == [dated]
-  assert store.queue_page_for(s, lab.bia, 2) == [dated, undated]
+  assert store.queue_page_for(s, lab.bia, page.size(1)) == [dated]
+  assert store.queue_page_for(s, lab.bia, page.size(2)) == [dated, undated]
 }

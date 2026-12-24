@@ -63,6 +63,8 @@ pub type Message {
   /// Run a read between two commits, for a reader that could not find
   /// such a moment by itself. `read` sends its own answer.
   Run(read: fn() -> Nil)
+  /// Whether a transaction now waits for a lock that another holds.
+  Blocked(reply: Subject(Bool))
   /// Copy every committed row and counter, answer with the copy, and
   /// stop, in one step: a commit that arrives after it is never applied,
   /// and its caller learns that its outcome is unknown.
@@ -284,6 +286,11 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     Flush -> actor.continue(flush(State(..state, flushing: False)))
     Run(read:) -> {
       let _ = rows.attempt(read)
+      actor.continue(state)
+    }
+    Blocked(reply:) -> {
+      let waits = fn(open: Open) { option.is_some(open.waiting) }
+      process.send(reply, list.any(dict.values(state.open), waits))
       actor.continue(state)
     }
     Snapshot(reply:) -> {

@@ -1,5 +1,22 @@
 # Migrating to the next breaking release
 
+### decisions: a turn's verdict takes an optional surface
+
+`Deciding` and `Reviewing`, the inputs of `decisions.turn`, take
+`surface: Option(Surface)` in place of `through: String`. No surface is
+`None`, where it was `""`. Only an application that calls `turn` itself
+changes; `decisions.through(card, surface)` still takes a text.
+
+```gleam
+// Before
+Deciding(ticket:, by: bia, verdict: Approve, through: "desk")
+Deciding(ticket:, by: bia, verdict: Approve, through: "")
+
+// After
+Deciding(ticket:, by: bia, verdict: Approve, surface: vocabulary.surface("desk"))
+Deciding(ticket:, by: bia, verdict: Approve, surface: None)
+```
+
 ### decisions: `disposition` answers a `Handling`
 
 `decisions.disposition(refusal)` answers the type `decisions.handling`
@@ -41,72 +58,96 @@ json.object([
 ])
 ```
 
-### decisions_otp: a page with a limit below 1 is empty
+### A page takes a `page.Size`
 
-`store.queue_page`, `store.queue_page_for` and `store.review_queue_of`
-answered every occurrence for a limit of 0 or less. They now answer none.
-Nothing else tells the two apart at compile time, so look for a limit that
-can be 0 and call the function without one:
+Every function that reads a page takes `decisions/page.Size` in place of an
+`Int`, and a size below 1 is 1:
+
+```gleam
+// Before
+queue.page(db, for: bia, limit: 50, after: None)
+
+// After
+import decisions/page
+
+queue.page(db, for: bia, limit: page.size(50), after: None)
+```
+
+With a limit of 0, a reader got an empty page, or an error from PostgreSQL
+below 0, and could stop before it had read everything. Now a page is never
+empty because of its size. A later read can still find a row after an empty
+page: `settled_since` on PostgreSQL holds settlements back while an older
+transaction is open.
+
+It applies to every read in `decisions_postgres/queue` that takes a `limit`,
+to `deliver_due` and `deliver_notices` of `decisions_postgres`, and to
+`queue_page`, `queue_page_for`, `review_queue_of`, `occurrences_of`,
+`settled_since` and `expectations` of `decisions_otp/store`. It also applies
+to `batch` of `decisions_otp/runtime.Config`: with a batch of 0, the runtime
+delivered no wake-up and no notice, and reported no error.
+
+In `decisions_otp`, `queue_page`, `queue_page_for` and `review_queue_of`
+answered every occurrence for a limit of 0 or less. If a call relied on that,
+call the function without a limit:
 
 - `store.queue(store, set)` for `queue_page(store, set, 0)`;
 - `store.queue_for(store, validator)` for `queue_page_for(store, validator, 0)`;
 - for `review_queue_of(store, point, 0)`, pass the most you want to read.
   `store.review_queue(store)` lists every point.
 
-### decisions_otp: `Backlog.failed` and `set_aside` say when a job is gone
+### decisions_otp: a job of the `Backlog` goes where `move` puts it
 
 An application that implements `decisions_otp/backlog.Backlog` over its own
-store changes two functions. The compiler finds both. A store that this
+store changes it. The compiler finds every place. A store that this
 repository supplies needs no change.
 
-- `failed` answers `Some(attempts)`, the count with this failure included,
-  and `None` when the job is gone, where it answered `0`. It no longer
-  receives the failure's reason: the reason of a job set aside comes with
-  `set_aside`, and the reason of a counted failure is in the runtime's
-  telemetry.
-- `set_aside` answers `True`, and `False` when the job is gone, where it
-  answered `Nil`. It keeps nothing for a job that is gone.
+One function, `move(tx, received, next)`, replaces six:
 
-A job is gone once a delivery took it: a wake-up taken, a notice delivered,
-a trigger finished, or any of them set aside. Check that `failed` and
-`postpone` say so for a delivered notice, whose row a store may keep.
+| Before                                            | After                                  |
+| ------------------------------------------------- | -------------------------------------- |
+| `take_wake`, `deliver_notice`, `finish_trigger`   | `move(tx, job, Remove)`                |
+| `failed(tx, job, reason)`                         | `move(tx, job, Failed)`                |
+| `postpone(tx, job, failures)`                     | `move(tx, job, NotYet(failures))`      |
+| `set_aside(tx, job, reason)` after a last failure | `move(tx, job, FailedForGood(reason))` |
+| `set_aside(tx, job, reason)` at once              | `move(tx, job, SetAside(reason))`      |
 
-`decisions_otp/stress` has a scenario that checks this over any `Backlog`,
-"a job that is gone is gone for every verb".
+`due`, `undelivered` and `claim_trigger` answer `Received(job, attempts,
+version)` in place of the job, and `backlog.as_job` names its kind for `move`.
+The new types are `Received` and `Next`. `Handled.Counted` is removed, and a
+store no longer answers a count: after `Failed` or `FailedForGood` it is
+`received.attempts + 1`.
 
-The runtime no longer counts, drops, postpones or sets aside a job that is
-gone, and reports none of these, where it could emit `job_failed`,
-`job_dropped` or `job_set_aside` for one another delivery had finished. A
-transient store failure is still reported as `job_failed` with `attempts` 0,
-because the store then could not say whether the job is there.
+What a store must add is the version:
+
+- Every insert and every update of a job gives it a number the store never
+  gave before, from a sequence for example. A count per row does not do: a
+  wake-up that was delivered and is scheduled again would repeat it.
+- `schedule` and `add_wake` write nothing for a wake-up that is there, so it
+  keeps its version, its failures and its backoff.
+- `move` locks the occurrence before its wake-up, compares the version, and
+  answers `False`, having changed nothing, when it differs.
+- `move` finds the job by what names it: the id of a notice or a trigger, and
+  the point, the occurrence and the time of a wake-up. Everything else it
+  writes comes from the store's own row, not from `Received`.
+- The backoff doubles after each failure, at most 64 times the first, for
+  `Failed` and `NotYet` alike.
+
+`stress.Target` has a new field, `blocked`: whether a transaction now waits
+for a lock that another holds. On PostgreSQL that is a count over
+`pg_stat_activity` with `pg_blocking_pids`. `decisions_otp/stress` checks each
+of these rules over any `Backlog`.
+
+The runtime no longer counts, drops, postpones or sets aside a job that
+another delivery moved, and reports none of these, where it could emit
+`job_failed`, `job_dropped` or `job_set_aside` for it. A transient store
+failure is still reported as `job_failed` with `attempts` 0, because the store
+then could not say whether the job is there.
+
+`job_set_aside` for a job set aside at once carries the attempts that failed
+before, as `aside` shows them, where it carried 0.
 
 `runtime.Config.attempts` below 1 counts as 1: the first counted failure
 sets the job aside. No value is refused.
-
-```gleam
-// Before
-failed: fn(tx, job, reason) {
-  case locked(tx, job) {
-    False -> Ok(0)
-    True -> count(tx, job)
-  }
-}
-set_aside: fn(tx, job, reason) { keep(tx, job, reason) }
-
-// After
-failed: fn(tx, job) {
-  case locked(tx, job) {
-    False -> Ok(None)
-    True -> count(tx, job) |> result.map(Some)
-  }
-}
-set_aside: fn(tx, job, reason) {
-  case locked(tx, job) {
-    False -> Ok(False)
-    True -> keep(tx, job, reason) |> result.replace(True)
-  }
-}
-```
 
 # After decisions 0.8.0
 

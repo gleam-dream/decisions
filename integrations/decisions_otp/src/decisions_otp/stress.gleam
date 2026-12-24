@@ -33,7 +33,14 @@
 //// | S21d | one job delivered to eight workers looping attempt and settle: at most one failed attempt per number, one recommendation, a single ending; with the goal as its tries, the last failure gives up |
 //// | S21e | one job delivered to eight workers at once through `decisions.work` with `isolated.try`, every model started before any settles: one failed attempt per round, then one recommendation |
 //// | queue order | a decision set's queue is the soonest due first, a deadline in the year 2300 before none at all; an occurrence set aside leaves the queue and `waiting`, and neither a later append nor a restart brings it back |
-//// | a job that is gone | a wake-up, a notice and a trigger, each delivered or set aside: every function of the backlog that acts on a job then says it is gone, and what `aside` holds does not change |
+//// | a job moves once | a wake-up, a notice and a trigger, each received by two workers: of every pair of moves, late or while the first has not committed, one counts, and the job is where that one put it |
+//// | scheduled again | a wake-up scheduled again keeps its version, its failures and its backoff; one scheduled again after it was delivered or cancelled is new work, which no late worker can move |
+//// | one version each | wake-ups written together, removed and added again in one transaction, and again after a restart: no version is given twice |
+//// | move and write | a move, and a cancel, a `schedule`, an `add_wake` or a `set_aside_occurrence` about its occurrence, each waiting for the other: both commit, and the wake-up is where that order puts it; setting a wake-up aside with its occurrence does not deadlock with a verb |
+//// | no record | `set_aside_occurrence` sets aside the wake-ups of an occurrence that has no record |
+//// | stored job | `move` writes the store's own job, whatever else the caller handed it |
+//// | backoff | it doubles after each failure, at most 64 times, for `Failed` and `NotYet` alike |
+//// | a job that is gone | another delivery takes a job from the runtime before it moves it: nothing is reported, counted, set aside or abandoned, whatever the handler answered |
 ////
 //// A database adapter's test runs them like this:
 ////
@@ -52,6 +59,7 @@ import decisions/entry
 import decisions/fact.{type Key}
 import decisions/model
 import decisions/occurrence
+import decisions/page
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
 import decisions/store.{type Stored}
 import decisions/testing
@@ -75,6 +83,7 @@ import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/order
+import gleam/pair
 import gleam/result
 import gleam/string
 import gleam/time/duration.{type Duration}
@@ -89,6 +98,8 @@ pub type Target(tx) {
     /// scenarios read and write only inside transactions.
     adapter: Adapter(tx),
     /// The store's backlog, for the scenarios that run the runtime.
+    /// A job that failed once waits at most two seconds. The scenarios move
+    /// the clock three minutes to pass the longest wait, 64 times the first.
     backlog: Backlog(tx),
     /// Add a row to an application table, in the caller's transaction. A
     /// gated tool writes its effects with it.
@@ -103,6 +114,10 @@ pub type Target(tx) {
     /// Damage the first stored entry of an occurrence so that it no longer
     /// decodes, bypassing the port.
     poison: fn(decisions.Key) -> Result(Nil, String),
+    /// Whether a transaction now waits for a lock that another holds. The
+    /// scenarios about two transactions that meet ask it, so that one that
+    /// ran them one after the other fails instead of showing nothing.
+    blocked: fn() -> Bool,
     /// Stop the store and start it again over what it committed, as a
     /// database restarts. Returns the target over the restarted store.
     restart: fn() -> Result(Target(tx), String),
@@ -245,10 +260,30 @@ pub fn scenarios() -> List(Scenario(tx)) {
       "a queue keeps its order and leaves out what was set aside",
       queue_order,
     ),
-    Scenario("a job that is gone is gone for every verb", gone_for_every_verb),
+    Scenario("a job moves once for each time it is received", moved_once),
     Scenario(
       "a wake-up scheduled again is the same wake-up",
-      scheduled_again_keeps_failures,
+      scheduled_again_is_the_same,
+    ),
+    Scenario(
+      "a wake-up scheduled again after its end is another one",
+      scheduled_after_its_end_is_another,
+    ),
+    Scenario("a move and a write to its occurrence meet", moves_meet_writes),
+    Scenario(
+      "a job set aside with its occurrence and a verb do not deadlock",
+      setting_aside_does_not_deadlock,
+    ),
+    Scenario("a move writes the store's own job", moves_the_stored_job),
+    Scenario("a backoff doubles after each failure", backoff_doubles),
+    Scenario(
+      "a runtime leaves alone a job that is gone",
+      a_job_gone_is_left_alone,
+    ),
+    Scenario("a version is never given twice", versions_never_repeat),
+    Scenario(
+      "an occurrence without a record is set aside",
+      set_aside_without_a_record,
     ),
   ]
 }
@@ -291,7 +326,8 @@ pub fn run_scenario(
 }
 
 /// A target over a new process-safe in-memory store, started with
-/// `config` and linked to the caller.
+/// `config` and linked to the caller. Its `retry_backoff` is at most two
+/// seconds, as `Target.backlog` asks.
 pub fn in_memory(config: memory.Config) -> Result(Target(memory.Tx), String) {
   memory.start(config)
   |> result.replace_error("the store did not start")
@@ -312,9 +348,10 @@ pub fn over_store(s: memory.Store, config: memory.Config) -> Target(memory.Tx) {
     rows: fn(tx, table) {
       Ok(list.map(memory.rows(tx, table), fn(pair) { pair.1 }))
     },
-    queue: fn(set, limit) { Ok(memory.queue_page(s, set, limit)) },
+    queue: fn(set, limit) { Ok(memory.queue_page(s, set, page.size(limit))) },
     advance: fn(by) { memory.advance(s, by) },
     poison: fn(id) { Ok(memory.tamper(s, id, 1, "{not json")) },
+    blocked: fn() { memory.blocked(s) },
     restart: fn() {
       memory.restart(s, config)
       |> result.replace_error("the store did not restart")
@@ -2296,10 +2333,13 @@ fn delivered_alone(target: Target(tx), _load: Load) -> Result(Nil, String) {
     }),
   )
   let wake = store.Wake(point: name, occurrence: id, at: first)
+  use received <- result.try(due_wake(target, wake))
   let steps = process.new_subject()
   let #(_, go) =
     holder(target, steps, fn(tx) {
-      use taken <- result.try(target.backlog.take_wake(tx, wake) |> store_text)
+      use taken <- result.try(
+        target.backlog.move(tx, received, backlog.Remove) |> store_text,
+      )
       expect(taken, "the delivery did not find the wake-up")
     })
   use Nil <- result.try(expect(
@@ -2347,9 +2387,10 @@ fn delivered_alone(target: Target(tx), _load: Load) -> Result(Nil, String) {
   ))
   // A wake-up delivered and committed is not brought back by a schedule
   // that replaces the others.
+  use received <- result.try(due_wake(target, wake))
   use taken <- result.try(
     transaction(target, fn(tx) {
-      target.backlog.take_wake(tx, wake)
+      target.backlog.move(tx, received, backlog.Remove)
       |> store_text
       |> result.try(expect(_, "the wake-up was gone"))
     })
@@ -2368,7 +2409,7 @@ fn delivered_alone(target: Target(tx), _load: Load) -> Result(Nil, String) {
   ))
   use again <- result.try(
     transaction(target, fn(tx) {
-      target.backlog.take_wake(tx, wake)
+      target.backlog.move(tx, received, backlog.Remove)
       |> store_text
       |> result.try(fn(found) {
         expect(!found, "a delivered wake-up came back")
@@ -4941,164 +4982,964 @@ fn queued_as(
   )
 }
 
-// -- A job that is gone -----------------------------------------------------------
+// -- Moving a job ------------------------------------------------------------------
 
-/// A delivery that comes late finds its job delivered or set aside by
-/// another. It must learn so from whichever function it calls, and change
-/// nothing: neither a job kept twice, nor one set aside and then lost.
-fn gone_for_every_verb(target: Target(tx), _load: Load) -> Result(Nil, String) {
-  let jobs = target.backlog
-  use Nil <- result.try(
-    each_job(target, "delivered", fn(job) {
-      use found <- result.try(taken(target, job))
-      use Nil <- result.try(expect(found, "gone before its delivery"))
-      stays_gone(target, job, [])
-    }),
-  )
-  each_job(target, "aside", fn(job) {
-    use found <- result.try(
+/// Every way a job can move.
+fn moves() -> List(backlog.Next) {
+  [
+    backlog.Remove,
+    backlog.Failed,
+    backlog.NotYet(after_failures: 1),
+    backlog.FailedForGood(reason: "spent"),
+    backlog.SetAside(reason: "hopeless"),
+  ]
+}
+
+fn moved(
+  target: Target(tx),
+  received: backlog.Received(backlog.Job),
+  next: backlog.Next,
+) -> Result(Bool, String) {
+  use tx <- transaction(target)
+  target.backlog.move(tx, received, next) |> store_text
+}
+
+/// Replace a record's wake-ups as a verb does: `load` takes the
+/// occurrence's lock, and then `schedule` writes.
+fn reschedule(
+  target: Target(tx),
+  tx: tx,
+  point: String,
+  id: String,
+  at: List(timestamp.Timestamp),
+) -> Result(Nil, String) {
+  let port = target.adapter.port
+  use _ <- result.try(port.load(tx, to_key(id)) |> store_text)
+  port.schedule(tx, point, to_key(id), at) |> store_text
+}
+
+/// Two transactions that meet. The first runs `hold`, and goes on with
+/// `then` and commits only once the second, which runs `against`, waits for
+/// a lock of its own accord. The meeting is an error when the second never
+/// waited, so a scenario that uses it cannot pass without the overlap.
+fn meet(
+  target: Target(tx),
+  hold hold: fn(tx) -> Result(a, String),
+  then then: fn(tx) -> Result(Nil, String),
+  against against: fn(tx) -> Result(b, String),
+) -> Result(#(Result(a, String), Result(b, String)), String) {
+  let held = process.new_subject()
+  let first = process.new_subject()
+  let second = process.new_subject()
+  process.spawn_unlinked(fn() {
+    let go = process.new_subject()
+    process.send(
+      first,
       transaction(target, fn(tx) {
-        jobs.set_aside(tx, job, "set aside first") |> store_text
+        use value <- result.try(hold(tx))
+        process.send(held, go)
+        let _ = process.receive(go, 10_000)
+        then(tx) |> result.replace(value)
       }),
     )
-    use Nil <- result.try(expect(found, "gone before it was set aside"))
-    stays_gone(target, job, ["set aside first"])
+  })
+  use go <- result.try(
+    process.receive(held, 5000)
+    |> result.replace_error("the first transaction did not hold"),
+  )
+  process.spawn_unlinked(fn() {
+    process.send(second, transaction(target, against))
+  })
+  let met = wait_until(target.blocked, within: 3000, every: 1)
+  process.send(go, Nil)
+  let ended = process.receive(first, 20_000)
+  let against = process.receive(second, 20_000)
+  case met, ended, against {
+    True, Ok(ended), Ok(against) -> Ok(#(ended, against))
+    False, _, _ -> Error("the second transaction never waited for the first")
+    _, _, _ -> Error("a transaction did not end")
+  }
+}
+
+/// The jobs about `id` that a worker would receive once every backoff has
+/// passed.
+fn received(
+  target: Target(tx),
+  id: String,
+) -> Result(List(backlog.Received(backlog.Job)), String) {
+  target.advance(duration.minutes(3))
+  received_now(target, id)
+}
+
+fn received_now(
+  target: Target(tx),
+  id: String,
+) -> Result(List(backlog.Received(backlog.Job)), String) {
+  let jobs = target.backlog
+  use wakes <- result.try(jobs.due(jobs.now(), 10_000) |> store_text)
+  use notices <- result.try(jobs.undelivered(10_000) |> store_text)
+  use triggers <- result.map(claim_all(target, []))
+  list.each(triggers, fn(found) { jobs.release(found.job) })
+  list.flatten([
+    list.map(wakes, backlog.as_job(_, backlog.WakeJob)),
+    list.map(notices, backlog.as_job(_, backlog.NoticeJob)),
+    list.map(triggers, backlog.as_job(_, backlog.TriggerJob)),
+  ])
+  |> list.filter(fn(found) { backlog.about(found.job).1 == id })
+}
+
+fn claim_all(
+  target: Target(tx),
+  so_far: List(backlog.Received(Submitted)),
+) -> Result(List(backlog.Received(Submitted)), String) {
+  use claimed <- result.try(target.backlog.claim_trigger() |> store_text)
+  case claimed {
+    Some(found) -> claim_all(target, [found, ..so_far])
+    None -> Ok(so_far)
+  }
+}
+
+fn due_wake(
+  target: Target(tx),
+  wake: store.Wake,
+) -> Result(backlog.Received(backlog.Job), String) {
+  use found <- result.try(wake_at(target, wake, now_ms(target)))
+  option.to_result(found, "the wake-up is not due")
+}
+
+fn now_ms(target: Target(tx)) -> Int {
+  wire.milliseconds(target.backlog.now())
+}
+
+/// The wake-up as a worker would receive it at `at`, when it is due then.
+fn wake_at(
+  target: Target(tx),
+  wake: store.Wake,
+  at: Int,
+) -> Result(Option(backlog.Received(backlog.Job)), String) {
+  target.backlog.due(wire.from_milliseconds(at), 10_000)
+  |> store_text
+  |> result.map(fn(found) {
+    list.find(found, fn(found) { found.job == wake })
+    |> result.map(backlog.as_job(_, backlog.WakeJob))
+    |> option.from_result
   })
 }
 
-/// An act on the record schedules its wake-ups again, also the ones that
-/// stay. One that keeps failing must still reach its last attempt, however
-/// often that happens.
-fn scheduled_again_keeps_failures(
-  target: Target(tx),
-  _load: Load,
-) -> Result(Nil, String) {
-  let jobs = target.backlog
-  let port = target.adapter.port
-  let id = unique(target, "again")
-  let at = fn(seconds) {
-    timestamp.add(jobs.now(), duration.seconds(seconds))
-    |> wire.milliseconds
-    |> wire.from_milliseconds
-  }
-  let first = at(-1)
-  let wake = store.Wake(point: id, occurrence: id, at: first)
-  let schedule = fn(at) {
-    transaction(target, fn(tx) {
-      port.schedule(tx, id, to_key(id), at) |> store_text
-    })
-  }
-  let fails = fn(count) {
-    use counted <- result.try(
-      transaction(target, fn(tx) {
-        jobs.failed(tx, backlog.WakeJob(wake)) |> store_text
-      }),
-    )
-    expect(
-      counted == Some(count),
-      "failure "
-        <> int.to_string(count)
-        <> " was counted as "
-        <> string.inspect(counted),
-    )
-  }
-  use Nil <- result.try(schedule([first]))
-  use Nil <- result.try(fails(1))
-  use Nil <- result.try(schedule([first, at(60)]))
-  use Nil <- result.try(fails(2))
-  use Nil <- result.try(
-    transaction(target, fn(tx) { jobs.add_wake(tx, wake) |> store_text }),
-  )
-  fails(3)
+/// The first millisecond at which a worker would receive the wake-up, which
+/// is due within a day.
+fn due_from(target: Target(tx), wake: store.Wake) -> Result(Int, String) {
+  let from = wire.milliseconds(wake.at) - 1
+  first_due(target, wake, after: from, by: now_ms(target) + 86_400_000)
 }
 
-/// Run `check` on a new wake-up, a new notice and a new trigger.
+fn first_due(
+  target: Target(tx),
+  wake: store.Wake,
+  after low: Int,
+  by high: Int,
+) -> Result(Int, String) {
+  case high - low <= 1 {
+    True -> Ok(high)
+    False -> {
+      let middle = low + { high - low } / 2
+      use found <- result.try(wake_at(target, wake, middle))
+      case found {
+        Some(_) -> first_due(target, wake, after: low, by: middle)
+        None -> first_due(target, wake, after: middle, by: high)
+      }
+    }
+  }
+}
+
+/// Where a job is: in its queue with the attempts failed so far, and set
+/// aside with the reason and the attempts.
+type Standing {
+  Standing(queued: List(Int), aside: List(#(String, Int)))
+}
+
+fn standing(
+  target: Target(tx),
+  found: List(backlog.Received(backlog.Job)),
+  job: backlog.Job,
+) -> Result(Standing, String) {
+  use aside <- result.map(target.backlog.aside() |> store_text)
+  Standing(
+    queued: list.filter(found, fn(found) { found.job == job })
+      |> list.map(fn(found) { found.attempts }),
+    aside: list.filter(aside, fn(kept) { kept.job == job })
+      |> list.map(fn(kept) { #(kept.reason, kept.attempts) }),
+  )
+}
+
+/// Where a move leaves a job that had not failed.
+fn after(next: backlog.Next) -> Standing {
+  case next {
+    backlog.Remove -> Standing([], [])
+    backlog.Failed -> Standing([1], [])
+    backlog.NotYet(..) -> Standing([0], [])
+    backlog.FailedForGood(reason:) -> Standing([], [#(reason, 1)])
+    backlog.SetAside(reason:) -> Standing([], [#(reason, 0)])
+  }
+}
+
+/// Two workers receive one job, and each moves it: every pair of moves, for
+/// a wake-up, a notice and a trigger, one after the other and while the
+/// first has not committed. One move counts, and the job is where that one
+/// put it.
+fn moved_once(target: Target(tx), _load: Load) -> Result(Nil, String) {
+  let pairs = {
+    use first <- list.flat_map(moves())
+    list.map(moves(), fn(second) { #(first, second) })
+  }
+  use #(first, second) <- list.try_each(pairs)
+  use Nil <- result.try(
+    each_job(target, "late", fn(received_job, look) {
+      use found <- result.try(moved(target, received_job, first))
+      use Nil <- result.try(expect(found, "the first move found it gone"))
+      use before <- result.try(look())
+      use again <- result.try(moved(target, received_job, second))
+      use now <- result.try(look())
+      expect(
+        !again && now == before && now.1 == after(first),
+        "the late move answered "
+          <> string.inspect(again)
+          <> " and left "
+          <> string.inspect(#(before, now)),
+      )
+    })
+    |> result.map_error(fn(saw) {
+      string.inspect(#(first, second)) <> ", late: " <> saw
+    }),
+  )
+  each_job(target, "meet", fn(received_job, look) {
+    let move = fn(next) {
+      fn(tx) { target.backlog.move(tx, received_job, next) |> store_text }
+    }
+    use answers <- result.try(meet(
+      target,
+      hold: move(first),
+      then: fn(_) { Ok(Nil) },
+      against: move(second),
+    ))
+    use now <- result.try(look())
+    expect(
+      answers == #(Ok(True), Ok(False)) && now.1 == after(first),
+      "the moves answered "
+        <> string.inspect(answers)
+        <> " and left "
+        <> string.inspect(now),
+    )
+  })
+  |> result.map_error(fn(saw) {
+    string.inspect(#(first, second)) <> ", at once: " <> saw
+  })
+}
+
+/// Run `check` on a new wake-up, a new notice and a new trigger, each as a
+/// worker received it, with a function that looks where it is.
 fn each_job(
   target: Target(tx),
   prefix: String,
-  check: fn(backlog.Job) -> Result(Nil, String),
+  check: fn(
+    backlog.Received(backlog.Job),
+    fn() -> Result(#(List(backlog.Received(backlog.Job)), Standing), String),
+  ) -> Result(Nil, String),
 ) -> Result(Nil, String) {
   let jobs = target.backlog
   let port = target.adapter.port
   let id = unique(target, prefix)
-  let at =
-    timestamp.add(jobs.now(), duration.seconds(-1))
-    |> wire.milliseconds
-    |> wire.from_milliseconds
   use Nil <- result.try(
     transaction(target, fn(tx) {
       use Nil <- result.try(
-        port.schedule(tx, id, to_key(id), [at]) |> store_text,
+        reschedule(target, tx, id, id, [seconds_from_now(target, -1)]),
       )
       use Nil <- result.try(port.settled(tx, id, to_key(id)) |> store_text)
-      jobs.submit(tx, to_key(id), "") |> store_text
+      jobs.submit(tx, to_key(id), "payload") |> store_text
     }),
   )
-  use notices <- result.try(jobs.undelivered(1000) |> store_text)
-  use pending <- result.try(
-    list.find(notices, fn(pending) { pending.notice.occurrence == id })
-    |> result.replace_error("the notice is not in its queue"),
-  )
-  use claimed <- result.try(jobs.claim_trigger() |> store_text)
-  use submitted <- result.try(option.to_result(claimed, "no trigger to claim"))
-  let checked =
-    [
-      backlog.WakeJob(store.Wake(point: id, occurrence: id, at:)),
-      backlog.NoticeJob(pending),
-      backlog.TriggerJob(submitted),
-    ]
-    |> list.try_each(fn(job) {
-      check(job)
-      |> result.map_error(fn(saw) {
-        prefix <> ", " <> string.inspect(job) <> ": " <> saw
-      })
-    })
-  jobs.release(submitted)
-  checked
+  use found <- result.try(received(target, id))
+  use Nil <- result.try(expect(
+    list.length(found) == 3,
+    "a worker received " <> string.inspect(found),
+  ))
+  use one <- list.try_each(found)
+  check(one, fn() {
+    use found <- result.try(received(target, id))
+    let found = list.filter(found, fn(found) { found.job == one.job })
+    use standing <- result.map(standing(target, found, one.job))
+    #(found, standing)
+  })
+  |> result.map_error(fn(saw) { string.inspect(one.job) <> ": " <> saw })
 }
 
-/// Take a job off its queue as delivered, as the runtime does.
-fn taken(target: Target(tx), job: backlog.Job) -> Result(Bool, String) {
-  use tx <- transaction(target)
-  case job {
-    backlog.WakeJob(wake:) -> target.backlog.take_wake(tx, wake)
-    backlog.NoticeJob(pending:) -> target.backlog.deliver_notice(tx, pending)
-    backlog.TriggerJob(submitted:) ->
-      target.backlog.finish_trigger(tx, submitted)
-  }
-  |> store_text
-}
-
-/// Every verb says that `job` is gone, and `aside` holds it with `reasons`
-/// only.
-fn stays_gone(
+/// What a worker hands to `move` names the job. The rest of the job is the
+/// store's: a wrong key, payload or point reaches neither the queue nor what is
+/// set aside.
+fn moves_the_stored_job(
   target: Target(tx),
-  job: backlog.Job,
-  reasons: List(String),
+  _load: Load,
 ) -> Result(Nil, String) {
-  let jobs = target.backlog
-  use found <- result.try(taken(target, job))
-  use Nil <- result.try(expect(!found, "it was delivered again"))
+  use received_job, look <- each_job(target, "stored")
+  let wrong = fn(received: backlog.Received(backlog.Job)) {
+    let job = case received.job {
+      backlog.WakeJob(_) as job -> job
+      backlog.NoticeJob(pending) ->
+        backlog.NoticeJob(
+          backlog.Pending(..pending, notice: store.Notice("wrong", "wrong")),
+        )
+      backlog.TriggerJob(submitted) ->
+        backlog.TriggerJob(
+          backlog.Submitted(..submitted, key: to_key("wrong"), payload: "wrong"),
+        )
+    }
+    backlog.Received(..received, job:)
+  }
+  use _ <- result.try(moved(target, wrong(received_job), backlog.Failed))
+  use #(found, now) <- result.try(look())
+  use Nil <- result.try(expect(
+    now == after(backlog.Failed),
+    "after a failure it was " <> string.inspect(now),
+  ))
   use failed <- result.try(
-    transaction(target, fn(tx) { jobs.failed(tx, job) |> store_text }),
+    list.first(found) |> result.replace_error("the job left its queue"),
+  )
+  let set_aside = backlog.SetAside(reason: "spent")
+  use _ <- result.try(moved(target, wrong(failed), set_aside))
+  use #(_, now) <- result.try(look())
+  expect(
+    now == Standing([], [#("spent", 1)]),
+    "set aside it was " <> string.inspect(now),
+  )
+}
+
+fn seconds_from_now(target: Target(tx), seconds: Int) -> timestamp.Timestamp {
+  timestamp.add(target.backlog.now(), duration.seconds(seconds))
+  |> wire.milliseconds
+  |> wire.from_milliseconds
+}
+
+/// The backoff doubles after each failure, at most 64 times, and `NotYet`
+/// waits as long as that many failures do.
+fn backoff_doubles(target: Target(tx), _load: Load) -> Result(Nil, String) {
+  let id = unique(target, "backoff")
+  let wake =
+    store.Wake(point: id, occurrence: id, at: seconds_from_now(target, -1))
+  use Nil <- result.try(
+    transaction(target, reschedule(target, _, id, id, [wake.at])),
+  )
+  // How long a move makes it wait: between two bounds, since the store reads
+  // its clock while it moves it.
+  let wait = fn(next) {
+    use found <- result.try(wake_at(target, wake, now_ms(target) + 86_400_000))
+    use found <- result.try(option.to_result(found, "it left its queue"))
+    let before = now_ms(target)
+    use moved <- result.try(moved(target, found, next))
+    let after = now_ms(target)
+    use Nil <- result.try(expect(moved, "the move found it gone"))
+    use due <- result.map(due_from(target, wake))
+    #(due - after, due - before)
+  }
+  use first <- result.try(wait(backlog.Failed))
+  use Nil <- result.try(expect(first.1 > 0, "a failure is due again at once"))
+  let is_doubled = fn(name, failures, found: #(Int, Int)) {
+    let times = int.bitwise_shift_left(1, int.min(failures - 1, 6))
+    expect(
+      times * first.0 <= found.1 && found.0 <= times * first.1,
+      name
+        <> " waits "
+        <> string.inspect(found)
+        <> " ms after "
+        <> int.to_string(failures)
+        <> " failures, and "
+        <> string.inspect(first)
+        <> " after one",
+    )
+  }
+  use Nil <- result.try(
+    list.try_each(numbers(2, 9), fn(failures) {
+      use found <- result.try(wait(backlog.Failed))
+      is_doubled("Failed", failures, found)
+    }),
+  )
+  use failures <- list.try_each(numbers(1, 9))
+  use found <- result.try(wait(backlog.NotYet(after_failures: failures)))
+  is_doubled("NotYet", failures, found)
+}
+
+/// An act on the record schedules its wake-ups again, also the ones that
+/// stay. Each stays the job it was, with its failures and its backoff, so one
+/// that keeps failing still reaches its last attempt, and a worker that
+/// received it still holds it.
+fn scheduled_again_is_the_same(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let id = unique(target, "again")
+  let first = seconds_from_now(target, -1)
+  let later = seconds_from_now(target, 86_400)
+  let wake = store.Wake(point: id, occurrence: id, at: first)
+  use Nil <- result.try(
+    transaction(target, reschedule(target, _, id, id, [first])),
+  )
+  use new <- result.try(due_wake(target, wake))
+  use counted <- result.try(moved(target, new, backlog.Failed))
+  use Nil <- result.try(expect(counted, "the failure was not counted"))
+  // It is scheduled again while its backoff runs.
+  use due <- result.try(due_from(target, wake))
+  use failed <- result.try(wake_at(target, wake, due))
+  let attempts = option.map(failed, fn(found) { found.attempts })
+  use Nil <- result.try(expect(
+    attempts == Some(1),
+    "one failure was counted as " <> string.inspect(attempts),
+  ))
+  let writes = [
+    #("schedule", reschedule(target, _, id, id, [first, later])),
+    #("add_wake", fn(tx) { target.backlog.add_wake(tx, wake) |> store_text }),
+  ]
+  use Nil <- result.try({
+    use #(name, write) <- list.try_each(writes)
+    use Nil <- result.try(transaction(target, write))
+    use due_now <- result.try(due_from(target, wake))
+    use now <- result.try(wake_at(target, wake, due_now))
+    expect(
+      now == failed && due_now == due,
+      name
+        <> " left "
+        <> string.inspect(#(now, due_now))
+        <> " of "
+        <> string.inspect(#(failed, due)),
+    )
+  })
+  use failed <- result.try(option.to_result(failed, "it is not there"))
+  use counted <- result.try(moved(target, failed, backlog.Failed))
+  expect(counted, "a worker that received it lost it")
+}
+
+/// Workers receive a wake-up that failed before. One delivers it, or the
+/// record cancels it while its backoff runs, and then the record schedules
+/// the same instant again. That is new work: it has no failures and no
+/// backoff, and no late worker can move it.
+fn scheduled_after_its_end_is_another(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let adds = [
+    fn(tx, id, wake: store.Wake) { reschedule(target, tx, id, id, [wake.at]) },
+    fn(tx, _, wake) { target.backlog.add_wake(tx, wake) |> store_text },
+  ]
+  let ends = [
+    #("delivered", fn(_, late) {
+      use delivered <- result.try(moved(target, late, backlog.Remove))
+      expect(delivered, "the delivery found it gone")
+    }),
+    #("cancelled", fn(id, late) {
+      use counted <- result.try(moved(target, late, backlog.Failed))
+      use Nil <- result.try(expect(counted, "the failure found it gone"))
+      transaction(target, reschedule(target, _, id, id, []))
+    }),
+  ]
+  use add <- list.try_each(adds)
+  use #(ended, end) <- list.try_each(ends)
+  let id = unique(target, "another")
+  let wake =
+    store.Wake(point: id, occurrence: id, at: seconds_from_now(target, -1))
+  let add = fn() { transaction(target, add(_, id, wake)) }
+  use Nil <- result.try(add())
+  use new <- result.try(due_wake(target, wake))
+  use _ <- result.try(moved(target, new, backlog.Failed))
+  target.advance(duration.minutes(3))
+  use late <- result.try(due_wake(target, wake))
+  use Nil <- result.try(end(id, late))
+  use Nil <- result.try(add())
+  use another <- result.try(due_wake(target, wake))
+  use Nil <- result.try(expect(
+    another.attempts == 0,
+    ended <> ", it began with " <> string.inspect(another),
+  ))
+  use stale <- list.try_each([new, late])
+  use next <- list.try_each(moves())
+  use found <- result.try(moved(target, stale, next))
+  use now <- result.try(due_wake(target, wake))
+  expect(
+    !found && now == another,
+    ended
+      <> ", "
+      <> string.inspect(next)
+      <> " of a late worker left "
+      <> string.inspect(now),
+  )
+}
+
+/// A store that takes a version from a clock repeats it within a
+/// millisecond, and one that counts in memory repeats it after a restart. So
+/// many wake-ups are written at once, removed and added again in one
+/// transaction, and once more after a restart.
+fn versions_never_repeat(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let id = unique(target, "version")
+  let at = list.map(numbers(1, 50), fn(n) { seconds_from_now(target, -n) })
+  let again = fn(target: Target(tx), found) {
+    use Nil <- result.try(
+      transaction(target, fn(tx) {
+        use Nil <- result.try(
+          list.try_each(found, fn(job) {
+            target.backlog.move(tx, job, backlog.Remove) |> store_text
+          }),
+        )
+        reschedule(target, tx, id, id, at)
+      }),
+    )
+    received_now(target, id)
+  }
+  use first <- result.try(again(target, []))
+  use second <- result.try(again(target, first))
+  use target <- result.try(target.restart())
+  let third = again(target, second)
+  target.adapter.cleanup()
+  use third <- result.try(third)
+  let versions =
+    list.flatten([first, second, third])
+    |> list.map(fn(found) { found.version })
+  use Nil <- result.try(expect(
+    list.length(versions) == 150,
+    "wake-ups were lost: " <> string.inspect(versions),
+  ))
+  expect(
+    list.unique(versions) == versions,
+    "a version was given twice: " <> string.inspect(versions),
+  )
+}
+
+/// A held record whose hold has ended, so that its wake-up is due.
+fn held_and_due(
+  target: Target(tx),
+  prefix: String,
+) -> Result(#(String, String, backlog.Received(backlog.Job)), String) {
+  let name = unique(target, prefix)
+  let desk = desk(target, point(name, Some(duration.minutes(2))), proceeding())
+  let id = unique(target, prefix)
+  use Nil <- result.try(recommend_one(target, desk, id))
+  use found <- result.try(received(target, id))
+  case found {
+    [backlog.Received(job: backlog.WakeJob(_), ..) as job] ->
+      Ok(#(name, id, job))
+    _ -> Error("a held record's jobs were " <> string.inspect(found))
+  }
+}
+
+fn recommend_one(
+  target: Target(tx),
+  desk: Desk(String, Ordinary, tx),
+  id: String,
+) -> Result(Nil, String) {
+  within(target, recommend(
+    desk,
+    _,
+    id,
+    about: ana,
+    output: "a",
+    by: Person("bia"),
+    score: 1.0,
+  ))
+  |> result.map_error(said)
+  |> result.replace(Nil)
+}
+
+/// A worker moves a wake-up while a write to its occurrence has not
+/// committed, and the other way round. Both commit, and the wake-up ends
+/// where that order of the two puts it.
+fn moves_meet_writes(target: Target(tx), _load: Load) -> Result(Nil, String) {
+  let jobs = target.backlog
+  let writes = [
+    #(Cancel, fn(tx, point, id, _) { reschedule(target, tx, point, id, []) }),
+    #(Again, fn(tx, point, id, wake: store.Wake) {
+      reschedule(target, tx, point, id, [wake.at])
+    }),
+    #(Again, fn(tx, _, _, wake) { jobs.add_wake(tx, wake) |> store_text }),
+    #(SetAside, fn(tx, _, id, _) {
+      jobs.set_aside_occurrence(tx, id, "unreadable") |> store_text
+    }),
+  ]
+  use #(kind, write) <- list.try_each(writes)
+  use next <- list.try_each(moves())
+  use write_first <- list.try_each([True, False])
+  use #(point, id, job) <- result.try(held_and_due(target, "met"))
+  let assert backlog.WakeJob(wake:) = job.job
+  let write = fn(tx) { write(tx, point, id, wake) }
+  let move = fn(tx) { jobs.move(tx, job, next) |> store_text }
+  let nothing_more = fn(_) { Ok(Nil) }
+  use #(written, moved) <- result.try(case write_first {
+    True -> meet(target, hold: write, then: nothing_more, against: move)
+    False ->
+      meet(target, hold: move, then: nothing_more, against: write)
+      |> result.map(pair.swap)
+  })
+  use found <- result.try(received(target, id))
+  use now <- result.try(standing(target, found, job.job))
+  let left = after(next)
+  let expected = case kind, write_first {
+    Cancel, True -> #(False, Standing([], []))
+    Cancel, False -> #(True, Standing([], left.aside))
+    SetAside, True -> #(False, Standing([], [#("unreadable", 0)]))
+    SetAside, False -> #(
+      True,
+      Standing(
+        [],
+        list.append(
+          left.aside,
+          list.map(left.queued, fn(attempts) { #("unreadable", attempts) }),
+        ),
+      ),
+    )
+    // It stays the same job, so the move finds it.
+    Again, True -> #(True, left)
+    // One that left its queue is scheduled as new work.
+    Again, False -> #(
+      True,
+      Standing(list.append(left.queued, [0]) |> list.take(1), left.aside),
+    )
+  }
+  expect(
+    written == Ok(Nil) && #(moved, now) == #(Ok(expected.0), expected.1),
+    string.inspect(#(kind, next))
+      <> case write_first {
+      True -> ", the write first: "
+      False -> ", the move first: "
+    }
+      <> string.inspect(#(written, moved, now)),
+  )
+}
+
+/// What a write does to the wake-ups of its occurrence.
+type Written {
+  Cancel
+  Again
+  SetAside
+}
+
+/// A verb holds an occurrence while a worker sets aside its wake-up and then
+/// the occurrence, as the runtime does with a record it cannot read. The
+/// verb then cancels the wake-up. Locks taken in the other order would
+/// deadlock here. The worker finds the wake-up gone, and leaves the
+/// occurrence alone.
+fn setting_aside_does_not_deadlock(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let port = target.adapter.port
+  let set_aside = backlog.SetAside(reason: "unreadable")
+  use #(point, id, job) <- result.try(held_and_due(target, "deadlock"))
+  use answers <- result.try(
+    meet(
+      target,
+      hold: fn(tx) {
+        port.load(tx, to_key(id)) |> store_text |> result.replace(Nil)
+      },
+      then: fn(tx) { port.schedule(tx, point, to_key(id), []) |> store_text },
+      against: fn(tx) {
+        use found <- result.try(
+          target.backlog.move(tx, job, set_aside) |> store_text,
+        )
+        case found {
+          True ->
+            target.backlog.set_aside_occurrence(tx, id, "unreadable")
+            |> store_text
+            |> result.replace(True)
+          False -> Ok(False)
+        }
+      },
+    ),
   )
   use Nil <- result.try(expect(
-    failed == None,
-    "a failure was counted: " <> string.inspect(failed),
+    answers == #(Ok(Nil), Ok(False)),
+    "the verb and the worker ended " <> string.inspect(answers),
   ))
-  use postponed <- result.try(
-    transaction(target, fn(tx) { jobs.postpone(tx, job, 1) |> store_text }),
+  use found <- result.try(received(target, id))
+  use now <- result.try(standing(target, found, job.job))
+  use waiting <- result.try(still_waits(target, point, id))
+  expect(
+    now == Standing([], []) && waiting,
+    "it was left " <> string.inspect(#(now, waiting)),
   )
-  use Nil <- result.try(expect(!postponed, "it was postponed"))
-  use again <- result.try(
+}
+
+/// A wake-up can be there without a record. `set_aside_occurrence` sets it
+/// aside all the same.
+fn set_aside_without_a_record(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let id = unique(target, "bare")
+  let wake =
+    store.Wake(point: id, occurrence: id, at: seconds_from_now(target, -1))
+  use Nil <- result.try(
+    transaction(target, reschedule(target, _, id, id, [wake.at])),
+  )
+  use Nil <- result.try(
     transaction(target, fn(tx) {
-      jobs.set_aside(tx, job, "set aside late") |> store_text
+      target.backlog.set_aside_occurrence(tx, id, "no record") |> store_text
     }),
   )
-  use Nil <- result.try(expect(!again, "it was set aside again"))
+  use found <- result.try(received(target, id))
+  use now <- result.try(standing(target, found, backlog.WakeJob(wake)))
+  expect(
+    now == Standing([], [#("no record", 0)]),
+    "it was left " <> string.inspect(now),
+  )
+}
+
+/// Whether the store still counts the occurrence as waiting: it does not
+/// once the occurrence was set aside.
+fn still_waits(
+  target: Target(tx),
+  point: String,
+  id: String,
+) -> Result(Bool, String) {
+  use tx <- transaction(target)
+  target.adapter.port.waiting(tx, point, ana)
+  |> store_text
+  |> result.map(list.contains(_, id))
+}
+
+// -- A runtime whose job is gone ----------------------------------------------------
+
+/// When another delivery takes the job from the runtime.
+type Taken {
+  /// As soon as the runtime received it.
+  OnReceipt
+  /// After the runtime's own delivery failed and rolled back, before the
+  /// runtime says where the job goes.
+  AfterFailure
+}
+
+/// Which child of the runtime looked and found nothing.
+type Look {
+  NoWake
+  NoTrigger
+}
+
+/// Another delivery takes a job from the runtime, before the runtime moves
+/// it. Whatever the runtime's own handler answered, nothing more happens:
+/// nothing is reported, counted, set aside, or abandoned, also when the
+/// runtime allows no failed attempt.
+fn a_job_gone_is_left_alone(
+  target: Target(tx),
+  _load: Load,
+) -> Result(Nil, String) {
+  let refused = fn(refusal) { Error(decisions.DeskRefused(refusal)) }
+  use Nil <- result.try(gone_wake(target, OnReceipt))
+  use Nil <- result.try(gone_wake(target, AfterFailure))
+  [
+    Ok(runtime.Done),
+    Ok(runtime.Again(failures: 1, reason: "it fails")),
+    // Counted, set aside at once, and dropped.
+    Error(decisions.ApplicationFailed("it fails")),
+    refused(decisions.Unreadable("not a record")),
+    refused(decisions.UnknownOccurrence),
+  ]
+  |> list.try_each(gone_trigger(target, _))
+}
+
+/// A wake-up; after a failure, that of a record which no longer decodes, for
+/// which the runtime would set the occurrence aside too.
+fn gone_wake(target: Target(tx), taken: Taken) -> Result(Nil, String) {
+  use #(name, id, _) <- result.try(held_and_due(target, "gone"))
+  let desk = desk(target, point(name, Some(duration.minutes(2))), proceeding())
+  use Nil <- result.try(case taken {
+    OnReceipt -> Ok(Nil)
+    AfterFailure -> target.poison(to_key(id))
+  })
+  use Nil <- result.try(without_its_job(
+    target,
+    id,
+    NoWake,
+    taken,
+    [runtime.point(desk, settled: runtime.nothing_follows)],
+    nothing,
+  ))
+  use waiting <- result.try(still_waits(target, name, id))
+  use released <- result.try(effects(target, desk))
+  expect(
+    waiting && released == [],
+    "a wake-up taken "
+      <> string.inspect(taken)
+      <> " left "
+      <> string.inspect(#(waiting, released)),
+  )
+}
+
+fn gone_trigger(
+  target: Target(tx),
+  answer: Result(runtime.Delivered, decisions.HandlerFailure),
+) -> Result(Nil, String) {
+  let desk = desk(target, point(unique(target, "gone"), None), proceeding())
+  let id = unique(target, "gone")
+  use Nil <- result.try(submit_all(target, desk, [#(id, "")], about: ana))
+  use Nil <- result.try(
+    without_its_job(
+      target,
+      id,
+      NoTrigger,
+      OnReceipt,
+      [runtime.point(desk, settled: runtime.nothing_follows)],
+      fn(_) { answer },
+    ),
+  )
+  // Nothing abandoned its key.
+  use standing <- result.try(
+    transaction(target, fn(tx) {
+      decisions.read_record(desk, tx, key: to_key(id))
+      |> result.map_error(decisions.describe)
+    }),
+  )
+  case standing {
+    decisions.NotBegun(occurrence.Pending(ended: None, ..)) -> Ok(Nil)
+    _ ->
+      Error(
+        string.inspect(answer) <> " left the key " <> string.inspect(standing),
+      )
+  }
+}
+
+/// Run a runtime whose one job, about `id`, another delivery takes first,
+/// until the child that received it has looked again. It must have reported
+/// nothing and left nothing.
+fn without_its_job(
+  target: Target(tx),
+  id: String,
+  kind: Look,
+  taken: Taken,
+  points: List(runtime.Wired(tx)),
+  work: fn(Submitted) -> Result(runtime.Delivered, decisions.HandlerFailure),
+) -> Result(Nil, String) {
+  let jobs = target.backlog
+  let looks = process.new_subject()
+  let takes = process.new_subject()
+  // The other delivery: it is done with the job.
+  let take = fn(job) { process.send(takes, moved(target, job, backlog.Remove)) }
+  let on_receipt = fn(look, found: List(backlog.Received(backlog.Job))) {
+    case found {
+      [] -> process.send(looks, look)
+      _ -> Nil
+    }
+    case taken {
+      OnReceipt -> list.each(found, take)
+      AfterFailure -> Nil
+    }
+  }
+  let backlog =
+    backlog.Backlog(
+      ..jobs,
+      due: fn(at, limit) {
+        use found <- result.map(jobs.due(at, limit))
+        on_receipt(NoWake, list.map(found, backlog.as_job(_, backlog.WakeJob)))
+        found
+      },
+      claim_trigger: fn() {
+        use found <- result.map(jobs.claim_trigger())
+        on_receipt(
+          NoTrigger,
+          list.map(option.values([found]), backlog.as_job(_, backlog.TriggerJob)),
+        )
+        found
+      },
+      transaction: fn(body) {
+        let ended = jobs.transaction(body)
+        case ended, taken {
+          Error(_), AfterFailure -> {
+            let assert Ok(left) = received_now(target, id)
+            list.each(left, take)
+          }
+          _, _ -> Nil
+        }
+        ended
+      },
+    )
+  let #(reports, stop_watching) = watch_reports(id)
+  let started =
+    runtime.Config(
+      ..runtime.config(backlog, points:, work:),
+      workers: 1,
+      attempts: 0,
+    )
+    |> quick
+    |> start_runtime
+  use tree <- result.try(started)
+  let took = process.receive(takes, 5000)
+  // The child looks again only once it is done with the job.
+  flush(looks)
+  let looked = looked_again(looks, kind)
+  stop_runtime(tree)
+  stop_watching()
+  let reported = process.receive(reports, 0)
+  use left <- result.try(received(target, id))
   use aside <- result.try(jobs.aside() |> store_text)
-  let kept =
-    list.filter(aside, fn(kept) { kept.job == job })
-    |> list.map(fn(kept) { kept.reason })
-  expect(kept == reasons, "aside held it with " <> string.inspect(kept))
+  let aside = list.filter(aside, fn(kept) { backlog.about(kept.job).1 == id })
+  expect(
+    took == Ok(Ok(True))
+      && looked
+      && reported == Error(Nil)
+      && left == []
+      && aside == [],
+    "a job taken "
+      <> string.inspect(taken)
+      <> " came to "
+      <> string.inspect(#(took, looked, reported, left, aside)),
+  )
+}
+
+fn flush(looks: process.Subject(Look)) -> Nil {
+  case process.receive(looks, 0) {
+    Ok(_) -> flush(looks)
+    Error(Nil) -> Nil
+  }
+}
+
+fn looked_again(looks: process.Subject(Look), kind: Look) -> Bool {
+  case process.receive(looks, 5000) {
+    Ok(look) if look == kind -> True
+    Ok(_) -> looked_again(looks, kind)
+    Error(Nil) -> False
+  }
+}
+
+/// The names of the reports a runtime makes about `id`, and what ends the
+/// watch.
+fn watch_reports(id: String) -> #(process.Subject(String), fn() -> Nil) {
+  let reports = process.new_subject()
+  let say = fn(name, occurrence) {
+    case occurrence == id {
+      True -> process.send(reports, name)
+      False -> Nil
+    }
+  }
+  let about_job = fn(event, name) {
+    sinal.observe(event, fn(_, about: telemetry.JobMetadata) {
+      say(name, about.occurrence)
+    })
+  }
+  let delivered = fn(event, name) {
+    sinal.observe(event, fn(_, about: telemetry.About) {
+      say(name, about.occurrence)
+    })
+  }
+  let attachments = [
+    about_job(telemetry.job_failed(), "failed"),
+    about_job(telemetry.job_dropped(), "dropped"),
+    about_job(telemetry.job_set_aside(), "set aside"),
+    delivered(telemetry.settlement_delivered(), "settlement delivered"),
+    delivered(telemetry.trigger_worked(), "trigger worked"),
+    sinal.observe(telemetry.wake_delivered(), fn(_, about) {
+      say("wake-up delivered", about.occurrence)
+    }),
+  ]
+  #(reports, fn() {
+    list.each(attachments, fn(attachment) {
+      let _ = sinal.detach(attachment)
+      Nil
+    })
+  })
 }

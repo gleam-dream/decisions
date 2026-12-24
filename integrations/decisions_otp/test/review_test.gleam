@@ -2,6 +2,7 @@
 //// store and its runtime.
 
 import decisions/model
+import decisions/page
 import decisions/store as port_types
 import decisions/vocabulary.{
   Manifest, Person, Recommendation, RuleFired, Rules, Subject,
@@ -17,7 +18,6 @@ import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
-import gleam/result
 import gleam/set
 import gleam/time/duration
 import support/lab
@@ -185,8 +185,9 @@ pub fn a_page_reader_does_not_skip_a_late_commit_test() {
         ],
       )
     })
-  let page = store.settled_since(s, "q", since:, after: None, limit: 10)
-  let points = store.occurrences_of(s, "q", after: None, limit: 10)
+  let page =
+    store.settled_since(s, "q", since:, after: None, limit: page.size(10))
+  let points = store.occurrences_of(s, "q", after: None, limit: page.size(10))
   assert page.ids == [lab.key_of("b")]
   assert points.ids == [lab.key_of("b")]
   process.send(gate, Nil)
@@ -197,14 +198,17 @@ pub fn a_page_reader_does_not_skip_a_late_commit_test() {
     |> process.selector_receive(1000)
   let cursor =
     last_cursor(fn(after) {
-      store.settled_since(s, "q", since:, after:, limit: 1)
+      store.settled_since(s, "q", since:, after:, limit: page.size(1))
     })
-  let next = store.settled_since(s, "q", since:, after: cursor, limit: 10)
+  let next =
+    store.settled_since(s, "q", since:, after: cursor, limit: page.size(10))
   assert next.ids == [lab.key_of("a")]
   let point_cursor =
-    last_cursor(fn(after) { store.occurrences_of(s, "q", after:, limit: 1) })
+    last_cursor(fn(after) {
+      store.occurrences_of(s, "q", after:, limit: page.size(1))
+    })
   assert point_cursor != None
-  let all = store.occurrences_of(s, "q", after: None, limit: 10)
+  let all = store.occurrences_of(s, "q", after: None, limit: page.size(10))
   assert all.ids == [lab.key_of("b"), lab.key_of("a")]
 }
 
@@ -271,7 +275,7 @@ pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
           ],
           work: fn(_) { Ok(runtime.Done) },
         ),
-        batch: 2,
+        batch: page.size(2),
         poll: duration.milliseconds(20),
       ),
     )
@@ -280,6 +284,40 @@ pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
   assert ok
   // The stuck ones were never counted.
   assert store.backlog(s).aside() == Ok([])
+}
+
+/// A batch is never empty: a runtime that read no job would deliver nothing
+/// and say nothing.
+pub fn a_batch_of_size_zero_still_delivers_test() {
+  let s = lab.start()
+  let desk =
+    lab.desk(lab.point("held", Some(duration.minutes(1))), lab.proceeding())
+  let assert Ok(_) =
+    store.transaction(s, lab.recommend(
+      desk,
+      _,
+      "h-1",
+      about: lab.ana,
+      output: "Olá",
+      by: Person("bia"),
+      score: 1.0,
+    ))
+  store.advance(s, duration.minutes(2))
+  let tree =
+    lab.start_runtime(
+      runtime.Config(
+        ..runtime.config(
+          store.backlog(s),
+          points: [runtime.point(desk, settled: runtime.nothing_follows)],
+          work: fn(_) { Ok(runtime.Done) },
+        ),
+        batch: page.size(0),
+        poll: duration.milliseconds(20),
+      ),
+    )
+  let ok = lab.wait_until(fn() { lab.effects(s, desk) == 1 }, within: 3000)
+  lab.stop_runtime(tree)
+  assert ok
 }
 
 /// More than 256 triggers backing off do not hide a new one.
@@ -298,17 +336,16 @@ pub fn triggers_backing_off_do_not_hide_a_new_one_test() {
     })
   // Claim each and count a failure: each backs off for an hour.
   list.each(lab.numbers(1, 300), fn(_) {
-    let assert Ok(Some(submitted)) = jobs.claim_trigger()
-    let assert Ok(Some(1)) =
-      store.transaction(s, fn(tx) {
-        jobs.failed(tx, backlog.TriggerJob(submitted))
-      })
-    jobs.release(submitted)
+    let assert Ok(Some(found)) = jobs.claim_trigger()
+    let received = backlog.as_job(found, backlog.TriggerJob)
+    let assert Ok(True) =
+      store.transaction(s, jobs.move(_, received, backlog.Failed))
+    jobs.release(found.job)
   })
   let assert Ok(Nil) =
     store.transaction(s, fn(tx) { jobs.submit(tx, lab.key_of("new"), "") })
   let assert Ok(Some(found)) = jobs.claim_trigger()
-  assert found.key == lab.key_of("new")
+  assert found.job.key == lab.key_of("new")
 }
 
 /// A page of a validator's queue is the head of their whole queue.
@@ -335,13 +372,13 @@ pub fn a_validator_s_page_is_the_head_of_their_queue_test() {
   })
   let everything = store.queue_for(s, lab.bia)
   assert list.length(everything) == 60
-  assert store.queue_page_for(s, lab.bia, 7) == list.take(everything, 7)
-  assert store.queue_page_for(s, lab.bia, 100) == everything
+  assert store.queue_page_for(s, lab.bia, page.size(7))
+    == list.take(everything, 7)
+  assert store.queue_page_for(s, lab.bia, page.size(100)) == everything
 }
 
-/// A page of none holds nothing: only the functions without a limit
-/// answer every occurrence.
-pub fn a_page_with_a_limit_below_one_is_empty_test() {
+/// A page is never empty because of its size.
+pub fn a_page_of_size_zero_holds_the_first_row_test() {
   let s = lab.start()
   let asking = lab.desk(lab.point("page.asking", None), lab.asking("finance"))
   let sampling = lab.desk(lab.point("page.sampling", None), lab.scoring(100))
@@ -358,77 +395,16 @@ pub fn a_page_with_a_limit_below_one_is_empty_test() {
       ))
     Nil
   }
-  recommend(asking, "waiting")
-  recommend(sampling, "sampled")
-  assert store.queue(s, "finance") == [lab.key_of("waiting")]
-  assert store.queue_for(s, lab.bia) == [lab.key_of("waiting")]
-  assert store.review_queue(s) == [lab.key_of("sampled")]
-  let pages = fn(limit) {
-    #(
-      store.queue_page(s, "finance", limit),
-      store.queue_page_for(s, lab.bia, limit),
-      store.review_queue_of(s, "page.sampling", limit),
-    )
-  }
-  assert pages(0) == #([], [], [])
-  assert pages(-1) == #([], [], [])
-}
-
-/// A wake-up still backing off is not taken by a second runtime.
-pub fn a_wake_up_backing_off_is_not_taken_test() {
-  lab.quiet()
-  let assert Ok(s) =
-    store.start(
-      store.Config(..store.defaults(), retry_backoff: duration.hours(1)),
-    )
-  let jobs = store.backlog(s)
-  let wake = port_types.Wake("p", "o-1", wire.from_milliseconds(1))
-  let assert Ok(Nil) =
-    store.transaction(
-      s,
-      store.port().schedule(_, "p", lab.key_of("o-1"), [wake.at]),
-    )
-  let assert Ok(Some(1)) =
-    store.transaction(s, fn(tx) { jobs.failed(tx, backlog.WakeJob(wake)) })
-  assert store.transaction(s, fn(tx) { jobs.take_wake(tx, wake) }) == Ok(False)
-  assert jobs.due(store.now(s), 10) == Ok([])
-}
-
-/// A job of each kind, taken by one delivery, is gone for every other: it
-/// is not counted, postponed or set aside.
-pub fn a_job_already_taken_is_gone_test() {
-  lab.quiet()
-  let s = lab.start()
-  let jobs = store.backlog(s)
-  let wake = port_types.Wake("p", "o-1", wire.from_milliseconds(1))
-  let assert Ok(Nil) =
-    store.transaction(s, fn(tx) {
-      let o1 = lab.key_of("o-1")
-      use Nil <- result.try(store.port().schedule(tx, "p", o1, [wake.at]))
-      use Nil <- result.try(store.port().settled(tx, "p", o1))
-      jobs.submit(tx, lab.key_of("t-1"), "")
-    })
-  let assert Ok([pending]) = jobs.undelivered(10)
-  let assert Ok(Some(submitted)) = jobs.claim_trigger()
-  let assert Ok(True) = store.transaction(s, jobs.take_wake(_, wake))
-  let assert Ok(True) = store.transaction(s, jobs.deliver_notice(_, pending))
-  let assert Ok(True) = store.transaction(s, jobs.finish_trigger(_, submitted))
-  let late =
-    list.map(
-      [
-        backlog.WakeJob(wake),
-        backlog.NoticeJob(pending),
-        backlog.TriggerJob(submitted),
-      ],
-      fn(job) {
-        let failed = store.transaction(s, jobs.failed(_, job))
-        let postponed = store.transaction(s, jobs.postpone(_, job, 1))
-        let assert Ok(_) = store.transaction(s, jobs.set_aside(_, job, "late"))
-        #(failed, postponed)
-      },
-    )
-  assert late == list.repeat(#(Ok(None), Ok(False)), 3)
-  assert jobs.aside() == Ok([])
+  recommend(asking, "waiting-1")
+  store.advance(s, duration.milliseconds(1))
+  recommend(asking, "waiting-2")
+  recommend(sampling, "sampled-1")
+  recommend(sampling, "sampled-2")
+  let one = page.size(0)
+  assert store.queue_page(s, "finance", one) == [lab.key_of("waiting-1")]
+  assert store.queue_page_for(s, lab.bia, one) == [lab.key_of("waiting-1")]
+  assert store.review_queue_of(s, "page.sampling", one)
+    == [lab.key_of("sampled-1")]
 }
 
 /// A deadline leaves nothing in the caller's mailbox.
@@ -539,7 +515,7 @@ pub fn an_expectation_is_listed_with_its_head_failures_test() {
       )
     })
   let assert [listed] =
-    store.expectations(s, point: "listed", limit: 5, after: None)
+    store.expectations(s, point: "listed", limit: page.size(5), after: None)
   assert listed.failures
     == option.from_result(port_types.failures(
       count: 2,

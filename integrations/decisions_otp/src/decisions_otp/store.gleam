@@ -99,6 +99,7 @@
 import decisions/entry
 import decisions/key as keys
 import decisions/model.{type Evidence, Evidence}
+import decisions/page.{type Size}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Notice, type Port,
   type StoreError, type Stored, type Wake, Conflict, Contended, Inspection,
@@ -109,8 +110,9 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import decisions_otp/backlog.{
-  type Backlog, type Job, type Pending, type Submitted, Aside, Backlog,
-  NoticeJob, Pending, Submitted, TriggerJob, WakeJob,
+  type Backlog, type Job, type Next, type Received, type Submitted, Aside,
+  Backlog, Failed, FailedForGood, NotYet, NoticeJob, Pending, Received, Remove,
+  SetAside, Submitted, TriggerJob, WakeJob,
 }
 import decisions_otp/internal/owner.{type Change, type Message, Change}
 import decisions_otp/internal/rows.{
@@ -121,7 +123,6 @@ import decisions_otp/internal/rows.{
   SettledKey, TriggerKey, TriggerRow, WaitingKey, WakeAtKey, WakeKey, WakeRow,
 }
 import decisions_otp/live.{type Hint, type Topic}
-import gleam/bool
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/list
@@ -172,7 +173,7 @@ pub type Config {
     clock: Clock,
     /// How long a job whose handler failed waits before it is due again:
     /// this after the first failure, twice it after the second, and so
-    /// on, at most 64 times it (see `decisions_otp/backlog.Backlog.failed`).
+    /// on, at most 64 times it (see `decisions_otp/backlog.Failed`).
     retry_backoff: Duration,
   )
 }
@@ -298,6 +299,13 @@ fn later(store: Store, attempts: Int) -> Int {
   wire.milliseconds(now(store))
   + store.settings.backoff
   * int.bitwise_shift_left(1, doublings)
+}
+
+/// Whether a transaction now waits for a lock that another holds, for the
+/// scenarios that must show that two transactions met.
+@internal
+pub fn blocked(store: Store) -> Bool {
+  ask_forever(store, owner.Blocked) |> result.unwrap(False)
 }
 
 /// Stop the store. Everything in it is lost, and a transaction in
@@ -514,16 +522,15 @@ fn scan_kind(store: Store, buffer: Buffer, probe: Key) -> List(#(Key, Row)) {
   stable(store, fn() { rows.scan_kind(store.tables.rows, buffer, probe) })
 }
 
-/// The first `limit` rows of `scan`; none when `limit` is below 1.
+/// The first `limit` rows of `scan`.
 fn scan_page(
   store: Store,
   buffer: Buffer,
   probe: Key,
-  limit: Int,
+  limit: Size,
 ) -> List(#(Key, Row)) {
-  use <- bool.guard(limit < 1, [])
   stable(store, fn() {
-    rows.scan_limit(store.tables.rows, buffer, probe, limit)
+    rows.scan_limit(store.tables.rows, buffer, probe, page.count(limit))
   })
 }
 
@@ -863,9 +870,9 @@ fn settled(
   rows.put(
     open.buffer,
     NoticeKey(id, 0),
-    NoticeRow(Notice(point:, occurrence:), attempts: 0),
+    NoticeRow(Notice(point:, occurrence:)),
   )
-  rows.put(open.buffer, PendingKey(id, 0), PendingRow(0))
+  rows.put(open.buffer, PendingKey(id, 0), PendingRow(0, 0, fresh(store)))
   Ok(Nil)
 }
 
@@ -961,8 +968,8 @@ pub fn queue(store: Store, set: String) -> List(keys.Key) {
   |> list.map(fn(entry) { stored_key(entry.1) })
 }
 
-/// The first `limit` of `queue(store, set)`; none when `limit` is below 1.
-pub fn queue_page(store: Store, set: String, limit: Int) -> List(keys.Key) {
+/// The first `limit` of `queue(store, set)`.
+pub fn queue_page(store: Store, set: String, limit: Size) -> List(keys.Key) {
   reading(store, fn(store, open) {
     scan_page(store, open.buffer, queue_probe(set), limit)
     |> list.filter_map(queued)
@@ -1000,15 +1007,15 @@ pub fn queue_for(store: Store, validator: Validator) -> List(keys.Key) {
   |> list.map(stored_key)
 }
 
-/// The first `limit` of `queue_for(store, validator)`; none when `limit`
-/// is below 1. It walks each held set's queue index in step, in queue
+/// The first `limit` of `queue_for(store, validator)`. It walks each held set's queue index in step, in queue
 /// order, and stops once it has `limit` that the validator may decide, so
 /// a page costs about what it returns.
 pub fn queue_page_for(
   store: Store,
   validator: Validator,
-  limit: Int,
+  limit: Size,
 ) -> List(keys.Key) {
+  let limit = page.count(limit)
   reading(store, fn(store, open) {
     let chunk = int.max(16, limit)
     let streams =
@@ -1136,12 +1143,11 @@ pub fn review_queue(store: Store) -> List(keys.Key) {
   |> list.map(stored_key)
 }
 
-/// `review_queue` of one point, by id, at most `limit`; none when
-/// `limit` is below 1.
+/// `review_queue` of one point, by id, at most `limit`.
 pub fn review_queue_of(
   store: Store,
   point: String,
-  limit: Int,
+  limit: Size,
 ) -> List(keys.Key) {
   reading(store, fn(store, open) {
     scan_page(store, open.buffer, ReviewKey(point, ""), limit)
@@ -1170,7 +1176,7 @@ pub opaque type Cursor {
 }
 
 /// Every occurrence of `point`, in the order their first entries
-/// committed, `limit` at a time (at least 1): the first page with
+/// committed, `limit` at a time: the first page with
 /// `after: None`, the next with the page's `next`. The order is a number
 /// the owner gives each commit, so a reader that keeps its cursor reads
 /// each occurrence once, including one that commits while it reads. A
@@ -1181,7 +1187,7 @@ pub fn occurrences_of(
   store: Store,
   point: String,
   after after: Option(Cursor),
-  limit limit: Int,
+  limit limit: Size,
 ) -> Page {
   paged(store, PointKey(point, #(-1, "")), after, None, limit, fn(key) {
     case key {
@@ -1192,8 +1198,8 @@ pub fn occurrences_of(
 }
 
 /// The occurrences of `point` whose settlement committed at or after
-/// `since` on the store's clock, in commit order, `limit` at a time (at
-/// least 1). The time is the commit's, which the owner never lets go back;
+/// `since` on the store's clock, in commit order, `limit` at a time.
+/// The time is the commit's, which the owner never lets go back;
 /// the order is the commit's number. A reader that keeps the last page's
 /// `next` reads each settlement once, including one that commits while it
 /// reads. Committed rows only; a page costs what it returns.
@@ -1202,7 +1208,7 @@ pub fn settled_since(
   point: String,
   since since: Timestamp,
   after after: Option(Cursor),
-  limit limit: Int,
+  limit limit: Size,
 ) -> Page {
   let from = SettledKey(point, #(wire.milliseconds(since), -1, ""))
   paged(
@@ -1225,10 +1231,10 @@ fn paged(
   probe: Key,
   after: Option(Cursor),
   start: Option(Key),
-  limit: Int,
+  limit: Size,
   id_of: fn(Key) -> Result(String, Nil),
 ) -> Page {
-  let limit = int.max(1, limit)
+  let limit = page.count(limit)
   let after = case after {
     Some(Cursor(after:)) -> Some(after)
     None -> start
@@ -1263,8 +1269,8 @@ pub type Expectation {
   )
 }
 
-/// A page of the records of `point` that have not begun, at most `limit`
-/// (at least 1): the soonest `recommend_by` first, then by key, as
+/// A page of the records of `point` that have not begun, at most `limit`:
+/// the soonest `recommend_by` first, then by key, as
 /// `decisions_postgres/queue.expectations` lists them. `after` is the last
 /// row of the previous page, or `None` for the first. A record that ended
 /// before it began is not listed, nor one that has begun. Committed rows
@@ -1273,7 +1279,7 @@ pub type Expectation {
 pub fn expectations(
   store: Store,
   point point: String,
-  limit limit: Int,
+  limit limit: Size,
   after after: Option(Expectation),
 ) -> List(Expectation) {
   let after =
@@ -1284,7 +1290,7 @@ pub fn expectations(
       ))
     })
   let keys =
-    range(store, ExpectKey(point, #(-1, "")), after, int.max(1, limit))
+    range(store, ExpectKey(point, #(-1, "")), after, page.count(limit))
     |> list.filter_map(fn(pair) {
       case pair.0 {
         ExpectKey(order: #(_, key), ..) -> Ok(key)
@@ -1360,7 +1366,7 @@ fn notices_in(store: Store, open: Open) -> List(Notice) {
   scan_kind(store, open.buffer, NoticeKey(0, 0))
   |> list.filter_map(fn(pair) {
     case pair.1 {
-      NoticeRow(notice:, ..) -> Ok(notice)
+      NoticeRow(notice:) -> Ok(notice)
       _ -> Error(Nil)
     }
   })
@@ -1501,33 +1507,33 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
     due: fn(at, limit) {
       // A raw read of the time-ordered index, which holds a wake-up whose
       // handler failed at the end of its backoff: only the due prefix is
-      // read. A commit seen in part here can only offer a wake-up that
-      // `take_wake` then finds gone, or miss one until the next look.
-      rows.due_wakes(store.tables.rows, wire.milliseconds(at), limit)
+      // read. What a worker receives comes from the wake-up's own row,
+      // which says again whether it is due: a commit seen in part here can
+      // only offer a wake-up that has moved since, or miss one until the
+      // next look.
+      let until = wire.milliseconds(at)
+      rows.due_wakes(store.tables.rows, until, limit)
       |> list.filter_map(fn(key) {
         case key {
           WakeAtKey(wake: #(point, occurrence, at), ..) ->
-            Ok(Wake(point:, occurrence:, at: wire.from_milliseconds(at)))
+            case
+              rows.read_committed(
+                store.tables.rows,
+                WakeKey(#(point, occurrence), at),
+              )
+            {
+              Ok(WakeRow(attempts:, not_before:, version:))
+                if not_before <= until
+              -> {
+                let at = wire.from_milliseconds(at)
+                Ok(Received(Wake(point:, occurrence:, at:), attempts:, version:))
+              }
+              _ -> Error(Nil)
+            }
           _ -> Error(Nil)
         }
       })
       |> Ok
-    },
-    take_wake: fn(tx, wake: Wake) {
-      use store, open <- within(tx)
-      use Nil <- result.try(take(store, open, OccurrenceLock(wake.occurrence)))
-      let key = wake_key(wake)
-      let at = int.max(wire.milliseconds(now(store)), 0)
-      use <- bool.guard(wire.milliseconds(wake.at) > at, Ok(False))
-      case rows.read(store.tables.rows, open.buffer, key) {
-        // Due, and past any backoff: a second runtime on the same store
-        // cannot deliver a wake-up that is still backing off.
-        Ok(WakeRow(not_before:, ..)) if not_before <= at -> {
-          drop_wake(store, open, key)
-          Ok(True)
-        }
-        _ -> Ok(False)
-      }
     },
     add_wake: fn(tx, wake: Wake) {
       use store, open <- within(tx)
@@ -1539,15 +1545,15 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
       let at = wire.milliseconds(now(store))
       // Only notices past their backoff are read, so notices backing off
       // never fill the batch.
-      // A raw read, as for `due`: `deliver_notice` checks again under the
-      // notice's lock.
+      // A raw read, as for `due`.
       {
         rows.pending_due(store.tables.rows, at, limit)
         |> list.filter_map(fn(pair) {
-          case pair.0 {
-            PendingKey(id:, ..) ->
+          case pair {
+            #(PendingKey(id:, ..), PendingRow(attempts:, version:, ..)) ->
               case rows.read_committed(store.tables.rows, NoticeKey(id, 0)) {
-                Ok(NoticeRow(notice:, ..)) -> Ok(Pending(id:, notice:))
+                Ok(NoticeRow(notice:)) ->
+                  Ok(Received(Pending(id:, notice:), attempts:, version:))
                 _ -> Error(Nil)
               }
             _ -> Error(Nil)
@@ -1556,17 +1562,19 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
       }
       |> Ok
     },
-    deliver_notice: fn(tx, pending: Pending) {
-      use store, open <- within(tx)
-      take_off(store, open, NoticeJob(pending)) |> result.map(option.is_some)
-    },
     submit: fn(tx, key, payload) {
       use store, open <- within(tx)
       let id = rows.next(store.tables.counters, "trigger")
       rows.put(
         open.buffer,
         TriggerKey(id, 0),
-        TriggerRow(key:, payload:, attempts: 0, not_before: 0),
+        TriggerRow(
+          key:,
+          payload:,
+          attempts: 0,
+          not_before: 0,
+          version: fresh(store),
+        ),
       )
       Ok(Nil)
     },
@@ -1578,14 +1586,27 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
       rows.due_triggers(store.tables.rows, at, 256)
       |> list.find_map(fn(pair) {
         case pair {
-          #(TriggerKey(id:, ..), TriggerRow(key:, payload:, ..)) ->
+          #(TriggerKey(id:, ..), _) ->
             case rows.claim(store.tables.claims, id) {
               // Read the row again under the claim: a worker that just
               // finished it committed before it released its claim, so a
               // trigger gone now is not handed out.
               True ->
                 case rows.read_committed(store.tables.rows, TriggerKey(id, 0)) {
-                  Ok(TriggerRow(..)) -> Ok(Submitted(id:, key:, payload:))
+                  Ok(TriggerRow(
+                    key:,
+                    payload:,
+                    attempts:,
+                    not_before:,
+                    version:,
+                  ))
+                    if not_before <= at
+                  ->
+                    Ok(Received(
+                      Submitted(id:, key:, payload:),
+                      attempts:,
+                      version:,
+                    ))
                   _ -> {
                     rows.unclaim(store.tables.claims, id)
                     Error(Nil)
@@ -1599,29 +1620,12 @@ pub fn backlog(store: Store) -> Backlog(Tx) {
       |> option.from_result
       |> Ok
     },
-    finish_trigger: fn(tx, submitted: Submitted) {
-      use store, open <- within(tx)
-      take_off(store, open, TriggerJob(submitted)) |> result.map(option.is_some)
-    },
     release: fn(submitted: Submitted) {
       rows.unclaim(store.tables.claims, submitted.id)
     },
-    failed: fn(tx, job) {
+    move: fn(tx, received, next) {
       use store, open <- within(tx)
-      put_back(store, open, job, fn(attempts) {
-        #(attempts + 1, later(store, attempts + 1))
-      })
-    },
-    postpone: fn(tx, job, failures) {
-      use store, open <- within(tx)
-      // The backoff starts now, not once the job's lock is taken.
-      let until = later(store, failures)
-      put_back(store, open, job, fn(attempts) { #(attempts, until) })
-      |> result.map(option.is_some)
-    },
-    set_aside: fn(tx, job, reason) {
-      use store, open <- within(tx)
-      set_aside(store, open, job, reason)
+      move(store, open, received, next)
     },
     set_aside_occurrence: fn(tx, occurrence, reason) {
       use store, open <- within(tx)
@@ -1666,7 +1670,7 @@ fn put_wake(store: Store, open: Open, key: Key, row: Row) -> Nil {
 fn new_wake(store: Store, open: Open, key: Key) -> Nil {
   case rows.read(store.tables.rows, open.buffer, key) {
     Ok(_) -> Nil
-    Error(Nil) -> put_wake(store, open, key, WakeRow(0, 0))
+    Error(Nil) -> put_wake(store, open, key, WakeRow(0, 0, fresh(store)))
   }
 }
 
@@ -1694,83 +1698,156 @@ fn wake_at_key(key: Key, row: Row) -> Result(Key, Nil) {
   }
 }
 
-/// Lock a job and look for it in its queue: the attempts failed so far, or
-/// `None` when another delivery took it. Every verb that acts on a job asks
-/// here, so they agree on what "gone" means.
-fn find(store: Store, open: Open, job: Job) -> Result(Option(Int), StoreError) {
-  let read = rows.read(store.tables.rows, open.buffer, _)
-  case job {
-    WakeJob(wake:) -> {
-      use Nil <- result.map(take(store, open, OccurrenceLock(wake.occurrence)))
-      case read(wake_key(wake)) {
-        Ok(WakeRow(attempts:, ..)) -> Some(attempts)
-        _ -> None
-      }
-    }
-    NoticeJob(pending:) -> {
-      use Nil <- result.map(take(store, open, rows.NoticeLock(pending.id)))
-      // The notice's own row outlives its delivery; the pending one says
-      // whether it still waits.
-      case read(PendingKey(pending.id, 0)), read(NoticeKey(pending.id, 0)) {
-        Ok(_), Ok(NoticeRow(attempts:, ..)) -> Some(attempts)
-        _, _ -> None
-      }
-    }
-    TriggerJob(submitted:) -> {
-      use Nil <- result.map(take(store, open, rows.TriggerLock(submitted.id)))
-      case read(TriggerKey(submitted.id, 0)) {
-        Ok(TriggerRow(attempts:, ..)) -> Some(attempts)
-        _ -> None
-      }
-    }
-  }
+/// A version no job of this store had or will have. The counter is not
+/// rolled back and a restart keeps it.
+fn fresh(store: Store) -> Int {
+  rows.next(store.tables.counters, "job_version")
 }
 
-/// Take a job off its queue. The attempts failed so far, `None` when the
-/// job is gone.
-fn take_off(
+/// A job as the store holds it: its attempts failed so far and its version.
+type Found {
+  Found(job: Job, attempts: Int, version: Int)
+}
+
+/// Lock a job and look for it in its queue; `None` when it is not there. What
+/// it finds comes from the store's rows, not from `job`, which only names it.
+/// A wake-up's lock is its occurrence's.
+fn find(
   store: Store,
   open: Open,
   job: Job,
-) -> Result(Option(Int), StoreError) {
-  use found <- result.map(find(store, open, job))
-  use attempts <- option.map(found)
+) -> Result(Option(Found), StoreError) {
+  let #(lock, key) = case job {
+    WakeJob(wake:) -> #(OccurrenceLock(wake.occurrence), wake_key(wake))
+    NoticeJob(pending:) -> #(
+      rows.NoticeLock(pending.id),
+      PendingKey(pending.id, 0),
+    )
+    TriggerJob(submitted:) -> #(
+      rows.TriggerLock(submitted.id),
+      TriggerKey(submitted.id, 0),
+    )
+  }
+  use Nil <- result.map(take(store, open, lock))
+  case rows.read(store.tables.rows, open.buffer, key) {
+    // A wake-up's key is all there is to it.
+    Ok(WakeRow(attempts:, version:, ..)) ->
+      Some(Found(job:, attempts:, version:))
+    Ok(TriggerRow(key: about, payload:, attempts:, version:, ..)) ->
+      case job {
+        TriggerJob(Submitted(id:, ..)) -> {
+          let job = TriggerJob(Submitted(id:, key: about, payload:))
+          Some(Found(job:, attempts:, version:))
+        }
+        _ -> None
+      }
+    Ok(PendingRow(attempts:, version:, ..)) ->
+      case job {
+        NoticeJob(Pending(id:, ..)) ->
+          case rows.read(store.tables.rows, open.buffer, NoticeKey(id, 0)) {
+            Ok(NoticeRow(notice:)) -> {
+              let job = NoticeJob(Pending(id:, notice:))
+              Some(Found(job:, attempts:, version:))
+            }
+            _ -> None
+          }
+        _ -> None
+      }
+    _ -> None
+  }
+}
+
+/// Put a job where it goes next, when it is still as it was received.
+fn move(
+  store: Store,
+  open: Open,
+  received: Received(Job),
+  next: Next,
+) -> Result(Bool, StoreError) {
+  use found <- result.map(find(store, open, received.job))
+  case found {
+    Some(found) if found.version == received.version -> {
+      put_next(store, open, found.job, found.attempts, next)
+      True
+    }
+    _ -> False
+  }
+}
+
+/// Write where a job goes. The caller holds its lock and found it with
+/// `attempts` failed.
+fn put_next(
+  store: Store,
+  open: Open,
+  job: Job,
+  attempts: Int,
+  next: Next,
+) -> Nil {
+  case next {
+    Remove -> take_off(store, open, job)
+    Failed ->
+      put_back(store, open, job, attempts + 1, later(store, attempts + 1))
+    NotYet(after_failures:) ->
+      put_back(store, open, job, attempts, later(store, after_failures))
+    SetAside(reason:) -> put_aside(store, open, job, attempts, reason)
+    FailedForGood(reason:) -> put_aside(store, open, job, attempts + 1, reason)
+  }
+}
+
+fn put_aside(
+  store: Store,
+  open: Open,
+  job: Job,
+  attempts: Int,
+  reason: String,
+) -> Nil {
+  take_off(store, open, job)
+  let id = rows.next(store.tables.counters, "aside")
+  rows.put(
+    open.buffer,
+    AsideKey(id, 0),
+    AsideRow(kept(job), reason, attempts, wire.milliseconds(now(store))),
+  )
+}
+
+fn take_off(store: Store, open: Open, job: Job) -> Nil {
   case job {
     WakeJob(wake:) -> drop_wake(store, open, wake_key(wake))
     NoticeJob(pending:) -> rows.delete(open.buffer, PendingKey(pending.id, 0))
     TriggerJob(submitted:) ->
       rows.delete(open.buffer, TriggerKey(submitted.id, 0))
   }
-  attempts
 }
 
-/// Put a job back in its queue. `next` is given how many attempts have
-/// failed and answers how many to keep and when the job is due again. The
-/// attempts kept, `None` when the job is gone.
 fn put_back(
   store: Store,
   open: Open,
   job: Job,
-  next: fn(Int) -> #(Int, Int),
-) -> Result(Option(Int), StoreError) {
-  use found <- result.map(find(store, open, job))
-  use attempts <- option.map(found)
-  let #(attempts, not_before) = next(attempts)
+  attempts: Int,
+  not_before: Int,
+) -> Nil {
+  let version = fresh(store)
   case job {
     WakeJob(wake:) ->
-      put_wake(store, open, wake_key(wake), WakeRow(attempts:, not_before:))
-    NoticeJob(pending: Pending(id:, notice:)) -> {
-      rows.put(open.buffer, NoticeKey(id, 0), NoticeRow(notice:, attempts:))
-      rows.put(open.buffer, PendingKey(id, 0), PendingRow(not_before:))
-    }
+      put_wake(
+        store,
+        open,
+        wake_key(wake),
+        WakeRow(attempts:, not_before:, version:),
+      )
+    NoticeJob(pending:) ->
+      rows.put(
+        open.buffer,
+        PendingKey(pending.id, 0),
+        PendingRow(attempts:, not_before:, version:),
+      )
     TriggerJob(submitted: Submitted(id:, key:, payload:)) ->
       rows.put(
         open.buffer,
         TriggerKey(id, 0),
-        TriggerRow(key:, payload:, attempts:, not_before:),
+        TriggerRow(key:, payload:, attempts:, not_before:, version:),
       )
   }
-  attempts
 }
 
 /// Take an occurrence out of its queues and `waiting`, and set aside its
@@ -1790,42 +1867,19 @@ fn set_aside_occurrence(
         from: listed(occurrence, head, aside),
         to: listed(occurrence, head, True),
       )
-      rows.scan(
-        store.tables.rows,
-        open.buffer,
-        WakeKey(#(head.point, occurrence), 0),
-      )
-      |> list.filter_map(wake_of)
-      |> list.try_each(fn(wake) {
-        set_aside(store, open, WakeJob(wake), reason) |> result.replace(Nil)
-      })
     }
-    _ -> Ok(Nil)
+    _ -> Nil
   }
-}
-
-/// Take a job off its queue and keep it with the reason; `False` when it is
-/// gone.
-fn set_aside(
-  store: Store,
-  open: Open,
-  job: Job,
-  reason: String,
-) -> Result(Bool, StoreError) {
-  let at = wire.milliseconds(now(store))
-  use found <- result.map(take_off(store, open, job))
-  case found {
-    Some(attempts) -> {
-      let id = rows.next(store.tables.counters, "aside")
-      rows.put(
-        open.buffer,
-        AsideKey(id, 0),
-        AsideRow(kept(job), reason, attempts, at),
-      )
-      True
+  wakes_in(store, open)
+  |> list.filter(fn(wake) { wake.occurrence == occurrence })
+  |> list.try_each(fn(wake) {
+    use found <- result.map(find(store, open, WakeJob(wake)))
+    case found {
+      Some(Found(job:, attempts:, ..)) ->
+        put_aside(store, open, job, attempts, reason)
+      None -> Nil
     }
-    None -> False
-  }
+  })
 }
 
 /// A job as its set-aside row keeps it; `aside_job` reads it back.

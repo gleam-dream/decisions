@@ -74,7 +74,7 @@ scan_limit(Table, Buffer, Probe, Limit) ->
     Pattern = setelement(3, Probe, '_'),
     case buffered(Buffer, Pattern) of
         [] ->
-            case ets:select(Table, [{{Pattern, '_'}, [], ['$_']}], max(1, Limit)) of
+            case ets:select(Table, [{{Pattern, '_'}, [], ['$_']}], Limit) of
                 {Rows, _} -> Rows;
                 '$end_of_table' -> []
             end;
@@ -146,7 +146,7 @@ walk(_, _, _, _, _, Acc) -> lists:reverse(Acc).
 
 %% Committed triggers whose backoff has passed, oldest first, at most Limit.
 due_triggers(Table, Now, Limit) ->
-    Spec = [{{{trigger_key, '_', '_'}, {trigger_row, '_', '_', '_', '$1'}}, [{'=<', '$1', Now}], ['$_']}],
+    Spec = [{{{trigger_key, '_', '_'}, {trigger_row, '_', '_', '_', '$1', '_'}}, [{'=<', '$1', Now}], ['$_']}],
     case ets:select(Table, Spec, max(1, Limit)) of
         {Rows, _} -> Rows;
         '$end_of_table' -> []
@@ -154,7 +154,7 @@ due_triggers(Table, Now, Limit) ->
 
 %% Committed pending notices whose backoff has passed, oldest first.
 pending_due(Table, Now, Limit) ->
-    Spec = [{{{pending_key, '_', '_'}, {pending_row, '$1'}}, [{'=<', '$1', Now}], ['$_']}],
+    Spec = [{{{pending_key, '_', '_'}, {pending_row, '_', '$1', '_'}}, [{'=<', '$1', Now}], ['$_']}],
     case ets:select(Table, Spec, max(1, Limit)) of
         {Rows, _} -> Rows;
         '$end_of_table' -> []

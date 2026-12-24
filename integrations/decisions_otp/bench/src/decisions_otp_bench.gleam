@@ -3,6 +3,7 @@
 //// machine with every number. The workloads are
 //// `decisions_otp/scale`'s, which another store can run unchanged.
 
+import decisions/page
 import decisions_otp/scale
 import decisions_otp/store
 import decisions_otp/stress.{type Target}
@@ -31,7 +32,8 @@ fn fresh_store() -> #(store.Store, Target(store.Tx)) {
 }
 
 fn export_all(s: store.Store, after: Option(store.Cursor), count: Int) -> Int {
-  let page = store.occurrences_of(s, "scale.auto", after:, limit: 100)
+  let page =
+    store.occurrences_of(s, "scale.auto", after:, limit: page.size(100))
   let count = count + list.length(page.ids)
   case page.next {
     Some(next) -> export_all(s, Some(next), count)
@@ -50,7 +52,7 @@ fn export_settled(
       "scale.auto",
       since: timestamp.from_unix_seconds(0),
       after:,
-      limit: 100,
+      limit: page.size(100),
     )
   let count = count + list.length(page.ids)
   case page.next {

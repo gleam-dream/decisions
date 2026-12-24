@@ -8,6 +8,7 @@
 import decisions
 import decisions/ending
 import decisions/occurrence
+import decisions/page
 import decisions/policy.{Never, Proceed}
 import decisions/store
 import decisions/vocabulary.{Subject, Trigger}
@@ -214,9 +215,14 @@ pub fn pending_records_are_found_and_kept_out_of_queues_test() {
   let assert Ok(waiting) =
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Ok([first, second]) =
-    queue.pending(env.pool, point: spec.name, limit: 2, after: None)
+    queue.pending(env.pool, point: spec.name, limit: page.size(2), after: None)
   let assert Ok(rest) =
-    queue.pending(env.pool, point: spec.name, limit: 10, after: Some(second))
+    queue.pending(
+      env.pool,
+      point: spec.name,
+      limit: page.size(10),
+      after: Some(second),
+    )
   let found = list.map([first, second, ..rest], fn(r) { r.occurrence })
   assert found == list.map(keys, kit.key_of)
   assert list.all([first, second, ..rest], fn(r) { r.status == store.Pending })
@@ -226,7 +232,7 @@ pub fn pending_records_are_found_and_kept_out_of_queues_test() {
       env.pool,
       point: spec.name,
       for: validator,
-      limit: 50,
+      limit: page.size(50),
       after: None,
     )
   assert list.map(page, fn(c) { c.occurrence }) == [waiting.id]

@@ -1,7 +1,7 @@
 //// The entry point: `gleam test` runs every `*_test` module. Run through
 //// `scripts/test-postgres.sh scale`, it runs the scale program instead;
-//// with `stress`, the shared scenarios at their default load; with `s21`,
-//// the expectation races ten times each.
+//// with `stress`, the shared scenarios at their default load, or only the
+//// one whose name follows; with `s21`, the expectation races ten times each.
 
 import decisions_otp/stress
 import decisions_postgres/expectation_races_test
@@ -25,7 +25,7 @@ pub fn main() -> Nil {
     list.contains(arguments, "s21")
   {
     True, _, _ -> scale.main()
-    _, True, _ -> stress_at_default_load()
+    _, True, _ -> stress_at_default_load(only: arguments)
     _, _, True -> s21_repeated()
     _, _, _ -> gleeunit.main()
   }
@@ -62,10 +62,19 @@ fn s21_repeated() -> Nil {
   fail_on(failed)
 }
 
-/// Every shared scenario at the default load, one line each, failing at the
-/// end when any failed.
-fn stress_at_default_load() -> Nil {
-  list.filter_map(stress.scenarios(), fn(scenario) {
+/// Every shared scenario at the default load, or those `arguments` name, one
+/// line each, failing at the end when any failed.
+fn stress_at_default_load(only arguments: List(String)) -> Nil {
+  let named =
+    list.filter(stress.scenarios(), fn(scenario) {
+      list.contains(arguments, scenario.name)
+    })
+  let scenarios = case named, arguments {
+    [], [_] -> stress.scenarios()
+    [], _ -> panic as "no scenario has that name"
+    _, _ -> named
+  }
+  list.filter_map(scenarios, fn(scenario) {
     let outcome =
       stress.run_scenario(scenario, stress_target.fresh, stress.default_load())
     io.println(said(scenario, outcome))

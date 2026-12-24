@@ -114,6 +114,7 @@ import decisions/ending
 import decisions/key
 import decisions/model
 import decisions/occurrence.{type Occurrence}
+import decisions/page.{type Size}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Port, type StoreError,
   type Stored, Head, Inspection, Notice, Port, Stored, Wake,
@@ -1484,7 +1485,7 @@ pub fn deliver_due(
   store: Store,
   db: Pool,
   wakers: List(Waker),
-  limit limit: Int,
+  limit limit: Size,
 ) -> Result(Int, StoreError) {
   let db = sql.pool_connection(db)
   use now <- result.try(clock(store, db))
@@ -1495,7 +1496,7 @@ pub fn deliver_due(
        ORDER BY at, id LIMIT $2",
     )
     |> pog.parameter(sql.at(now))
-    |> pog.parameter(pog.int(limit))
+    |> pog.parameter(pog.int(page.count(limit)))
     |> pog.returning(wake_row())
     |> sql.run(db),
   )
@@ -2468,7 +2469,7 @@ pub fn deliver_notices(
   store: Store,
   db: Pool,
   followers: List(Follower),
-  limit limit: Int,
+  limit limit: Size,
 ) -> Result(Int, StoreError) {
   let db = sql.pool_connection(db)
   use pending <- result.try(
@@ -2479,7 +2480,7 @@ pub fn deliver_notices(
        ORDER BY id LIMIT $2",
     )
     |> pog.parameter(pog.array(pog.text, store.followed))
-    |> pog.parameter(pog.int(limit))
+    |> pog.parameter(pog.int(page.count(limit)))
     |> pog.returning({
       use notice <- decode.field(0, decode.int)
       use point <- decode.field(1, decode.string)

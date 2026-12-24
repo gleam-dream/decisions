@@ -1,0 +1,20 @@
+Rule: A wake-up that is scheduled again and stays is not written. Here the in-memory store writes it anew.
+Runs: otp
+Fails: a_wake_up_scheduled_again_test
+Fails: a_move_and_a_write_meet_test
+
+diff --git a/integrations/decisions_otp/src/decisions_otp/store.gleam b/integrations/decisions_otp/src/decisions_otp/store.gleam
+index 0db08c1..9e2c016 100644
+--- a/integrations/decisions_otp/src/decisions_otp/store.gleam
++++ b/integrations/decisions_otp/src/decisions_otp/store.gleam
+@@ -1671,8 +1671,8 @@ fn put_wake(store: Store, open: Open, key: Key, row: Row) -> Nil {
+ /// failures and its backoff.
+ fn new_wake(store: Store, open: Open, key: Key) -> Nil {
+   case rows.read(store.tables.rows, open.buffer, key) {
+-    Ok(_) -> Nil
+-    Error(Nil) -> put_wake(store, open, key, WakeRow(0, 0, fresh(store)))
++    Ok(_) | Error(Nil) ->
++      put_wake(store, open, key, WakeRow(0, 0, fresh(store)))
+   }
+ }
+ 

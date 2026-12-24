@@ -4,6 +4,7 @@
 
 import decisions
 import decisions/conformance
+import decisions/page
 import decisions/store as port_types
 import decisions/vocabulary.{Subject, Trigger}
 import decisions_otp/store
@@ -55,7 +56,8 @@ pub fn a_lock_id_holds_nothing_test() {
   assert store.heads(s) == []
   assert store.transaction(s, store.port().waiting(_, "p", about)) == Ok([])
   assert store.queue(s, "finance") == []
-  assert store.occurrences_of(s, "p", after: None, limit: 10).ids == []
+  assert store.occurrences_of(s, "p", after: None, limit: page.size(10)).ids
+    == []
   assert store.transaction(s, store.inspection().head(_, lock)) == Ok(None)
   let assert Ok(again) = store.restart(s, lab.config())
   assert store.heads(again) == []

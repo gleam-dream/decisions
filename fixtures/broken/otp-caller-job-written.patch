@@ -1,0 +1,17 @@
+Rule: A move writes the job of the store. Here the in-memory store writes what the caller handed it.
+Runs: otp
+Fails: a_move_writes_the_stored_job_test
+
+diff --git a/integrations/decisions_otp/src/decisions_otp/store.gleam b/integrations/decisions_otp/src/decisions_otp/store.gleam
+index 0db08c1..3cd9965 100644
+--- a/integrations/decisions_otp/src/decisions_otp/store.gleam
++++ b/integrations/decisions_otp/src/decisions_otp/store.gleam
+@@ -1769,7 +1769,7 @@ fn move(
+   use found <- result.map(find(store, open, received.job))
+   case found {
+     Some(found) if found.version == received.version -> {
+-      put_next(store, open, found.job, found.attempts, next)
++      put_next(store, open, received.job, found.attempts, next)
+       True
+     }
+     _ -> False

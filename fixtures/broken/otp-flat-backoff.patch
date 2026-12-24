@@ -1,0 +1,17 @@
+Rule: The backoff doubles after each failure. Here the in-memory store waits the same each time.
+Runs: otp
+Fails: a_backoff_doubles_test
+
+diff --git a/integrations/decisions_otp/src/decisions_otp/store.gleam b/integrations/decisions_otp/src/decisions_otp/store.gleam
+index 0db08c1..f7733cb 100644
+--- a/integrations/decisions_otp/src/decisions_otp/store.gleam
++++ b/integrations/decisions_otp/src/decisions_otp/store.gleam
+@@ -295,7 +295,7 @@ fn start_loaded(
+ /// When a job that has failed `attempts` times is due again: the backoff
+ /// doubles after each failure, up to 64 times it.
+ fn later(store: Store, attempts: Int) -> Int {
+-  let doublings = int.clamp(attempts - 1, min: 0, max: 6)
++  let doublings = int.clamp(attempts - 1, min: 0, max: 0)
+   wire.milliseconds(now(store))
+   + store.settings.backoff
+   * int.bitwise_shift_left(1, doublings)

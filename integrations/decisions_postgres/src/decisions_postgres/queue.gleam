@@ -7,10 +7,10 @@
 //// import gleam/option.{None, Some}
 ////
 //// // The first page of what Bia may decide, soonest due first.
-//// let assert Ok(first) = queue.page(db, for: bia, limit: 50, after: None)
+//// let assert Ok(first) = queue.page(db, for: bia, limit: page.size(50), after: None)
 //// // The next page starts after the last card of this one.
 //// let assert Ok(next) = case list.last(first) {
-////   Ok(last) -> queue.page(db, for: bia, limit: 50, after: Some(last))
+////   Ok(last) -> queue.page(db, for: bia, limit: page.size(50), after: Some(last))
 ////   Error(Nil) -> Ok([])
 //// }
 //// ```
@@ -21,6 +21,7 @@
 //// then gets `decisions.AlreadyDecided`, which the page cannot prevent.
 
 import decisions/key.{type Key}
+import decisions/page.{type Size} as page_size
 import decisions/store.{type Status}
 import decisions/vocabulary.{
   type Subject, type Trigger, type Validator, Subject, Trigger,
@@ -63,7 +64,7 @@ pub type Queued {
 pub fn page(
   db: Pool,
   for validator: Validator,
-  limit limit: Int,
+  limit limit: Size,
   after after: Option(Queued),
 ) -> Result(List(Queued), pog.QueryError) {
   page_of(db, None, validator, limit, after)
@@ -79,7 +80,7 @@ pub fn page_at(
   db: Pool,
   point point: String,
   for validator: Validator,
-  limit limit: Int,
+  limit limit: Size,
   after after: Option(Queued),
 ) -> Result(List(Queued), pog.QueryError) {
   page_of(db, Some(point), validator, limit, after)
@@ -89,7 +90,7 @@ fn page_of(
   db: Pool,
   point: Option(String),
   validator: Validator,
-  limit: Int,
+  limit: Size,
   after: Option(Queued),
 ) -> Result(List(Queued), pog.QueryError) {
   let #(start, due, arrived, id) = case after {
@@ -133,7 +134,7 @@ fn page_of(
        LIMIT $3")
     |> pog.parameter(pog.array(pog.text, validator.holds))
     |> pog.parameter(pog.text(validator.subject))
-    |> pog.parameter(pog.int(limit))
+    |> pog.parameter(pog.int(page_size.count(limit)))
     |> pog.parameter(pog.bool(start))
     |> pog.parameter(pog.nullable(sql.at, due))
     |> pog.parameter(sql.at(arrived))
@@ -208,7 +209,7 @@ pub type Summary {
 pub fn about(
   db: Pool,
   subject: Subject,
-  limit limit: Int,
+  limit limit: Size,
 ) -> Result(List(Summary), pog.QueryError) {
   pog.query("SELECT " <> summary_columns <> "
      FROM decisions_occurrences
@@ -216,7 +217,7 @@ pub fn about(
      ORDER BY arrived DESC, id DESC LIMIT $3")
   |> pog.parameter(pog.text(subject.kind))
   |> pog.parameter(pog.text(subject.id))
-  |> pog.parameter(pog.int(limit))
+  |> pog.parameter(pog.int(page_size.count(limit)))
   |> pog.returning(summary_decoder())
   |> rows(db)
 }
@@ -229,7 +230,7 @@ pub fn about(
 pub fn review_queue(
   db: Pool,
   point: String,
-  limit limit: Int,
+  limit limit: Size,
 ) -> Result(List(Key), pog.QueryError) {
   pog.query(
     "SELECT id FROM decisions_occurrences
@@ -237,7 +238,7 @@ pub fn review_queue(
      ORDER BY arrived, id LIMIT $2",
   )
   |> pog.parameter(pog.text(point))
-  |> pog.parameter(pog.int(limit))
+  |> pog.parameter(pog.int(page_size.count(limit)))
   |> pog.returning(decode.at([0], key.decoder()))
   |> rows(db)
 }
@@ -249,12 +250,12 @@ pub fn review_queue(
 /// review_pending`.
 pub fn review_queue_all(
   db: Pool,
-  limit limit: Int,
+  limit limit: Size,
 ) -> Result(List(Summary), pog.QueryError) {
   pog.query("SELECT " <> summary_columns <> "
      FROM decisions_occurrences WHERE review_pending
      ORDER BY arrived, id LIMIT $1")
-  |> pog.parameter(pog.int(limit))
+  |> pog.parameter(pog.int(page_size.count(limit)))
   |> pog.returning(summary_decoder())
   |> rows(db)
 }
@@ -274,7 +275,7 @@ pub fn review_queue_all(
 pub fn occurrences_of(
   db: Pool,
   point point: String,
-  limit limit: Int,
+  limit limit: Size,
   after after: Option(Key),
 ) -> Result(List(Summary), pog.QueryError) {
   pog.query("SELECT " <> summary_columns <> "
@@ -285,7 +286,7 @@ pub fn occurrences_of(
   |> pog.parameter(pog.text(
     option.map(after, key.to_string) |> option.unwrap(""),
   ))
-  |> pog.parameter(pog.int(limit))
+  |> pog.parameter(pog.int(page_size.count(limit)))
   |> pog.returning(summary_decoder())
   |> rows(db)
 }
@@ -305,7 +306,7 @@ pub fn occurrences_of(
 pub fn pending(
   db: Pool,
   point point: String,
-  limit limit: Int,
+  limit limit: Size,
   after after: Option(Summary),
 ) -> Result(List(Summary), pog.QueryError) {
   let #(start, arrived, id) = case after {
@@ -323,7 +324,7 @@ pub fn pending(
   |> pog.parameter(pog.bool(start))
   |> pog.parameter(sql.at(arrived))
   |> pog.parameter(pog.text(id))
-  |> pog.parameter(pog.int(limit))
+  |> pog.parameter(pog.int(page_size.count(limit)))
   |> pog.returning(summary_decoder())
   |> rows(db)
 }
@@ -354,7 +355,7 @@ pub type Expectation {
 pub fn expectations(
   db: Pool,
   point point: String,
-  limit limit: Int,
+  limit limit: Size,
   after after: Option(Expectation),
 ) -> Result(List(Expectation), pog.QueryError) {
   let #(start, due, id) = case after {
@@ -376,7 +377,7 @@ pub fn expectations(
   |> pog.parameter(pog.bool(start))
   |> pog.parameter(pog.nullable(sql.at, due))
   |> pog.parameter(pog.text(id))
-  |> pog.parameter(pog.int(limit))
+  |> pog.parameter(pog.int(page_size.count(limit)))
   |> pog.returning({
     use key <- decode.field(0, key.decoder())
     use kind <- decode.field(1, decode.string)
@@ -441,7 +442,7 @@ pub fn settled_since(
   db: Pool,
   point point: String,
   since since: Timestamp,
-  limit limit: Int,
+  limit limit: Size,
   after after: Option(Settlement),
 ) -> Result(List(Settlement), pog.QueryError) {
   let #(transaction, row) = case after {
@@ -466,7 +467,7 @@ pub fn settled_since(
   |> pog.parameter(pog.text(int.to_string(transaction)))
   |> pog.parameter(pog.int(row))
   |> pog.parameter(sql.at(since))
-  |> pog.parameter(pog.int(limit))
+  |> pog.parameter(pog.int(page_size.count(limit)))
   |> pog.returning({
     use occurrence <- decode.field(0, key.decoder())
     use point <- decode.field(1, decode.string)
@@ -534,7 +535,7 @@ pub type Aside {
 /// set_aside_at IS NOT NULL`.
 pub fn set_aside(
   db: Pool,
-  limit limit: Int,
+  limit limit: Size,
 ) -> Result(List(Aside), pog.QueryError) {
   pog.query(
     "SELECT id, point, set_aside_reason, decisions_ms(set_aside_at)
@@ -542,7 +543,7 @@ pub fn set_aside(
      WHERE set_aside_at IS NOT NULL
      ORDER BY set_aside_at DESC, id DESC LIMIT $1",
   )
-  |> pog.parameter(pog.int(limit))
+  |> pog.parameter(pog.int(page_size.count(limit)))
   |> pog.returning({
     use occurrence <- decode.field(0, key.decoder())
     use point <- decode.field(1, decode.string)
