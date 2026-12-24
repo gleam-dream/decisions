@@ -942,7 +942,9 @@ pub fn transaction(
 ///
 /// let lift = fn(error) { Desk(decisions.StoreFailed(error)) }
 /// decisions_postgres.transaction_with(db, lift:, body: fn(tx) {
-///   let key = decisions.new_key(desk, tx)
+///   use key <- result.try(
+///     decisions.new_key(desk, tx) |> result.map_error(Desk),
+///   )
 ///   use standing <- result.try(
 ///     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
 ///     |> result.map_error(Desk),
