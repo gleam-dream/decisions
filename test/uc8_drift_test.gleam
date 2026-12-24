@@ -49,7 +49,7 @@ pub fn a_stale_draft_is_refused_and_the_follow_on_reads_the_current_world_test()
 
   // Two seconds before the window closes, Felipe opens the card.
   world.at(w, duration.seconds(24 * 3600 - 2))
-  let assert Ok(held) =
+  let assert Ok(decisions.VerdictStands(held)) =
     world.in_tx(w, fn(tx) {
       let assert Ok(card) =
         decisions.open(

@@ -142,7 +142,7 @@ pub fn a_verdict_whose_transaction_rolled_back_is_no_success_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = made(env, desk, spec)
   let give = fn(then) {
-    decisions_postgres.decide_with(env.pool, desk, fn(tx) {
+    decisions_postgres.transaction(env.pool, fn(tx) {
       use decided <- result.map(kit.open_and_decide(
         desk,
         tx,
@@ -154,12 +154,10 @@ pub fn a_verdict_whose_transaction_rolled_back_is_no_success_test() {
       decided
     })
   }
-  let assert Error(decisions_postgres.Refused(decisions.StoreFailed(store.Contended(
-    _,
-  )))) = give(fails)
+  let assert Error(decisions.StoreFailed(store.Contended(_))) = give(fails)
   let effects = fn() { kit.effects_of(env.db, id) }
   assert effects() == 0
-  let assert Ok(decided) = give(fn(_) { Nil })
+  let assert Ok(decisions.VerdictStands(decided)) = give(fn(_) { Nil })
   let assert occurrence.Released(..) = decided.status
   assert effects() == 1
 }

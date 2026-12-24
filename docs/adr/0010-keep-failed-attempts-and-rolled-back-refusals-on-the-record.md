@@ -2,6 +2,8 @@
 
 <a id="adr-0010"></a>
 
+The second transaction for a refused verdict, `record_refusal` and the rollback token are replaced: `decide` records the refusal in the verdict's transaction ([ADR-0107](0107-decide-records-the-refusal-in-the-verdicts-transaction.md#adr-0107)). A failed attempt is still recorded in a transaction of its own.
+
 ## Decision
 
 - A model failure before anything was recommended is recorded by `record_failure(key:, trigger:, about:, failure:)` as an `attempt_failed` entry, in a transaction of its own after the attempt's transaction rolled back. Failed attempts stay at the start of the record when a later attempt recommends.

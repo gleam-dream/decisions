@@ -29,7 +29,7 @@ pub fn a_corrected_reply_is_sent_once_after_the_hold_test() {
   let assert occurrence.Awaiting(_) = drafted.status
   assert memory.queue(w.db, "operators") == [drafted.id]
 
-  let assert Ok(held) =
+  let assert Ok(decisions.VerdictStands(held)) =
     world.in_tx(w, world.open_and_decide(
       reply.desk(),
       _,
@@ -73,7 +73,7 @@ pub fn a_corrected_reply_is_sent_once_after_the_hold_test() {
 pub fn only_the_decider_withdraws_and_nothing_is_sent_test() {
   let w = world.new()
   let drafted = reply.draft(w, "m1", "run-1", context())
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     world.in_tx(w, world.open_and_decide(
       reply.desk(),
       _,

@@ -63,7 +63,7 @@ pub fn a_large_payout_needs_two_different_approvers_test() {
       decisions.decide(desk, tx, card, verdict)
     })
   }
-  let assert Ok(after_bia) = on_ticket(Approve)
+  let assert Ok(decisions.VerdictStands(after_bia)) = on_ticket(Approve)
   let assert occurrence.Awaiting(_) = after_bia.status
   assert payout.payouts(w) == []
   assert memory.queue(w.db, "finance") == [waiting.id]
@@ -74,7 +74,7 @@ pub fn a_large_payout_needs_two_different_approvers_test() {
   assert memory.queue_for(w.db, world.dora) == [waiting.id]
 
   // Bia's approval, sent again, stands and counts once.
-  let assert Ok(again) = on_ticket(Approve)
+  let assert Ok(decisions.VerdictStands(again)) = on_ticket(Approve)
   assert occurrence.standing(again).1 == ["bia"]
   let assert occurrence.Awaiting(_) = again.status
   // And she cannot give a second, different verdict toward the count.
@@ -82,7 +82,7 @@ pub fn a_large_payout_needs_two_different_approvers_test() {
     == Error(decisions.NotEligible)
 
   // Dora's approval releases it, once.
-  let assert Ok(released) = decide(world.dora, Approve)
+  let assert Ok(decisions.VerdictStands(released)) = decide(world.dora, Approve)
   let assert occurrence.Released(by: occurrence.ByValidator("dora"), ..) =
     released.status
   assert payout.payouts(w) == ["clinica-x:1200000"]
@@ -98,8 +98,8 @@ pub fn a_large_payout_needs_two_different_approvers_test() {
 pub fn a_rejection_by_either_ends_it_test() {
   let w = world.new()
   let #(_, decide) = large(w)
-  let assert Ok(_) = decide(world.bia, Approve)
-  let assert Ok(rejected) =
+  let assert Ok(decisions.VerdictStands(_)) = decide(world.bia, Approve)
+  let assert Ok(decisions.VerdictStands(rejected)) =
     decide(world.dora, Reject(Reason("duplicate", None)))
   let assert occurrence.Rejected(..) = rejected.status
   assert payout.payouts(w) == []
@@ -109,10 +109,10 @@ pub fn a_rejection_by_either_ends_it_test() {
 pub fn a_correction_voids_approvals_of_the_earlier_amount_test() {
   let w = world.new()
   let #(_, decide) = large(w)
-  let assert Ok(_) = decide(world.bia, Approve)
+  let assert Ok(decisions.VerdictStands(_)) = decide(world.bia, Approve)
 
   // Dora corrects the amount. Bia approved 12 000.00, not 11 000.00.
-  let assert Ok(corrected) =
+  let assert Ok(decisions.VerdictStands(corrected)) =
     decide(
       world.dora,
       Correct(Payout("clinica-x", 1_100_000), Reason("amount", None)),
@@ -123,7 +123,7 @@ pub fn a_correction_voids_approvals_of_the_earlier_amount_test() {
   assert payout.payouts(w) == []
 
   // Bia approves the corrected amount, and that amount is paid.
-  let assert Ok(released) = decide(world.bia, Approve)
+  let assert Ok(decisions.VerdictStands(released)) = decide(world.bia, Approve)
   let assert occurrence.Released(..) = released.status
   assert payout.payouts(w) == ["clinica-x:1100000"]
   world.invariants_hold(w, [
@@ -142,7 +142,7 @@ pub fn a_small_payout_needs_one_test() {
       by: "felipe",
       payout: Payout("clinica-x", 50_000),
     ))
-  let assert Ok(released) =
+  let assert Ok(decisions.VerdictStands(released)) =
     world.in_tx(w, world.open_and_decide(
       desk,
       _,

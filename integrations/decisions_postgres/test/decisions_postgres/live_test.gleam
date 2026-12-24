@@ -49,7 +49,7 @@ pub fn a_committed_append_notifies_its_subscribers_test() {
   let by_occurrence = process.new_subject()
   let assert Ok(_) =
     live.subscribe(listener, by_occurrence, to: live.Occurrence(made.id))
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
@@ -163,7 +163,7 @@ pub fn the_listener_reconnects_and_polling_shows_what_was_missed_test() {
     )
   assert terminated >= 1
   // A verdict while it is disconnected.
-  let assert Ok(decided) =
+  let assert Ok(decisions.VerdictStands(decided)) =
     kit.tx(env, kit.open_and_decide(
       desk,
       _,

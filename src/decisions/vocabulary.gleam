@@ -346,9 +346,10 @@ pub type Validator {
 /// Why a guard, a release check or an executor did not let a release
 /// happen.
 pub type Stop {
-  /// It refuses this release, for good. With a validator present the
-  /// verdict rolls back (`ToolRefused`); with nobody waiting the occurrence
-  /// ends `Refused`.
+  /// It refuses this release, for good. What it wrote is undone. With
+  /// a validator present the verdict is refused (`ToolRefused`) and the
+  /// occurrence still waits; with nobody waiting the occurrence ends
+  /// `Refused`.
   Refuse(reason: String)
   /// It could not tell: its database connection dropped, a provider timed
   /// out. Its savepoint rolls back, nothing is recorded as refused, and

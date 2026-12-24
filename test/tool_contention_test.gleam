@@ -86,7 +86,7 @@ pub fn a_tool_whose_own_lock_is_contended_fails_as_contention_test() {
   // Nothing was recorded: the same verdict goes through once the lock is
   // free.
   let free = desk(fn() { Ok(Nil) })
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     world.in_tx(w, world.open_and_decide(
       free,
       _,

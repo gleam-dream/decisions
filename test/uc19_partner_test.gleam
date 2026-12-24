@@ -94,7 +94,13 @@ fn callback(
       |> result.map_error(decisions.describe),
     )
     decisions.decide(desk(), tx, card, verdict)
-    |> result.map(fn(decided) { occurrence.status_name(decided.status) })
+    |> result.map(fn(decided) {
+      case decided {
+        decisions.VerdictStands(occurrence:) ->
+          occurrence.status_name(occurrence.status)
+        decisions.VerdictRefused(..) -> "refused"
+      }
+    })
     |> result.map_error(decisions.describe)
   })
 }

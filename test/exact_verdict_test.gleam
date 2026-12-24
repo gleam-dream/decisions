@@ -98,7 +98,7 @@ pub fn an_exact_correction_reaches_the_tool_unchanged_test() {
         <> ",\"reason\":{\"category\":\"typo\"}}",
       wire.codec(codec.number()),
     )
-  let assert Ok(decided) =
+  let assert Ok(decisions.VerdictStands(decided)) =
     memory.transaction(db, fn(tx) {
       use card <- result.try(decisions.open(
         desk,

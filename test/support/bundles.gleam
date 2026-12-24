@@ -30,8 +30,16 @@ pub fn card(
   key: String,
   by: Validator,
 ) -> Card(o) {
-  let assert Ok(card) =
-    world.in_tx(w, world.open(desk, _, proposing.key_of(key), by))
+  card_of(w, desk, proposing.key_of(key), by)
+}
+
+pub fn card_of(
+  w: World,
+  desk: Desk(o, k, Tx),
+  id: decisions.Key,
+  by: Validator,
+) -> Card(o) {
+  let assert Ok(card) = world.in_tx(w, world.open(desk, _, id, by))
   card
 }
 

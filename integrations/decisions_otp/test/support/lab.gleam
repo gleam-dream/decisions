@@ -280,7 +280,7 @@ pub fn open_and_decide(
   id: decisions.Key,
   validator: vocabulary.Validator,
   verdict: vocabulary.Verdict(String),
-) -> Result(Occurrence(String), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(String), decisions.Refusal) {
   use card <- result.try(
     decisions.open(desk, tx, occurrence: id, by: validator, latest: fn(ref) {
       ref.revision

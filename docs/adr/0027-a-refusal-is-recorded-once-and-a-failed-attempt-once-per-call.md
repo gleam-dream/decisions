@@ -2,6 +2,8 @@
 
 <a id="adr-0027"></a>
 
+The part on `record_refusal` is replaced: `decide` records the refusal, once per verdict, showing, reason and denying policy version ([ADR-0107](0107-decide-records-the-refusal-in-the-verdicts-transaction.md#adr-0107)). The part on failed attempts stands.
+
 ## Decision
 
 - `record_refusal(rollback)` is safe to repeat. The token names one refused verdict (its validator, the verdict and the showing it was given on), and a second call with the same token appends nothing and returns the occurrence.

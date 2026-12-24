@@ -94,7 +94,7 @@ pub fn run() -> List(String) {
         proposal: proposal(),
       )
     })
-  let assert Ok(released) =
+  let assert Ok(decisions.VerdictStands(released)) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(
         decisions.open(

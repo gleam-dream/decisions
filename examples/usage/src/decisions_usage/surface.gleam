@@ -21,7 +21,7 @@ pub fn approve_through_agent(
   ticket: Ticket,
   by validator: Validator,
   client client: String,
-) -> Result(Occurrence(Refund), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(decisions.resume(
       first_point.desk(),
@@ -61,7 +61,7 @@ pub fn run() -> List(#(String, Option(String))) {
       )
       |> result.map(decisions.ticket)
     })
-  let assert Ok(decided) =
+  let assert Ok(decisions.VerdictStands(decided)) =
     approve_through_agent(
       store,
       ticket,

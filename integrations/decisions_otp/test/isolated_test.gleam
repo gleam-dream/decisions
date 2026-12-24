@@ -384,7 +384,7 @@ pub fn a_parallel_replay_tallies_as_the_sequential_one_test() {
           by: Classifier("moderation", "v1"),
           score: 0.5,
         ))
-      let assert Ok(decided) =
+      let assert Ok(decisions.VerdictStands(decided)) =
         store.transaction(s, lab.open_and_decide(
           desk,
           _,

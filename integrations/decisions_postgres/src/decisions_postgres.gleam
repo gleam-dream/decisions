@@ -67,8 +67,8 @@
 //// ## Only a transaction runs a verb
 ////
 //// The port's transaction value is `Tx`, the connection of a transaction
-//// this package opened. Only the transaction helpers (`transaction`,
-//// `transaction_with`, `decide`) and the workers make one, so
+//// this package opened. Only the transaction helpers (`transaction` and
+//// `transaction_with`) and the workers make one, so
 //// a verb's lock, the gated tool's writes and the entry that records the
 //// release always commit together. The helpers take a `Pool`, which is
 //// made from the pool's name and is never a transaction's connection, so
@@ -109,19 +109,16 @@
 //// `search_path` and are named without a schema, so every connection that
 //// uses the port must resolve them through its `search_path`.
 
-import decisions.{type Card, type Desk, type Key, type Ordinary, type Refusal}
+import decisions.{type Key, type Refusal}
 import decisions/ending
 import decisions/key
 import decisions/model
-import decisions/occurrence.{type Occurrence}
 import decisions/page.{type Size}
 import decisions/store.{
   type Head, type Inspection, type LockTimeout, type Port, type StoreError,
   type Stored, Head, Inspection, Notice, Port, Stored, Wake,
 }
-import decisions/vocabulary.{
-  type Ref, type Stop, type Subject, type Verdict, Subject,
-}
+import decisions/vocabulary.{type Ref, type Stop, type Subject, Subject}
 import decisions/wire
 import decisions_postgres/internal/columns
 import decisions_postgres/internal/migrations
@@ -920,8 +917,17 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
 /// its error and returns `Ok`: the answer is then `store.Contended`, and
 /// nothing was written. Run a statement that may fail in a savepoint of its own, and
 /// go back to it. `body` must not send `COMMIT` or `ROLLBACK` for the whole
-/// transaction, which this cannot notice. `transaction_with`, `decide` and
-/// `decide_with` do the same.
+/// transaction, which this cannot notice. `transaction_with` does the same.
+///
+/// A verdict is given in one such transaction. `Ok(VerdictRefused(..))` commits
+/// it, and with it the refused verdict:
+///
+/// ```gleam
+/// decisions_postgres.transaction(db, fn(tx) {
+///   use card <- result.try(decisions.resume(desk, tx, ticket, by: bia))
+///   decisions.decide(desk, tx, card, Approve)
+/// })
+/// ```
 pub fn transaction(
   db: Pool,
   body: fn(Tx) -> Result(a, Refusal),
@@ -970,85 +976,6 @@ pub fn transaction_with(
       pog.TransactionQueryError(error) -> lift(sql.store_error(error))
     }
   })
-}
-
-/// Why `decide` or `decide_with` did not answer that a verdict was taken.
-/// Its transaction rolled back, with one exception: after
-/// `Refused(StoreFailed(store.Unavailable(_)))` the commit may have happened,
-/// and only its reply was lost. The same verdict given again on the same card
-/// then stands.
-pub type Undecided {
-  /// The verb refused, or the store failed (`StoreFailed`).
-  Refused(refusal: Refusal)
-  /// The verb refused, and the second transaction that keeps the refusal
-  /// on the record (`decisions.record_refusal`) failed with `detail`. The
-  /// record may not show the attempt; when the failure was the reply to
-  /// that transaction's commit, it may. `record_refusal` is safe to repeat
-  /// with the same `Rollback`: it appends once.
-  RefusedUnrecorded(refusal: Refusal, detail: String)
-}
-
-/// Why a verdict was not taken as one line, for a person or a log.
-pub fn describe(undecided: Undecided) -> String {
-  case undecided {
-    Refused(refusal:) -> decisions.describe(refusal)
-    RefusedUnrecorded(refusal:, detail:) ->
-      decisions.describe(refusal) <> " (not recorded: " <> detail <> ")"
-  }
-}
-
-/// Give a verdict in a transaction of its own: `card` opens or resumes the
-/// card in that transaction, then `decisions.decide` runs. When the gated
-/// tool or its guard refuses, the transaction rolls back, and a second
-/// transaction keeps the refused verdict on the record with
-/// `decisions.record_refusal` and the refusal's `Rollback`; the result is
-/// then `Error(Refused(ToolRefused(..)))`.
-///
-/// Resume the card from a `Ticket` (`decisions.resume`) where the card was
-/// opened in an earlier request: a card opened inside the transaction that
-/// rolled back names a showing the record no longer holds.
-///
-/// It takes an ordinary point's desk, as `decisions.decide` does. For a
-/// bundle point, give the bundle verb to `decide_with`.
-pub fn decide(
-  db: Pool,
-  desk: Desk(o, Ordinary, Tx),
-  card: fn(Tx) -> Result(Card(o), Refusal),
-  verdict: Verdict(o),
-) -> Result(Occurrence(o), Undecided) {
-  decide_with(db, desk, fn(tx) {
-    use card <- result.try(card(tx))
-    decisions.decide(desk, tx, card, verdict)
-  })
-}
-
-/// `decide` for any verdict verb of the desk: `give` runs in a transaction
-/// of its own, and a refusal by the gated tool or its guard, or a verdict the
-/// policy denies (`PolicyDenies`), is kept on the record in a second one, as
-/// `decide` keeps it. It is how a bundle's verdict is given:
-///
-/// ```gleam
-/// decisions_postgres.decide_with(db, desk, fn(tx) {
-///   use card <- result.try(decisions.resume(desk, tx, ticket, by: operator))
-///   decisions.decide_bundle(desk, tx, card, final:, reasons:)
-/// })
-/// ```
-pub fn decide_with(
-  db: Pool,
-  desk: Desk(o, k, Tx),
-  give: fn(Tx) -> Result(Occurrence(o), Refusal),
-) -> Result(Occurrence(o), Undecided) {
-  case transaction(db, give) {
-    Ok(decided) -> Ok(decided)
-    Error(decisions.ToolRefused(rollback:, ..) as refusal)
-    | Error(decisions.PolicyDenies(rollback:, ..) as refusal) ->
-      case transaction(db, decisions.record_refusal(desk, _, rollback)) {
-        Ok(_) -> Error(Refused(refusal:))
-        Error(failure) ->
-          Error(RefusedUnrecorded(refusal:, detail: decisions.describe(failure)))
-      }
-    Error(refusal) -> Error(Refused(refusal:))
-  }
 }
 
 // -- Setting aside --------------------------------------------------------------------

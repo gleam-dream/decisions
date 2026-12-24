@@ -88,7 +88,7 @@ pub fn the_head_says_who_may_not_decide_test() {
 
   // Under `Several`, an approver may not decide that output again.
   let #(db, desk, w) = ask(Several(2, SomeoneElseHolding("finance")))
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     memory.transaction(db, world.open_and_decide(desk, _, w.id, bia, Approve))
   assert head_of(db, w.id).may_not_decide == ["felipe", "caio", "bia"]
   assert memory.queue_for(db, bia) == []
@@ -209,32 +209,20 @@ pub fn contention_is_its_own_store_error_test() {
 
 /// Every refusal has a disposition a runtime can act on.
 pub fn every_refusal_is_classified_test() {
-  // A real `ToolRefused`, with the token only the desk makes.
   let db = world.new().db
-  let refusing =
+  let desk =
     decisions.desk(
       decisions.point("feedback.point", wire.text()),
-      drives: fn(_) {
-        Gated(..tool(), execute: fn(_, _) { Error(vocabulary.Refuse("closed")) })
-      },
+      drives: fn(_) { tool() },
       under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("finance"))) },
       over: memory.port(),
     )
   let assert Ok(w) =
     memory.transaction(db, proposing.recommend(
-      refusing,
+      desk,
       _,
       proposal(Rules("r", "1")),
     ))
-  let assert Error(tool_refused) =
-    memory.transaction(db, world.open_and_decide(
-      refusing,
-      _,
-      w.id,
-      Validator("bia", ["finance"]),
-      Approve,
-    ))
-  let assert decisions.ToolRefused(rollback:, ..) = tool_refused
   let two =
     vocabulary.TwoContents(
       name: "m",
@@ -285,20 +273,15 @@ pub fn every_refusal_is_classified_test() {
       decisions.Drop,
     ),
     #(decisions.BadDeadline, decisions.Drop),
-    #(
-      decisions.PolicyDenies(vocabulary.Reason("r", None), rollback),
-      decisions.Drop,
-    ),
     #(decisions.ItemUnjudged("a"), decisions.Drop),
     #(decisions.BadJudgment(bundle.NotInList("a")), decisions.Drop),
     #(decisions.NothingLeft, decisions.Drop),
     #(decisions.ItemHandedOver("a"), decisions.Drop),
     #(decisions.NotHandedOver(w.id), decisions.Drop),
-    #(tool_refused, decisions.Drop),
   ]
   list.each(expected, fn(pair) {
     assert decisions.disposition(pair.0) == pair.1
   })
-  // Forty-four refusal variants, one of them in three store errors.
-  assert list.length(expected) == 46
+  // Forty-two refusal variants, one of them in three store errors.
+  assert list.length(expected) == 44
 }

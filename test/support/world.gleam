@@ -4,7 +4,9 @@
 //// survives a restart. `fabric` stands for an agent runtime's retained
 //// runs. `outside` is everything beyond the platform; it never rolls back.
 
-import decisions.{type Card, type Desk, type Ordinary, type Refusal}
+import decisions.{
+  type Card, type Desk, type Ordinary, type Refusal, type VerdictAnswer,
+}
 import decisions/conformance
 import decisions/key.{type Key}
 import decisions/memory.{type Memory, type Tx}
@@ -251,7 +253,7 @@ pub fn open_and_decide(
   id: Key,
   validator: Validator,
   verdict: Verdict(o),
-) -> Result(Occurrence(o), Refusal) {
+) -> Result(VerdictAnswer(o), Refusal) {
   use card <- result.try(open(desk, tx, id, validator))
   decisions.decide(desk, tx, card, verdict)
 }

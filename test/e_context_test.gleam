@@ -331,7 +331,7 @@ pub fn what_the_validator_opened_and_saw_is_on_the_record_test() {
 
   // Third request: the verdict, on the ticket of the first.
   world.at(w, duration.minutes(5))
-  let assert Ok(decided) =
+  let assert Ok(decisions.VerdictStands(decided)) =
     world.in_tx(w, fn(tx) {
       let assert Ok(card) = decisions.resume(desk(), tx, ticket, by: world.bia)
       decisions.decide(

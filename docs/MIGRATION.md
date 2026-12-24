@@ -1,5 +1,106 @@
 # Migrating to the next breaking release
 
+### decisions: `decide` records a refusal itself
+
+`decide` and `decide_bundle` answer `Ok(VerdictStands(occurrence))` when the
+verdict stands, and `Ok(VerdictRefused(refusal, occurrence))` when the gated
+tool, its guard or the release check refused it, or the policy denies it. The
+refused verdict goes on the record in the transaction of the verdict: commit it,
+and there is nothing more to call. On `Error`, roll the transaction back as
+before, and nothing is recorded.
+
+`ToolRefused` and `PolicyDenies` move from `Refusal` to `VerdictRefusal`, the
+type of `VerdictRefused`'s refusal, and `ToolRefused` loses its `rollback`.
+`record_refusal`, `Rollback`, and `decide`, `decide_with`, `Undecided` and
+`describe` of `decisions_postgres` are removed. `preview` answers
+`Ok(WouldBeDenied(reason))` where it answered `Error(PolicyDenies(reason))`.
+`decisions.describe` takes a `Refusal`, so it no longer gives the text of these
+two. `ToolRefused` holds its text; for `PolicyDenies`, write one from the
+reason's `category` and `note`.
+
+```gleam
+// Before
+case memory.transaction(store, decisions.decide(desk, _, card, Approve)) {
+  Ok(refund) -> show(refund)
+  Error(decisions.ToolRefused(reason:, rollback:)) -> {
+    let _ =
+      memory.transaction(store, decisions.record_refusal(desk, _, rollback))
+    refused(reason)
+  }
+  Error(refusal) -> not_recorded(refusal)
+}
+
+// After
+case memory.transaction(store, decisions.decide(desk, _, card, Approve)) {
+  Ok(decisions.VerdictStands(refund)) -> show(refund)
+  Ok(decisions.VerdictRefused(refusal: decisions.ToolRefused(reason:), ..)) ->
+    refused(reason)
+  Ok(decisions.VerdictRefused(refusal: decisions.PolicyDenies(reason:), ..)) ->
+    refused(reason.category <> ": " <> option.unwrap(reason.note, "no note"))
+  Error(refusal) -> not_recorded(refusal)
+}
+```
+
+On PostgreSQL the verdict is a body given to `transaction`:
+
+```gleam
+// Before
+decisions_postgres.decide(
+  db,
+  desk,
+  decisions.resume(desk, _, ticket, by: bia),
+  Approve,
+)
+
+// After
+decisions_postgres.transaction(db, fn(tx) {
+  use card <- result.try(decisions.resume(desk, tx, ticket, by: bia))
+  decisions.decide(desk, tx, card, Approve)
+})
+```
+
+For `decide_with`, give its body to `transaction` instead. A store that failed
+is `Error(StoreFailed(_))` and never a refused verdict.
+
+Check these by hand, because the old code can compile. Search for `decide` and
+`decide_bundle`, and for your own functions that call them, followed by
+`result.replace(Nil)`, `result.map(fn(_) ..)`, `use _ <- result.try(decide(..))`
+or `result.is_ok`.
+
+- **An ignored answer.** `result.replace(Nil)` or `Ok(_)` on `decide` now also
+  takes a verdict that was refused. Match on `VerdictStands`.
+- **A gated tool that gives a verdict at another desk.** The refusal of the
+  inner verdict stopped the outer release. Ignored, it no longer does, and the
+  outer output is released:
+
+  ```gleam
+  // Compiles before and after; now releases although the inner one was refused
+  open_and_decide(inner, tx, id, bia, Approve)
+  |> result.replace(Nil)
+  |> result.map_error(decisions.stop_for)
+
+  // After
+  case open_and_decide(inner, tx, id, bia, Approve) {
+    Ok(VerdictStands(_)) -> Ok(Nil)
+    Ok(VerdictRefused(refusal: ToolRefused(reason:), ..)) -> Error(Refuse(reason))
+    Ok(VerdictRefused(refusal: PolicyDenies(reason:), ..)) ->
+      Error(Refuse(reason.category))
+    Error(refusal) -> Error(decisions.stop_for(refusal))
+  }
+  ```
+
+  When the outer tool refuses, its savepoint takes the inner refusal back. The
+  outer record keeps the outer refusal.
+
+- **Rows written before the verdict in the same transaction.** They commit
+  beside a refusal, where the error rolled them back. Write them after
+  `VerdictStands`, or turn `VerdictRefused` into an error of the transaction;
+  the refusal is then rolled back too.
+- **Several verdicts in one transaction.** One that is refused no longer
+  stops the others.
+- **A retry that opens the card again.** That is a new showing, so the same
+  refusal is recorded a second time. Resume the card from its ticket instead.
+
 ### decisions: a turn's verdict takes an optional surface
 
 `Deciding` and `Reviewing`, the inputs of `decisions.turn`, take
@@ -246,35 +347,7 @@ sets the job aside. No value is refused.
   what it made, and the same verdict on the same card stands. For work of
   your own, read what is there first.
 
-  **One change compiles and means something else.** `decide` and
-  `decide_with` answer an `Undecided`: `Refused` or `RefusedUnrecorded`.
-  `Refused(_)` now also holds `StoreFailed`, which had variants of its own.
-  This match compiles before and after, and now tells the person "refused"
-  when the store was only busy:
-
-  ```gleam
-  // Before
-  case decisions_postgres.decide(db, desk, card, Approve) {
-    Ok(decided) -> show(decided)
-    Error(decisions_postgres.Refused(refusal)) -> tell_the_person(refusal)
-    Error(_) -> try_later()
-  }
-
-  // After
-  case decisions_postgres.decide(db, desk, card, Approve) {
-    Ok(decided) -> show(decided)
-    Error(decisions_postgres.Refused(decisions.StoreFailed(_))) -> try_later()
-    Error(decisions_postgres.Refused(refusal)) -> tell_the_person(refusal)
-    Error(decisions_postgres.RefusedUnrecorded(refusal:, ..)) ->
-      tell_the_person(refusal)
-  }
-  ```
-
-  `decisions_postgres.describe` takes an `Undecided`. For an error of
-  `transaction`, use `decisions.describe`.
-
-- `decisions_postgres.transaction`, `transaction_with`, `decide`
-  and `decide_with` answer `store.Contended` (inside `StoreFailed`, or as
+- `decisions_postgres.transaction` and `transaction_with` answer `store.Contended` (inside `StoreFailed`, or as
   `lift` says) when a statement in the body failed and the body returned `Ok`
   all the same. PostgreSQL rolls such a
   transaction back, and before, the caller heard `Ok` though nothing was
@@ -294,15 +367,6 @@ sets the job aside. No value is refused.
   tried without end. It is now set aside at the runtime's limit, as on
   PostgreSQL. `decisions_otp/stress` checks this over any `Backlog`, "a
   wake-up scheduled again is the same wake-up".
-
-- `decisions_postgres.decide_with` keeps a verdict the policy denies
-  (`PolicyDenies`) on the record, as it keeps one the gated tool refused.
-  Before, the attempt was lost and nobody was told. Two things are new to a
-  caller: the record gains a `verdict_refused` entry whose `denied_by` names
-  the policy version, and a denied verdict whose entry could not be written
-  is answered `RefusedUnrecorded` in place of `Refused`. Code that calls
-  `record_refusal` itself after such a denial can stop; a second call
-  appends nothing.
 
 - `decisions.Unreadable` says why a stored entry does not decode, as in
   `entry handed_over at 1: $["x"]: expected an integer`, where it said only

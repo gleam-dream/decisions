@@ -83,7 +83,7 @@ pub fn approve(
   store: Memory,
   id: decisions.Key,
   by validator: Validator,
-) -> Result(Occurrence(Refund), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
       decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
@@ -122,9 +122,12 @@ pub fn run() -> List(String) {
       timestamp.add(timestamp.unix_epoch, duration.hours(hours)),
     )
   }
-  let describe = fn(outcome: Result(Occurrence(Refund), decisions.Refusal)) {
+  let describe = fn(
+    outcome: Result(decisions.VerdictAnswer(Refund), decisions.Refusal),
+  ) {
     case outcome {
-      Ok(known) -> occurrence.status_name(known.status)
+      Ok(decisions.VerdictStands(known)) -> occurrence.status_name(known.status)
+      Ok(decisions.VerdictRefused(..)) -> "refused"
       Error(refusal) -> decisions.describe(refusal)
     }
   }

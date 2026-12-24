@@ -488,9 +488,9 @@ pub fn policy_tally(
 }
 
 /// What a bundle policy's denials came to (ADR 0078), per the version
-/// that gave each: proposals it `rejected`, acts it refused and
-/// `record_refusal` kept (`refused_acts`), and bundles it sent back to its
-/// default set after a delegate's return (`sent_back`). A bundle rejected
+/// that gave each: proposals it `rejected`, acts it refused
+/// (`refused_acts`), and bundles it sent back to its default set after a
+/// delegate's return (`sent_back`). A bundle rejected
 /// because the item policy or the delegates denied every item is not the
 /// bundle policy's deny and is not counted.
 pub type DenyTally {

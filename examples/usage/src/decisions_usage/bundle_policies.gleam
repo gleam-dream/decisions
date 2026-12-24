@@ -205,7 +205,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
   let latest = fn(ref: vocabulary.Ref) { ref.revision }
   // The operator judges every item that needs them in one act: the reply
   // was pre-approved, the follow-up is kept, the invoice goes to finance.
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(decisions.open(
         orders(),
@@ -225,7 +225,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
     })
   // Finance judges the invoice alone; the order is released in the same
   // transaction.
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(decisions.open(
         invoice_review(),

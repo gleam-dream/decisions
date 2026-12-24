@@ -159,7 +159,7 @@ pub fn every_input_is_recorded_and_the_occurrence_replays_without_a_network_test
     )
   assert world.in_tx(w, decisions.decide(desk, _, card, correction))
     == Error(decisions.NoteRequired)
-  let assert Ok(released) =
+  let assert Ok(decisions.VerdictStands(released)) =
     world.in_tx(w, fn(tx) {
       let assert Ok(card) =
         decisions.note(

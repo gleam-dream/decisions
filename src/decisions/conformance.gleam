@@ -816,8 +816,8 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
         )
         decisions.decide(desk, tx, card, Approve)
       }
-      |> result.replace(Nil)
       |> result.map_error(decisions.describe)
+      |> result.try(stands)
     }),
   )
   use Nil <- result.try({
@@ -828,6 +828,13 @@ fn desk_invariants(adapter: Adapter(tx)) -> Result(Nil, String) {
     }
   })
   invariants(adapter, desk)
+}
+
+fn stands(answer: decisions.VerdictAnswer(o)) -> Result(Nil, String) {
+  case answer {
+    decisions.VerdictStands(_) -> Ok(Nil)
+    decisions.VerdictRefused(..) -> Error("the approval was refused")
+  }
 }
 
 fn recommendation_round_trip(adapter: Adapter(tx)) -> Result(Nil, String) {
@@ -1049,8 +1056,8 @@ fn desk_wakes(adapter: Adapter(tx)) -> Result(Nil, String) {
         )
         decisions.decide(desk, tx, card, Approve)
       }
-      |> result.replace(Nil)
       |> result.map_error(decisions.describe)
+      |> result.try(stands)
     }),
   )
   use Nil <- result.try({

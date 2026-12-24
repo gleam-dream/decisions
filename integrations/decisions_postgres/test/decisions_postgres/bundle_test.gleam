@@ -159,7 +159,7 @@ pub fn a_bundle_round_trips_through_the_store_test() {
       key: id,
       proposal: proposal(recommended),
     ))
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     judge(env, desk, id, final, [
       #("build", "needs the release flag"),
       #("deploy", "deploys tomorrow"),
@@ -315,7 +315,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
       ),
     ))
   // The operator hands the invoice to finance.
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     kit.tx(env, fn(tx) {
       use card <- result.try(
         decisions.open(
@@ -337,7 +337,7 @@ pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {
   let assert Ok(waiting) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
   assert waiting.status == occurrence.WaitingForReturns
   // Finance corrects the invoice; the bundle's next wake-up releases it.
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     kit.tx(env, fn(tx) {
       use card <- result.try(
         decisions.open(
@@ -558,8 +558,14 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
             latest: fn(ref) { ref.revision },
           ),
         )
-        decisions.decide(finance, tx, card, vocabulary.Approve)
-        |> result.replace(Nil)
+        use answer <- result.map(decisions.decide(
+          finance,
+          tx,
+          card,
+          vocabulary.Approve,
+        ))
+        let assert decisions.VerdictStands(_) = answer
+        Nil
       })
     _ ->
       kit.tx(env, fn(tx) {
@@ -625,7 +631,7 @@ pub fn a_bundle_with_the_longest_key_hands_an_item_over_test() {
       decode.string,
     )
   assert bit_array.byte_size(bit_array.from_string(refund)) <= 255
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     kit.tx(env, fn(tx) {
       use card <- result.try(
         decisions.open(
@@ -706,56 +712,15 @@ fn open_by_finance(desk, tx, id: String) {
   )
 }
 
-/// A verdict the policy denies rolls back, and a second transaction keeps
-/// it on the record, as it keeps one the gated tool refused.
-pub fn a_denied_verdict_is_kept_on_the_record_test() {
+/// A verdict the policy denies is on the record with the version that
+/// denied it, also when its transaction made the bundle and opened the card.
+pub fn a_denied_verdict_is_kept_with_the_bundle_it_was_given_on_test() {
   let #(name, store) = kit.store()
   use env <- kit.run(name, store, kit.options(), [], [])
   let desk = one_item_only(env, kit.tag("denied"))
   let id = kit.tag("denied")
-  let assert Ok(_) =
-    kit.tx(env, kit.recommend_once(
-      desk,
-      _,
-      key: id,
-      proposal: proposal(plan([#("api", "deploy api")])),
-    ))
-  // The card is opened in one request and decided in another.
-  let assert Ok(ticket) =
+  let assert Ok(decisions.VerdictRefused(refusal: decisions.PolicyDenies(_), ..)) =
     kit.tx(env, fn(tx) {
-      open_by_finance(desk, tx, id) |> result.map(decisions.ticket)
-    })
-  let refused =
-    decisions_postgres.decide_with(env.pool, desk, fn(tx) {
-      use card <- result.try(decisions.resume(
-        desk,
-        tx,
-        ticket,
-        by: kit.finance("bia"),
-      ))
-      add_an_item(desk, tx, card)
-    })
-  let assert Error(decisions_postgres.Refused(decisions.PolicyDenies(..))) =
-    refused
-  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
-  let assert occurrence.Awaiting(_) = known.status
-  let assert Ok(last) = list.last(known.entries)
-  let assert entry.VerdictRefused(denied_by: Some(1), ..) = last.event
-  invariants(env, desk)
-}
-
-/// When the denied verdict cannot be kept, here because its record rolled
-/// back with it, the caller is told so.
-pub fn a_denied_verdict_that_cannot_be_kept_is_said_test() {
-  let #(name, store) = kit.store()
-  use env <- kit.run(name, store, kit.options(), [], [])
-  let desk = one_item_only(env, kit.tag("denied"))
-  let id = kit.tag("denied")
-  let assert Error(decisions_postgres.RefusedUnrecorded(
-    refusal: decisions.PolicyDenies(..),
-    ..,
-  )) =
-    decisions_postgres.decide_with(env.pool, desk, fn(tx) {
       use _ <- result.try(kit.recommend_once(
         desk,
         tx,
@@ -765,6 +730,11 @@ pub fn a_denied_verdict_that_cannot_be_kept_is_said_test() {
       use card <- result.try(open_by_finance(desk, tx, id))
       add_an_item(desk, tx, card)
     })
+  let assert Ok(known) = kit.tx(env, decisions.read(desk, _, kit.key_of(id)))
+  let assert occurrence.Awaiting(_) = known.status
+  let assert Ok(last) = list.last(known.entries)
+  let assert entry.VerdictRefused(denied_by: Some(1), ..) = last.event
+  invariants(env, desk)
 }
 
 /// `happened` ends a bundle with an item out. Its recall fails on a

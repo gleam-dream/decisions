@@ -155,21 +155,35 @@ to another point are out.
 `accepted` lasts only inside a verb. The guard, the release check and the tool
 each answer `vocabulary.Stop` when they do not allow a release: `Refuse` for
 good, or `Unsure` when they could not tell, such as a lost connection. When a
-verdict completes the acceptance and one of them refuses, the verb fails with
-`ToolRefused`, your transaction rolls back, and the occurrence still waits;
-`record_refusal` keeps the refused verdict on the record in a second
-transaction. `Unsure` records nothing as refused: the verb fails with
-`ToolUnsure`, and you try again. `Contended` says a lock the tool took waited
-too long, or a verb it ran was contended: nothing was written, and the verb
-fails with `StoreFailed(Contended)`, safe to send again at once. A tool that
-runs a verb of another desk answers its refusal with `decisions.stop_for`.
+verdict completes the acceptance and one of them refuses, what the tool wrote is
+undone, the occurrence still waits, and `decide` answers
+`Ok(VerdictRefused(refusal, occurrence))` where a verdict that stands is
+`Ok(VerdictStands(occurrence))`. The refused verdict is on the record, with who
+gave it and why, once your transaction commits. Two rules follow for your
+transaction. Rows you wrote before the verdict commit beside the refusal, so
+write what depends on the verdict after `VerdictStands`. If you turn
+`VerdictRefused` into an error of the transaction, the refusal is rolled back
+with it. `Unsure` records nothing as refused: the verb fails with `ToolUnsure`,
+and you try again. `Contended` says a lock the tool took waited too long, or a
+verb it ran was contended: nothing was written, and the verb fails with
+`StoreFailed(Contended)`, safe to send again at once. A tool that runs a verb of
+another desk answers its `Error` with `decisions.stop_for`. A verdict it gives
+there can also be refused, which is `Ok`: a tool that ignores that answer
+releases its own output although the inner verdict was refused. Write the branch
+`Ok(VerdictRefused(refusal: ToolRefused(reason:), ..)) ->
+Error(Refuse(reason))`. The outer tool's savepoint then takes the inner refusal
+back, and the outer record keeps its own.
+
+Send a refused verdict again from the card's `Ticket`. A retry that opens the
+card again makes a new showing, so the same refusal is recorded a second time.
 
 Every verb loads and locks the occurrence, reads the store clock, checks, and
 appends. A verb that returns an error has written nothing you may keep: roll
-back. `decisions.disposition(refusal)` says what to do next by one of four
-meanings: deliver again soon for contention (`Redeliver`); deliver again after a
-backoff, counted, for what may never pass (`Backoff`); set aside for what needs
-an operator (`SetAside`); or stop, because the occurrence moved on (`Drop`).
+back, and nothing is recorded. `decisions.disposition(refusal)` says what to do
+next by one of four meanings: deliver again soon for contention (`Redeliver`);
+deliver again after a backoff, counted, for what may never pass (`Backoff`); set
+aside for what needs an operator (`SetAside`); or stop, because the occurrence
+moved on (`Drop`).
 
 ## Declare a point
 
@@ -185,7 +199,7 @@ import decisions.{type Gated, type Ordinary, type Point, Gated}
 import decisions/fact
 import decisions/memory.{type Memory, type Tx}
 import decisions/policy.{type Policy}
-import decisions/vocabulary.{ApproveRejectOrCorrect, Subject, Validator}
+import decisions/vocabulary.{ApproveRejectOrCorrect, Refuse, Subject, Validator}
 import decisions/wire
 import gleam/int
 import json/blueprint/codec
@@ -227,8 +241,13 @@ pub fn refund_fee() -> Gated(Refund, Tx) {
     guard: fn(_tx, _subject) { Ok([]) },
     execute: fn(tx, released) {
       let refund: Refund = decisions.output(released)
-      memory.put(tx, "refunded:" <> refund.fee, int.to_string(refund.cents))
-      Ok(Nil)
+      case memory.get(tx, "refunded:" <> refund.fee) {
+        Ok(_) -> Error(Refuse("this fee was refunded already"))
+        Error(Nil) -> {
+          memory.put(tx, "refunded:" <> refund.fee, int.to_string(refund.cents))
+          Ok(Nil)
+        }
+      }
     },
   )
 }
@@ -318,11 +337,12 @@ pub fn recommend(
 }
 
 /// Bia opens the card and approves, in one transaction. The refund runs
-/// here; if the tool refused, the whole transaction would roll back.
+/// here. If the tool refused, the answer would be `Ok(VerdictRefused(..))`, and
+/// the same transaction would keep her refused verdict on the record.
 pub fn approve(
   store: Memory,
   id: decisions.Key,
-) -> Result(Occurrence(Refund), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
       decisions.open(
@@ -530,12 +550,16 @@ validator corrected the output is refused with `OutputChanged`.
 
 <!-- snips: examples/usage/src/decisions_usage/ticket.gleam#ticket -->
 ```gleam
-import decisions.{type Ticket}
+import decisions.{
+  type Ticket, type VerdictAnswer, PolicyDenies, ToolRefused, VerdictRefused,
+  VerdictStands,
+}
 import decisions/memory.{type Memory}
-import decisions/occurrence.{type Occurrence}
+import decisions/occurrence
 import decisions/vocabulary.{type Validator, Approve}
 import decisions_usage/clinic.{type Refund}
 import decisions_usage/first_point
+import gleam/option.{None, Some}
 import gleam/result
 
 /// First request: show the card, and give the page its ticket.
@@ -563,7 +587,7 @@ pub fn approve(
   store: Memory,
   ticket: Ticket,
   by validator: Validator,
-) -> Result(Occurrence(Refund), decisions.Refusal) {
+) -> Result(VerdictAnswer(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(decisions.resume(
       first_point.desk(),
@@ -573,6 +597,27 @@ pub fn approve(
     ))
     decisions.decide(first_point.desk(), tx, card, Approve)
   })
+}
+
+/// What the page tells the validator. A refused verdict is on the record, and
+/// the refund still waits for one.
+pub fn says(
+  answer: Result(VerdictAnswer(Refund), decisions.Refusal),
+) -> String {
+  case answer {
+    Ok(VerdictStands(refund)) ->
+      "the refund is " <> occurrence.status_name(refund.status)
+    Ok(VerdictRefused(refusal: ToolRefused(reason:), ..)) ->
+      "not refunded: " <> reason
+    Ok(VerdictRefused(refusal: PolicyDenies(reason:), ..)) ->
+      "not allowed: "
+      <> reason.category
+      <> case reason.note {
+        Some(note) -> " (" <> note <> ")"
+        None -> ""
+      }
+    Error(refusal) -> decisions.describe(refusal)
+  }
 }
 
 ```
@@ -611,7 +656,7 @@ pub fn approve_through_agent(
   ticket: Ticket,
   by validator: Validator,
   client client: String,
-) -> Result(Occurrence(Refund), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(decisions.resume(
       first_point.desk(),
@@ -728,7 +773,7 @@ pub fn approve(
   store: Memory,
   id: decisions.Key,
   by validator: Validator,
-) -> Result(Occurrence(Refund), decisions.Refusal) {
+) -> Result(decisions.VerdictAnswer(Refund), decisions.Refusal) {
   memory.transaction(store, fn(tx) {
     use card <- result.try(
       decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
@@ -810,16 +855,19 @@ pub fn approve(
   id: decisions.Key,
   by validator: Validator,
 ) -> String {
-  memory.transaction(store, fn(tx) {
+  let answer = {
+    use tx <- memory.transaction(store)
     use card <- result.try(
       decisions.open(desk(), tx, occurrence: id, by: validator, latest: fn(ref) {
         ref.revision
       }),
     )
     decisions.decide(desk(), tx, card, Approve)
-  })
-  |> result.map(fn(known) { occurrence.status_name(known.status) })
-  |> result.unwrap("refused")
+  }
+  case answer {
+    Ok(decisions.VerdictStands(known)) -> occurrence.status_name(known.status)
+    Ok(decisions.VerdictRefused(..)) | Error(_) -> "refused"
+  }
 }
 
 ```
@@ -1121,7 +1169,7 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
         ),
       ),
     ))
-  let assert Ok(judged) =
+  let assert Ok(decisions.VerdictStands(judged)) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(
         decisions.open(
@@ -1219,7 +1267,7 @@ the library declares on every bundle point: `fact.pending()`,
 never proceeds, so "approving the last item that needs a person releases the
 bundle" is a rule over `pending`. A policy may answer `Deny(reason)` on any
 point, and nobody passes it: at admission it rejects, and an act that would
-leave a denied list is refused `PolicyDenies`.
+leave a denied list is refused with `PolicyDenies` and kept on the record.
 
 The operator judges every item that needs them, explicitly
 (`ItemUnjudged` otherwise), and every override of a pre-judgment needs a
@@ -1440,7 +1488,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
   let latest = fn(ref: vocabulary.Ref) { ref.revision }
   // The operator judges every item that needs them in one act: the reply
   // was pre-approved, the follow-up is kept, the invoice goes to finance.
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(decisions.open(
         orders(),
@@ -1460,7 +1508,7 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
     })
   // Finance judges the invoice alone; the order is released in the same
   // transaction.
-  let assert Ok(_) =
+  let assert Ok(decisions.VerdictStands(_)) =
     memory.transaction(store, fn(tx) {
       use card <- result.try(decisions.open(
         invoice_review(),
@@ -2419,7 +2467,7 @@ pub fn start(pool: pog.Config) -> Result(Wired, String) {
 <!-- prettier-ignore-end -->
 
 Run each verb through `decisions_postgres.transaction`, `transaction_with` (a
-body that also fails with your own error) or `decide`. They take
+body that also fails with your own error). They take
 the pool (`decisions_postgres.pool(name)`) and hand the body a `Tx`, the only
 value the port accepts, so a verb can never run outside a transaction, where
 its lock, the gated tool's writes and the release would commit apart; and no
@@ -2677,8 +2725,9 @@ key, then give back `ToolRan` with what the tool said), `Schedule` (the
 record's wake-ups), `NoticeSettled`, or `Consult`. It invents no id and stores
 nothing. The desk is a layer over the same function: it loads the record, runs
 the turn and performs what it owes in your transaction, running the tool before
-it appends, so a verdict the tool refuses rolls back there. Superseding across a
-subject, bundles and `record_refusal` stay with the desk. See
+it appends, so for a verdict the tool refuses it appends the refusal in place of
+the verdict. Superseding across a subject, bundles and that refused verdict stay
+with the desk. See
 [ADR 0103](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0103-a-records-rules-are-a-pure-turn-and-the-desk-is-one-host.md#adr-0103).
 
 <!-- prettier-ignore-start -->
