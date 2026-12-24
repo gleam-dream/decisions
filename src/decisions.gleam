@@ -1502,8 +1502,22 @@ pub fn disposition(refusal: Refusal) -> Handling {
 /// | any other `Redeliver` or `Backoff` refusal | `Unsure`: the outer verb fails with `ToolUnsure` |
 /// | a `SetAside` or `Drop` refusal | `Refuse` |
 ///
-/// A verdict turned down in the tool is no `Refusal`: the tool goes on, or
-/// answers `Refuse` itself, which undoes the inner refusal's entry too.
+/// A verdict given in the tool can also be turned down, which is `Ok` and
+/// never reaches this function. A tool that ignores that answer releases its
+/// own output although the inner verdict was refused, so match on it:
+///
+/// ```gleam
+/// case decisions.decide(inner, tx, card, Approve) {
+///   Ok(Taken(_)) -> Ok(Nil)
+///   Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) -> Error(Refuse(reason))
+///   Ok(TurnedDown(refusal: PolicyDenies(reason:), ..)) ->
+///     Error(Refuse(reason.category))
+///   Error(refusal) -> Error(decisions.stop_for(refusal))
+/// }
+/// ```
+///
+/// When the outer tool refuses, its savepoint takes the inner refusal's
+/// entry back too, and the outer record keeps the outer refusal.
 pub fn stop_for(refusal: Refusal) -> Stop {
   case refusal, disposition(refusal) {
     StoreFailed(store.Contended(detail:)), _ -> vocabulary.Contended(detail:)
@@ -3022,8 +3036,12 @@ pub type VerdictRefusal {
 /// When one of them refuses, what the tool wrote is undone and the refused
 /// verdict goes on the record in this same transaction, under the lock the
 /// verb holds: the answer is `Ok(TurnedDown(refusal, occurrence))`. Commit
-/// it as you commit `Ok(Taken(occurrence))`. `Error` is for everything that
-/// records nothing.
+/// it as you commit `Ok(Taken(occurrence))`.
+///
+/// On `Error`, roll the transaction back, as for every verb: nothing is
+/// recorded then. Committing after an `Error` can keep half an act, because
+/// a handler runs after the append and can fail there (`HandOverFailed`,
+/// `ReturnFailed`, `RecallFailed`, `ConsultFailed`).
 ///
 /// Only the tool's own writes are undone. Rows the caller wrote earlier in
 /// this transaction commit beside the refusal, so write what depends on the
@@ -3046,7 +3064,9 @@ pub type VerdictRefusal {
 ///
 /// A verdict that was turned down is tried again when it is sent again. When
 /// it is refused for the same reason on the same showing, nothing more is
-/// written.
+/// written. A retry that opens the card again is given on a new showing, so
+/// its refusal is recorded again; a retry that resumes the card from its
+/// ticket is not.
 ///
 /// The entry keeps the card's surface (`through`). A verdict sent again
 /// through another surface still stands, or is still that refusal, and keeps
@@ -3138,7 +3158,11 @@ fn applied(
 /// without a note (`NoteRequired`).
 ///
 /// A list the policy denies (`PolicyDenies`), or whose release the tool
-/// refuses, is `TurnedDown` and kept on the record, as `decide` says.
+/// refuses, is `TurnedDown` and kept on the record, and on `Error` the
+/// transaction must be rolled back, as `decide` says. A judgment that hands
+/// an item over is kept as an approval of the list it leaves. So a denied
+/// hand-over and a denied judgment that keeps the same item are the same
+/// refused verdict: on one showing, for one reason, they give one entry.
 ///
 /// This and `reject_bundle` are the only verdicts a bundle point's desk
 /// accepts: `decide` takes an ordinary point's desk, so no correction of a

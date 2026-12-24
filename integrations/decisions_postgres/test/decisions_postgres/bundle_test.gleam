@@ -558,8 +558,14 @@ pub fn a_return_and_a_recall_that_meet_end_one_as_contention_test() {
             latest: fn(ref) { ref.revision },
           ),
         )
-        decisions.decide(finance, tx, card, vocabulary.Approve)
-        |> result.replace(Nil)
+        use answer <- result.map(decisions.decide(
+          finance,
+          tx,
+          card,
+          vocabulary.Approve,
+        ))
+        let assert decisions.Taken(_) = answer
+        Nil
       })
     _ ->
       kit.tx(env, fn(tx) {

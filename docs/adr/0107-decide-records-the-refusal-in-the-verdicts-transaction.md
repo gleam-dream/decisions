@@ -6,9 +6,9 @@ Recorded on 2026-12-24. Replaces the second transaction and the rollback token o
 
 ## Decision
 
-- `decide` and `decide_bundle` answer `Ok(Taken(occurrence))` when the verdict stands and `Ok(TurnedDown(refusal, occurrence))` when the policy or the release refused it. `Error(refusal)` is for what records nothing.
-- `TurnedDown` carries a `VerdictRefusal`: `ToolRefused(reason)` or `PolicyDenies(reason)`. Both leave `Refusal`, so a refusal that is on the record and one that is not have different types.
-- The verb appends the `verdict_refused` entry in the caller's transaction, under the lock it took when it loaded the record. The same verdict refused for the same reason on the same showing appends nothing more, also through another surface.
+- `decide` and `decide_bundle` answer `Ok(Taken(occurrence))` when the verdict stands and `Ok(TurnedDown(refusal, occurrence))` when the policy or the release refused it. On `Error(refusal)` the caller rolls the transaction back, as for every verb, and then nothing is recorded. A handler that hands over, returns, recalls or consults runs after the append, so a host that commits after its `Error` keeps half an act.
+- `TurnedDown` carries a `VerdictRefusal`: `ToolRefused(reason)` or `PolicyDenies(reason)`. Both leave `Refusal`, so a refusal that `decide` recorded and one that ends the transaction have different types.
+- The verb appends the `verdict_refused` entry in the caller's transaction, under the lock it took when it loaded the record. The same verdict refused for the same reason on the same showing appends nothing more, also through another surface. A card opened again is a new showing, so a retry that opens it records the refusal again; a retry that resumes from the ticket does not. A bundle judgment that hands an item over is stored as an approval of the list it leaves, so on one showing a denied hand-over and a denied judgment that keeps the item are one entry.
 - The tool still runs in the port's savepoint (`atomically`), and a refusal undoes what the tool wrote. The lock is older than the savepoint, so it is kept. The port does not change.
 - `record_refusal`, `Rollback`, and `decide`, `decide_with`, `Undecided` and `describe` of `decisions_postgres` are removed. A verdict is a body given to the store's `transaction`, like any other verb.
 - `reject_bundle`, `review` and the bundle reviews keep their answer: they ask no policy and run no tool.
@@ -18,6 +18,8 @@ Recorded on 2026-12-24. Replaces the second transaction and the rollback token o
 - Rows that the host wrote before the verdict in the same transaction commit beside a refusal. A host writes what depends on the verdict after `Taken`.
 - A host that turns `TurnedDown` into an error of its transaction rolls the refusal back with it.
 - Several verdicts in one transaction no longer undo each other when one is turned down. A host that wants all or none turns `TurnedDown` into an error and loses that refusal's entry.
+
+- A gated tool that gives a verdict at another desk and ignores the answer, as in `open_and_decide(inner, tx, ..) |> result.replace(Nil) |> result.map_error(decisions.stop_for)`, releases its own output although the inner verdict was refused. It compiled before, when the refusal was an error that stopped the outer release, and it compiles now. The tool must write the branch `Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) -> Error(Refuse(reason))`. When the outer tool then refuses, its savepoint takes the inner refusal back; the outer record keeps the outer refusal.
 
 ## Rationale and alternatives
 

@@ -1324,6 +1324,36 @@ pub fn a_hand_over_of_a_list_the_policy_now_denies_is_refused_test() {
   assert reason == no_invoices
 }
 
+/// A hand-over is kept as an approval of the list it leaves. On one card,
+/// denied for one reason, it is the same refused verdict as a judgment that
+/// keeps the item: the record holds one entry.
+pub fn a_denied_hand_over_and_a_denied_keep_are_one_entry_test() {
+  let w = world.new()
+  let under = fn(rules) {
+    order_desk_under(fn(_) {
+      Ok(policies.checked(version: 1, rules:, otherwise: AnyoneHolding("ops")))
+    })
+    |> decisions.item_policy(under: fn(_) { Ok(handing_rules(False)) })
+  }
+  let _ = recommend(w, under([]), "order-167", order_77())
+  let c = card(w, under([]), "order-167", ana)
+  let denied = fn(judged) {
+    let assert Ok(decisions.TurnedDown(occurrence: kept, ..)) =
+      world.in_tx(w, decisions.decide_bundle(
+        under([When(Always, Deny(denial))]),
+        _,
+        c,
+        decisions.judging(c)
+          |> bundle.keep(named("followup"), reason: None)
+          |> judged,
+      ))
+    occurrence.refusals(kept)
+  }
+  let assert [#("ana", Approve, _)] as once =
+    denied(bundle.hand_over(_, named("invoice"), to: "invoice-review"))
+  assert denied(bundle.keep(_, named("invoice"), reason: None)) == once
+}
+
 pub fn a_judgment_cannot_hand_over_and_judge_one_item_test() {
   let w = world.new()
   let d = order_desk(False)

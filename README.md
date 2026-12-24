@@ -156,24 +156,34 @@ to another point are out.
 each answer `vocabulary.Stop` when they do not allow a release: `Refuse` for
 good, or `Unsure` when they could not tell, such as a lost connection. When a
 verdict completes the acceptance and one of them refuses, what the tool wrote is
-undone, the occurrence still waits, and `decide` answers
-`Ok(TurnedDown(refusal, occurrence))` where a verdict that stands is
-`Ok(Taken(occurrence))`. The refused verdict is on the record, with who gave it
-and why, once your transaction commits. Two rules follow for your transaction.
-Rows you wrote before the verdict commit beside the refusal, so write what
-depends on the verdict after `Taken`. If you turn `TurnedDown` into an error of
-the transaction, the refusal is rolled back with it. `Unsure` records nothing as refused: the verb fails with
-`ToolUnsure`, and you try again. `Contended` says a lock the tool took waited
-too long, or a verb it ran was contended: nothing was written, and the verb
-fails with `StoreFailed(Contended)`, safe to send again at once. A tool that
-runs a verb of another desk answers its refusal with `decisions.stop_for`.
+undone, the occurrence still waits, and `decide` answers `Ok(TurnedDown(refusal,
+occurrence))` where a verdict that stands is `Ok(Taken(occurrence))`. The
+refused verdict is on the record, with who gave it and why, once your
+transaction commits. Two rules follow for your transaction. Rows you wrote
+before the verdict commit beside the refusal, so write what depends on the
+verdict after `Taken`. If you turn `TurnedDown` into an error of the
+transaction, the refusal is rolled back with it. `Unsure` records nothing as
+refused: the verb fails with `ToolUnsure`, and you try again. `Contended` says a
+lock the tool took waited too long, or a verb it ran was contended: nothing was
+written, and the verb fails with `StoreFailed(Contended)`, safe to send again at
+once. A tool that runs a verb of another desk answers its `Error` with
+`decisions.stop_for`. A verdict it gives there can also be turned down, which is
+`Ok`: a tool that ignores that answer releases its own output although the inner
+verdict was refused. Write the branch `Ok(TurnedDown(refusal:
+ToolRefused(reason:), ..)) -> Error(Refuse(reason))`. The outer tool's savepoint
+then takes the inner refusal back, and the outer record keeps its own.
+
+Send a turned-down verdict again from the card's `Ticket`. A retry that opens
+the card again makes a new showing, so the same refusal is recorded a second
+time.
 
 Every verb loads and locks the occurrence, reads the store clock, checks, and
 appends. A verb that returns an error has written nothing you may keep: roll
-back. `decisions.disposition(refusal)` says what to do next by one of four
-meanings: deliver again soon for contention (`Redeliver`); deliver again after a
-backoff, counted, for what may never pass (`Backoff`); set aside for what needs
-an operator (`SetAside`); or stop, because the occurrence moved on (`Drop`).
+back, and nothing is recorded. `decisions.disposition(refusal)` says what to do
+next by one of four meanings: deliver again soon for contention (`Redeliver`);
+deliver again after a backoff, counted, for what may never pass (`Backoff`); set
+aside for what needs an operator (`SetAside`); or stop, because the occurrence
+moved on (`Drop`).
 
 ## Declare a point
 
@@ -548,6 +558,7 @@ import decisions/occurrence
 import decisions/vocabulary.{type Validator, Approve}
 import decisions_usage/clinic.{type Refund}
 import decisions_usage/first_point
+import gleam/option.{None, Some}
 import gleam/result
 
 /// First request: show the card, and give the page its ticket.
@@ -596,7 +607,12 @@ pub fn says(answer: Result(Decided(Refund), decisions.Refusal)) -> String {
     Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) ->
       "not refunded: " <> reason
     Ok(TurnedDown(refusal: PolicyDenies(reason:), ..)) ->
-      "not allowed: " <> reason.category
+      "not allowed: "
+      <> reason.category
+      <> case reason.note {
+        Some(note) -> " (" <> note <> ")"
+        None -> ""
+      }
     Error(refusal) -> decisions.describe(refusal)
   }
 }

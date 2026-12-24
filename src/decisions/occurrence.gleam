@@ -1330,8 +1330,9 @@ pub fn reviews(occurrence: Occurrence(o)) -> List(Given(o)) {
   })
 }
 
-/// Verdicts whose release was refused and rolled back, as
-/// `#(by, verdict, reason)`.
+/// Verdicts that were turned down, as `#(by, verdict, reason)`: the guard,
+/// the release check or the gated tool refused the release, or the policy
+/// denied the list the verdict would leave.
 pub fn refusals(
   occurrence: Occurrence(o),
 ) -> List(#(String, Verdict(o), String)) {

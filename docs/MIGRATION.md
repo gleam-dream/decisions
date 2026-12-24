@@ -6,13 +6,17 @@
 stands, and `Ok(TurnedDown(refusal, occurrence))` when the gated tool, its
 guard or the release check refused it, or the policy denies it. The refused
 verdict goes on the record in the transaction of the verdict: commit it, and
-there is nothing more to call. `Error` is for everything that records nothing.
+there is nothing more to call. On `Error`, roll the transaction back as before,
+and nothing is recorded.
 
 `ToolRefused` and `PolicyDenies` move from `Refusal` to `VerdictRefusal`, the
 type of `TurnedDown`'s refusal, and `ToolRefused` loses its `rollback`.
 `record_refusal`, `Rollback`, and `decide`, `decide_with`, `Undecided` and
 `describe` of `decisions_postgres` are removed. `preview` answers
 `Ok(WouldBeDenied(reason))` where it answered `Error(PolicyDenies(reason))`.
+`decisions.describe` takes a `Refusal`, so it no longer gives the text of these
+two. `ToolRefused` holds its text; for `PolicyDenies`, write one from the
+reason's `category` and `note`.
 
 ```gleam
 // Before
@@ -32,7 +36,7 @@ case memory.transaction(store, decisions.decide(desk, _, card, Approve)) {
   Ok(decisions.TurnedDown(refusal: decisions.ToolRefused(reason:), ..)) ->
     refused(reason)
   Ok(decisions.TurnedDown(refusal: decisions.PolicyDenies(reason:), ..)) ->
-    refused(reason.category)
+    refused(reason.category <> ": " <> option.unwrap(reason.note, "no note"))
   Error(refusal) -> not_recorded(refusal)
 }
 ```
@@ -55,19 +59,47 @@ decisions_postgres.transaction(db, fn(tx) {
 })
 ```
 
-For `decide_with`, give its body to `transaction` instead. A store that failed is `Error(StoreFailed(_))` and never
-a refused verdict.
+For `decide_with`, give its body to `transaction` instead. A store that failed
+is `Error(StoreFailed(_))` and never a refused verdict.
 
-Three things to check by hand, because the old code can compile:
+Check these by hand, because the old code can compile. Search for `decide` and
+`decide_bundle`, and for your own functions that call them, followed by
+`result.replace(Nil)`, `result.map(fn(_) ..)`, `use _ <- result.try(decide(..))`
+or `result.is_ok`.
 
 - **An ignored answer.** `result.replace(Nil)` or `Ok(_)` on `decide` now also
   takes a verdict that was turned down. Match on `Taken`.
+- **A gated tool that gives a verdict at another desk.** The refusal of the
+  inner verdict stopped the outer release. Ignored, it no longer does, and the
+  outer output is released:
+
+  ```gleam
+  // Compiles before and after; now releases although the inner one was refused
+  open_and_decide(inner, tx, id, bia, Approve)
+  |> result.replace(Nil)
+  |> result.map_error(decisions.stop_for)
+
+  // After
+  case open_and_decide(inner, tx, id, bia, Approve) {
+    Ok(Taken(_)) -> Ok(Nil)
+    Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) -> Error(Refuse(reason))
+    Ok(TurnedDown(refusal: PolicyDenies(reason:), ..)) ->
+      Error(Refuse(reason.category))
+    Error(refusal) -> Error(decisions.stop_for(refusal))
+  }
+  ```
+
+  When the outer tool refuses, its savepoint takes the inner refusal back. The
+  outer record keeps the outer refusal.
+
 - **Rows written before the verdict in the same transaction.** They commit
   beside a refusal, where the error rolled them back. Write them after `Taken`,
   or turn `TurnedDown` into an error of the transaction; the refusal is then
   rolled back too.
 - **Several verdicts in one transaction.** One that is turned down no longer
   stops the others.
+- **A retry that opens the card again.** That is a new showing, so the same
+  refusal is recorded a second time. Resume the card from its ticket instead.
 
 ### decisions: a turn's verdict takes an optional surface
 

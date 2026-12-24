@@ -3,7 +3,7 @@
 //// waits.
 
 import decisions.{
-  type Desk, type Ordinary, Gated, Taken, ToolRefused, TurnedDown,
+  type Desk, type Ordinary, Gated, PolicyDenies, Taken, ToolRefused, TurnedDown,
 }
 import decisions/bundle.{type Bundle}
 import decisions/entry
@@ -144,8 +144,35 @@ pub fn a_verdict_turned_down_once_can_be_taken_later_test() {
   invariants(w, desk("ledger", paid))
 }
 
-/// An `Error` records nothing, also when the host commits after it.
-pub fn an_error_records_nothing_test() {
+/// A retry that opens the card again is given on a new showing, so its
+/// refusal is recorded again. A retry from the ticket is not.
+pub fn a_retry_from_the_ticket_records_no_second_refusal_test() {
+  let w = world.new()
+  let desk = desk("ledger", closed)
+  let made = waiting(w, desk)
+  let give = fn(card) {
+    let assert Ok(TurnedDown(occurrence: told, ..)) =
+      world.in_tx(w, decisions.decide(desk, _, card, Approve))
+    list.length(occurrence.refusals(told))
+  }
+  let first = bundles.card_of(w, desk, made.id, world.bia)
+  assert give(first) == 1
+  let assert Ok(resumed) =
+    world.in_tx(w, decisions.resume(
+      desk,
+      _,
+      decisions.ticket(first),
+      by: world.bia,
+    ))
+  assert give(resumed) == 1
+  assert give(bundles.card_of(w, desk, made.id, world.bia)) == 2
+}
+
+/// A tool that could not tell, a tool that met contention and a verdict on a
+/// decided occurrence are refused before anything is appended: the record
+/// stays as it was, also when the host commits after the error. A handler
+/// that fails is not among them, because it runs after the append.
+pub fn an_error_before_the_append_records_nothing_test() {
   let w = world.new()
   let made = waiting(w, desk("ledger", paid))
   let card = bundles.card_of(w, desk("ledger", paid), made.id, world.bia)
@@ -332,6 +359,46 @@ pub fn a_verdict_a_tool_gives_is_kept_only_when_the_tool_goes_on_test() {
   invariants(w, passes_on)
 }
 
+/// The outer tool answers for each thing the inner verdict can come to, so
+/// its own output is released only when the inner verdict is taken.
+pub fn a_tool_is_not_released_when_the_verdict_it_gives_is_refused_test() {
+  let w = world.new()
+  let inner = waiting(w, desk("ledger", paid))
+  let payments = fn(says) {
+    desk("payments", fn(tx) {
+      let ledger = desk("ledger", says)
+      case world.open_and_decide(ledger, tx, inner.id, world.bia, Approve) {
+        Ok(Taken(_)) -> Ok(Nil)
+        Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) ->
+          Error(Refuse(reason))
+        Ok(TurnedDown(refusal: PolicyDenies(reason:), ..)) ->
+          Error(Refuse(reason.category))
+        Error(refusal) -> Error(decisions.stop_for(refusal))
+      }
+    })
+  }
+  let outer = waiting(w, payments(paid))
+  let give = fn(says) {
+    world.in_tx(w, world.open_and_decide(
+      payments(says),
+      _,
+      outer.id,
+      world.bia,
+      Approve,
+    ))
+  }
+  let assert Ok(TurnedDown(refusal:, occurrence: kept)) = give(closed)
+  assert refusal == ToolRefused("the ledger is closed")
+  let assert occurrence.Awaiting(_) = kept.status
+  assert world.all(w.db, "paid") == []
+  let assert Error(decisions.ToolUnsure(_)) =
+    give(fn(_) { Error(Unsure("no answer")) })
+  assert world.all(w.db, "paid") == []
+  let assert Ok(Taken(released)) = give(paid)
+  let assert occurrence.Released(..) = released.status
+  assert list.length(world.all(w.db, "paid")) == 2
+}
+
 /// A handler that gives a verdict at another point gets `TurnedDown` as any
 /// caller does. The refusal commits with the verb that ran the handler.
 pub fn a_refusal_inside_a_handler_commits_with_the_outer_verb_test() {
@@ -347,9 +414,9 @@ pub fn a_refusal_inside_a_handler_commits_with_the_outer_verb_test() {
   let asking =
     text_desk.over(decisions.point("asking", wire.text()), consults)
     |> decisions.consulting(with: fn(tx, _) {
-      world.open_and_decide(ledger, tx, inner.id, world.bia, Approve)
-      |> result.replace(Nil)
-      |> result.map_error(decisions.describe)
+      let assert Ok(TurnedDown(..)) =
+        world.open_and_decide(ledger, tx, inner.id, world.bia, Approve)
+      Ok(Nil)
     })
   let outer = waiting(w, asking)
   let assert occurrence.Recommended(..) = outer.status

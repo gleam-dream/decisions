@@ -76,6 +76,22 @@ fn within(
   })
 }
 
+/// One transaction whose verdict must be taken.
+fn decided(
+  target: Target(tx),
+  body: fn(tx) -> Result(decisions.Decided(String), decisions.Refusal),
+) -> Result(Nil, String) {
+  use answer <- result.try(
+    stress.transaction(target, fn(tx) {
+      body(tx) |> result.map_error(decisions.describe)
+    }),
+  )
+  case answer {
+    decisions.Taken(_) -> Ok(Nil)
+    decisions.TurnedDown(..) -> Error("a verdict was turned down")
+  }
+}
+
 fn recommend(
   desk: decisions.Desk(String, decisions.Ordinary, tx),
   tx: tx,
@@ -207,9 +223,13 @@ pub fn h2(
           list.try_map(share, fn(key) {
             let started = monotonic_us()
             use Nil <- result.map(
-              within(target, fn(tx) {
-                stress.open_and_decide(desk, tx, key, validator, Approve)
-              }),
+              decided(target, stress.open_and_decide(
+                desk,
+                _,
+                key,
+                validator,
+                Approve,
+              )),
             )
             monotonic_us() - started
           })
@@ -535,7 +555,7 @@ pub fn moderation(
   let dora = Validator("dora", ["support"])
   use Nil <- result.try(
     list.try_each(waiting, fn(id) {
-      within(target, fn(tx) {
+      decided(target, fn(tx) {
         use card <- result.try(
           decisions.open(desk, tx, occurrence: id, by: dora, latest: fn(ref) {
             ref.revision

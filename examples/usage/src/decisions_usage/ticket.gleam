@@ -13,6 +13,7 @@ import decisions/occurrence
 import decisions/vocabulary.{type Validator, Approve}
 import decisions_usage/clinic.{type Refund}
 import decisions_usage/first_point
+import gleam/option.{None, Some}
 import gleam/result
 
 /// First request: show the card, and give the page its ticket.
@@ -61,7 +62,12 @@ pub fn says(answer: Result(Decided(Refund), decisions.Refusal)) -> String {
     Ok(TurnedDown(refusal: ToolRefused(reason:), ..)) ->
       "not refunded: " <> reason
     Ok(TurnedDown(refusal: PolicyDenies(reason:), ..)) ->
-      "not allowed: " <> reason.category
+      "not allowed: "
+      <> reason.category
+      <> case reason.note {
+        Some(note) -> " (" <> note <> ")"
+        None -> ""
+      }
     Error(refusal) -> decisions.describe(refusal)
   }
 }
