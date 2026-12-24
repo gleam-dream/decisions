@@ -38,7 +38,7 @@ import decisions_postgres/queue
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration.{type Duration}
@@ -239,7 +239,7 @@ fn backlog(
          DO NOTHING",
       )
       |> wake_parameters(wake)
-      |> write_wakes(tx, wake.occurrence, _)
+      |> fn(write) { write_wakes(tx, wake.occurrence, fn() { write }) }
       |> result.replace(Nil)
     },
     undelivered: fn(limit) {
@@ -269,25 +269,7 @@ fn backlog(
       |> pog.parameter(pog.int(wire.milliseconds(now())))
       |> pog.returning(decode.at([0], decode.int))
       |> rows(db)
-      |> result.map(fn(found) {
-        // Claimed, then read: a trigger another worker moved between the
-        // first read and the claim is released and skipped, and what is
-        // handed out is the row as it is under the claim.
-        list.find_map(found, fn(id) {
-          case claim(claims, id) {
-            False -> Error(Nil)
-            True ->
-              case waiting_trigger(db, id, now()) {
-                Ok([received]) -> Ok(received)
-                _ -> {
-                  unclaim(claims, id)
-                  Error(Nil)
-                }
-              }
-          }
-        })
-        |> option.from_result
-      })
+      |> result.try(claim_first(db, claims, now, _))
     },
     release: fn(submitted: backlog.Submitted) { unclaim(claims, submitted.id) },
     // One statement, over the version the worker received: a write that
@@ -298,39 +280,39 @@ fn backlog(
       let update = fn(set, parameters) {
         #("UPDATE " <> table <> " SET " <> set, parameters)
       }
-      let now = pog.int(wire.milliseconds(now()))
-      let aside = "set_aside_at = clock_timestamp(), set_aside_reason = $3"
-      let #(write, parameters) = case next, job {
-        Remove, NoticeJob(_) -> update("delivered_at = clock_timestamp()", [])
-        Remove, _ -> #("DELETE FROM " <> table, [])
-        Failed, _ ->
-          update(
-            "attempts = attempts + 1, until_ms = $3::bigint + "
-              <> backoff("attempts"),
-            [now],
-          )
-        NotYet(after_failures:), _ ->
-          update("until_ms = $3::bigint + " <> backoff("$4::integer - 1"), [
-            now,
-            pog.int(after_failures),
-          ])
-        SetAside(reason:), _ -> update(aside, [pog.text(reason)])
-        FailedForGood(reason:), _ ->
-          update(aside <> ", attempts = attempts + 1", [pog.text(reason)])
-      }
-      pog.query(
-        write <> " WHERE version = $1 AND " <> identity <> " = $2 RETURNING 1",
-      )
-      |> pog.parameter(pog.int(version))
-      |> pog.parameter(pog.text(key))
-      |> list.fold(parameters, _, pog.parameter)
-      |> pog.returning(decode.at([0], decode.int))
-      |> fn(write) {
-        case job {
-          WakeJob(wake:) -> write_wakes(tx, wake.occurrence, write)
-          NoticeJob(_) | TriggerJob(_) ->
-            rows(write, decisions_postgres.connection(tx))
+      let write = fn() {
+        let now = pog.int(wire.milliseconds(now()))
+        let aside = "set_aside_at = clock_timestamp(), set_aside_reason = $3"
+        let #(write, parameters) = case next, job {
+          Remove, NoticeJob(_) -> update("delivered_at = clock_timestamp()", [])
+          Remove, _ -> #("DELETE FROM " <> table, [])
+          Failed, _ ->
+            update(
+              "attempts = attempts + 1, until_ms = $3::bigint + "
+                <> backoff("attempts"),
+              [now],
+            )
+          NotYet(after_failures:), _ ->
+            update("until_ms = $3::bigint + " <> backoff("$4::integer - 1"), [
+              now,
+              pog.int(after_failures),
+            ])
+          SetAside(reason:), _ -> update(aside, [pog.text(reason)])
+          FailedForGood(reason:), _ ->
+            update(aside <> ", attempts = attempts + 1", [pog.text(reason)])
         }
+        pog.query(
+          write <> " WHERE version = $1 AND " <> identity <> " = $2 RETURNING 1",
+        )
+        |> pog.parameter(pog.int(version))
+        |> pog.parameter(pog.text(key))
+        |> list.fold(parameters, _, pog.parameter)
+        |> pog.returning(decode.at([0], decode.int))
+      }
+      case job {
+        WakeJob(wake:) -> write_wakes(tx, wake.occurrence, write)
+        NoticeJob(_) | TriggerJob(_) ->
+          rows(write(), decisions_postgres.connection(tx))
       }
       |> result.map(fn(found) { found != [] })
     },
@@ -352,7 +334,7 @@ fn backlog(
       )
       |> pog.parameter(pog.text(occurrence))
       |> pog.parameter(pog.text(reason))
-      |> write_wakes(tx, occurrence, _)
+      |> fn(write) { write_wakes(tx, occurrence, fn() { write }) }
       |> result.replace(Nil)
     },
     aside: fn() { aside(db) },
@@ -414,6 +396,37 @@ fn backoff(earlier: String) -> String {
   <> ", 6)))"
 }
 
+/// The first of the triggers that no worker holds, claimed. Claimed, then read:
+/// a trigger another worker moved between the first read and the claim is
+/// released and skipped, and what is handed out is the row as it is under the
+/// claim.
+fn claim_first(
+  db: pog.Connection,
+  claims: Claims,
+  now: fn() -> Timestamp,
+  ids: List(Int),
+) -> Result(Option(Received(backlog.Submitted)), StoreError) {
+  case ids {
+    [] -> Ok(None)
+    [id, ..rest] ->
+      case claim(claims, id) {
+        False -> claim_first(db, claims, now, rest)
+        True ->
+          case waiting_trigger(db, id, now()) {
+            Ok([received, ..]) -> Ok(Some(received))
+            Ok([]) -> {
+              unclaim(claims, id)
+              claim_first(db, claims, now, rest)
+            }
+            Error(error) -> {
+              unclaim(claims, id)
+              Error(error)
+            }
+          }
+      }
+  }
+}
+
 fn waiting_trigger(
   db: pog.Connection,
   id: Int,
@@ -432,11 +445,12 @@ fn waiting_trigger(
 /// Write an occurrence's wake-ups. It is the only way this backlog writes
 /// them, so the order of the two locks is written once: the occurrence's,
 /// taken as the port's `load` takes it, also when it has no record, and then
-/// those of the rows `write` changes.
+/// those of the rows `write` changes. `write` is made under the first lock, so
+/// a clock it reads is not older than the wait for the lock.
 fn write_wakes(
   tx: decisions_postgres.Tx,
   occurrence: String,
-  write: pog.Query(a),
+  write: fn() -> pog.Query(a),
 ) -> Result(List(a), StoreError) {
   let connection = decisions_postgres.connection(tx)
   use _ <- result.try(
@@ -444,7 +458,7 @@ fn write_wakes(
     |> pog.parameter(pog.text(occurrence))
     |> rows(connection),
   )
-  rows(write, connection)
+  rows(write(), connection)
 }
 
 /// The table a job is in, what names it there, and its name.

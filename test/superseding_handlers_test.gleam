@@ -7,7 +7,8 @@
 
 import decisions.{
   type Bundled, type Desk, type HandlerFailure, type Ordinary, type Recall,
-  type Return, ApplicationFailed, DeskRefused, Gated,
+  type Refusal, type Return, type Supersession, ApplicationFailed, DeskRefused,
+  Gated,
 }
 import decisions/bundle.{type Bundle}
 import decisions/ending
@@ -15,6 +16,7 @@ import decisions/item_policy
 import decisions/memory.{type Tx}
 import decisions/occurrence
 import decisions/policy.{AnyoneHolding}
+import decisions/store
 import decisions/vocabulary.{
   Manifest, Recommendation, Ref, RuleFired, Rules, Trigger,
 }
@@ -130,11 +132,14 @@ fn handed_out(w: World, key: String) -> Nil {
   Nil
 }
 
-fn happened(w: World, desk: Desk(o, k, Tx)) {
+fn happened(
+  w: World,
+  desk: Desk(o, k, Tx),
+) -> Result(Supersession(o), Refusal) {
   world.in_tx(w, decisions.happened(desk, _, event, about: world.ana))
 }
 
-fn stored(w: World, key: String) {
+fn stored(w: World, key: String) -> List(store.Stored) {
   memory.entries(w.db, proposing.key_of(key))
 }
 
@@ -166,8 +171,8 @@ pub fn a_recall_that_fails_is_the_answer_and_nothing_ends_test() {
   assert list.map(done.expired, fn(known) { known.id })
     == [proposing.key_of("order-1"), proposing.key_of("order-2")]
   assert done.unreadable == []
-  let out = proposing.key_of("order-2/refund/1")
-  assert world.read(w, review(wired()), out).status
+  use out <- list.each(["order-1/refund/1", "order-2/refund/1"])
+  assert world.read(w, review(wired()), proposing.key_of(out)).status
     == occurrence.Expired(ending.Recalled)
 }
 
