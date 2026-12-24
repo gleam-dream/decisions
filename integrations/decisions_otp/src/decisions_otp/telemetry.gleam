@@ -296,7 +296,8 @@ pub fn job_dropped() -> Event(Took, JobMetadata) {
 
 /// `[decisions, job, set_aside]`: a job failed as often as the runtime
 /// allows, or cannot be delivered at all, and was set aside. It no longer
-/// blocks anything; an operator reads it from the backlog's `aside`.
+/// blocks anything; an operator reads it from the backlog's `aside`, with
+/// the same `attempts`.
 pub fn job_set_aside() -> Event(Took, JobMetadata) {
   sinal.event(["decisions", "job", "set_aside"], took(), job_fields())
 }

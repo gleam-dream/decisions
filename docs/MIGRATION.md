@@ -126,6 +126,9 @@ another delivery moved, and reports none of these, where it could emit
 failure is still reported as `job_failed` with `attempts` 0, because the store
 then could not say whether the job is there.
 
+`job_set_aside` for a job set aside at once carries the attempts that failed
+before, as `aside` shows them, where it carried 0.
+
 `runtime.Config.attempts` below 1 counts as 1: the first counted failure
 sets the job aside. No value is refused.
 

@@ -322,6 +322,38 @@ pub fn the_runtime_reports_through_sinal_test() {
   assert reason == "no model today"
 }
 
+/// A job set aside at once is reported with the attempts that failed before,
+/// as `aside` shows them.
+pub fn a_job_set_aside_at_once_is_reported_with_its_attempts_test() {
+  let s = lab.start()
+  let counter = lab.start()
+  let reported = process.new_subject()
+  let attachment =
+    sinal.observe(telemetry.job_set_aside(), fn(_, metadata) {
+      process.send(reported, metadata.attempts)
+    })
+  let assert Ok(Nil) =
+    store.transaction(s, fn(tx) {
+      store.backlog(s).submit(tx, lab.key_of("t-1"), "")
+    })
+  let tree =
+    lab.start_runtime(
+      runtime.config(store.backlog(s), points: [], work: fn(_) {
+        case lab.calls(counter, "work") {
+          1 -> Error(decisions.ApplicationFailed("no model today"))
+          _ ->
+            Error(decisions.DeskRefused(decisions.Unreadable("not a record")))
+        }
+      })
+      |> lab.quick,
+    )
+  let attempts = process.receive(reported, 5000)
+  lab.stop_runtime(tree)
+  let _ = sinal.detach(attachment)
+  assert attempts == Ok(1)
+  let assert Ok([backlog.Aside(attempts: 1, ..)]) = store.backlog(s).aside()
+}
+
 /// A transient store failure is delivered again without counting toward
 /// setting the job aside: five contended reads, three attempts allowed,
 /// and the settlement is still delivered.

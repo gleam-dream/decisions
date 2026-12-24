@@ -97,8 +97,8 @@ import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
   type Backlog, type Handled, type Job, type Pending, type Received,
-  type Submitted, Acted, Failed, FailedForGood, Gone, NotYet, NoticeJob, Remove,
-  TriggerJob, WakeJob,
+  type Submitted, Acted, Failed, FailedForGood, Gone, NotYet, NoticeJob,
+  Received, Remove, TriggerJob, WakeJob,
 }
 import decisions_otp/internal/owner
 import decisions_otp/telemetry
@@ -1021,7 +1021,8 @@ fn set_aside_with(
 ) -> Bool {
   let started = monotonic_us()
   settle(config, received, backlog.SetAside(reason:), also, fn() {
-    report(config, received.job, reason, 0, started, telemetry.job_set_aside())
+    let Received(job:, attempts:, ..) = received
+    report(config, job, reason, attempts, started, telemetry.job_set_aside())
   })
 }
 
