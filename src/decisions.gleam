@@ -1457,10 +1457,13 @@ pub fn handling(failure: HandlerFailure) -> Handling {
 }
 
 /// What to do after a refusal, without reading its text. Every variant is
-/// named here, so a new one cannot be classified by accident. The answer is
-/// about the record the verb was called on: a refusal about another record
-/// that a handler met reaches the caller as `HandOverFailed`,
-/// `ReturnFailed` or `RecallFailed`.
+/// named here, so a new one cannot be classified by accident. The answer
+/// speaks about the record that refused. When the desk of the other record
+/// refuses a hand-over, a recall or a return, the verb answers
+/// `HandOverFailed`, `RecallFailed` or `ReturnFailed`, so the answer still
+/// speaks about the verb's own record. Only a refusal that says `Redeliver`
+/// comes back as it is. A settlement follower has no such rule: `handling`
+/// classifies the refusal it returns, also when another record refused.
 ///
 /// | Refusal | Handling | Why |
 /// | --- | --- | --- |
