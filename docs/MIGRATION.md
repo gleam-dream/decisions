@@ -175,7 +175,8 @@ sets the job aside. No value is refused.
   bundle: a delegate that is repaired and settles still returns to it, and the
   bundle can then release an output that the event made outdated. A person can
   reject the bundle only while it still waits for a verdict. When it waits for
-  returns alone, nothing stops that release.
+  returns alone, publish a policy version that does not let it proceed, before
+  the last return.
   `unreadable` holds only records that could not be read, as `Unreadable` or
   `UnknownOccurrence`. No type changed.
 - `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
