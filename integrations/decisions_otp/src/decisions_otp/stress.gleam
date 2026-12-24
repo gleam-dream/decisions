@@ -5685,7 +5685,6 @@ type Taken {
 /// Which child of the runtime looked and found nothing.
 type Look {
   NoWake
-  NoNotice
   NoTrigger
 }
 
@@ -5698,22 +5697,15 @@ fn a_job_gone_is_left_alone(
   _load: Load,
 ) -> Result(Nil, String) {
   let refused = fn(refusal) { Error(decisions.DeskRefused(refusal)) }
-  // Counted, set aside at once, and dropped.
-  let failures = [
-    Error(decisions.ApplicationFailed("it fails")),
-    refused(decisions.Unreadable("not a record")),
-    refused(decisions.UnknownOccurrence),
-  ]
   use Nil <- result.try(gone_wake(target, OnReceipt))
   use Nil <- result.try(gone_wake(target, AfterFailure))
-  use Nil <- result.try(gone_notice(target, OnReceipt, Ok(Nil)))
-  use Nil <- result.try(
-    list.try_each(failures, gone_notice(target, AfterFailure, _)),
-  )
   [
     Ok(runtime.Done),
     Ok(runtime.Again(failures: 1, reason: "it fails")),
-    ..list.map(failures, result.replace(_, runtime.Done))
+    // Counted, set aside at once, and dropped.
+    Error(decisions.ApplicationFailed("it fails")),
+    refused(decisions.Unreadable("not a record")),
+    refused(decisions.UnknownOccurrence),
   ]
   |> list.try_each(gone_trigger(target, _))
 }
@@ -5743,37 +5735,6 @@ fn gone_wake(target: Target(tx), taken: Taken) -> Result(Nil, String) {
       <> string.inspect(taken)
       <> " left "
       <> string.inspect(#(waiting, released)),
-  )
-}
-
-fn gone_notice(
-  target: Target(tx),
-  taken: Taken,
-  answer: Result(Nil, decisions.HandlerFailure),
-) -> Result(Nil, String) {
-  let desk = desk(target, point(unique(target, "gone"), None), proceeding())
-  let id = unique(target, "gone")
-  use Nil <- result.try(recommend_one(target, desk, id))
-  let followed = process.new_subject()
-  let follow = fn(_, _) {
-    process.send(followed, Nil)
-    answer
-  }
-  use Nil <- result.try(without_its_job(
-    target,
-    id,
-    NoNotice,
-    taken,
-    [runtime.point(desk, settled: follow)],
-    nothing,
-  ))
-  let ran = process.receive(followed, 0) == Ok(Nil)
-  expect(
-    ran == { taken == AfterFailure },
-    "the follower of a notice taken "
-      <> string.inspect(taken)
-      <> " ran: "
-      <> string.inspect(ran),
   )
 }
 
@@ -5842,14 +5803,6 @@ fn without_its_job(
       due: fn(at, limit) {
         use found <- result.map(jobs.due(at, limit))
         on_receipt(NoWake, list.map(found, backlog.as_job(_, backlog.WakeJob)))
-        found
-      },
-      undelivered: fn(limit) {
-        use found <- result.map(jobs.undelivered(limit))
-        on_receipt(
-          NoNotice,
-          list.map(found, backlog.as_job(_, backlog.NoticeJob)),
-        )
         found
       },
       claim_trigger: fn() {
