@@ -35,7 +35,8 @@
 ////   trigger leaves the trigger to the next worker. It never hands out a
 ////   trigger already removed: check the row again after claiming it.
 //// - A job set aside leaves its queue and stays readable through `aside`.
-////   `Keep` sets aside a **job** (a wake-up, a notice, a trigger);
+////   `SetAside` and `FailedForGood` set aside a **job** (a wake-up, a notice,
+////   a trigger);
 ////   `set_aside_occurrence` acts on the occurrence a wake-up is about, when
 ////   its record cannot be acted on, so that it leaves every queue and
 ////   `waiting`, as in PostgreSQL.
@@ -102,9 +103,11 @@ pub type Next {
   /// the given number of failures: a trigger whose try failed and left the next
   /// open, which the expectation's tries bound.
   NotYet(after_failures: Int)
-  /// Out of its queue, where `aside` reads it with the reason. `counted`
-  /// when the attempt that ended it failed, and is one more.
-  Keep(counted: Bool, reason: String)
+  /// Set aside: out of its queue, where `aside` reads it with the reason and
+  /// the attempts failed so far.
+  SetAside(reason: String)
+  /// Set aside with one more failed attempt, which was its last.
+  FailedForGood(reason: String)
 }
 
 /// A job set aside after it failed, with why, and how many attempts

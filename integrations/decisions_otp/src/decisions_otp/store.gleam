@@ -111,8 +111,8 @@ import decisions/vocabulary.{
 import decisions/wire
 import decisions_otp/backlog.{
   type Backlog, type Job, type Next, type Received, type Submitted, Aside,
-  Backlog, Failed, Keep, NotYet, NoticeJob, Pending, Received, Remove, Submitted,
-  TriggerJob, WakeJob,
+  Backlog, Failed, FailedForGood, NotYet, NoticeJob, Pending, Received, Remove,
+  SetAside, Submitted, TriggerJob, WakeJob,
 }
 import decisions_otp/internal/owner.{type Change, type Message, Change}
 import decisions_otp/internal/rows.{
@@ -1789,20 +1789,25 @@ fn put_next(
       put_back(store, open, job, attempts + 1, later(store, attempts + 1))
     NotYet(after_failures:) ->
       put_back(store, open, job, attempts, later(store, after_failures))
-    Keep(counted:, reason:) -> {
-      take_off(store, open, job)
-      let attempts = case counted {
-        True -> attempts + 1
-        False -> attempts
-      }
-      let id = rows.next(store.tables.counters, "aside")
-      rows.put(
-        open.buffer,
-        AsideKey(id, 0),
-        AsideRow(kept(job), reason, attempts, wire.milliseconds(now(store))),
-      )
-    }
+    SetAside(reason:) -> put_aside(store, open, job, attempts, reason)
+    FailedForGood(reason:) -> put_aside(store, open, job, attempts + 1, reason)
   }
+}
+
+fn put_aside(
+  store: Store,
+  open: Open,
+  job: Job,
+  attempts: Int,
+  reason: String,
+) -> Nil {
+  take_off(store, open, job)
+  let id = rows.next(store.tables.counters, "aside")
+  rows.put(
+    open.buffer,
+    AsideKey(id, 0),
+    AsideRow(kept(job), reason, attempts, wire.milliseconds(now(store))),
+  )
 }
 
 fn take_off(store: Store, open: Open, job: Job) -> Nil {
@@ -1872,7 +1877,7 @@ fn set_aside_occurrence(
         use found <- result.map(find(store, open, WakeJob(wake)))
         case found {
           Some(Found(job:, attempts:, ..)) ->
-            put_next(store, open, job, attempts, Keep(counted: False, reason:))
+            put_aside(store, open, job, attempts, reason)
           None -> Nil
         }
       })

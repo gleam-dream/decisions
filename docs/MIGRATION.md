@@ -86,13 +86,13 @@ repository supplies needs no change.
 
 One function, `move(tx, received, next)`, replaces six:
 
-| Before                                            | After                                |
-| ------------------------------------------------- | ------------------------------------ |
-| `take_wake`, `deliver_notice`, `finish_trigger`   | `move(tx, job, Remove)`              |
-| `failed(tx, job, reason)`                         | `move(tx, job, Failed)`              |
-| `postpone(tx, job, failures)`                     | `move(tx, job, NotYet(failures))`    |
-| `set_aside(tx, job, reason)` after a last failure | `move(tx, job, Keep(True, reason))`  |
-| `set_aside(tx, job, reason)` at once              | `move(tx, job, Keep(False, reason))` |
+| Before                                            | After                                  |
+| ------------------------------------------------- | -------------------------------------- |
+| `take_wake`, `deliver_notice`, `finish_trigger`   | `move(tx, job, Remove)`                |
+| `failed(tx, job, reason)`                         | `move(tx, job, Failed)`                |
+| `postpone(tx, job, failures)`                     | `move(tx, job, NotYet(failures))`      |
+| `set_aside(tx, job, reason)` after a last failure | `move(tx, job, FailedForGood(reason))` |
+| `set_aside(tx, job, reason)` at once              | `move(tx, job, SetAside(reason))`      |
 
 `due`, `undelivered` and `claim_trigger` answer `Received(job, attempts,
 version)` in place of the job, and `backlog.as_job` names its kind for `move`.

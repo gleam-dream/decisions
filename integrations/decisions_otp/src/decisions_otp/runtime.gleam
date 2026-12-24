@@ -97,7 +97,7 @@ import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
   type Backlog, type Handled, type Job, type Pending, type Received,
-  type Submitted, Acted, Failed, Gone, Keep, NotYet, NoticeJob, Remove,
+  type Submitted, Acted, Failed, FailedForGood, Gone, NotYet, NoticeJob, Remove,
   TriggerJob, WakeJob,
 }
 import decisions_otp/internal/owner
@@ -965,7 +965,7 @@ fn count(
   let attempts = received.attempts + 1
   let #(next, also, event) = case attempts >= config.attempts {
     True -> #(
-      Keep(counted: True, reason:),
+      FailedForGood(reason:),
       abandon_set_aside(config, _, job, reason),
       telemetry.job_set_aside(),
     )
@@ -1020,7 +1020,7 @@ fn set_aside_with(
   also: fn(tx) -> Result(Nil, Fault),
 ) -> Bool {
   let started = monotonic_us()
-  settle(config, received, Keep(counted: False, reason:), also, fn() {
+  settle(config, received, backlog.SetAside(reason:), also, fn() {
     report(config, received.job, reason, 0, started, telemetry.job_set_aside())
   })
 }

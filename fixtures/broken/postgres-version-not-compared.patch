@@ -7,8 +7,8 @@ diff --git a/integrations/decisions_postgres/test/stress_target.gleam b/integrat
 index b1860ac..68101ba 100644
 --- a/integrations/decisions_postgres/test/stress_target.gleam
 +++ b/integrations/decisions_postgres/test/stress_target.gleam
-@@ -324,7 +324,7 @@ fn backlog(
-           )
+@@ -319,7 +319,7 @@ fn backlog(
+           update(aside <> ", attempts = attempts + 1", [pog.text(reason)])
        }
        pog.query(
 -        write <> " WHERE version = $1 AND " <> identity <> " = $2 RETURNING 1",

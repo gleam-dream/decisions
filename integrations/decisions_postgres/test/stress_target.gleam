@@ -27,8 +27,9 @@ import decisions/store.{type StoreError, type Wake, Notice, Wake}
 import decisions/vocabulary.{Validator}
 import decisions/wire
 import decisions_otp/backlog.{
-  type Backlog, type Job, type Received, Aside, Backlog, Failed, Keep, NotYet,
-  NoticeJob, Pending, Received, Remove, Submitted, TriggerJob, WakeJob,
+  type Backlog, type Job, type Received, Aside, Backlog, Failed, FailedForGood,
+  NotYet, NoticeJob, Pending, Received, Remove, SetAside, Submitted, TriggerJob,
+  WakeJob,
 }
 import decisions_otp/stress.{type Target, Target}
 import decisions_postgres
@@ -298,6 +299,7 @@ fn backlog(
         #("UPDATE " <> table <> " SET " <> set, parameters)
       }
       let now = pog.int(wire.milliseconds(now()))
+      let aside = "set_aside_at = clock_timestamp(), set_aside_reason = $3"
       let #(write, parameters) = case next, job {
         Remove, NoticeJob(_) -> update("delivered_at = clock_timestamp()", [])
         Remove, _ -> #("DELETE FROM " <> table, [])
@@ -312,17 +314,9 @@ fn backlog(
             now,
             pog.int(after_failures),
           ])
-        Keep(counted:, reason:), _ ->
-          update(
-            "set_aside_at = clock_timestamp(), set_aside_reason = $3, attempts = attempts + $4",
-            [
-              pog.text(reason),
-              pog.int(case counted {
-                True -> 1
-                False -> 0
-              }),
-            ],
-          )
+        SetAside(reason:), _ -> update(aside, [pog.text(reason)])
+        FailedForGood(reason:), _ ->
+          update(aside <> ", attempts = attempts + 1", [pog.text(reason)])
       }
       pog.query(
         write <> " WHERE version = $1 AND " <> identity <> " = $2 RETURNING 1",

@@ -4980,8 +4980,8 @@ fn moves() -> List(backlog.Next) {
     backlog.Remove,
     backlog.Failed,
     backlog.NotYet(after_failures: 1),
-    backlog.Keep(counted: True, reason: "spent"),
-    backlog.Keep(counted: False, reason: "hopeless"),
+    backlog.FailedForGood(reason: "spent"),
+    backlog.SetAside(reason: "hopeless"),
   ]
 }
 
@@ -5168,8 +5168,8 @@ fn after(next: backlog.Next) -> Standing {
     backlog.Remove -> Standing([], [])
     backlog.Failed -> Standing([1], [])
     backlog.NotYet(..) -> Standing([0], [])
-    backlog.Keep(counted: True, reason:) -> Standing([], [#(reason, 1)])
-    backlog.Keep(counted: False, reason:) -> Standing([], [#(reason, 0)])
+    backlog.FailedForGood(reason:) -> Standing([], [#(reason, 1)])
+    backlog.SetAside(reason:) -> Standing([], [#(reason, 0)])
   }
 }
 
@@ -5294,8 +5294,8 @@ fn moves_the_stored_job(
   use failed <- result.try(
     list.first(found) |> result.replace_error("the job left its queue"),
   )
-  let keep = backlog.Keep(counted: False, reason: "spent")
-  use _ <- result.try(moved(target, wrong(failed), keep))
+  let set_aside = backlog.SetAside(reason: "spent")
+  use _ <- result.try(moved(target, wrong(failed), set_aside))
   use #(_, now) <- result.try(look())
   expect(
     now == Standing([], [#("spent", 1)]),
@@ -5578,7 +5578,7 @@ fn setting_aside_does_not_deadlock(
   _load: Load,
 ) -> Result(Nil, String) {
   let port = target.adapter.port
-  let keep = backlog.Keep(counted: False, reason: "unreadable")
+  let set_aside = backlog.SetAside(reason: "unreadable")
   use #(point, id, job) <- result.try(held_and_due(target, "deadlock"))
   use answers <- result.try(
     meet(
@@ -5589,7 +5589,7 @@ fn setting_aside_does_not_deadlock(
       then: fn(tx) { port.schedule(tx, point, to_key(id), []) |> store_text },
       against: fn(tx) {
         use found <- result.try(
-          target.backlog.move(tx, job, keep) |> store_text,
+          target.backlog.move(tx, job, set_aside) |> store_text,
         )
         case found {
           True ->
