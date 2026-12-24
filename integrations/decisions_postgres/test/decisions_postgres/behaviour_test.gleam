@@ -140,7 +140,7 @@ pub fn a_verdict_after_the_deadline_is_refused_before_any_wake_up_test() {
     kit.tx(env, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
   let assert Some(deadline) = waiting.valid_until
   kit.wait_for_store_clock(env, deadline)
-  let assert Error(Refused(_)) =
+  let assert Error(decisions.NotAwaiting(..)) =
     kit.tx(env, kit.open_and_decide(
       desk,
       _,
@@ -377,7 +377,7 @@ pub fn the_store_clock_is_the_database_clock_test() {
       let assert Ok(b) = port.now(tx)
       Ok(#(a, b))
     })
-    |> result.map_error(fn(_: decisions_postgres.Failure) { Nil })
+    |> result.map_error(fn(_: decisions.Refusal) { Nil })
   assert wire.milliseconds(b) - wire.milliseconds(a) >= 20
 }
 
@@ -401,7 +401,7 @@ pub fn a_verb_that_waited_for_the_lock_is_stamped_after_it_test() {
         process.sleep(300)
         Ok(Nil)
       })
-      |> result.map_error(fn(_: decisions_postgres.Failure) { Nil })
+      |> result.map_error(fn(_: decisions.Refusal) { Nil })
     Nil
   })
   let assert Ok(Nil) = process.receive(holding, 5000)
@@ -439,41 +439,34 @@ pub fn a_transaction_keeps_the_application_error_typed_test() {
     |> result.replace(Nil)
     |> result.map_error(fn(_) { OwnRowRefused })
   }
+  let lift = fn(error) { Desk(decisions.StoreFailed(error)) }
   // Both writes commit together.
   let assert Ok(made) =
-    decisions_postgres.transaction_with(env.pool, fn(tx) {
+    decisions_postgres.transaction_with(env.pool, lift:, body: fn(tx) {
       use made <- result.try(
         kit.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
-        |> decisions_postgres.desk,
+        |> result.map_error(Desk),
       )
-      use Nil <- result.try(
-        save(tx, decisions.key_to_string(made.id))
-        |> result.map_error(decisions_postgres.Own),
-      )
+      use Nil <- result.try(save(tx, decisions.key_to_string(made.id)))
       Ok(made)
     })
   assert kit.effects(env.db, "own:" <> spec.name) == 1
   // The application's error comes back as its own type, and the verb's
   // write rolled back with it.
-  let assert Error(decisions_postgres.OwnFailed(OwnRowRefused)) =
-    decisions_postgres.transaction_with(env.pool, fn(tx) {
+  let assert Error(OwnRowRefused) =
+    decisions_postgres.transaction_with(env.pool, lift:, body: fn(tx) {
       use _ <- result.try(
         kit.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
-        |> decisions_postgres.desk,
+        |> result.map_error(Desk),
       )
-      Error(decisions_postgres.Own(OwnRowRefused))
+      Error(OwnRowRefused)
     })
-  // A refusal is the library's failure, classified as `transaction` does.
-  let assert Error(decisions_postgres.LibraryFailed(Refused(
-    decisions.UnknownOccurrence,
-  ))) =
-    decisions_postgres.transaction_with(env.pool, fn(tx) {
-      use _ <- result.try(
-        save(tx, decisions.key_to_string(made.id))
-        |> result.map_error(decisions_postgres.Own),
-      )
+  // So does the verb's refusal, as the body gave it.
+  let assert Error(Desk(decisions.UnknownOccurrence)) =
+    decisions_postgres.transaction_with(env.pool, lift:, body: fn(tx) {
+      use _ <- result.try(save(tx, decisions.key_to_string(made.id)))
       decisions.read(desk, tx, occurrence: kit.key_of(kit.tag("absent")))
-      |> decisions_postgres.desk
+      |> result.map_error(Desk)
     })
   assert kit.effects(env.db, "own:" <> spec.name) == 1
   let assert Ok(occurrences) =
@@ -483,6 +476,7 @@ pub fn a_transaction_keeps_the_application_error_typed_test() {
 }
 
 type OwnError {
+  Desk(refusal: decisions.Refusal)
   OwnRowRefused
 }
 

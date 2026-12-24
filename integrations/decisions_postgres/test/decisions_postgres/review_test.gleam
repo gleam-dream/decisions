@@ -10,7 +10,7 @@ import decisions/occurrence
 import decisions/store.{Head, Stored}
 import decisions/vocabulary.{Approve}
 import decisions/wire
-import decisions_postgres.{Contended}
+import decisions_postgres
 import decisions_postgres/internal/sql
 import decisions_postgres/queue
 import gleam/dynamic/decode
@@ -188,7 +188,7 @@ pub fn settled_since_never_skips_a_late_commit_test() {
         let _ = process.receive(release, 10_000)
         Ok(Nil)
       })
-      |> result.map_error(fn(_: decisions_postgres.Failure) { Nil })
+      |> result.map_error(fn(_: decisions.Refusal) { Nil })
     Nil
   })
   let assert Ok(#(early, release)) = process.receive(holding, 5000)
@@ -230,7 +230,7 @@ pub fn names_longer_than_the_store_keeps_are_refused_test() {
   let long = string.repeat("k", key.max_bytes + 1)
   // A key longer than the store keeps is no key: it never reaches it.
   assert decisions.key(long) == Error(key.KeyTooLong(bytes: key.max_bytes + 1))
-  let assert Error(decisions_postgres.Conflict(detail)) =
+  let assert Error(decisions.StoreFailed(store.Conflict(detail))) =
     kit.tx(env, kit.recommend(
       long_desk,
       _,
@@ -408,7 +408,7 @@ pub fn a_deadlock_and_a_serialization_failure_are_contention_test() {
   let deadlocked =
     list.filter_map(results, fn(result) {
       case result {
-        Error(Contended(detail)) -> Ok(detail)
+        Error(decisions.StoreFailed(store.Contended(detail))) -> Ok(detail)
         _ -> Error(Nil)
       }
     })
@@ -442,6 +442,7 @@ pub fn a_deadlock_and_a_serialization_failure_are_contention_test() {
         pog.query("UPDATE test_effects SET key = 'v3' WHERE occurrence = $1")
         |> pog.parameter(pog.text(row))
         |> pog.execute(decisions_postgres.connection(tx))
+        |> result.map_error(sql.store_error)
       })
     process.send(outcomes, outcome)
   })
@@ -451,8 +452,7 @@ pub fn a_deadlock_and_a_serialization_failure_are_contention_test() {
     |> pog.parameter(pog.text(row))
     |> pog.execute(env.db)
   process.send(go, Nil)
-  let assert Ok(Error(decisions_postgres.OwnFailed(error))) =
+  let assert Ok(Error(store.Contended(detail))) =
     process.receive(outcomes, 10_000)
-  let assert store.Contended(detail) = sql.store_error(error)
   assert string.contains(detail, "40001")
 }

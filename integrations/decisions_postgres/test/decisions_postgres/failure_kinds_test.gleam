@@ -32,7 +32,7 @@ pub fn a_verb_in_an_aborted_transaction_is_contention_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = made(env, desk, spec)
   let assert Error(decisions.StoreFailed(store.Contended(detail))) =
-    decisions_postgres.refusing(env.pool, fn(tx) {
+    decisions_postgres.transaction(env.pool, fn(tx) {
       let assert Error(_) =
         pog.query("SELECT 1 / 0")
         |> pog.execute(decisions_postgres.connection(tx))
@@ -52,7 +52,7 @@ pub fn a_cancelled_statement_is_contention_test() {
   let id = made(env, desk, spec)
   kit.hold_row(env, "decisions_occurrences", pog.text(id), seconds: 2)
   let assert Error(decisions.StoreFailed(store.Contended(detail))) =
-    decisions_postgres.refusing(env.pool, fn(tx) {
+    decisions_postgres.transaction(env.pool, fn(tx) {
       let assert Ok(_) =
         pog.query("SET LOCAL statement_timeout = '100ms'")
         |> pog.execute(decisions_postgres.connection(tx))
@@ -83,7 +83,7 @@ pub fn a_transaction_whose_body_ignored_an_error_is_no_success_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = kit.tag("ignored")
-  let assert Error(decisions_postgres.Contended(detail)) =
+  let assert Error(decisions.StoreFailed(store.Contended(detail))) =
     decisions_postgres.transaction(env.pool, fn(tx) {
       use made <- result.map(kit.recommend_once(
         desk,
@@ -99,6 +99,11 @@ pub fn a_transaction_whose_body_ignored_an_error_is_no_success_test() {
     == Ok(None)
 }
 
+type Own {
+  Refused(refusal: decisions.Refusal)
+  NotCommitted(error: store.StoreError)
+}
+
 /// The same for a body with an error of the application's own.
 pub fn a_transaction_with_an_ignored_error_is_no_success_test() {
   let #(name, store) = kit.store()
@@ -106,22 +111,24 @@ pub fn a_transaction_with_an_ignored_error_is_no_success_test() {
   let desk = kit.desk(store, spec)
   use env <- kit.run(name, store, kit.options(), [], [])
   let id = kit.tag("ignored_with")
-  let answer: Result(Nil, decisions_postgres.Failed(String)) =
-    decisions_postgres.transaction_with(env.pool, fn(tx) {
-      use _ <- result.map(
-        kit.recommend_once(
-          desk,
-          tx,
-          key: id,
-          proposal: kit.proposal(spec.name, kit.ana),
+  let answer: Result(Nil, Own) =
+    decisions_postgres.transaction_with(
+      env.pool,
+      lift: NotCommitted,
+      body: fn(tx) {
+        use _ <- result.map(
+          kit.recommend_once(
+            desk,
+            tx,
+            key: id,
+            proposal: kit.proposal(spec.name, kit.ana),
+          )
+          |> result.map_error(Refused),
         )
-        |> decisions_postgres.desk,
-      )
-      fails(tx)
-    })
-  let assert Error(decisions_postgres.LibraryFailed(decisions_postgres.Contended(
-    _,
-  ))) = answer
+        fails(tx)
+      },
+    )
+  let assert Error(NotCommitted(store.Contended(_))) = answer
   assert decisions_postgres.head(env.pool, occurrence: kit.key_of(id))
     == Ok(None)
 }
@@ -147,7 +154,9 @@ pub fn a_verdict_whose_transaction_rolled_back_is_no_success_test() {
       decided
     })
   }
-  let assert Error(decisions_postgres.Contended(_)) = give(fails)
+  let assert Error(decisions_postgres.Refused(decisions.StoreFailed(store.Contended(
+    _,
+  )))) = give(fails)
   let effects = fn() { kit.effects_of(env.db, id) }
   assert effects() == 0
   let assert Ok(decided) = give(fn(_) { Nil })

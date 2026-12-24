@@ -7,7 +7,7 @@ import decisions.{type Desk, type Gated, type Ordinary, type Released, Gated}
 import decisions/model
 import decisions/occurrence
 import decisions/policy.{type Policy, AnyoneHolding, Never, Proceed}
-import decisions/store
+import decisions/store.{type StoreError}
 import decisions/testing
 import decisions/vocabulary.{
   type Subject, type Validator, Manifest, OwnAct, Person, Recommendation,
@@ -661,13 +661,13 @@ pub fn check(
       })
     })
   let checked =
-    decisions_postgres.transaction_with(env.pool, fn(tx) {
+    own_as_text(env, fn(tx) {
       testing.check(tx, decisions_postgres.inspection(), audits)
-      |> result.map_error(decisions_postgres.Own)
+      |> result.map_error(string.inspect)
     })
   case checked {
     Ok(summary) -> summary
-    Error(failed) -> panic as string.inspect(failed)
+    Error(failed) -> panic as failed
   }
 }
 
@@ -675,7 +675,7 @@ pub fn check(
 pub fn tx(
   env: Env,
   body: fn(Tx) -> Result(a, decisions.Refusal),
-) -> Result(a, decisions_postgres.Failure) {
+) -> Result(a, decisions.Refusal) {
   decisions_postgres.transaction(env.pool, body)
 }
 
@@ -869,29 +869,22 @@ pub fn within(env: Env, body: fn(Tx) -> a) -> a {
   value
 }
 
-/// Run `body`, whose error is the test's own, in a transaction on the
-/// pool: commit on `Ok`, roll back on `Error`.
+/// Run `body`, whose error is the store's, in a transaction on the pool:
+/// commit on `Ok`, roll back on `Error`.
 pub fn own(
   env: Env,
-  body: fn(Tx) -> Result(a, e),
-) -> Result(a, decisions_postgres.Failed(e)) {
-  decisions_postgres.transaction_with(env.pool, fn(tx) {
-    body(tx) |> result.map_error(decisions_postgres.Own)
-  })
+  body: fn(Tx) -> Result(a, StoreError),
+) -> Result(a, StoreError) {
+  decisions_postgres.transaction_with(env.pool, lift: fn(e) { e }, body:)
 }
 
-/// `own` with every failure as text, as `decisions/conformance` wants its
+/// Run `body`, whose error is text, as `decisions/conformance` wants its
 /// adapter's transaction.
 pub fn own_as_text(
   env: Env,
   body: fn(Tx) -> Result(a, String),
 ) -> Result(a, String) {
-  case own(env, body) {
-    Ok(value) -> Ok(value)
-    Error(decisions_postgres.OwnFailed(reason)) -> Error(reason)
-    Error(decisions_postgres.LibraryFailed(failure)) ->
-      Error(decisions_postgres.describe(failure))
-  }
+  decisions_postgres.transaction_with(env.pool, lift: store.describe, body:)
 }
 
 /// `decisions.expect`, due within a day; nothing is decided by it.

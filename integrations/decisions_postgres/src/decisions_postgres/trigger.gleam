@@ -551,7 +551,7 @@ fn deliver(
     sql.rescue(fn() {
       decisions.work(
         desk,
-        in: decisions_postgres.refusing(pool, _),
+        in: decisions_postgres.transaction(pool, _),
         key: submitted.key,
         try: try(submitted),
       )
@@ -663,7 +663,7 @@ fn abandon(
   reason: String,
 ) -> Result(Nil, String) {
   case
-    decisions_postgres.refusing(pool, abandoning(desk, _, submitted, reason))
+    decisions_postgres.transaction(pool, abandoning(desk, _, submitted, reason))
   {
     Error(decisions.StoreFailed(_) as refusal) ->
       Error(decisions.describe(refusal))

@@ -95,7 +95,7 @@ pub fn expect_commits_with_the_application_row_and_job_test() {
   use env <- kit.run(name, store, kit.options(), [], [])
   let about = subject()
   let receive = fn(key, commit) {
-    kit.own(env, fn(tx) {
+    kit.own_as_text(env, fn(tx) {
       use Nil <- result.try(
         kit.expect(desk, tx, key:, trigger: Trigger("message", key), about:)
         |> result.map_error(decisions.describe),
@@ -177,9 +177,7 @@ pub fn an_expected_key_superseded_is_refused_at_its_try_test() {
   assert superseded.not_begun == [kit.key_of(key)]
   let port = decisions_postgres.port(store)
   let assert Ok(before) = kit.within(env, port.load(_, kit.key_of(key)))
-  let assert Error(decisions_postgres.Refused(decisions.EndedBefore(ending.Superseded(
-    _,
-  )))) =
+  let assert Error(decisions.EndedBefore(ending.Superseded(_))) =
     kit.tx(env, kit.recommend_expected(
       desk,
       _,
