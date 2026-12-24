@@ -4102,7 +4102,8 @@ pub type Supersession(output) {
 /// returns to it, and the last return gives the bundle a new wake-up. A policy
 /// that then lets it proceed releases an output that the event made outdated.
 /// A person can reject the bundle only while it still waits for a verdict.
-/// When it waits for returns alone, nothing stops that release.
+/// When it waits for returns alone, publish a policy version that does not let
+/// it proceed, before the last return.
 ///
 /// Locks are taken in one order: the subject lock, then the records in the
 /// order `waiting` returns. In a transaction that also expects a key, call
