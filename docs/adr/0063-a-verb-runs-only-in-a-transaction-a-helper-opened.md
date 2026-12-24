@@ -2,6 +2,8 @@
 
 <a id="adr-0063"></a>
 
+`decisions_postgres.refusing` is removed: `decisions_postgres.transaction` now answers with a `Refusal`, as `refusing` did.
+
 Recorded on 2026-11-27.
 
 ## Decision
