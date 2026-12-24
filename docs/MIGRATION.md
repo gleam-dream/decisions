@@ -96,7 +96,9 @@ One function, `move(tx, received, next)`, replaces six:
 
 `due`, `undelivered` and `claim_trigger` answer `Received(job, attempts,
 version)` in place of the job, and `backlog.as_job` names its kind for `move`.
-The new types are `Received` and `Next`.
+The new types are `Received` and `Next`. `Handled.Counted` is removed, and a
+store no longer answers a count: after `Failed` or `FailedForGood` it is
+`received.attempts + 1`.
 
 What a store must add is the version:
 
