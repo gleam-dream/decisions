@@ -913,6 +913,10 @@ fn is_delegate(current: Occurrence(o)) -> Bool {
 /// expires a delegate occurrence whose bundle settled first, with
 /// `decisions.recall` on that desk (`recall_point`). Both run in the
 /// transaction of the verb that needs them.
+///
+/// When code that runs while items are taken ends the bundle, the verb
+/// answers the bundle as it ended, and every item is recalled again after the
+/// last was taken, so `recall` can receive an item it already recalled.
 pub fn handing_over(
   desk: Desk(Bundle(o), Bundled, tx),
   hand hand: fn(tx, HandOver(o)) -> Result(Nil, HandlerFailure),
@@ -3567,7 +3571,13 @@ fn hand_each(
           )
         }),
       )
-      read(desk, tx, saved.id)
+      use now <- result.try(read(desk, tx, saved.id))
+      // Code of the application's that ran above can have ended the bundle,
+      // and an item taken since was not there to be recalled.
+      case occurrence.is_settled(now.status) {
+        True -> recall_each(desk, tx, now) |> result.replace(now)
+        False -> Ok(now)
+      }
     }
   }
 }
@@ -5776,25 +5786,7 @@ fn settling(
   tx: tx,
   current: Occurrence(o),
 ) -> Result(Nil, Refusal) {
-  use Nil <- result.try(
-    list.try_each(occurrence.outstanding(current), fn(pair) {
-      desk.recall(
-        tx,
-        Recall(
-          bundle: current.id,
-          point: pair.1,
-          key: delegate_key(
-            current.id,
-            pair.0,
-            occurrence.hand_overs(current, pair.0),
-          ),
-        ),
-      )
-      |> result.map_error(
-        handler_refusal(_, RecallFailed(point: pair.1, reason: _)),
-      )
-    }),
-  )
+  use Nil <- result.try(recall_each(desk, tx, current))
   case desk.returning {
     Some(returning) ->
       case returning(tx, current) {
@@ -5806,6 +5798,32 @@ fn settling(
       }
     None -> Ok(Nil)
   }
+}
+
+/// Recall every item still out of a settled bundle. One already recalled,
+/// or never taken, is left as it is, so this can run again.
+fn recall_each(
+  desk: Desk(o, k, tx),
+  tx: tx,
+  current: Occurrence(o),
+) -> Result(Nil, Refusal) {
+  list.try_each(occurrence.outstanding(current), fn(pair) {
+    desk.recall(
+      tx,
+      Recall(
+        bundle: current.id,
+        point: pair.1,
+        key: delegate_key(
+          current.id,
+          pair.0,
+          occurrence.hand_overs(current, pair.0),
+        ),
+      ),
+    )
+    |> result.map_error(
+      handler_refusal(_, RecallFailed(point: pair.1, reason: _)),
+    )
+  })
 }
 
 fn waited_minutes(current: Occurrence(o), now: Timestamp) -> Int {
