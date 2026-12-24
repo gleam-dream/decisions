@@ -420,7 +420,7 @@
       [`resume`, `read`], [Write nothing.],
       [`open`], [Returns the validator's latest showing when nothing but showings was recorded after it and the inputs drifted no further; records a new showing otherwise (#adr(66)). `showing(occurrence, by:, latest:)` is this rule, and `open` applies it (#adr(76)).],
       [`report`, `assess`, `note`, `expand`], [Append again each time; the latest effect report counts. `assess` is refused with `NotSettled` before the occurrence settles (#adr(25)).],
-      [A refused verdict], [The verb asks the policy and the tool again. The same verdict refused for the same reason on the same showing appends nothing more, also through another surface (#adr(27), #adr(107)). A card opened again is a new showing, so the refusal is recorded again; a card resumed from its ticket is not. On a bundle a denied hand-over is stored as an approval of the list it leaves, so it and a denied judgment that keeps the item give one entry.],
+      [A refused verdict], [The verb asks the policy and the tool again. The same verdict refused for the same reason on the same showing appends nothing more, also through another surface (#adr(27), #adr(107)). When the policy denied it, a newer version of the policy that denies for the same reason is a new entry. A card opened again is a new showing, so the refusal is recorded again; a card resumed from its ticket is not. On a bundle a denied hand-over is stored as an approval of the list it leaves, so it and a denied judgment that keeps the item give one entry.],
     ))
   ]
 ])

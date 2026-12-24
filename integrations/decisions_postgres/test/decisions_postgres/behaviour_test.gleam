@@ -96,7 +96,11 @@ pub fn a_refused_verdict_commits_with_the_hosts_earlier_rows_test() {
   kit.check(env, [desk])
 }
 
-fn open_by_bia(desk, tx, id) {
+fn open_by_bia(
+  desk: decisions.Desk(String, decisions.Ordinary, decisions_postgres.Tx),
+  tx: decisions_postgres.Tx,
+  id: decisions.Key,
+) -> Result(decisions.Card(String), decisions.Refusal) {
   decisions.open(
     desk,
     tx,
