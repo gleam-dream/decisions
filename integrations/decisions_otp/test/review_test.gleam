@@ -276,7 +276,7 @@ pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
           ],
           work: fn(_) { Ok(runtime.Done) },
         ),
-        batch: 2,
+        batch: page.size(2),
         poll: duration.milliseconds(20),
       ),
     )
@@ -285,6 +285,40 @@ pub fn a_stuck_job_does_not_block_the_jobs_behind_it_test() {
   assert ok
   // The stuck ones were never counted.
   assert store.backlog(s).aside() == Ok([])
+}
+
+/// A batch is never empty: a runtime that read no job would deliver nothing
+/// and say nothing.
+pub fn a_batch_of_size_zero_still_delivers_test() {
+  let s = lab.start()
+  let desk =
+    lab.desk(lab.point("held", Some(duration.minutes(1))), lab.proceeding())
+  let assert Ok(_) =
+    store.transaction(s, lab.recommend(
+      desk,
+      _,
+      "h-1",
+      about: lab.ana,
+      output: "Olá",
+      by: Person("bia"),
+      score: 1.0,
+    ))
+  store.advance(s, duration.minutes(2))
+  let tree =
+    lab.start_runtime(
+      runtime.Config(
+        ..runtime.config(
+          store.backlog(s),
+          points: [runtime.point(desk, settled: runtime.nothing_follows)],
+          work: fn(_) { Ok(runtime.Done) },
+        ),
+        batch: page.size(0),
+        poll: duration.milliseconds(20),
+      ),
+    )
+  let ok = lab.wait_until(fn() { lab.effects(s, desk) == 1 }, within: 3000)
+  lab.stop_runtime(tree)
+  assert ok
 }
 
 /// More than 256 triggers backing off do not hide a new one.

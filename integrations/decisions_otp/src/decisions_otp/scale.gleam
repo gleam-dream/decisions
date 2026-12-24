@@ -18,6 +18,7 @@ import decisions/fact
 import decisions/learning.{Archive}
 import decisions/model
 import decisions/occurrence
+import decisions/page
 import decisions/policy.{type Policy, AnyoneHolding, PerCent, Proceed, When}
 import decisions/store
 import decisions/tries as budget
@@ -391,7 +392,7 @@ pub fn h5(target: Target(tx), count count_: Int) -> Result(Int, String) {
         work: fn(_) { Ok(runtime.Done) },
       ),
       poll: duration.milliseconds(1),
-      batch: 500,
+      batch: page.size(500),
     )
   let started = monotonic_us()
   use tree <- result.try(stress.start_runtime(config))

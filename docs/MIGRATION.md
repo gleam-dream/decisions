@@ -63,7 +63,9 @@ read everything.
 It applies to every read in `decisions_postgres/queue` that takes a `limit`,
 to `deliver_due` and `deliver_notices` of `decisions_postgres`, and to
 `queue_page`, `queue_page_for`, `review_queue_of`, `occurrences_of`,
-`settled_since` and `expectations` of `decisions_otp/store`.
+`settled_since` and `expectations` of `decisions_otp/store`. It also applies
+to `batch` of `decisions_otp/runtime.Config`: with a batch of 0, the runtime
+delivered no wake-up and no notice, and reported no error.
 
 In `decisions_otp`, `queue_page`, `queue_page_for` and `review_queue_of`
 answered every occurrence for a limit of 0 or less. If a call relied on that,

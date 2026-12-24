@@ -92,6 +92,7 @@ import decisions.{
   type Refusal, type Standing, type Worked,
 }
 import decisions/key
+import decisions/page
 import decisions/store.{type Wake, Wake}
 import decisions/wire
 import decisions_otp/backlog.{
@@ -294,7 +295,7 @@ pub type Config(tx) {
     /// How long an idle process waits before it looks again.
     poll: Duration,
     /// How many jobs one look reads, at most.
-    batch: Int,
+    batch: page.Size,
     /// How many failed attempts set a job aside. A trigger whose try
     /// failed (`Again`) is not counted: the expectation's tries end it.
     /// A number below 1 counts as 1: the first counted failure sets the job
@@ -328,7 +329,7 @@ pub fn config(
     work:,
     workers: 4,
     poll: duration.milliseconds(100),
-    batch: 100,
+    batch: page.size(100),
     attempts: 20,
     name: "decisions_otp",
     intensity: 100,
@@ -567,13 +568,14 @@ fn deliver_batch(
 ) -> #(Bool, Skips) {
   let now = monotonic_us() / 1000
   let skips = dict.filter(skips, fn(_, until) { until > now })
-  case read(config.batch + dict.size(skips)) {
+  let batch = page.count(config.batch)
+  case read(batch + dict.size(skips)) {
     Error(_) -> #(False, skips)
     Ok(jobs) -> {
       let jobs =
         jobs
         |> list.filter(fn(job) { !dict.has_key(skips, key(job)) })
-        |> list.take(config.batch)
+        |> list.take(batch)
       // Past the next look, which comes after `poll`: the next look reads
       // past the skipped jobs, the one after tries them again.
       let until = now + 2 * duration.to_milliseconds(config.poll) + 1
