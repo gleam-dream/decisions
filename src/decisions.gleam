@@ -4092,13 +4092,9 @@ pub type Supersession(output) {
 /// wake-up ends the bundle at its deadline, and it changes none of its
 /// delegates: each keeps its own state and deadline.
 ///
-/// It does not close the bundle. When the last delegate returns by the bundle's
-/// deadline, the policy is asked again and can release an output that the event
-/// made outdated. To prevent that, reject the bundle while it waits for a
-/// verdict, or publish a policy version that does not let it proceed before
-/// the last return. After the deadline nothing wakes the bundle by itself:
-/// repair the delegate, then call `wake`, which recalls the delegate and expires
-/// the bundle.
+/// It does not close the bundle. A repaired delegate can still return to it, and
+/// the policy can then release an output that the event made outdated. Before
+/// acting on such a bundle, read its status.
 ///
 /// Locks are taken in one order: the subject lock, then the records in the
 /// order `waiting` returns. In a transaction that also expects a key, call
