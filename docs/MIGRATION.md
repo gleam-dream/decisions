@@ -56,9 +56,11 @@ import decisions/page
 queue.page(db, for: bia, limit: page.size(50), after: None)
 ```
 
-An empty page means that there is no more. With a limit of 0, a reader got an
-empty page, or an error from PostgreSQL below 0, and could stop before it had
-read everything.
+With a limit of 0, a reader got an empty page, or an error from PostgreSQL
+below 0, and could stop before it had read everything. Now a page is never
+empty because of its size. A later read can still find a row after an empty
+page: `settled_since` on PostgreSQL holds settlements back while an older
+transaction is open.
 
 It applies to every read in `decisions_postgres/queue` that takes a `limit`,
 to `deliver_due` and `deliver_notices` of `decisions_postgres`, and to

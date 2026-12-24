@@ -379,7 +379,7 @@ pub fn a_validator_s_page_is_the_head_of_their_queue_test() {
   assert store.queue_page_for(s, lab.bia, page.size(100)) == everything
 }
 
-/// A page is never empty while rows remain: an empty one means "no more".
+/// A page is never empty because of its size.
 pub fn a_page_of_size_zero_holds_the_first_row_test() {
   let s = lab.start()
   let asking = lab.desk(lab.point("page.asking", None), lab.asking("finance"))

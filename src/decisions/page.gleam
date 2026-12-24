@@ -6,9 +6,14 @@
 //// queue.page(db, for: bia, limit: page.size(50), after: None)
 //// ```
 ////
-//// An empty page means that there is no more. A page of size 0 would be
-//// empty too, and a reader would stop early and believe it had read
-//// everything. So a `Size` is at least 1.
+//// A page of size 0 would be empty whatever the store holds, and a reader
+//// would stop early and believe it had read everything. So a `Size` is at
+//// least 1, and a page is never empty because of its size.
+////
+//// An empty page says that this read found nothing. A later read can still
+//// find a row: PostgreSQL's `settled_since` holds settlements back while an
+//// older transaction is open, and the in-memory `expectations` leaves out a
+//// record that began or ended while the page was read.
 ////
 //// Target-independent: builds for Erlang and JavaScript.
 
