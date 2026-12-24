@@ -190,8 +190,9 @@ sets the job aside. No value is refused.
   the bundle's pending wake-ups, so no wake-up ends the bundle at its
   deadline, and it changes none of its delegates. It does not close the
   bundle: a delegate that is repaired and settles still returns to it, and the
-  bundle can then release an output that the event made outdated. Once the
-  delegate is repaired, reject the bundle before the delegate settles.
+  bundle can then release an output that the event made outdated. A person can
+  reject the bundle only while it still waits for a verdict. When it waits for
+  returns alone, nothing stops that release.
   `unreadable` holds only records that could not be read, as `Unreadable` or
   `UnknownOccurrence`. No type changed.
 - `decisions_otp/stress`: the random walk (A4) first takes one occurrence to
