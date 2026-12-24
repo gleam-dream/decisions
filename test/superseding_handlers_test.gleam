@@ -263,6 +263,24 @@ pub fn a_recall_at_the_wrong_desk_is_tried_again_test() {
     == occurrence.Expired(ending.Recalled)
 }
 
+/// The bundle ended without recalling its delegate, so nobody waits for the
+/// delegate's return. The refusal `NotHandedOver` says so, and the delegate
+/// ends all the same.
+pub fn a_return_nobody_waits_for_does_not_keep_the_delegate_test() {
+  let w = world.new()
+  handed_out(w, "order-1")
+  let forgetful = orders(Handlers(..wired(), recall: fn(_, _) { Ok(Nil) }))
+  let assert Ok(_) = happened(w, forgetful)
+  let bundle = stored(w, "order-1")
+
+  let assert Ok(done) = happened(w, review(wired()))
+  let out = proposing.key_of("order-1/refund/1")
+  assert list.map(done.expired, fn(known) { known.id }) == [out]
+  assert world.read(w, review(wired()), out).status
+    == occurrence.Expired(ending.Superseded(event))
+  assert stored(w, "order-1") == bundle
+}
+
 /// The event ends the delegate, whose return fails: the bundle would wait
 /// for an item that never comes back.
 pub fn a_return_that_fails_is_the_answer_and_nothing_ends_test() {
