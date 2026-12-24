@@ -38,7 +38,7 @@ import decisions_postgres/queue
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/duration.{type Duration}
@@ -269,25 +269,7 @@ fn backlog(
       |> pog.parameter(pog.int(wire.milliseconds(now())))
       |> pog.returning(decode.at([0], decode.int))
       |> rows(db)
-      |> result.map(fn(found) {
-        // Claimed, then read: a trigger another worker moved between the
-        // first read and the claim is released and skipped, and what is
-        // handed out is the row as it is under the claim.
-        list.find_map(found, fn(id) {
-          case claim(claims, id) {
-            False -> Error(Nil)
-            True ->
-              case waiting_trigger(db, id, now()) {
-                Ok([received]) -> Ok(received)
-                _ -> {
-                  unclaim(claims, id)
-                  Error(Nil)
-                }
-              }
-          }
-        })
-        |> option.from_result
-      })
+      |> result.try(claim_first(db, claims, now, _))
     },
     release: fn(submitted: backlog.Submitted) { unclaim(claims, submitted.id) },
     // One statement, over the version the worker received: a write that
@@ -412,6 +394,37 @@ fn backoff(earlier: String) -> String {
   <> " * (1 << greatest(0, least("
   <> earlier
   <> ", 6)))"
+}
+
+/// The first of the triggers that no worker holds, claimed. Claimed, then read:
+/// a trigger another worker moved between the first read and the claim is
+/// released and skipped, and what is handed out is the row as it is under the
+/// claim.
+fn claim_first(
+  db: pog.Connection,
+  claims: Claims,
+  now: fn() -> Timestamp,
+  ids: List(Int),
+) -> Result(Option(Received(backlog.Submitted)), StoreError) {
+  case ids {
+    [] -> Ok(None)
+    [id, ..rest] ->
+      case claim(claims, id) {
+        False -> claim_first(db, claims, now, rest)
+        True ->
+          case waiting_trigger(db, id, now()) {
+            Ok([received, ..]) -> Ok(Some(received))
+            Ok([]) -> {
+              unclaim(claims, id)
+              claim_first(db, claims, now, rest)
+            }
+            Error(error) -> {
+              unclaim(claims, id)
+              Error(error)
+            }
+          }
+      }
+  }
 }
 
 fn waiting_trigger(
