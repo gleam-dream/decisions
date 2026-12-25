@@ -9,11 +9,13 @@ import decisions
 import decisions/ending
 import decisions/model
 import decisions/occurrence
+import decisions/page
 import decisions/store
 import decisions/testing
 import decisions/vocabulary.{Trigger}
 import decisions_postgres
 import decisions_postgres/internal/sql
+import decisions_postgres/queue
 import decisions_postgres/telemetry
 import decisions_postgres/trigger
 import gleam/dynamic/decode
@@ -685,22 +687,13 @@ fn poison(tx: decisions_postgres.Tx, key: String) -> Nil {
 /// Why a record was set aside, if it was, and how many of its wake-ups are
 /// still pending.
 fn record_aside(env: kit.Env, key: String) -> #(option.Option(String), Int) {
+  let assert Ok(asides) = queue.set_aside(env.pool, limit: page.size(10_000))
   let reason =
-    kit.scalar(
-      env.db,
-      "SELECT set_aside_reason FROM decisions_occurrences WHERE id = $1",
-      [pog.text(key)],
-      decode.optional(decode.string),
-    )
-  let pending =
-    kit.scalar(
-      env.db,
-      "SELECT count(*) FROM decisions_wakes
-       WHERE occurrence_id = $1 AND set_aside_at IS NULL",
-      [pog.text(key)],
-      decode.int,
-    )
-  #(reason, pending)
+    list.find(asides, fn(aside) { aside.occurrence == kit.key_of(key) })
+    |> result.map(fn(aside) { aside.reason })
+    |> option.from_result
+  let assert Ok(wakes) = kit.within(env, decisions_postgres.inspection().wakes)
+  #(reason, list.count(wakes, fn(wake) { wake.occurrence == key }))
 }
 
 /// A record that no longer decodes discards its trigger's job at once,
