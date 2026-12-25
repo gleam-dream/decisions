@@ -25,8 +25,9 @@ pub fn balance() -> tool.Definition(String, String) {
     "balance",
     "The balance of an account.",
     {
+      use <- codec.record
       use account <- codec.field("account", codec.string(), get: fn(a) { a })
-      codec.success(account)
+      codec.build(fn(row) { account(row) })
     },
     codec.string(),
   )

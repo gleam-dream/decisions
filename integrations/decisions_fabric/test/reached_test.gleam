@@ -29,7 +29,7 @@ fn balance_succeeded(snapshot: run.Snapshot(String)) -> Bool {
   case snapshot.actions {
     [first, ..] ->
       case first.call.name, first.state {
-        "balance", run.Succeeded(_) -> True
+        "balance", run.Succeeded(..) -> True
         _, _ -> False
       }
     [] -> False
