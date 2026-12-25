@@ -10,6 +10,7 @@ description = "What a Fabric agent run read, as decisions reads: one content per
 repository = { type = "github", user = "gleam-dream", repo = "decisions" }
 
 [dependencies]
+# TODO(release): a version range again once the next core is on Hex.
 decisions = { path = "../.." }
 # TODO(release): a version range again once the Fabric after 0.12 is on Hex.
 fabric = { git = "https://github.com/gleam-dream/fabric.git", ref = "7864c8cb3958f5301d0864ad101b69f14a963a36" }

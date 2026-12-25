@@ -28,6 +28,8 @@ Each integration requires the published core by its Hex range
 (`decisions = ">= 0.8.0 and < 0.9.0"`), and its tests run against that release. When a change to an integration needs an unreleased core, the
 integration depends on the working-tree core (`decisions = { path = "../.." }`)
 until the core is published, and its release commit puts the Hex range back.
+A `TODO(release)` comment in a `gleam.toml` marks each line that must be a
+version range again before the release.
 The core never depends on an integration. `decisions_fabric` also requires
 `fabric` by its Hex range, and Fabric does not depend on `decisions`. The design
 layer under `docs/design/` owns the contracts and the vocabulary, `docs/adr/`
