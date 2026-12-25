@@ -53,8 +53,8 @@ before, and nothing is recorded.
 
 `ToolRefused` and `PolicyDenies` move from `Refusal` to `VerdictRefusal`, the
 type of `VerdictRefused`'s refusal, and `ToolRefused` loses its `rollback`.
-`record_refusal`, `Rollback`, and `decide`, `decide_with`, `Undecided` and
-`describe` of `decisions_postgres` are removed. `preview` answers
+`record_refusal`, `Rollback`, and `decide`, `decide_with` and `describe` of
+`decisions_postgres` are removed. `preview` answers
 `Ok(WouldBeDenied(reason))` where it answered `Error(PolicyDenies(reason))`.
 `decisions.describe` takes a `Refusal`, so it no longer gives the text of these
 two. `ToolRefused` holds its text; for `PolicyDenies`, write one from the
@@ -342,9 +342,18 @@ sets the job aside. No value is refused.
   store that could never release passed, and a sound store failed by chance.
 
 - `decisions_postgres.transaction` answers with a `decisions.Refusal`, and
-  `transaction_with` with the body's own error type. `Failure`, `BodyFailure`,
-  `Failed`, `desk` and `refusing` are gone, so a store that failed is written
-  one way, `StoreFailed`, and `decisions.disposition` answers for every error.
+  `transaction_with` with the body's own error type. `Failure` (with
+  `RefusedUnrecorded`), `BodyFailure`, `Failed` (with `LibraryFailed` and
+  `OwnFailed`), `desk` and `refusing` are gone, so a store that failed is
+  written one way, `StoreFailed`, and `decisions.disposition` answers for every
+  error.
+
+  After `transaction_with`, match on your own error type. In the example below,
+  `OwnFailed(NotSaved(..))` becomes `NotSaved(..)`, and
+  `LibraryFailed(Refused(refusal))` becomes `Desk(refusal)`.
+  `RefusedUnrecorded` has no successor: `decide` records a refused verdict in
+  the verdict's own transaction, so a refusal is no longer answered without
+  being recorded.
 
   ```gleam
   // Before
