@@ -57,7 +57,7 @@ pub fn a_verdict_without_the_sets_held_does_not_decode_test() {
 /// A form that holds one of its own kind, without that member. `decode.field`
 /// runs the decoder of a missing field on the object around it, which here
 /// would start the same decoder again, without end.
-pub fn a_nested_form_without_its_inner_one_is_refused_test() {
+pub fn a_nested_form_without_its_inner_one_is_refused_test() -> Nil {
   let missing = fn(name) {
     [decode.DecodeError(expected: "Field", found: "Nothing", path: [name])]
   }
@@ -76,7 +76,7 @@ pub fn a_nested_form_without_its_inner_one_is_refused_test() {
     == Error(json.UnableToDecode(missing("of")))
 }
 
-pub fn a_nested_form_with_a_wrong_inner_one_names_its_place_test() {
+pub fn a_nested_form_with_a_wrong_inner_one_names_its_place_test() -> Nil {
   assert json.parse(
       "{\"t\":\"not\",\"of\":{\"t\":\"not\",\"of\":{\"t\":\"known\"}}}",
       policy.condition_decoder(),
