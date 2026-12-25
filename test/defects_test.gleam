@@ -527,8 +527,9 @@ pub fn a_failed_attempt_is_on_the_record_test() {
 pub fn an_unreadable_entry_says_why_test() {
   let output =
     wire.codec({
+      use <- blueprint.record
       use x <- blueprint.field("x", blueprint.int(), get: fn(x) { x })
-      blueprint.success(x)
+      blueprint.build(fn(row) { x(row) })
     })
   let plain =
     wire.plain(json.int, {

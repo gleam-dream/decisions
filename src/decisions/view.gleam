@@ -249,6 +249,7 @@ pub fn to_json(view: View(o), output: Codec(o)) -> Result(Json, String) {
 /// it comes back as `ReadFailed` with the reason's text, whatever failure
 /// it was.
 pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
+  use <- blueprint.record
   use _format <- blueprint.field(
     "format",
     blueprint.try_map(
@@ -308,6 +309,7 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
   use opened <- blueprint.field(
     "opened",
     blueprint.list({
+      use <- blueprint.record
       use read <- blueprint.field(
         "read",
         blueprint.string(),
@@ -318,13 +320,14 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
         item_codec(),
         get: fn(pair: #(String, Item)) { pair.1 },
       )
-      blueprint.success(#(read, item))
+      blueprint.build(fn(row) { #(read(row), item(row)) })
     }),
     get: fn(v: View(o)) { v.opened },
   )
   use notes <- blueprint.field(
     "notes",
     blueprint.list({
+      use <- blueprint.record
       use by <- blueprint.field(
         "by",
         blueprint.string(),
@@ -335,7 +338,7 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
         blueprint.string(),
         get: fn(pair: #(String, String)) { pair.1 },
       )
-      blueprint.success(#(by, note))
+      blueprint.build(fn(row) { #(by(row), note(row)) })
     }),
     get: fn(v: View(o)) { v.notes },
   )
@@ -357,6 +360,7 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
   use items <- blueprint.field(
     "items",
     blueprint.list({
+      use <- blueprint.record
       use item <- blueprint.field(
         "item",
         blueprint.string(),
@@ -382,7 +386,15 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
         blueprint.nullable(blueprint.string()),
         get: fn(m: ItemMark) { m.point },
       )
-      blueprint.success(ItemMark(item:, state:, by:, reason:, point:))
+      blueprint.build(fn(row) {
+        ItemMark(
+          item: item(row),
+          state: state(row),
+          by: by(row),
+          reason: reason(row),
+          point: point(row),
+        )
+      })
     }),
     get: fn(v: View(o)) { v.items },
   )
@@ -391,23 +403,25 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
     blueprint.value(),
     get: fn(_: View(o)) { option.unwrap(output_schema(output), value.Null) },
   )
-  blueprint.success(View(
-    occurrence:,
-    seen:,
-    point:,
-    subject:,
-    status:,
-    waiting_for:,
-    approvals:,
-    pushed:,
-    pulled:,
-    opened:,
-    notes:,
-    recommendation:,
-    standing:,
-    allowed:,
-    items:,
-  ))
+  blueprint.build(fn(row) {
+    View(
+      occurrence: occurrence(row),
+      seen: seen(row),
+      point: point(row),
+      subject: subject(row),
+      status: status(row),
+      waiting_for: waiting_for(row),
+      approvals: approvals(row),
+      pushed: pushed(row),
+      pulled: pulled(row),
+      opened: opened(row),
+      notes: notes(row),
+      recommendation: recommendation(row),
+      standing: standing(row),
+      allowed: allowed(row),
+      items: items(row),
+    )
+  })
 }
 
 /// The output's schema as a json_blueprint value, rendered when a document
@@ -420,6 +434,7 @@ fn output_schema(output: Codec(o)) -> Option(value.Value) {
 }
 
 fn ref_codec() -> blueprint.Codec(Ref) {
+  use <- blueprint.record
   use kind <- blueprint.field("kind", blueprint.string(), get: fn(r: Ref) {
     r.kind
   })
@@ -429,17 +444,20 @@ fn ref_codec() -> blueprint.Codec(Ref) {
     blueprint.string(),
     get: fn(r: Ref) { r.revision },
   )
-  blueprint.success(Ref(kind:, id:, revision:))
+  blueprint.build(fn(row) {
+    Ref(kind: kind(row), id: id(row), revision: revision(row))
+  })
 }
 
 fn subject_codec() -> blueprint.Codec(Subject) {
+  use <- blueprint.record
   use kind <- blueprint.field("kind", blueprint.string(), get: fn(s: Subject) {
     s.kind
   })
   use id <- blueprint.field("id", blueprint.string(), get: fn(s: Subject) {
     s.id
   })
-  blueprint.success(Subject(kind:, id:))
+  blueprint.build(fn(row) { Subject(kind: kind(row), id: id(row)) })
 }
 
 fn alternatives(
@@ -464,6 +482,7 @@ fn alternatives(
 }
 
 fn approvals_codec() -> blueprint.Codec(Approvals) {
+  use <- blueprint.record
   use by <- blueprint.field(
     "by",
     blueprint.list(blueprint.string()),
@@ -472,6 +491,7 @@ fn approvals_codec() -> blueprint.Codec(Approvals) {
   use alternatives <- blueprint.field(
     "alternatives",
     blueprint.list({
+      use <- blueprint.record
       use sets <- blueprint.field(
         "sets",
         blueprint.list(blueprint.string()),
@@ -487,14 +507,19 @@ fn approvals_codec() -> blueprint.Codec(Approvals) {
         blueprint.int(),
         get: fn(a: Alternative) { a.need },
       )
-      blueprint.success(Alternative(sets:, have:, need:))
+      blueprint.build(fn(row) {
+        Alternative(sets: sets(row), have: have(row), need: need(row))
+      })
     }),
     get: fn(a: Approvals) { a.alternatives },
   )
-  blueprint.success(Approvals(by:, alternatives:))
+  blueprint.build(fn(row) {
+    Approvals(by: by(row), alternatives: alternatives(row))
+  })
 }
 
 fn item_codec() -> blueprint.Codec(Item) {
+  use <- blueprint.record
   use ref <- blueprint.field("ref", ref_codec(), get: fn(i: Item) { i.ref })
   use content <- blueprint.field(
     "content",
@@ -516,26 +541,30 @@ fn item_codec() -> blueprint.Codec(Item) {
     blueprint.nullable(ref_codec()),
     get: fn(i: Item) { i.now },
   )
-  blueprint.success(Item(
-    ref:,
-    content: case content {
-      Some(body) -> Ok(body)
-      None ->
-        Error(
-          model.failure(model.ReadFailed(
-            read: ref.kind,
-            argument: ref.id,
-            reason: option.unwrap(unavailable, ""),
-          )),
-        )
-    },
-    now:,
-  ))
+  blueprint.build(fn(row) {
+    let ref = ref(row)
+    Item(
+      ref:,
+      content: case content(row) {
+        Some(body) -> Ok(body)
+        None ->
+          Error(
+            model.failure(model.ReadFailed(
+              read: ref.kind,
+              argument: ref.id,
+              reason: option.unwrap(unavailable(row), ""),
+            )),
+          )
+      },
+      now: now(row),
+    )
+  })
 }
 
 fn recommendation_codec(
   output: blueprint.Codec(o),
 ) -> blueprint.Codec(Recommendation(o)) {
+  use <- blueprint.record
   use item <- blueprint.field("output", output, get: fn(r: Recommendation(o)) {
     r.output
   })
@@ -567,13 +596,15 @@ fn recommendation_codec(
     ),
     get: fn(r: Recommendation(o)) { r.reads },
   )
-  blueprint.success(Recommendation(
-    output: item,
-    by:,
-    explanation:,
-    signals:,
-    reads:,
-  ))
+  blueprint.build(fn(row) {
+    Recommendation(
+      output: item(row),
+      by: by(row),
+      explanation: explanation(row),
+      signals: signals(row),
+      reads: reads(row),
+    )
+  })
 }
 
 fn verdicts_codec() -> blueprint.Codec(Verdicts) {

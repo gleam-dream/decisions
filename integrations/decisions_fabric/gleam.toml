@@ -11,9 +11,11 @@ repository = { type = "github", user = "gleam-dream", repo = "decisions" }
 
 [dependencies]
 decisions = { path = "../.." }
-fabric = ">= 0.11.0 and < 0.12.0"
+# TODO(release): a version range again once the Fabric after 0.12 is on Hex.
+fabric = { git = "https://github.com/gleam-dream/fabric.git", ref = "7864c8cb3958f5301d0864ad101b69f14a963a36" }
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
-json_blueprint = ">= 4.0.0 and < 5.0.0"
+# TODO(release): a version range again once json_blueprint's next major is on Hex.
+json_blueprint = { git = "https://github.com/gleam-dream/json_blueprint.git", ref = "035825bd3a617f63d156b054ac66aa4493f54126" }
 
 [dev-dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"

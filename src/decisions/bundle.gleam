@@ -124,13 +124,14 @@ pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
       placeholder: placeholder_item,
     )
   let entry = {
+    use <- blueprint.record
     use name <- blueprint.field("item", item, get: fn(pair: #(Item, o)) {
       pair.0
     })
     use given <- blueprint.field("command", command, get: fn(pair: #(Item, o)) {
       pair.1
     })
-    blueprint.success(#(name, given))
+    blueprint.build(fn(row) { #(name(row), given(row)) })
   }
   wire.codec(blueprint.try_map(
     blueprint.list(entry),

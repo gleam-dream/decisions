@@ -56,13 +56,14 @@ fn command_codec() -> wire.Codec(Command) {
       use invoice <- codec.variant(
         "issue_invoice",
         of: {
+          use <- codec.record
           use to <- codec.field(
             "to",
             codec.string(),
             get: fn(i: #(String, Number)) { i.0 },
           )
           use amount <- codec.field("amount", codec.number(), get: fn(i) { i.1 })
-          codec.success(#(to, amount))
+          codec.build(fn(row) { #(to(row), amount(row)) })
         },
         construct: fn(pair: #(String, Number)) { IssueInvoice(pair.0, pair.1) },
       )
