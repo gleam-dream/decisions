@@ -42,7 +42,7 @@ design owners.
 - `nix fmt`: formats the whole repo via treefmt (`gleam format`, `nixfmt`, `prettier`, `shfmt`). The compiler-negative fixtures under `fixtures/` are excluded because they are deliberately invalid.
 - `lefthook`: the pre-commit hook formats staged files, re-stages them, and runs the design-layer check.
 - `nix flake check`: fails iff the tree is not formatted.
-- Dependencies use Hex version requirements, and each package's `manifest.toml` is its lock. Until the next major of `json_blueprint` is on Hex, each package that names it pins one commit of its `main`; no release may keep a Git dependency. Update one with `gleam deps update <package>` in the package directory.
+- Dependencies use Hex version requirements, and each package's `manifest.toml` is its lock. Until the next major of `json_blueprint` is on Hex, each package that names it pins one commit of its `main`; no release may keep a Git dependency. Update a version requirement's lock with `gleam deps update <package>` in the package directory. That does not move a Git pin: first change its `ref` in the `gleam.toml` of every package that names it, then refresh each `manifest.toml`.
 
 ## Validation
 
