@@ -253,7 +253,7 @@ fn body_asked(action: run.ActionRecord) -> Bool {
   case action.child, action.state {
     Some(_), _ -> False
     None, run.Running
-    | None, run.Succeeded(_)
+    | None, run.Succeeded(..)
     | None, run.ToolFailed(_)
     | None, run.Uncertain(_)
     | None, run.Reconciled(_)
@@ -286,7 +286,8 @@ fn reached(
   action: run.ActionRecord,
 ) -> Result(String, Nil) {
   case action.id.turn < snapshot.turns_used, action.child, action.state {
-    True, None, run.Succeeded(content:) -> Ok(content)
+    // The media a tool returned beside its content are left out of the read.
+    True, None, run.Succeeded(content:, media: _) -> Ok(content)
     True, None, run.Reconciled(content:) ->
       case tool.answers(content) {
         True -> Ok(content)

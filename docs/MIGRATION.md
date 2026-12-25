@@ -1,5 +1,47 @@
 # Migrating to the next breaking release
 
+### Every package: json_blueprint moves to its next major version
+
+decisions is written for the major version of `json_blueprint` after 4, where
+a record codec opens with `use <- codec.record` and ends in `codec.build`, and
+`codec.success` is gone. No function or type of decisions changes. The stored
+entries, the card document and its schema stay the same, byte for byte, so no
+record needs a migration.
+
+Every application that gives a codec to `wire.codec` changes it, as the
+[json_blueprint guide](https://github.com/gleam-dream/json_blueprint/blob/main/docs/MIGRATION.md#from-4x-to-the-next-major-version)
+shows:
+
+```gleam
+// Before
+wire.codec({
+  use fee <- codec.field("fee", codec.string(), get: fn(r: Refund) { r.fee })
+  use cents <- codec.field("cents", codec.int(), get: fn(r: Refund) { r.cents })
+  codec.success(Refund(fee:, cents:))
+})
+
+// After
+wire.codec({
+  use <- codec.record
+  use fee <- codec.field("fee", codec.string(), get: fn(r: Refund) { r.fee })
+  use cents <- codec.field("cents", codec.int(), get: fn(r: Refund) { r.cents })
+  codec.build(fn(row) { Refund(fee: fee(row), cents: cents(row)) })
+})
+```
+
+### decisions_fabric: Fabric moves past 0.12
+
+`decisions_fabric` requires the Fabric release after 0.12, which moves to the
+same `json_blueprint`, where 0.7.0 required Fabric 0.11. Its own API does not
+change, and it names the same reads for the same run. Work through Fabric's
+[migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md)
+from 0.11: Fabric 0.12 writes run records as version 13, which a 0.11 node
+cannot read, so keep writing version 12 while one still reads the store.
+
+A tool bound with `tool.bind_with_media` (new in Fabric 0.12) returns media
+beside its content. The read of such a call holds the content only: the media
+are not kept as evidence, and a replay does not have them.
+
 ### decisions: `decide` records a refusal itself
 
 `decide` and `decide_bundle` answer `Ok(VerdictStands(occurrence))` when the
@@ -11,8 +53,8 @@ before, and nothing is recorded.
 
 `ToolRefused` and `PolicyDenies` move from `Refusal` to `VerdictRefusal`, the
 type of `VerdictRefused`'s refusal, and `ToolRefused` loses its `rollback`.
-`record_refusal`, `Rollback`, and `decide`, `decide_with`, `Undecided` and
-`describe` of `decisions_postgres` are removed. `preview` answers
+`record_refusal`, `Rollback`, and `decide`, `decide_with` and `describe` of
+`decisions_postgres` are removed. `preview` answers
 `Ok(WouldBeDenied(reason))` where it answered `Error(PolicyDenies(reason))`.
 `decisions.describe` takes a `Refusal`, so it no longer gives the text of these
 two. `ToolRefused` holds its text; for `PolicyDenies`, write one from the
@@ -361,9 +403,18 @@ Nothing changes in the wiring, and there is no migration. What to check:
   store that could never release passed, and a sound store failed by chance.
 
 - `decisions_postgres.transaction` answers with a `decisions.Refusal`, and
-  `transaction_with` with the body's own error type. `Failure`, `BodyFailure`,
-  `Failed`, `desk` and `refusing` are gone, so a store that failed is written
-  one way, `StoreFailed`, and `decisions.disposition` answers for every error.
+  `transaction_with` with the body's own error type. `Failure` (with
+  `RefusedUnrecorded`), `BodyFailure`, `Failed` (with `LibraryFailed` and
+  `OwnFailed`), `desk` and `refusing` are gone, so a store that failed is
+  written one way, `StoreFailed`, and `decisions.disposition` answers for every
+  error.
+
+  After `transaction_with`, match on your own error type. In the example below,
+  `OwnFailed(NotSaved(..))` becomes `NotSaved(..)`, and
+  `LibraryFailed(Refused(refusal))` becomes `Desk(refusal)`.
+  `RefusedUnrecorded` has no successor: `decide` records a refused verdict in
+  the verdict's own transaction, so a refusal is no longer answered without
+  being recorded.
 
   ```gleam
   // Before

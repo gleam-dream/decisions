@@ -342,7 +342,7 @@ fn resolver_of(
 ) -> Result(String, Nil) {
   list.find_map(snapshot.actions, fn(action) {
     case action.state {
-      run.Succeeded(content) ->
+      run.Succeeded(content:, ..) ->
         case model.digest(content) == read.revision {
           True -> Ok(content)
           False -> Error(Nil)

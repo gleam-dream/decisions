@@ -29,6 +29,7 @@ pub type Order {
 
 /// A nested output: a record holding a record and a list of records.
 fn order() -> blueprint.Codec(Order) {
+  use <- blueprint.record
   use fee <- blueprint.field("fee", blueprint.string(), get: fn(o: Order) {
     o.fee
   })
@@ -41,10 +42,18 @@ fn order() -> blueprint.Codec(Order) {
     blueprint.list(line()),
     get: fn(o: Order) { o.lines },
   )
-  blueprint.success(Order(fee:, cents:, party:, lines:))
+  blueprint.build(fn(row) {
+    Order(
+      fee: fee(row),
+      cents: cents(row),
+      party: party(row),
+      lines: lines(row),
+    )
+  })
 }
 
 fn party() -> blueprint.Codec(Party) {
+  use <- blueprint.record
   use name <- blueprint.field("name", blueprint.string(), get: fn(p: Party) {
     p.name
   })
@@ -56,10 +65,13 @@ fn party() -> blueprint.Codec(Party) {
     blueprint.list(blueprint.string()),
     get: fn(p: Party) { p.tags },
   )
-  blueprint.success(Party(name:, email:, tags:))
+  blueprint.build(fn(row) {
+    Party(name: name(row), email: email(row), tags: tags(row))
+  })
 }
 
 fn line() -> blueprint.Codec(Line) {
+  use <- blueprint.record
   use sku <- blueprint.field("sku", blueprint.string(), get: fn(l: Line) {
     l.sku
   })
@@ -71,7 +83,9 @@ fn line() -> blueprint.Codec(Line) {
     blueprint.nullable(blueprint.string()),
     get: fn(l: Line) { l.note },
   )
-  blueprint.success(Line(sku:, quantity:, note:))
+  blueprint.build(fn(row) {
+    Line(sku: sku(row), quantity: quantity(row), note: note(row))
+  })
 }
 
 /// A point's codec holds the json_blueprint codec it was built from and

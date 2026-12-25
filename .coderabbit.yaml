@@ -211,14 +211,14 @@ reviews:
         imports `json/blueprint/*`:
         - Flag a change to a union envelope (`tag`/`value`) or to stored
           entry JSON in a change that claims wire compatibility.
-        - Flag a callback passed to `field`, `optional_field`, `success` or a
+        - Flag a callback passed to `field`, `optional_field`, `build` or a
           getter that has an effect or is not synchronous and pure, and a
           placeholder value from schema discovery stored as data.
         - Flag a change that merges omission, null and a value; over
           `nullable`, `optional_field` yields `None`, `Some(None)` and
           `Some(Some(value))`.
-        - Flag a definition derived at run time and used without
-          `codec.check`.
+        - Flag an enum, bounds, `nullable` or format set made from loaded
+          data without its `try_` function, such as `codec.try_string_enum`.
         - Flag a union `match` that returns a value tagged by another union.
         - Flag untrusted text parsed without `value.default_limits()` or
           `value.with_max_bytes`, and `Float` or `codec.int()` used for an
@@ -226,8 +226,8 @@ reviews:
         - Flag a reader of `codec.view` that does not handle `OtherSchema`.
         - Flag a run-time enum built inside its field of a
           `use … <- codec.field` chain; it is rebuilt on every conversion.
-          Build it once before the chain and `codec.check` it where its labels
-          arrive.
+          Build it once before `use <- codec.record`, and check its labels
+          with `codec.try_string_enum` where they arrive.
         - Flag one value placed in several parts of a term sent between
           processes, such as a codec captured by several closures of a desk;
           each place is copied.

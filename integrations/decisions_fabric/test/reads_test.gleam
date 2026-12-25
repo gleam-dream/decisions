@@ -50,7 +50,7 @@ pub fn reads_are_kept_in_the_order_first_received_test() {
   let contents =
     list.filter_map(snapshot.actions, fn(action) {
       case action.state {
-        run.Succeeded(content) -> Ok(#(action.call.name, content))
+        run.Succeeded(content:, ..) -> Ok(#(action.call.name, content))
         _ -> Error(Nil)
       }
     })
@@ -251,7 +251,7 @@ pub fn a_reconciled_success_replays_to_the_same_content_test() {
       }),
     )
   let assert [action] = replayed.actions
-  assert action.state == run.Succeeded(content)
+  assert action.state == run.Succeeded(content, [])
 }
 
 pub fn a_reconciliation_then_a_fresh_result_contradicts_test() {
@@ -260,7 +260,7 @@ pub fn a_reconciliation_then_a_fresh_result_contradicts_test() {
   let #(snapshot, _, runs) = reconciled([Call([#("balance", acme)]), Finish])
   let assert Ok(Nil) = store.stop(runs)
   let assert [_, fresh] = snapshot.actions
-  let assert run.Succeeded(_) = fresh.state
+  let assert run.Succeeded(..) = fresh.state
   let assert Error(Failure(cause:, ..)) =
     support.reads(snapshot, [decisions_fabric.read(support.balance())])
   assert cause == Contradicted(read: "balance", argument: acme)
@@ -284,8 +284,8 @@ pub fn a_sub_agents_reads_are_its_own_test() {
   let snapshot = support.finished(teller)
   let assert [delegation, own] = snapshot.actions
   let assert Some(_) = delegation.child
-  let assert run.Succeeded(_) = delegation.state
-  let assert run.Succeeded(own_content) = own.state
+  let assert run.Succeeded(..) = delegation.state
+  let assert run.Succeeded(content: own_content, ..) = own.state
   // Listing the delegation's tool does not make it a read.
   let assert Ok(received) =
     support.reads(snapshot, [
@@ -433,7 +433,7 @@ pub fn a_sub_agents_handover_names_the_run_whose_reads_these_are_test() {
       run: run.id_to_string(snapshot.run),
       action: run.action_id_to_string(delegation.id),
     )
-  let assert run.Succeeded(own_content) = own.state
+  let assert run.Succeeded(content: own_content, ..) = own.state
   assert vocabulary.received(recommendation.reads)
     == [reference("balance", beta, own_content)]
 }

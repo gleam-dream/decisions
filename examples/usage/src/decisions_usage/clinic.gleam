@@ -28,11 +28,12 @@ pub fn refund_point() -> Point(Refund, Ordinary) {
   decisions.point(
     "billing.fee_refund",
     wire.codec({
+      use <- codec.record
       use fee <- codec.field("fee", codec.string(), get: fn(r: Refund) { r.fee })
       use cents <- codec.field("cents", codec.int(), get: fn(r: Refund) {
         r.cents
       })
-      codec.success(Refund(fee:, cents:))
+      codec.build(fn(row) { Refund(fee: fee(row), cents: cents(row)) })
     }),
   )
   |> decisions.allowing(ApproveRejectOrCorrect)

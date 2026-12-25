@@ -29,9 +29,10 @@
 ////
 //// pub fn refund() -> wire.Codec(Refund) {
 ////   wire.codec({
+////     use <- codec.record
 ////     use fee <- codec.field("fee", codec.string(), get: fn(r) { r.fee })
 ////     use cents <- codec.field("cents", codec.int(), get: fn(r) { r.cents })
-////     codec.success(Refund(fee:, cents:))
+////     codec.build(fn(row) { Refund(fee: fee(row), cents: cents(row)) })
 ////   })
 //// }
 //// ```

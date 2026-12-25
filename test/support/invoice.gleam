@@ -26,6 +26,7 @@ pub type Invoice {
 
 pub fn codec() -> Codec(Invoice) {
   wire.codec({
+    use <- codec.record
     use taker <- codec.field("taker", codec.string(), get: fn(i: Invoice) {
       i.taker
     })
@@ -37,7 +38,13 @@ pub fn codec() -> Codec(Invoice) {
       codec.string(),
       get: fn(i: Invoice) { i.service_code },
     )
-    codec.success(Invoice(taker:, cents:, service_code:))
+    codec.build(fn(row) {
+      Invoice(
+        taker: taker(row),
+        cents: cents(row),
+        service_code: service_code(row),
+      )
+    })
   })
 }
 

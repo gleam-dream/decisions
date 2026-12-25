@@ -25,11 +25,12 @@ pub fn amount() -> Key(Float) {
 
 pub fn codec() -> Codec(Payout) {
   wire.codec({
+    use <- codec.record
     use to <- codec.field("to", codec.string(), get: fn(p: Payout) { p.to })
     use cents <- codec.field("cents", codec.int(), get: fn(p: Payout) {
       p.cents
     })
-    codec.success(Payout(to:, cents:))
+    codec.build(fn(row) { Payout(to: to(row), cents: cents(row)) })
   })
 }
 

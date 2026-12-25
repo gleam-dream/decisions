@@ -68,8 +68,9 @@ pub fn next(source: Source) -> Int {
 
 /// An object with the one required property `name`, decoded as its value.
 pub fn one_field(name: String, inner: Codec(a)) -> Codec(a) {
+  use <- codec.record
   use value <- codec.field(name, inner, get: fn(value) { value })
-  codec.success(value)
+  codec.build(fn(row) { value(row) })
 }
 
 /// The balance of an account.
@@ -222,7 +223,7 @@ pub fn script(steps: List(Step)) -> model.Model {
 pub fn answer(messages: List(Message)) -> String {
   list.filter_map(messages, fn(message) {
     case message {
-      ToolResultMessage(_, content) -> Ok(content)
+      ToolResultMessage(content:, ..) -> Ok(content)
       _ -> Error(Nil)
     }
   })

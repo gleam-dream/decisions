@@ -36,6 +36,7 @@ fn point() -> Point(Promotion, Ordinary) {
   decisions.point(
     "release.promote",
     wire.codec({
+      use <- codec.record
       use build <- codec.field("build", codec.int(), get: fn(p: Promotion) {
         p.build
       })
@@ -44,7 +45,9 @@ fn point() -> Point(Promotion, Ordinary) {
         codec.string(),
         get: fn(p: Promotion) { p.environment },
       )
-      codec.success(Promotion(build:, environment:))
+      codec.build(fn(row) {
+        Promotion(build: build(row), environment: environment(row))
+      })
     }),
   )
   |> decisions.fact(environment(), fn(promotion: Promotion) {
