@@ -6,7 +6,8 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers and their settlement
 
 ## Decision
 
-- The wake-up, settlement and trigger workers of `decisions_postgres` declare an ending (Grind's `worker.with_ending`). Grind runs it in the transaction that ends a job without success. It sets the wake-up or the notice aside, or abandons the trigger's key; both commit or neither does. It is the only place that writes for a failed job: handlers and settlements only answer.
+- The wake-up, settlement and trigger workers of `decisions_postgres` declare an ending (Grind's `worker.with_ending`). Grind runs it in the transaction that ends a job without success. It sets the wake-up or the notice aside, or abandons the trigger's key; both commit or neither does. It is the only place that writes for a failed job: its handler and its settlement only answer.
+- The trigger worker's settlement asks `decisions.attempt` whether the key is open, the rule every delivery uses. A key whose `recommend_by` passed is not open. `attempt` records the lapse when the wake-up has not come yet, in the transaction that ends the job succeeded, so the job's result does not depend on which comes first. When `recommend_by` passes after the settlement failed the job and before its ending commits, the ending records the lapse instead of the abandon, and the job ends failed: the settlement's answer is stored first and is not asked again.
 - Grind stores the answer before it runs the ending. A write the store refuses is tried again alone, without the handler and without asking the settlement again.
 - `with_snooze_limit` and the counted attempts are Grind's own limits. The workers no longer guess that an attempt is the last.
 - A wake-up is set aside with its occurrence when the job was discarded although its point has a waker and its id is a key: only a record that cannot be acted on leads there. When the wake-up is no longer pending, another delivery has acted on the record since, and it is left alone.
@@ -21,7 +22,7 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers and their settlement
 ## What changes for consumers
 
 - A job out of attempts or snoozes ends failed, not discarded.
-- A write the store refuses no longer ends the job. Grind tries it again after one lease and then twice as long each time, up to an hour, and the handler does not run for it. The job is `Executing` until the write succeeds or an operator ends the job.
+- A write the store refuses no longer ends the job. Grind tries it again after one lease of the queue, then twice as long each time, up to the larger of one hour and one lease, and the handler does not run for it. The job is `Executing` until the write succeeds or an operator ends the job.
 - `telemetry.set_aside` comes a little later, from a job of its own, and may repeat, or in rare cases be lost.
 - A row set aside after repeated lease expiries is reported.
 - `WakeJob` and `NoticeJob` each have a second variant, and a trigger's jobs have a type of their own, `TriggerJob`.
@@ -36,6 +37,7 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers and their settlement
 - **The reason in the report's input** was rejected: a reason can fill a payload by itself. Grind would then refuse the report every time, and the ending with it.
 - **A typed discard, so that the wake-up worker's ending need not infer that the record was at fault,** was left out: it changes the error codec of a released worker, and jobs queued under the old one would wait.
 - **A new worker version,** so that no old node ends a job without its ending, was rejected: a node takes only jobs of the versions it registers, so every application would have to register the old version beside the new one until its jobs were gone. The gap it closes is one that `sweep` and `recommend_by` already repair.
+- **A settlement that compares the deadline itself and writes nothing** was rejected: it needs the store's clock, which a desk does not give out, and it would be a second rule for when a key has lapsed.
 - The trigger worker carries its desk a third time, for the ending; the copy-size test bounds it.
 
 ## Verification

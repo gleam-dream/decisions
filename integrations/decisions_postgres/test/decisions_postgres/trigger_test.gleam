@@ -887,6 +887,38 @@ pub fn the_settlement_of_an_ended_key_confirms_success_test() {
   kit.check(env, [desk])
 }
 
+/// The same for a key whose `recommend_by` passed while its wake-up has not
+/// come: the key has lapsed, so there is nothing to give up either. The
+/// worker's store reads its clock two hours ahead.
+pub fn the_settlement_of_a_lapsed_key_confirms_success_test() {
+  let #(name, store) = kit.store()
+  let spec = kit.Spec(..kit.spec("trigger_lease_lapsed"), policy: kit.proceed())
+  let desk = kit.desk(store, spec)
+  let later =
+    decisions_postgres.with_clock_offset(store, duration.hours(2))
+    |> kit.desk(spec)
+  let triggers = trigger.new(grind.named(name))
+  use env <- kit.run_configured(
+    name,
+    store,
+    kit.options(),
+    working(triggers, later, fn(_) { recommending(spec.name) }),
+  )
+  let assert Ok(decisions.Open(_)) =
+    submit(env, triggers, desk, "k-14", tries: 20)
+  let assert [job] = job_ids(env, trigger.worker_id(desk))
+  assert expiries_until_uncertain(env, job, 0) == 11
+  let assert decisions.NotBegun(occurrence.Pending(ended: None, ..)) =
+    standing(env, desk, "k-14")
+  kit.settle_due(env)
+  assert job_state(env, job) == "succeeded"
+  let assert decisions.NotBegun(occurrence.Pending(
+    ended: Some(ending.DeadlinePassed),
+    ..,
+  )) = standing(env, desk, "k-14")
+  kit.check(env, [later])
+}
+
 fn job_ids(env: kit.Env, worker_id: String) -> List(Int) {
   let assert Ok(returned) =
     pog.query(

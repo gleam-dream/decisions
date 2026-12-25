@@ -433,8 +433,9 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 ///   deliveries came before. The job ends discarded for `SetAside` and
 ///   failed otherwise.
 /// - When the store refuses the abandon, neither happens. Grind keeps the
-///   job's answer and tries the abandon again, after one lease and then twice
-///   as long each time, up to an hour. The try does not run again for it.
+///   job's answer and tries the abandon again after one lease of the queue,
+///   then twice as long each time, up to the larger of one hour and one lease.
+///   The try does not run again for it.
 ///   Meanwhile the job is `Executing`, and
 ///   `[grind, diagnostic, ending_failed]` reports each try.
 /// - A job that a person ends leaves its key open, to lapse at its
@@ -446,7 +447,10 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 /// the try again. When those replays are used up, Grind holds the job
 /// uncertain and asks its settlement. A key still open fails the job, which
 /// abandons it as above, also when a cancellation was requested meanwhile. A
-/// key no longer open ends the job succeeded and is left as it is.
+/// key no longer open, its `recommend_by` passed included, ends the job
+/// succeeded. When `recommend_by` passes after the settlement failed the job
+/// and before the abandon commits, the key ends as lapsed and the job still
+/// ends failed.
 ///
 /// An ending of your own (`worker.with_ending`) runs after this package's, in
 /// the same transaction. A settlement of your own
@@ -711,9 +715,9 @@ fn set_aside(
   }
 }
 
-/// Grind's settlement of a job its lease expiries used up. It only decides: a
-/// job whose key is still open fails, and its ending gives the key up. An
-/// error asks Grind to try later.
+/// Grind's settlement of a job its lease expiries used up. It gives nothing
+/// up: a job whose key is still open fails, and its ending abandons the key.
+/// An error asks Grind to try later.
 fn settle(
   desk: Desk(o, k, Tx),
   tx: Tx,
@@ -736,18 +740,15 @@ fn settle(
   }
 }
 
-/// Whether the key still waits for a recommendation. A record
-/// that does not decode counts as open: something must still take it out of
-/// its queues.
+/// Whether the key still waits for a recommendation. A record that does not
+/// decode counts as open: something must still take it out of its queues. A
+/// key whose `recommend_by` passed is not open: `attempt` records the lapse if
+/// its wake-up has not, so the job ends the same whichever comes first.
 fn is_open(desk: Desk(o, k, Tx), tx: Tx, key: Key) -> Result(Bool, Refusal) {
-  case decisions.read_record(desk, tx, key:) {
-    Ok(decisions.NotBegun(pending)) -> Ok(pending.ended == None)
-    Ok(decisions.Begun(_)) -> Ok(False)
-    Error(refusal) ->
-      case decisions.disposition(refusal) {
-        decisions.Drop -> Ok(False)
-        decisions.SetAside -> Ok(True)
-        decisions.Redeliver | decisions.Backoff -> Error(refusal)
-      }
+  case decisions.attempt(desk, tx, key:) {
+    Ok(decisions.Open(_)) | Error(decisions.Unreadable(_)) -> Ok(True)
+    Error(decisions.StoreFailed(_) as refusal) -> Error(refusal)
+    // Recommended or ended, or no record that is this job's.
+    Ok(_) | Error(_) -> Ok(False)
   }
 }
