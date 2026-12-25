@@ -322,6 +322,59 @@ pub fn a_record_whose_set_aside_is_refused_once_still_leaves_its_queue_test() {
   assert page == []
 }
 
+/// A node without a desk for the point sets the wake-up aside, and its
+/// record is sound. The second try may run on a node that has the desk: it
+/// too leaves the record alone.
+pub fn an_unserved_wake_up_ended_by_a_node_with_the_desk_spares_the_record_test() {
+  let #(name, store) = kit.store()
+  let spec =
+    kit.Spec(
+      ..kit.spec("served_elsewhere"),
+      policy: kit.proceed(),
+      hold: Some(duration.milliseconds(200)),
+    )
+  let desk = kit.desk(store, spec)
+  let #(aside, watch) = kit.watch_aside(spec.name)
+  let without = kit.start(name, store, kit.delivering(), [], [], None)
+  let sequence = refuse_once(without, "decisions_wakes", spec.name)
+  let assert Ok(held) =
+    kit.tx(without, kit.recommend(desk, _, kit.proposal(spec.name, kit.ana)))
+  let assert True =
+    kit.eventually(5000, fn() {
+      kit.scalar(
+        without.db,
+        "SELECT is_called FROM " <> sequence,
+        [],
+        decode.bool,
+      )
+    })
+  kit.stop(without)
+
+  let #(name, store) = kit.store()
+  let desk = kit.desk(store, spec)
+  let with =
+    kit.start(
+      name,
+      store,
+      kit.delivering(),
+      [decisions.waker(desk)],
+      [],
+      Some(without.schema),
+    )
+  let reported = told(with, aside, 1)
+  let set_aside =
+    kit.scalar(
+      with.db,
+      "SELECT set_aside_reason FROM decisions_occurrences WHERE id = $1",
+      [pog.text(decisions.key_to_string(held.id))],
+      decode.optional(decode.string),
+    )
+  let _ = sinal.detach(watch)
+  kit.stop(with)
+  assert reported == [telemetry.WakeUp]
+  assert set_aside == None
+}
+
 /// The ending is tried again with the answer of a delivery that is over. A
 /// node that could not read the record found it unusable; before the second
 /// try, one that can read it delivers the wake-up. The record it released

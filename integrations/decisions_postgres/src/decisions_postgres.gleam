@@ -1152,12 +1152,7 @@ pub fn wake_worker(
   wake_definition(store, fn(context, input) {
     deliver_wake(store, wakers, context, input)
   })
-  |> worker.with_ending({
-    // Grind copies a worker with every job it runs, so the ending keeps the
-    // points served and not their wakers.
-    let served = list.map(wakers, fn(waker) { #(waker.0, Nil) })
-    fn(tx, job) { end_wake(store, served, tx, job) }
-  })
+  |> worker.with_ending(fn(tx, job) { end_wake(store, tx, job) })
 }
 
 /// The worker's definition: its id, version, codecs, queue and policies,
@@ -1293,10 +1288,11 @@ fn deliver_wake(
 }
 
 /// The wake-up worker's ending (`worker.with_ending`): set the wake-up's row
-/// aside, and its record with it when that is what could not be acted on.
+/// aside, and its record with it when that is what could not be acted on. It
+/// tells the two apart by the job alone, because another node, with other
+/// desks, may run it.
 fn end_wake(
   store: Store,
-  served: List(#(String, Nil)),
   tx: pog.Connection,
   job: Ended(WakeJob, String),
 ) -> Result(Nil, String) {
@@ -1306,7 +1302,8 @@ fn end_wake(
     WakeJob(wake:, point:, occurrence:, at_ms:) -> {
       let row = WakeRow(wake:, point:, occurrence:, at_ms:)
       let record = case ended.cause(job) {
-        ended.Discarded(_) -> result.is_ok(wake_target(served, row))
+        ended.Discarded(answer) ->
+          answer != unserved(point) && result.is_ok(key.from_store(occurrence))
         _ -> False
       }
       use kinds <- result.map(aside_wake(tx, row, reason, record:))
@@ -1393,6 +1390,11 @@ type WakeResult {
   WakeFailed(reason: String)
 }
 
+/// The answer to a wake-up whose point no desk of this node serves.
+fn unserved(point: String) -> String {
+  "no desk serves the point " <> point
+}
+
 /// The waker and the occurrence a wake-up is for, or why there is none. A
 /// wake-up set aside although it has both is one whose record could not be
 /// acted on, so the record is set aside with it (ADR 0070).
@@ -1402,7 +1404,7 @@ fn wake_target(
 ) -> Result(#(waker, Key), String) {
   use waker <- result.try(
     list.key_find(wakers, input.point)
-    |> result.replace_error("no desk serves the point " <> input.point),
+    |> result.replace_error(unserved(input.point)),
   )
   // A corrupt row's id is not a key.
   key.from_store(input.occurrence)
