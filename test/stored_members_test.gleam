@@ -3,9 +3,12 @@
 
 import decisions/entry
 import decisions/model
+import decisions/policy
 import decisions/store
 import decisions/vocabulary.{Approve, Subject, Trigger}
 import decisions/wire
+import gleam/dynamic/decode
+import gleam/json
 import gleam/option.{None}
 import gleam/string
 import support/world
@@ -49,4 +52,40 @@ pub fn a_verdict_without_the_sets_held_does_not_decode_test() {
     )
     |> read_without(member: "holds", written: "[\"finance\"]")
   assert string.contains(reason, "holds")
+}
+
+/// A form that holds one of its own kind, without that member. `decode.field`
+/// runs the decoder of a missing field on the object around it, which here
+/// would start the same decoder again, without end.
+pub fn a_nested_form_without_its_inner_one_is_refused_test() -> Nil {
+  let missing = fn(name) {
+    [decode.DecodeError(expected: "Field", found: "Nothing", path: [name])]
+  }
+
+  assert json.parse(
+      "{\"t\":\"cascaded\",\"abstained\":[{\"reads\":[],\"reason\":\"no rule\"}]}",
+      wire.explanation_decoder(),
+    )
+    == Error(json.UnableToDecode(missing("answer")))
+  assert json.parse("{\"t\":\"not\"}", policy.condition_decoder())
+    == Error(json.UnableToDecode(missing("of")))
+  assert json.parse(
+      "{\"t\":\"several\",\"count\":2}",
+      policy.eligible_decoder(),
+    )
+    == Error(json.UnableToDecode(missing("of")))
+}
+
+pub fn a_nested_form_with_a_wrong_inner_one_names_its_place_test() -> Nil {
+  assert json.parse(
+      "{\"t\":\"not\",\"of\":{\"t\":\"not\",\"of\":{\"t\":\"known\"}}}",
+      policy.condition_decoder(),
+    )
+    == Error(
+      json.UnableToDecode([
+        decode.DecodeError(expected: "Field", found: "Nothing", path: [
+          "of", "of", "fact",
+        ]),
+      ]),
+    )
 }
