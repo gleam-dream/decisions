@@ -747,8 +747,18 @@ fn settle(
 fn is_open(desk: Desk(o, k, Tx), tx: Tx, key: Key) -> Result(Bool, Refusal) {
   case decisions.attempt(desk, tx, key:) {
     Ok(decisions.Open(_)) | Error(decisions.Unreadable(_)) -> Ok(True)
-    Error(decisions.StoreFailed(_) as refusal) -> Error(refusal)
-    // Recommended or ended, or no record that is this job's.
-    Ok(_) | Error(_) -> Ok(False)
+    // Recommended or ended.
+    Ok(_) -> Ok(False)
+    // No record, or one that is not this job's.
+    Error(decisions.NotExpected)
+    | Error(decisions.KeyTaken(_))
+    | Error(decisions.ReservedParent(_)) -> Ok(False)
+    // As in the ending, a refusal not known to leave nothing open is an error.
+    Error(refusal) ->
+      case decisions.disposition(refusal) {
+        decisions.Drop -> Ok(False)
+        decisions.Redeliver | decisions.Backoff | decisions.SetAside ->
+          Error(refusal)
+      }
   }
 }
