@@ -24,6 +24,14 @@ and runtime contexts of the [design layer](https://github.com/gleam-dream/decisi
 `decisions_postgres` is released by Git tag of this repository, not on Hex.
 The `pog` and `pgo` ranges must equal Grind's.
 
+This page describes the release after 0.9.1, which is not published yet. The
+lines below install 0.9.1. The
+[migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md)
+lists what the next release changes. Among other things, 0.9.1 does not have
+`with_ending` or `trigger.with_name`, and it sets a row aside in a transaction
+before the one that ends the job. The next release needs the Grind after 0.4,
+and so PostgreSQL 17 or later.
+
 ```toml
 [dependencies]
 decisions = ">= 0.8.0 and < 0.9.0"
@@ -180,12 +188,24 @@ failure):
   aside at once.
 - `Drop` finishes the job.
 
-Setting aside emits `telemetry.set_aside`; no job is dropped silently. An
+However the job fails, its row is set aside in the transaction that ends it, so
+neither happens without the other. When the store refuses the write, Grind keeps
+the job's answer and tries the write again after one lease of the queue, then
+twice as long each time, up to the larger of one hour and one lease. The waker
+or the follower does not run again for it. Meanwhile the job is `Executing`, and `[grind, diagnostic, ending_failed]`
+reports each try. The job ends discarded when it is set aside at once, and
+failed after its last attempt, at its snooze limit or by its settlement, below.
+`telemetry.set_aside` follows from a job of the same worker, once the
+transaction has committed: it comes a little later, and may repeat if that job
+is replayed. A job that a person ends leaves its row pending, for `sweep`: one
+cancelled in Grind, waiting or running, or ended through `grind/admin`. So
+does a job whose input no longer decodes. An
 early wake-up is snoozed by the time left on the store's clock. `sweep(store,
 db)` gives a job to every pending wake-up and undelivered notice of a followed
 point that has none (run it at start). `deliver_due` and `deliver_notices`
 deliver what is due now through the same code paths, for tests with a clock
-offset and for an operator; both are safe beside the workers.
+offset and for an operator; both are safe beside the workers, and both answer
+a write the store refuses when it would have set a row aside.
 
 ### Abandoned deliveries
 
@@ -194,7 +214,7 @@ up to 10 times. After that Grind holds the job uncertain and runs the
 settlement each worker declares with `worker.with_settlement`. That is Grind's
 word for deciding what becomes of an abandoned job; it is unrelated to a
 decision's settlement and the settlement notice the `settlement_worker`
-delivers. The declared settlement reads the job's row in Grind's transaction:
+delivers. The declared settlement reads the job's row and decides:
 
 - Row no longer pending: the job ends succeeded, "nothing pending".
 - Row pending, a cancellation of the job requested: the job ends failed and
@@ -203,11 +223,8 @@ delivers. The declared settlement reads the job's row in Grind's transaction:
   `set_aside`), not by cancelling its Grind job.
 - Row pending: the delivery is replayed, at most `authorized_replay_limit` (3)
   times per job. Delivery is idempotent, so this is safe.
-- Past that bound: the row is set aside with the reason, in the same
-  transaction, and the job ends failed with it. This one setting aside emits
-  no `telemetry.set_aside`: the settlement may run more than once and keeps to
-  database work. Grind reports the committed settlement as
-  `[grind, job, resolved]` and keeps the reason on the job.
+- Past that bound: the job ends failed, and its row is set aside with the reason
+  and reported, as for any job that fails.
 
 `sweep` leaves a job held uncertain whose settlement is still due, and gives a
 new job to a row whose job is held uncertain with no settlement to come (left
@@ -219,6 +236,13 @@ An application's own worker settles its abandoned jobs the same way with
 Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
+
+From the release after 0.9.1, a worker that must record something on a decision
+when its job fails for good uses `decisions_postgres.with_ending`, in place of
+`worker.with_ending`. Its `write` receives the transaction in which Grind ends the job as a `Tx`, so a
+verb such as `decisions.abandon` and the job's end commit together, or neither
+does. An `Error` keeps the job open, and Grind calls `write` again later without
+running the handler. The function's documentation has an example and the rules.
 
 ## Triggers
 
@@ -291,19 +315,22 @@ expectation's tries give the key up. A try that raised is a counted attempt, ret
 after `with_attempt_backoff`'s wait for the attempt that failed (Grind's
 default retry delay unless set; set it here, not with
 `worker.with_retry_policy`); on the last (`with_attempts`, 20 unless set) the key is
-abandoned with `decisions.abandon` (`"set aside: " <> reason`) and the job
-ends failed, so the
+abandoned with `decisions.abandon` (`"set aside: " <> reason`) in the
+transaction that ends the job failed, so the
 expectation ends now, with its notice. A refusal is acted on by
 `decisions.handling`, as the other workers do: `Redeliver` waits
 `with_redeliver_after` (2 seconds unless set) without counting; `SetAside`
-abandons the key too. A job delivered again without an outcome `with_snooze_limit` times
+abandons the key too. A record that no longer decodes cannot be abandoned: it is
+set aside in the same transaction, with its wake-ups, and `queue.set_aside`
+lists it, and a job of the worker's own emits `telemetry.set_aside`, whose
+`source` is `trigger.with_name`. A record of another point under the key is left as it is. A job delivered again without an outcome `with_snooze_limit` times
 (1 000 unless set) abandons the key the same way, its reason naming the
 last delivery's own (`"delivered again 1000 times without an outcome; the
-last: " <> reason`), and is discarded, so it
-never ends on Grind's own snooze limit with the key still open; an abandon
-the store refuses there is a counted failure instead, retried until it
-commits or the attempts run out, after which the key lapses at its
-`recommend_by`. `submit`
+last: " <> reason`). When the store refuses an abandon, the job does not end
+either: Grind keeps its answer and tries the abandon again without running the
+try, so a database that keeps refusing it costs no model call. A job that a
+person ends, cancelled in Grind or ended through `grind/admin`, leaves its key
+open, to lapse at its `recommend_by`. `submit`
 refuses an expectation whose tries exceed that limit by more than one (the
 last try's failure ends the key without a snooze),
 `TriesAboveSnoozeLimit(tries:, limit:)`, for a key newly expected (a repeat
@@ -316,8 +343,9 @@ its try; if that try fails with tries left, the job would be snoozed again,
 so the key ends abandoned, not given up, and its remaining tries never run. Leave the limit headroom above the tries for the
 contention you expect. `submit` answers a desk refusal as
 `Refused(refusal)`. A delivery whose lease keeps expiring is replayed `with_lease_replays`
-times (10 unless set), and then Grind's settlement abandons the key in
-Grind's own transaction.
+times (10 unless set), each of which runs the try again. Then Grind's settlement
+fails the job if the key is still open, and the key is abandoned with it. A key
+whose `recommend_by` has passed is not open, so its job ends succeeded.
 
 `submit`'s refusal is its own type, so a transaction that also writes the
 application's rows runs it in `transaction_with`, and any error rolls
@@ -374,7 +402,7 @@ From the repository root, in the dev shell:
 nix develop --command bash scripts/test-postgres.sh
 ```
 
-The script starts a throwaway PostgreSQL 16 cluster, sets
+The script starts a throwaway PostgreSQL 17 cluster, sets
 `DECISIONS_TEST_DATABASE_URL`, runs `gleam test` here and removes the cluster.
 Plain `gleam test` fails without that URL.
 

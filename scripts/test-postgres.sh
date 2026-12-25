@@ -8,7 +8,7 @@
 # pg_stat_statements, so a test can count the statements an operation sends. The tests read the
 # cluster's URL from DECISIONS_TEST_DATABASE_URL, which only this script sets.
 #
-# Usage (from the dev shell, which provides PostgreSQL 16):
+# Usage (from the dev shell, which provides PostgreSQL 17):
 #   nix develop --command bash scripts/test-postgres.sh [gleam test args]
 set -euo pipefail
 cd "$(dirname "$0")/.."

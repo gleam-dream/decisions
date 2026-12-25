@@ -53,9 +53,9 @@
             beam29Packages.rebar3
             # scripts/test.sh runs examples/usage on the JavaScript target.
             nodejs_24
-            # A disposable PostgreSQL 16 for integrations/decisions_postgres
+            # A disposable PostgreSQL 17 for integrations/decisions_postgres
             # (scripts/test-postgres.sh).
-            postgresql_16
+            postgresql_17
           ];
         };
 

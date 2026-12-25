@@ -26,18 +26,24 @@
 
 import decisions
 import decisions_postgres
+import decisions_postgres/telemetry
 import gleam/dynamic/decode
+import gleam/erlang/process
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, Some}
+import gleam/result
 import gleam/string
 import gleam/time/duration
 import grind
 import grind/admin
 import grind/job.{
-  type State, BusinessFailed, Queued, Scheduled, Succeeded, Uncertain,
+  type State, BusinessFailed, Cancelled, Executing, Queued, Scheduled, Succeeded,
+  Uncertain,
 }
 import kit
 import pog
+import sinal
 
 /// The replays `ReplayAfterLeaseExpiry` gives both workers: the job is
 /// held uncertain when the attempt after the last replay is abandoned.
@@ -210,6 +216,83 @@ pub fn a_notice_abandoned_past_the_bound_is_set_aside_test() {
   assert string.contains(reason, "abandoned")
 }
 
+/// Every event about the point of `occurrence` that a node which delivers
+/// jobs emits, once it runs what this one left in the queue.
+fn told(env: kit.Env, occurrence: String) -> List(telemetry.SetAside) {
+  let point =
+    kit.scalar(
+      env.db,
+      "SELECT point FROM decisions_occurrences WHERE id = $1",
+      [pog.text(occurrence)],
+      decode.string,
+    )
+  let #(aside, watch) = kit.watch_aside(point)
+  let #(name, store) = kit.store()
+  let node = kit.start(name, store, kit.delivering(), [], [], Some(env.schema))
+  let heard = process.receive(aside, 3000)
+  kit.stop(node)
+  let _ = sinal.detach(watch)
+  result.map(heard, list.wrap) |> result.unwrap([])
+}
+
+/// A wake-up the settlement sets aside is reported like any other, with the
+/// reason its row holds.
+pub fn a_wake_up_the_settlement_sets_aside_is_reported_test() {
+  use env, _store, occurrence, job <- with_wake_up
+  abandon_for_good(env, job)
+  use_up_authorized_replays(env, job)
+  kit.settle_due(env)
+  let assert #(_, Some(reason)) = wake_row(env, occurrence)
+  assert list.map(told(env, occurrence), fn(event) {
+      #(event.kind, event.reason)
+    })
+    == [#(telemetry.WakeUp, reason)]
+}
+
+/// And so is a notice.
+pub fn a_notice_the_settlement_sets_aside_is_reported_test() {
+  use env, _store, occurrence, job <- with_notice
+  abandon_for_good(env, job)
+  use_up_authorized_replays(env, job)
+  kit.settle_due(env)
+  let assert #(_, Some(reason)) = notice_row(env, occurrence)
+  assert list.map(told(env, occurrence), fn(event) {
+      #(event.kind, event.reason)
+    })
+    == [#(telemetry.Notice, reason)]
+}
+
+/// A refused write leaves the settlement's answer standing. Grind tries the
+/// write again and does not ask the settlement again, so the job is not
+/// replayed.
+pub fn a_refused_set_aside_keeps_the_settlement_s_answer_test() {
+  use env, store, occurrence, job <- with_wake_up
+  abandon_for_good(env, job)
+  use_up_authorized_replays(env, job)
+  let constraint = "no_aside_" <> int.to_string(job)
+  let run = fn(sql) {
+    let assert Ok(_) = pog.query(sql) |> pog.execute(env.db)
+    Nil
+  }
+  run(
+    "ALTER TABLE decisions_wakes ADD CONSTRAINT "
+    <> constraint
+    <> " CHECK (set_aside_at IS NULL OR occurrence_id <> '"
+    <> occurrence
+    <> "') NOT VALID",
+  )
+  kit.settle_due(env)
+  // Answered and not over: nothing is written, and nothing is replayed.
+  let refused = #(job_state(env, job), wake_row(env, occurrence))
+  run("ALTER TABLE decisions_wakes DROP CONSTRAINT " <> constraint)
+  assert refused == #(Executing, #(job, option.None))
+  kit.retry_endings(env)
+  kit.settle_due(env)
+  assert job_state(env, job) == BusinessFailed
+  let assert #(_, Some(reason)) = wake_row(env, occurrence)
+  assert wake_job_error(env, store, job) == reason
+}
+
 /// Grind declines a replay under a pending cancellation, so the
 /// settlement does not ask for one: the job ends failed, the row stays
 /// pending, and `sweep` gives it a new job, since the row is the authority.
@@ -222,6 +305,21 @@ pub fn a_cancelled_abandoned_wake_up_ends_and_sweep_replaces_it_test() {
   kit.settle_due(env)
   assert job_state(env, job) == BusinessFailed
   assert string.contains(wake_job_error(env, store, job), "cancellation")
+  assert wake_row(env, occurrence) == #(job, option.None)
+  let assert Ok(_) = decisions_postgres.sweep(store, env.pool)
+  let #(replacement, _) = wake_row(env, occurrence)
+  assert replacement != job
+  assert job_state(env, replacement) == Scheduled
+}
+
+/// A job cancelled while it waits ends at once, and Grind runs no ending for
+/// it. The row says so: it stays pending, and `sweep` gives it a new job.
+pub fn a_wake_up_cancelled_while_it_waits_stays_pending_test() {
+  use env, store, occurrence, job <- with_wake_up
+  let assert Ok(handle) =
+    grind.bind(env.jobs, decisions_postgres.wake_worker(store, []), job)
+  let assert Ok(_) = grind.cancel(env.jobs, handle)
+  assert job_state(env, job) == Cancelled
   assert wake_row(env, occurrence) == #(job, option.None)
   let assert Ok(_) = decisions_postgres.sweep(store, env.pool)
   let #(replacement, _) = wake_row(env, occurrence)

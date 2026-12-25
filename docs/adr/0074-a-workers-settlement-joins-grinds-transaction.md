@@ -2,6 +2,8 @@
 
 <a id="adr-0074"></a>
 
+`decisions_postgres.with_ending` makes a `Tx` too, from the transaction in which Grind ends a job ([ADR-0105](0105-a-job-ends-with-the-write-it-stands-for.md#adr-0105)).
+
 Recorded on 2026-11-28.
 
 ## Decision
