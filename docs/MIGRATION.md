@@ -351,6 +351,11 @@ tables. What to check:
 - An ending of your own on these workers (`worker.with_ending`) runs after
   the package's, in the same transaction. A `worker.with_settlement` of your
   own still replaces the package's.
+- `decisions_postgres.with_ending` is new. A worker of your own that must
+  record something on a decision when its job fails for good, such as
+  `decisions.abandon`, does so in the transaction that ends the job. Use it in
+  place of code that works out in the handler whether an attempt is the last
+  and then writes in a second transaction.
 - It needs the Grind release after 0.4, the first with `worker.with_ending`.
   Work through its
   [changelog](https://github.com/gleam-dream/grind/blob/main/CHANGELOG.md)

@@ -230,6 +230,13 @@ Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
 
+A worker that must record something on a decision when its job fails for good
+uses `decisions_postgres.with_ending`, in place of `worker.with_ending`. Its
+`write` receives the transaction in which Grind ends the job as a `Tx`, so a
+verb such as `decisions.abandon` and the job's end commit together, or neither
+does. An `Error` keeps the job open, and Grind calls `write` again later without
+running the handler. The function's documentation has an example and the rules.
+
 ## Triggers
 
 `decisions_postgres/trigger` admits and works triggers on Grind, so every

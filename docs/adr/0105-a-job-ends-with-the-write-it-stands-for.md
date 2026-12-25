@@ -15,6 +15,7 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers and their settlement
 - A trigger whose record no longer decodes sets the record aside, with its wake-ups, since the abandon reads the same record. A job of the trigger's own worker reports it. A record of another point under the key (`KeyTaken`) is sound and is left as it is. A refusal nobody expected there is an error, so the job does not end as if its key had.
 - Some jobs end without their ending; Grind lists the ways at `worker.with_ending`. Here they are: a cancellation before the job runs, an operator's act through `grind/admin`, an input that does not decode, and a node of an earlier release that ends or settles the job. That node writes the row itself, in a transaction of its own, and ends the job also when the write is refused. `sweep` gives a row left pending a new job, whichever way its job ended. A trigger's key left open lapses at its `recommend_by`.
 - The workers keep their version and their codec versions, so nodes of both releases take the same jobs during a rolling deployment.
+- `decisions_postgres.with_ending(worker, write)` is public, beside `with_settlement`: it hands `write` the transaction in which Grind ends the job as a `Tx`. An application's own worker had the gap this decision closes: without a `Tx` there, it could end its key only in a second transaction.
 - `deliver_due` and `deliver_notices` have no job, so they set aside in a transaction of their own and report at once. Nothing tries again for them, so they answer a write the store refuses.
 
 ## What changes for consumers
@@ -39,4 +40,5 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers and their settlement
 
 ## Verification
 
+- `integrations/decisions_postgres/test/decisions_postgres/grind_ending_test.gleam` ends an application's jobs through Grind: a verb in the ending commits with the job's end, and an ending that returns an error keeps neither.
 - `integrations/decisions_postgres/test/decisions_postgres/ending_test.gleam` refuses the write once at a discard, at the last attempt and at the snooze limit, and for a record with its wake-up; it also cancels a running job. It refuses a write three times and counts the follower's runs, and gives a reason as large as a payload. `lease_expiry_test.gleam` refuses the write of a settled job and checks that a settlement's set-aside is reported. `trigger_test.gleam` does the same for an abandon, and gives up a trigger whose record does not decode, by its ending and by its settlement, and one whose key another point holds.

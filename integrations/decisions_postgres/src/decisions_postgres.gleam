@@ -68,8 +68,9 @@
 //// ## Only a transaction runs a verb
 ////
 //// The port's transaction value is `Tx`, the connection of a transaction
-//// this package opened. Only the transaction helpers (`transaction` and
-//// `transaction_with`) and the workers make one, so
+//// this package opened, or of the one in which Grind settles or ends a job.
+//// Only the transaction helpers (`transaction` and `transaction_with`), the
+//// workers, `with_settlement` and `with_ending` make one, so
 //// a verb's lock, the gated tool's writes and the entry that records the
 //// release always commit together. The helpers take a `Pool`, which is
 //// made from the pool's name and is never a transaction's connection, so
@@ -296,10 +297,10 @@ pub fn pool(name: process.Name(pog.Message)) -> Pool {
   sql.pool(name)
 }
 
-/// The connection of a transaction this package opened, or Grind's
-/// settlement transaction (`with_settlement`): the transaction value of
-/// the port. Only the transaction helpers, the workers and
-/// `with_settlement` make one.
+/// The connection of a transaction this package opened, or of the one in
+/// which Grind settles a job (`with_settlement`) or ends it (`with_ending`):
+/// the transaction value of the port. Only the transaction helpers, the
+/// workers, `with_settlement` and `with_ending` make one.
 pub opaque type Tx {
   Tx(connection: pog.Connection)
 }
@@ -2296,9 +2297,47 @@ pub fn with_settlement(
   })
 }
 
-/// `worker.with_ending` for a worker whose ending runs verbs, as
-/// `with_settlement`.
-@internal
+/// `worker.with_ending` for a worker of the application's whose ending runs
+/// verbs. When a job ends without success, Grind calls `write` with the job
+/// (`grind/ended`) in the transaction that ends it; `write` receives that
+/// transaction as a `Tx`, so a verb, the application's own writes on
+/// `connection(tx)`, a `grind.submit_in` and the job's end commit together,
+/// or none of them does:
+///
+/// ```gleam
+/// worker.new("payout.propose", input:, output:, perform: propose)
+/// |> worker.with_error_codec(error_codec)
+/// |> decisions_postgres.with_ending(fn(tx, job) {
+///   case
+///     decisions.abandon(desk, tx, key: ended.input(job),
+///       reason: "the job ended without a proposal")
+///   {
+///     // Nothing expects a key that is `NotExpected`: nothing to end.
+///     Ok(_) | Error(decisions.NotExpected) -> Ok(Nil)
+///     Error(refusal) -> Error(decisions.describe(refusal))
+///   }
+/// })
+/// ```
+///
+/// The worker needs an error codec: `grind.with_worker` panics without one.
+///
+/// Grind's rules for `write` hold: short writes only, within Grind's storage
+/// deadline, which also covers a verb's wait for a lock; never a commit or a
+/// rollback; and it may run again after it returned, keeping none of its
+/// earlier writes. An `Error` rolls everything back, the job does not end,
+/// and Grind calls `write` again later without the handler. It does so until
+/// `write` succeeds or an operator ends the job, so answer `Ok` to a refusal
+/// that leaves nothing to do.
+///
+/// The transaction already holds the job's row when `write` starts, and a
+/// verb then locks the occurrence, so do not end the same job
+/// (`admin.end_answered_in`) from a transaction that locked the occurrence
+/// first; the database would end one of the two as a deadlock. The verb sets
+/// the transaction's lock timeout, as in every transaction of this package.
+///
+/// Some jobs end without a call of `write`, such as one cancelled before it
+/// ran. The documentation of `worker.with_ending` lists them. An expectation
+/// left open then lapses at its `recommend_by`.
 pub fn with_ending(
   worker: worker.Worker(input, output, error),
   write: fn(Tx, Ended(input, error)) -> Result(Nil, String),
