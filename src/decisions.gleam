@@ -3066,9 +3066,10 @@ pub type VerdictRefusal {
 /// after someone else corrects it, they decide again on the new output.
 ///
 /// A refused verdict is tried again when it is sent again. When it is refused
-/// for the same reason on the same showing, nothing more is written. A retry
-/// that opens the card again is given on a new showing, so its refusal is
-/// recorded again; a retry that resumes the card from its ticket is not.
+/// for the same reason on the same showing, and by the same version when the
+/// policy refused it, nothing more is written. A retry that opens the card
+/// again is given on a new showing, so its refusal is recorded again; a retry
+/// that resumes the card from its ticket is not.
 ///
 /// The entry keeps the card's surface (`through`). A verdict sent again
 /// through another surface still stands, or is still that refusal, and keeps
@@ -3842,8 +3843,8 @@ fn denial_text(reason: Reason) -> String {
 
 /// A refused verdict on a record that still waits for one: the entry is
 /// appended, and nothing else changes. The same verdict refused on the same
-/// showing for the same reason is on the record once, also when it came again
-/// through another surface.
+/// showing for the same reason, and by the same version of a denying policy, is
+/// on the record once, also when it came again through another surface.
 fn refusing_verdict(
   waiting: Draft(o),
   ticket: Ticket,

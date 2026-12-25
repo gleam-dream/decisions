@@ -106,7 +106,7 @@ fn end_the_bundle(tx: Tx) -> Nil {
 }
 
 /// Recommend a bundle of two items and commit. The bundle is on the record
-/// as the application ended it, and no delegate waits.
+/// as the application ended it, and every delegate was taken and recalled.
 fn ends_with_no_delegate_waiting(hooks: Hooks) -> Nil {
   let w = world.new()
   let assert Ok(made) =
@@ -129,14 +129,8 @@ fn ends_with_no_delegate_waiting(hooks: Hooks) -> Nil {
     ))
   assert made.status == occurrence.Expired(ending.Superseded(event))
   list.each(["order-1/a/1", "order-1/b/1"], fn(key) {
-    let key = proposing.key_of(key)
-    case memory.entries(w.db, key) {
-      [] -> Nil
-      _ -> {
-        assert world.read(w, review(quiet()), key).status
-          == occurrence.Expired(ending.Recalled)
-      }
-    }
+    assert world.read(w, review(quiet()), proposing.key_of(key)).status
+      == occurrence.Expired(ending.Recalled)
   })
 }
 

@@ -48,6 +48,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/internal/exact
+import decisions/internal/nested
 import decisions/key
 import decisions/vocabulary.{
   type Abstention, type Assessment, type Effect, type Explanation, type Fact,
@@ -429,7 +430,7 @@ pub fn explanation_decoder() -> Decoder(Explanation) {
           decode.success(Abstention(reads:, reason:))
         }),
       )
-      use answer <- decode.field("answer", explanation_decoder())
+      use answer <- nested.field("answer", explanation_decoder(), or: OwnAct)
       case abstained {
         [first, ..rest] -> decode.success(Cascaded(first:, rest:, answer:))
         // A cascade whose first stage answered keeps that stage's
