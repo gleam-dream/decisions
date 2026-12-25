@@ -22,8 +22,15 @@ and runtime contexts of the [design layer](https://github.com/gleam-dream/decisi
 ## Install
 
 `decisions_postgres` is released by Git tag of this repository, not on Hex.
-The `pog` and `pgo` ranges must equal Grind's. PostgreSQL must be
-at version 17 or later, which Grind requires.
+The `pog` and `pgo` ranges must equal Grind's.
+
+This page describes the release after 0.9.1, which is not published yet. The
+lines below install 0.9.1. The
+[migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md)
+lists what the next release changes. Among other things, 0.9.1 does not have
+`with_ending` or `trigger.with_name`, and it sets a row aside in a transaction
+before the one that ends the job. The next release needs the Grind after 0.4,
+and so PostgreSQL 17 or later.
 
 ```toml
 [dependencies]
@@ -183,9 +190,9 @@ failure):
 
 However the job fails, its row is set aside in the transaction that ends it, so
 neither happens without the other. When the store refuses the write, Grind keeps
-the job's answer and tries the write again, after one lease and then twice as
-long each time, up to an hour. The waker or the follower does not run again for
-it. Meanwhile the job is `Executing`, and `[grind, diagnostic, ending_failed]`
+the job's answer and tries the write again after one lease of the queue, then
+twice as long each time, up to the larger of one hour and one lease. The waker
+or the follower does not run again for it. Meanwhile the job is `Executing`, and `[grind, diagnostic, ending_failed]`
 reports each try. The job ends discarded when it is set aside at once, and
 failed after its last attempt, at its snooze limit or by its settlement, below.
 `telemetry.set_aside` follows from a job of the same worker, once the
@@ -230,9 +237,9 @@ Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
 
-A worker that must record something on a decision when its job fails for good
-uses `decisions_postgres.with_ending`, in place of `worker.with_ending`. Its
-`write` receives the transaction in which Grind ends the job as a `Tx`, so a
+From the release after 0.9.1, a worker that must record something on a decision
+when its job fails for good uses `decisions_postgres.with_ending`, in place of
+`worker.with_ending`. Its `write` receives the transaction in which Grind ends the job as a `Tx`, so a
 verb such as `decisions.abandon` and the job's end commit together, or neither
 does. An `Error` keeps the job open, and Grind calls `write` again later without
 running the handler. The function's documentation has an example and the rules.
@@ -337,7 +344,8 @@ so the key ends abandoned, not given up, and its remaining tries never run. Leav
 contention you expect. `submit` answers a desk refusal as
 `Refused(refusal)`. A delivery whose lease keeps expiring is replayed `with_lease_replays`
 times (10 unless set), each of which runs the try again. Then Grind's settlement
-fails the job if the key is still open, and the key is abandoned with it.
+fails the job if the key is still open, and the key is abandoned with it. A key
+whose `recommend_by` has passed is not open, so its job ends succeeded.
 
 `submit`'s refusal is its own type, so a transaction that also writes the
 application's rows runs it in `transaction_with`, and any error rolls

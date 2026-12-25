@@ -315,8 +315,9 @@ tables. What to check:
 - The reason of a wake-up or a notice at its snooze limit also gives the
   last delivery's own.
 - The job of a trigger, wake-up or notice whose final write the database
-  refuses no longer ends. Grind keeps its answer, tries the write again and
-  reports `[grind, diagnostic, ending_failed]`. The handler does not run
+  refuses no longer ends. Grind keeps its answer and tries the write again after
+  one lease of the queue, then twice as long each time, up to the larger of one
+  hour and one lease. Each try reports `[grind, diagnostic, ending_failed]`. The handler does not run
   again, so a trigger pays for no further model call. The job stays
   `Executing` until the write succeeds: watch that event. To give up such a
   job by hand, use Grind's `admin.end_answered_in`. `sweep` then gives a

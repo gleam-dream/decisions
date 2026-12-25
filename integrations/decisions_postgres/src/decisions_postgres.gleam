@@ -1127,7 +1127,8 @@ pub type Waker =
 /// However the job fails, its row is set aside in the transaction that ends
 /// it (`worker.with_ending`), so neither happens without the other. When the
 /// store refuses the write, Grind keeps the job's answer and tries the write
-/// again, after one lease and then twice as long each time, up to an hour.
+/// again after one lease of the queue, then twice as long each time, up to the
+/// larger of one hour and one lease.
 /// The waker does not run again for it. Meanwhile the job is `Executing`, and
 /// `[grind, diagnostic, ending_failed]` reports each try.
 ///
