@@ -13,6 +13,8 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers and their settlement
 - `telemetry.set_aside` is emitted by a second job of the same worker, admitted in the ending's transaction. It names the row and reads the rest from it, and keeps the correlation of the job that ended.
 - A job cancelled writes nothing, whether it waits (then Grind runs no ending) or runs: the row stays pending for `sweep`, as in [ADR-0056](0056-an-abandoned-delivery-is-replayed-a-bounded-number-of-times-then-set-aside.md#adr-0056), and a trigger's key stays open. A wake-up or a notice whose delivery was abandoned while a cancellation was pending stays pending too. A trigger's key is abandoned then, because no `sweep` would work it again.
 - A trigger whose record no longer decodes sets the record aside, with its wake-ups, since the abandon reads the same record. A job of the trigger's own worker reports it. A record of another point under the key (`KeyTaken`) is sound and is left as it is. A refusal nobody expected there is an error, so the job does not end as if its key had.
+- Some jobs end without their ending; Grind lists the ways at `worker.with_ending`. Here they are: a cancellation before the job runs, an operator's act through `grind/admin`, an input that does not decode, and a node of an earlier release that ends or settles the job. `sweep` gives the row a new job, whichever way its job ended. A trigger's key stays open until its `recommend_by`.
+- The workers keep their version and their codec versions, so nodes of both releases take the same jobs during a rolling deployment.
 - `deliver_due` and `deliver_notices` have no job, so they set aside in a transaction of their own and report at once. Nothing tries again for them, so they answer a write the store refuses.
 
 ## What changes for consumers
@@ -32,6 +34,7 @@ Recorded on 2026-12-23. Replaces how the PostgreSQL workers and their settlement
 - **A worker of its own for the event** was rejected: an application that did not register it would lose the event silently.
 - **The reason in the report's input** was rejected: a reason can fill a payload by itself. Grind would then refuse the report every time, and the ending with it.
 - **A typed discard, so that the wake-up worker's ending need not infer that the record was at fault,** was left out: it changes the error codec of a released worker, and jobs queued under the old one would wait.
+- **A new worker version,** so that no old node ends a job without its ending, was rejected: a node takes only jobs of the versions it registers, so every application would have to register the old version beside the new one until its jobs were gone. The gap it closes is one that `sweep` and `recommend_by` already repair.
 - The trigger worker carries its desk a third time, for the ending; the copy-size test bounds it.
 
 ## Verification

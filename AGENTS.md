@@ -38,7 +38,7 @@ design owners.
 
 - When updating dependency pins, reconcile affected `manifest.toml` files in examples and nested packages through Gleam, then run the full repository gate; updating the root lock alone is insufficient.
 
-- `nix develop` (or direnv): dev shell with `gleam`, Erlang/OTP 29, `rebar3`, `lefthook`, Node.js 24 for the JavaScript target, and PostgreSQL 16 for `integrations/decisions_postgres`.
+- `nix develop` (or direnv): dev shell with `gleam`, Erlang/OTP 29, `rebar3`, `lefthook`, Node.js 24 for the JavaScript target, and PostgreSQL 17 for `integrations/decisions_postgres`.
 - `nix fmt`: formats the whole repo via treefmt (`gleam format`, `nixfmt`, `prettier`, `shfmt`). The compiler-negative fixtures under `fixtures/` are excluded because they are deliberately invalid.
 - `lefthook`: the pre-commit hook formats staged files, re-stages them, and runs the design-layer check.
 - `nix flake check`: fails iff the tree is not formatted.
@@ -66,7 +66,7 @@ missing.
 - `examples/usage` is a separate package (path dependency on `decisions`) that imports only public modules. Run `gleam test` inside it. `scripts/test.sh` also builds it for JavaScript with warnings as errors and runs its tests there with `gleam test --target javascript`; without Node.js that fails. Neither catches a core function with no JavaScript form that no usage code calls. The core's own test suite runs on Erlang only.
 - `integrations/decisions_otp` is a separate package so that the core never depends on `gleam_otp`. Run `gleam test` inside it.
 - `integrations/decisions_fabric` is a separate package so that neither `decisions` nor `fabric` depends on the other. Run `gleam test` inside it; it needs no network and no database.
-- `integrations/decisions_postgres` is a separate package so that the core never depends on `pog` or Grind. Run its tests only through `nix develop --command bash scripts/test-postgres.sh` from the repository root. The script creates a throwaway PostgreSQL 16 cluster, sets `DECISIONS_TEST_DATABASE_URL` to it, runs `gleam test` in the package, and removes the cluster on exit. It unsets every `PG*` variable and never selects another database.
+- `integrations/decisions_postgres` is a separate package so that the core never depends on `pog` or Grind. Run its tests only through `nix develop --command bash scripts/test-postgres.sh` from the repository root. The script creates a throwaway PostgreSQL 17 cluster, sets `DECISIONS_TEST_DATABASE_URL` to it, runs `gleam test` in the package, and removes the cluster on exit. It unsets every `PG*` variable and never selects another database.
 - `scripts/check_negative.sh` proves the compiler-negative fixtures under `fixtures/negative/` still fail to compile.
 
 ## Benchmarks

@@ -22,7 +22,8 @@ and runtime contexts of the [design layer](https://github.com/gleam-dream/decisi
 ## Install
 
 `decisions_postgres` is released by Git tag of this repository, not on Hex.
-The `pog` and `pgo` ranges must equal Grind's.
+The `pog` and `pgo` ranges must equal Grind's. PostgreSQL must be
+at version 17 or later, which Grind requires.
 
 ```toml
 [dependencies]
@@ -190,7 +191,7 @@ failed after its last attempt, at its snooze limit or by its settlement, below.
 `telemetry.set_aside` follows from a job of the same worker, once the
 transaction has committed: it comes a little later, and may repeat if that job
 is replayed. A job that a person ends leaves its row pending, for `sweep`: one
-cancelled in Grind, waiting or running, or resolved through `grind/admin`. So
+cancelled in Grind, waiting or running, or ended through `grind/admin`. So
 does a job whose input no longer decodes. An
 early wake-up is snoozed by the time left on the store's clock. `sweep(store,
 db)` gives a job to every pending wake-up and undelivered notice of a followed
@@ -314,7 +315,7 @@ last delivery's own (`"delivered again 1000 times without an outcome; the
 last: " <> reason`). When the store refuses an abandon, the job does not end
 either: Grind keeps its answer and tries the abandon again without running the
 try, so a database that keeps refusing it costs no model call. A job that a
-person ends, cancelled in Grind or resolved through `grind/admin`, leaves its key
+person ends, cancelled in Grind or ended through `grind/admin`, leaves its key
 open, to lapse at its `recommend_by`. `submit`
 refuses an expectation whose tries exceed that limit by more than one (the
 last try's failure ends the key without a snooze),
@@ -386,7 +387,7 @@ From the repository root, in the dev shell:
 nix develop --command bash scripts/test-postgres.sh
 ```
 
-The script starts a throwaway PostgreSQL 16 cluster, sets
+The script starts a throwaway PostgreSQL 17 cluster, sets
 `DECISIONS_TEST_DATABASE_URL`, runs `gleam test` here and removes the cluster.
 Plain `gleam test` fails without that URL.
 

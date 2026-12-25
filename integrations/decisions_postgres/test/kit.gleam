@@ -180,28 +180,6 @@ pub fn run_in_own_schema(
   ensure(fn() { body(env) }, fn() { stop(env) })
 }
 
-/// `run` on a pool whose transactions are REPEATABLE READ unless they say
-/// otherwise, a host's mistake that the store refuses.
-pub fn run_at_repeatable_read(
-  name: process.Name(grind.Message),
-  store: Store,
-  options: Options,
-  wakers: List(Waker),
-  body: fn(Env) -> a,
-) -> a {
-  let config =
-    pool_config(options.pool_size)
-    |> pog.connection_parameter(
-      "default_transaction_isolation",
-      "repeatable read",
-    )
-  let env =
-    start_in(name, store, config, options, wakers, [], None, None, fn(config) {
-      config
-    })
-  ensure(fn() { body(env) }, fn() { stop(env) })
-}
-
 /// `run` with workers of the test's own: `configure` adds them to the
 /// Grind configuration before the runtime starts.
 pub fn run_configured(

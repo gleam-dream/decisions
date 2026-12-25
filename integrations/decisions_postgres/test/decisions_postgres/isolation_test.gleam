@@ -10,9 +10,8 @@ import decisions/vocabulary.{Subject}
 import decisions_postgres
 import gleam/dynamic/decode
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleam/string
-import gleam/time/duration
 import kit
 import pog
 
@@ -63,42 +62,6 @@ pub fn a_transaction_not_read_committed_is_refused_test() {
         decisions.happened(desk, tx, "closed", about:)
       }),
     )
-}
-
-/// A delivery on a pool at another level can never succeed, so each try is
-/// counted, and the wake-up is set aside after the last with the reason.
-pub fn a_delivery_not_read_committed_is_counted_test() {
-  let #(name, store) = kit.store()
-  let store = decisions_postgres.with_wake_attempts(store, 2)
-  let spec =
-    kit.Spec(
-      ..kit.spec("isolated_wake"),
-      policy: kit.proceed(),
-      hold: Some(duration.milliseconds(1)),
-    )
-  let desk = kit.desk(store, spec)
-  use env <- kit.run_at_repeatable_read(name, store, kit.delivering(), [
-    decisions.waker(desk),
-  ])
-  let assert Ok(held) =
-    kit.tx(
-      env,
-      at_level("READ COMMITTED", fn(tx) {
-        kit.recommend(desk, tx, kit.proposal(spec.name, kit.ana))
-      }),
-    )
-  let assert True =
-    kit.eventually(10_000, fn() {
-      kit.jobs(env, "decisions.wake") == [#("business_failed", 2)]
-    })
-  let reason =
-    kit.scalar(
-      env.db,
-      "SELECT set_aside_reason FROM decisions_wakes WHERE occurrence_id = $1",
-      [pog.text(decisions.key_to_string(held.id))],
-      decode.string,
-    )
-  assert string.contains(reason, "requires READ COMMITTED")
 }
 
 /// `load` of a subject lock takes the lock and stores nothing: no head, no

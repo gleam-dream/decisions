@@ -438,7 +438,7 @@ fn not_admitted(error: grind.SubmitError(i, o, e)) -> SubmitRefusal {
 ///   Meanwhile the job is `Executing`, and
 ///   `[grind, diagnostic, ending_failed]` reports each try.
 /// - A job that a person ends leaves its key open, to lapse at its
-///   `recommend_by`: one cancelled in Grind, waiting or running, or resolved
+///   `recommend_by`: one cancelled in Grind, waiting or running, or ended
 ///   through `grind/admin`. So does a job whose input no longer decodes.
 ///
 /// An attempt whose lease expires (its node died, or the try hung) is

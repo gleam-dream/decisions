@@ -18,7 +18,7 @@ development shell:
 # The OTP in-memory store.
 cd integrations/decisions_otp/bench && gleam run
 
-# PostgreSQL, on a throwaway PostgreSQL 16 cluster made by the script.
+# PostgreSQL, on a throwaway PostgreSQL 17 cluster made by the script.
 bash scripts/test-postgres.sh scale
 ```
 

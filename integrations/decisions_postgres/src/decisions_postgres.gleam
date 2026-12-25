@@ -1136,7 +1136,7 @@ pub type Waker =
 /// committed; if that job is replayed, the event may repeat.
 ///
 /// A job that a person ends leaves its row pending: one cancelled in Grind,
-/// waiting or running, or resolved through `grind/admin`. So does a job whose
+/// waiting or running, or ended through `grind/admin`. So does a job whose
 /// input no longer decodes. `sweep` gives a job to any pending row left
 /// without one.
 ///
@@ -1423,9 +1423,8 @@ fn deliver_one(
           use Nil <- result.try(
             lock_occurrence(store, tx, input.occurrence)
             |> result.map_error(fn(error) {
-              // A refusal, as the waker's own `load` would answer it: a
-              // transaction at the wrong isolation level fails each time,
-              // so it is counted, and contention is not.
+              // A refusal, as the waker's own `load` would answer it, so
+              // contention is not counted.
               WakeRefused(decisions.StoreFailed(error))
             }),
           )

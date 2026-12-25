@@ -296,7 +296,8 @@ sets the job aside. No value is refused.
 
 `decisions_postgres` sets a wake-up or a notice aside, and abandons a
 trigger's key, in the transaction that ends the Grind job (ADR-0105).
-Nothing changes in the wiring, and there is no migration. What to check:
+Nothing changes in the wiring, and there is no migration of this package's
+tables. What to check:
 
 - A job that runs out of attempts or snoozes now ends failed
   (`grind.Failed`, `business_failed` in Grind's table), where it ended
@@ -327,7 +328,8 @@ Nothing changes in the wiring, and there is no migration. What to check:
   handler that gave up wrote although its job was cancelled.
 - `[grind, job, acknowledged]` and `[grind, job, resolved]` say `Executing`
   for these jobs when they fail, and `[grind, job, ended]` says that one is
-  over. An alert that counts failed jobs reads the last.
+  over, with its final state and `failure_cause`. An alert that counts failed
+  jobs reads the last.
 - A trigger whose record no longer decodes sets that record aside, with
   its wake-ups. Before, its job ended and the record stayed in its
   queues; after an expired lease the job even ended succeeded.
@@ -349,9 +351,22 @@ Nothing changes in the wiring, and there is no migration. What to check:
 - An ending of your own on these workers (`worker.with_ending`) runs after
   the package's, in the same transaction. A `worker.with_settlement` of your
   own still replaces the package's.
-- It needs the Grind release with `worker.with_ending`. Grind's changelog
-  lists what else changes there: renamed read errors, and a new case of
-  `grind.StopOutcome` for a full match on the answer of `grind.stop`.
+- It needs the Grind release after 0.4, the first with `worker.with_ending`.
+  Work through its
+  [changelog](https://github.com/gleam-dream/grind/blob/main/CHANGELOG.md)
+  too. These points reach every application that runs these workers:
+
+  - **PostgreSQL 17 is the minimum.** On an older server Grind does not
+    start. Upgrade the server before you deploy.
+  - Grind sets more connection parameters on the pool it starts, and its
+    values replace yours. A pooler such as PgBouncer needs the setup in
+    Grind's README.
+  - Grind refuses to start a pool whose parameters set
+    `default_transaction_isolation` to another level than `read committed`.
+    Before, it started, and every wake-up failed until it was set aside.
+  - A node takes only the jobs whose worker, version and codec versions it
+    registers, and leaves the others queued. These workers keep theirs, so
+    none of their jobs waits for that reason after this upgrade.
 
 # After decisions 0.8.0
 
