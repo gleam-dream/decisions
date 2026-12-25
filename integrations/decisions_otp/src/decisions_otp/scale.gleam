@@ -258,17 +258,21 @@ fn nth(sorted: List(Int), percentile: Int) -> Int {
   list.drop(sorted, index) |> list.first |> result.unwrap(0)
 }
 
-/// H3. One occurrence with `entries` entries (a recommendation, the
-/// policy's answer, a release, and assessments): the mean time to load
-/// and fold it, over 20 reads.
+/// H3. One occurrence with `entries` entries (the ones its release leaves,
+/// and assessments up to that number): the mean time to load and fold it,
+/// over 20 reads.
 pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
   let desk = desk(target, "scale.long", None, stress.proceeding())
   let key = "long-" <> int.to_string(entries)
-  use Nil <- result.try(
-    within(target, recommend(desk, _, key, Rules("rules", "1"), 1.0)),
+  use released <- result.try(
+    stress.transaction(target, fn(tx) {
+      recommend(desk, tx, key, Rules("rules", "1"), 1.0)
+      |> result.map_error(decisions.describe)
+    }),
   )
+  let already = list.length(released.entries)
   use Nil <- result.try(
-    list.try_each(stress.numbers(4, entries), fn(n) {
+    list.try_each(stress.numbers(already + 1, entries), fn(n) {
       within(target, decisions.assess(
         desk,
         _,
@@ -292,7 +296,7 @@ pub fn h3(target: Target(tx), entries: Int) -> Result(Int, String) {
           }),
         )
         stress.expect(
-          list.length(known.entries) == int.max(entries, 3),
+          list.length(known.entries) == int.max(entries, already),
           int.to_string(list.length(known.entries)) <> " entries",
         )
       })
