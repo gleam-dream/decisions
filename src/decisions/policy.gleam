@@ -55,6 +55,7 @@
 //// Target-independent: builds for Erlang and JavaScript.
 
 import decisions/fact.{type Key, type Kind}
+import decisions/internal/nested
 import decisions/vocabulary.{
   type Fact, type Facts, type Reason, type Recommender, Number, Person,
 }
@@ -785,7 +786,7 @@ pub fn eligible_decoder() -> Decoder(Eligible) {
     }
     "several" -> {
       use count <- decode.field("count", decode.int)
-      use of <- decode.field("of", eligible_decoder())
+      use of <- nested.field("of", eligible_decoder(), or: AnyoneHolding(""))
       decode.success(Several(count:, of:))
     }
     _ -> decode.failure(AnyoneHolding(""), "Eligible")
@@ -870,7 +871,7 @@ pub fn condition_decoder() -> Decoder(Condition) {
       decode.success(AnyOf(of))
     }
     "not" -> {
-      use of <- decode.field("of", condition_decoder())
+      use of <- nested.field("of", condition_decoder(), or: OwnAct)
       decode.success(Not(of))
     }
     _ -> decode.failure(OwnAct, "Condition")
