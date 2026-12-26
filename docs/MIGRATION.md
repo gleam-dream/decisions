@@ -32,15 +32,31 @@ wire.codec({
 ### decisions_fabric: Fabric moves past 0.12
 
 `decisions_fabric` requires the Fabric release after 0.12, which moves to the
-same `json_blueprint`, where 0.7.0 required Fabric 0.11. Its own API does not
-change, and it names the same reads for the same run. Work through Fabric's
+same `json_blueprint`, where 0.7.0 required Fabric 0.11. It names the same
+reads for the same run, and its API gains one refusal, below. Work through Fabric's
 [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md)
 from 0.11: Fabric 0.12 writes run records as version 13, which a 0.11 node
 cannot read, so keep writing version 12 while one still reads the store.
 
-A tool bound with `tool.bind_with_media` (new in Fabric 0.12) returns media
-beside its content. The read of such a call holds the content only: the media
-are not kept as evidence, and a replay does not have them.
+`Refusal` gains `ReadWithMedia(name)`. A tool bound with `tool.bind_with_media`
+(new in Fabric 0.12) can return media, such as a screenshot, beside its content.
+A read holds text only, so `received` refuses a run whose model received media
+from a tool you list. Add the case where you match on `Refusal`:
+
+```gleam
+case decisions_fabric.received(snapshot, reads:) {
+  Ok(received) -> admit(received)
+  Error(decisions_fabric.NotFinished) -> later()
+  Error(decisions_fabric.ListedTwice(name:)) -> listed_twice(name)
+  // New
+  Error(decisions_fabric.ReadWithMedia(name:)) -> not_admitted(name)
+}
+```
+
+A run that used no such tool is never refused for it. To admit a run that did,
+take the tool out of the list you pass as `reads`: its calls are then not on the
+record. If the decision rests on what they said, let the tool return the text it
+rests on, and bind it with `tool.read`.
 
 ### decisions: `decide` records a refusal itself
 
