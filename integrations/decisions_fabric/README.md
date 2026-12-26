@@ -57,6 +57,9 @@ decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref =
   `learning.replay` lists the example as unanswered.
 - Not a call that failed (`ToolFailed`): a failed read is not remembered,
   in Fabric or in `decisions`, so a retry that then succeeds is the read.
+- Not a result with media. A read holds text only, so a run whose model
+  received media from a listed tool (`tool.bind_with_media`) is refused with
+  `ReadWithMedia(name)`. A tool you do not list may return media.
 - Not a delegation. A sub-agent's run is its own: its reads are not in this
   run's record, and the delegation's answer is not a read. When a sub-agent
   hands its call over, the explanation names this run and its delegation,

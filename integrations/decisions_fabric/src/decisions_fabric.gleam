@@ -55,6 +55,11 @@
 //// `tool.read` in a run that only Fabric 0.8 or later touched; where the
 //// record still holds two contents for one read, the run's failure is
 //// `decisions/model.Contradicted`, and nothing is dropped or renamed.
+////
+//// A read's content is text. A listed tool whose result reached the model
+//// with media beside it (`tool.bind_with_media`) refuses the run with
+//// `ReadWithMedia`: a read of the text alone would leave out part of what
+//// the model saw.
 
 import decisions
 import decisions/model.{
@@ -64,6 +69,7 @@ import decisions/vocabulary.{
   type Explanation, type Facts, type Reads, type Recommendation,
   type Recommender, type Ref, Recommendation, RunAction, RunAnswer,
 }
+import fabric/media.{type Media}
 import fabric/run.{type Snapshot}
 import fabric/tool
 import gleam/bool
@@ -179,6 +185,11 @@ pub type Refusal {
   /// Two of the listed reads are tools named `name`: no call of that tool
   /// could say which of them it was.
   ListedTwice(name: String)
+  /// A call of the listed tool `name` returned media (`tool.bind_with_media`)
+  /// that reached the model. A read holds text only, so the record would
+  /// leave out part of what the model saw, and a replay would answer without
+  /// it.
+  ReadWithMedia(name: String)
 }
 
 /// What the finished run's model received: each call of a listed tool
@@ -199,16 +210,20 @@ pub type Refusal {
 /// sub-agent's call is in the outcome); `RunAnswer` otherwise.
 ///
 /// List each tool once: two reads with one tool name are refused with
-/// `ListedTwice`. A call whose arguments the definition no longer decodes,
-/// after a change to its input codec, keeps its arguments as sent, so two
-/// spellings of one question are then two reads, and a contradiction
-/// between them is not seen; Fabric does not recall across them either.
+/// `ListedTwice`. A listed tool whose result reached the model with media
+/// is refused with `ReadWithMedia`; a result with no media is a read, whatever
+/// the tool was bound with.
+///
+/// A call whose arguments the definition no longer decodes, after a change to
+/// its input codec, keeps its arguments as sent, so two spellings of one
+/// question are then two reads, and a contradiction between them is not seen;
+/// Fabric does not recall across them either.
 pub fn received(
   snapshot: Snapshot(answer),
   reads tools: List(Read),
 ) -> Result(Received(answer), Refusal) {
   use Nil <- result.try(once_each(tools, []))
-  use ended <- result.map(case snapshot.status {
+  use ended <- result.try(case snapshot.status {
     run.Finished(ended) -> Ok(ended)
     run.Working | run.Unattended | run.Suspended(..) -> Error(NotFinished)
   })
@@ -221,16 +236,22 @@ pub fn received(
       Ok(#(tool, argument_of(tool, action)))
     })
     |> list.unique
-  let contents =
+  use contents <- result.map(
     list.filter_map(snapshot.actions, fn(action) {
       use tool <- result.try(
         list.find(tools, fn(tool) { tool.name == action.call.name }),
       )
-      use content <- result.try(reached(snapshot, tool, action))
+      use #(content, media) <- result.map(reached(snapshot, tool, action))
       let argument = argument_of(tool, action)
-      Ok(#(model.reference(name: tool.name, argument:, content:), content))
+      case media {
+        [] ->
+          Ok(#(model.reference(name: tool.name, argument:, content:), content))
+        [_, ..] -> Error(ReadWithMedia(name: tool.name))
+      }
     })
-    |> list.unique
+    |> result.all,
+  )
+  let contents = list.unique(contents)
   let reads =
     vocabulary.reads(list.map(contents, fn(pair) { pair.0 }))
     |> result.map(fn(reads) { #(reads, contents) })
@@ -263,9 +284,9 @@ fn body_asked(action: run.ActionRecord) -> Bool {
   }
 }
 
-/// The result of `action` that reached the run's model, as recorded. A
-/// `Succeeded` result is always one: what the model received is a read,
-/// whatever the tool's output codec reads today. A reconciliation is one
+/// The result of `action` that reached the run's model, as recorded, with the
+/// media beside it. A `Succeeded` result is always one, whatever the tool's
+/// output codec reads today. A reconciliation is one
 /// unless `tool.reconciled` reads it as `Failed` or `Unconfirmed`: those
 /// say there was no answer, as a failed call does. `Unreadable` is a read,
 /// so a reconciliation recorded before a change to the output codec stays
@@ -284,13 +305,12 @@ fn reached(
   snapshot: Snapshot(answer),
   tool: Read,
   action: run.ActionRecord,
-) -> Result(String, Nil) {
+) -> Result(#(String, List(Media)), Nil) {
   case action.id.turn < snapshot.turns_used, action.child, action.state {
-    // The media a tool returned beside its content are left out of the read.
-    True, None, run.Succeeded(content:, media: _) -> Ok(content)
+    True, None, run.Succeeded(content:, media:) -> Ok(#(content, media))
     True, None, run.Reconciled(content:) ->
       case tool.answers(content) {
-        True -> Ok(content)
+        True -> Ok(#(content, []))
         False -> Error(Nil)
       }
     _, _, _ -> Error(Nil)
