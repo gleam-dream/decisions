@@ -168,12 +168,17 @@ with a text. Return the consulted desk's refusal, and write `ApplicationFailed`
 for a failure of your own:
 
 ```gleam
+// Before
 |> decisions.consulting(with: fn(tx, consultation) {
   recommend_at_risk_desk(tx, consultation)
   |> result.replace(Nil)
-  // Before
   |> result.map_error(decisions.describe)
-  // After
+})
+
+// After
+|> decisions.consulting(with: fn(tx, consultation) {
+  recommend_at_risk_desk(tx, consultation)
+  |> result.replace(Nil)
   |> result.map_error(decisions.DeskRefused)
 })
 ```

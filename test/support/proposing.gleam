@@ -1,10 +1,9 @@
 //// Test set-up for recommending: a proposal kept with the trigger and the
-//// subject its key's expectation names, so a test that only needs an
-//// occurrence states what the record is about in one place.
+//// subject its key names, so a test that only needs an occurrence states
+//// what the record is about in one place.
 ////
-//// `recommend` and `recommend_once` expect the key for a day and
-//// recommend it in one `decisions.recommend_once`, and return the
-//// occurrence it made or found. The tests of the verb itself call
+//// `recommend` and `recommend_once` call `decisions.recommend_once` and
+//// return the occurrence it made or found. The tests of the verb itself call
 //// `decisions.recommend_once` (`test/one_door_test.gleam`).
 
 import decisions.{type Desk, type Key, type Proposal, type Refusal}
@@ -13,7 +12,6 @@ import decisions/vocabulary.{
   type HangsFrom, type Manifest, type Recommendation, type Subject, type Trigger,
 }
 import gleam/result
-import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 
 /// A proposal with the trigger and subject of its expectation.
@@ -61,16 +59,6 @@ pub fn valid_until(
 /// The proposal alone, as `settle` takes it.
 pub fn bare(proposed: Proposed(o)) -> Proposal(o) {
   proposed.proposal
-}
-
-/// The expectation `recommend` and `recommend_once` write: due in a day.
-pub fn expectation(proposed: Proposed(o)) -> decisions.Expectation {
-  decisions.expectation(
-    trigger: proposed.trigger,
-    about: proposed.about,
-    recommend_by: decisions.Within(duration.hours(24)),
-    tries: tries(20),
-  )
 }
 
 /// `decisions.recommend_once` under a fresh key.
