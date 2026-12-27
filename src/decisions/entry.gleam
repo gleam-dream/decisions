@@ -103,18 +103,14 @@ pub type Event(output) {
   /// Appended again each time waiting changes the answer.
   ///
   /// On a bundle point whose desk reads an item policy, the first answer
-  /// also keeps each item's pre-judgment (`items`, by item name) and the
-  /// item policy's version (`item_version`), and `standing` is the list as
-  /// it would be released: the recommended list without the items the item
-  /// policy pre-denied. Every other answer has none of them.
+  /// also keeps what the item policy said of each item (`prejudged`). Every
+  /// other answer has none.
   PolicyApplied(
     version: Int,
     outcome: Outcome,
     sampled: Bool,
     later: List(Step),
-    items: List(#(String, Answer)),
-    item_version: Option(Int),
-    standing: Option(output),
+    prejudged: Option(Prejudged(output)),
     /// On a bundle, a deny that can refuse nobody's act, because it
     /// answered a delegate's return, sends the bundle to this eligibility
     /// (the policy's default) instead of rejecting it (ADR 0078). `None`
@@ -225,6 +221,21 @@ pub type Event(output) {
     by: Option(String),
     result: DelegateResult,
     standing: output,
+  )
+}
+
+/// What the item policy said of a bundle, once, when the bundle's policy
+/// first answered.
+pub type Prejudged(output) {
+  Prejudged(
+    /// The item policy's version.
+    version: Int,
+    /// Its answer per item, by item name.
+    items: List(#(String, Answer)),
+    /// The list as it would be released: the recommended list without the
+    /// items the item policy pre-denied. `None` when it pre-denied every
+    /// item, since a bundle is never empty.
+    standing: Option(output),
   )
 }
 
@@ -541,16 +552,7 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
           ]),
         ),
       )
-    PolicyApplied(
-      version:,
-      outcome:,
-      sampled:,
-      later:,
-      items:,
-      item_version:,
-      standing:,
-      deny_asks:,
-    ) -> {
+    PolicyApplied(version:, outcome:, sampled:, later:, prejudged:, deny_asks:) -> {
       let members =
         list.flatten([
           case deny_asks {
@@ -566,9 +568,9 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
             #("later", json.array(later, policy.step_to_json)),
           ],
           // Written only on the first answer of a bundle with an item policy.
-          case item_version {
-            Some(item_version) -> [
-              #("item_version", json.int(item_version)),
+          case prejudged {
+            Some(Prejudged(version:, items:, standing: _)) -> [
+              #("item_version", json.int(version)),
               #(
                 "items",
                 json.array(items, fn(pair) {
@@ -582,9 +584,10 @@ fn event_to_json(event: Event(o), output: Codec(o)) -> Result(Form, String) {
             None -> []
           },
         ])
-      case standing {
-        None -> Ok(Plain(json.object(members)))
-        Some(standing) -> {
+      case prejudged {
+        None | Some(Prejudged(standing: None, ..)) ->
+          Ok(Plain(json.object(members)))
+        Some(Prejudged(standing: Some(standing), ..)) -> {
           use standing <- result.map(wire.encode(output, standing))
           exact_object(members, #("standing", standing), [])
         }
@@ -864,16 +867,28 @@ fn policy_applied_decoder(standing: Option(o)) -> Decoder(Event(o)) {
       decode.success(#(item, answer))
     }),
   )
-  decode.success(PolicyApplied(
-    version:,
-    outcome:,
-    sampled:,
-    later:,
-    items:,
-    item_version:,
-    standing:,
-    deny_asks:,
-  ))
+  let applied =
+    PolicyApplied(
+      version:,
+      outcome:,
+      sampled:,
+      later:,
+      prejudged: None,
+      deny_asks:,
+    )
+  // The three members are written together: items or a list as it would be
+  // released with no item policy version is no answer this module wrote.
+  case item_version, items, standing {
+    Some(version), _, _ ->
+      decode.success(
+        PolicyApplied(
+          ..applied,
+          prejudged: Some(Prejudged(version:, items:, standing:)),
+        ),
+      )
+    None, [], None -> decode.success(applied)
+    None, _, _ -> decode.failure(applied, "item_version with the items")
+  }
 }
 
 fn decided_decoder(verdict: Verdict(o)) -> Decoder(Event(o)) {

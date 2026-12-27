@@ -743,7 +743,10 @@ pub fn approvals(occurrence: Occurrence(o)) -> List(#(String, List(String))) {
       // after (ADR 0078).
       entry.HandedOver(..)
       | entry.Returned(..)
-      | entry.PolicyApplied(standing: Some(_), ..) -> []
+      | entry.PolicyApplied(
+          prejudged: Some(entry.Prejudged(standing: Some(_), ..)),
+          ..,
+        ) -> []
       _ -> given
     }
   })
@@ -922,7 +925,10 @@ pub fn standing(occurrence: Occurrence(o)) -> #(o, List(String)) {
         case event {
           entry.Decided(verdict: Correct(output:, ..), ..) -> output
           // The item policy left out the items it pre-denied.
-          entry.PolicyApplied(standing: Some(output), ..) -> output
+          entry.PolicyApplied(
+            prejudged: Some(entry.Prejudged(standing: Some(output), ..)),
+            ..,
+          ) -> output
           entry.HandedOver(standing: output, ..)
           | entry.Returned(standing: output, ..) -> output
           _ -> standing
@@ -962,7 +968,7 @@ pub fn item_states(occurrence: Occurrence(o)) -> List(#(String, ItemState)) {
   let pre =
     list.find_map(events(occurrence), fn(event) {
       case event {
-        entry.PolicyApplied(items:, item_version: Some(_), ..) -> Ok(items)
+        entry.PolicyApplied(prejudged: Some(pre), ..) -> Ok(pre.items)
         _ -> Error(Nil)
       }
     })
@@ -1034,8 +1040,8 @@ fn pre_of(
 pub fn hand_overs(occurrence: Occurrence(o), item: String) -> Int {
   list.fold(events(occurrence), 0, fn(count, event) {
     case event {
-      entry.PolicyApplied(items:, item_version: Some(_), ..) ->
-        case list.key_find(items, item) {
+      entry.PolicyApplied(prejudged: Some(pre), ..) ->
+        case list.key_find(pre.items, item) {
           Ok(item_policy.HandTo(_)) -> count + 1
           _ -> count
         }
@@ -1083,7 +1089,7 @@ fn upsert(
 pub fn is_prejudged(occurrence: Occurrence(o)) -> Bool {
   list.any(events(occurrence), fn(event) {
     case event {
-      entry.PolicyApplied(item_version: Some(_), ..) -> True
+      entry.PolicyApplied(prejudged: Some(_), ..) -> True
       _ -> False
     }
   })
@@ -1119,8 +1125,8 @@ pub fn judgment_counts(occurrence: Occurrence(o)) -> JudgmentCounts {
 fn ever_handed_over(occurrence: Occurrence(o)) -> List(String) {
   list.flat_map(events(occurrence), fn(event) {
     case event {
-      entry.PolicyApplied(items:, item_version: Some(_), ..) ->
-        list.filter_map(items, fn(pair) {
+      entry.PolicyApplied(prejudged: Some(pre), ..) ->
+        list.filter_map(pre.items, fn(pair) {
           case pair.1 {
             item_policy.HandTo(_) -> Ok(pair.0)
             _ -> Error(Nil)

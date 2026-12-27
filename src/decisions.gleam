@@ -1148,8 +1148,8 @@ pub fn item_policy(
 /// How this desk reaches the points its policy may consult. The handler
 /// recommends at the consulted point, whose gated tool calls `inform` on
 /// this occurrence, in this transaction or a later one. Give the desk's
-/// refusal back as `DeskRefused`, so that a store that was busy is not counted
-/// as a failure.
+/// refusal back as `DeskRefused`, so that a store that was busy is not
+/// counted as a failure.
 pub fn consulting(
   desk: Desk(o, k, tx),
   with consult: fn(tx, Consultation(o)) -> Result(Nil, HandlerFailure),
@@ -1178,8 +1178,8 @@ pub fn point_of(desk: Desk(o, k, tx)) -> Point(o, k) {
 }
 
 /// What a recommender proposes. The trigger and the subject are the key's:
-/// `recommend_once` or `expect` names them. Build one with `proposal` and add what applies with
-/// `asked_by`, `hanging_from` and `valid_until`.
+/// `recommend_once` or `expect` names them. Build one with `proposal` and add
+/// what applies with `asked_by`, `hanging_from` and `valid_until`.
 pub opaque type Proposal(output) {
   Proposal(
     context: Manifest,
@@ -1383,7 +1383,8 @@ pub type Refusal {
 }
 
 /// Why a handler the application wrote (a settlement follower, a wake-up or
-/// job handler, or a handler of a desk that asks another desk) failed: one type both runtimes take.
+/// job handler, or a handler of a desk that asks another desk) failed: one
+/// type both runtimes take.
 pub type HandlerFailure {
   /// A verb of the desk refused; `disposition` classifies it.
   DeskRefused(refusal: Refusal)
@@ -1428,8 +1429,8 @@ pub fn handling(failure: HandlerFailure) -> Handling {
 /// speaks about the record that refused. When the desk of the other record
 /// refuses a consult, a hand-over, a recall or a return, the verb answers
 /// `ConsultFailed`, `HandOverFailed`, `RecallFailed` or `ReturnFailed`, so the
-/// answer still speaks about the verb's own record. Only a refusal that says `Redeliver`
-/// comes back as it is. A settlement follower has no such rule: `handling`
+/// answer still speaks about the verb's own record. Only a refusal that says
+/// `Redeliver` comes back as it is. A settlement follower has no such rule: `handling`
 /// classifies the refusal it returns, also when another record refused.
 ///
 /// | Refusal | Handling | Why |
@@ -1670,8 +1671,8 @@ pub fn key_to_string(key: Key) -> String {
 ///
 /// **Deadlines.** The deadline written on the recommendation is the
 /// earliest of the point's validity counted from now, the proposal's
-/// (`valid_until`) and, on an expected key, the expectation's `decided_by`. When the
-/// occurrence's own has already passed by the store clock, the
+/// (`valid_until`) and, on an expected key, the expectation's `decided_by`.
+/// When the occurrence's own has already passed by the store clock, the
 /// recommendation is recorded and the occurrence expires at once with
 /// `DeadlinePassed`: no policy runs and nothing is shown or released.
 ///
@@ -2488,8 +2489,8 @@ fn one_content_each(all: List(vocabulary.Reads)) -> Result(Nil, Refusal) {
 }
 
 /// What a key holds when its occurrence begins: nothing, so its
-/// expectation (`expected`) is written with the recommendation; or an expectation already, with the
-/// entries stored under it.
+/// expectation (`expected`) is written with the recommendation; or an
+/// expectation already, with the entries stored under it.
 type Start(o) {
   NewKey(expected: Event(o))
   ExpectedKey(prior: List(Entry(o)), pending: occurrence.Pending)
@@ -3843,9 +3844,7 @@ fn reask(
       outcome:,
       sampled:,
       later:,
-      items: [],
-      item_version: None,
-      standing: None,
+      prejudged: None,
       deny_asks:,
     )
   #(add(draft, applied), hold, denied)
@@ -5880,7 +5879,7 @@ fn run_policy(
     Some(pre) -> #(
       vocabulary.Recommendation(
         ..current.recommendation,
-        output: result.unwrap(pre.standing, current.recommendation.output),
+        output: option.unwrap(pre.standing, current.recommendation.output),
       ),
       occurrence.counts_of(
         list.map(pre.items, fn(pair) { #(pair.0, occurrence.PreJudged(pair.1)) }),
@@ -5914,7 +5913,7 @@ fn run_policy(
   // proceed. A return rejects such a list at the bundle's wake-up; this is
   // the same rule where a consulted point's answer asks the policy first.
   let #(outcome, later) = case pre, every_item_rejected(point, current) {
-    Some(Prejudged(standing: Error(Nil), ..)), _ | _, True -> #(
+    Some(entry.Prejudged(standing: None, ..)), _ | _, True -> #(
       policy.Deny(vocabulary.Reason(every_item_denied, None)),
       [],
     )
@@ -5946,24 +5945,13 @@ fn run_policy(
 /// every item: nothing is left to release.
 pub const every_item_denied = "every_item_denied"
 
-/// The pre-judgments of a bundle's commands, at its first answer.
-type Prejudged(o) {
-  Prejudged(
-    items: List(#(String, item_policy.Answer)),
-    version: Int,
-    /// The list as it would be released, or `Error` when every item was
-    /// denied.
-    standing: Result(o, Nil),
-  )
-}
-
 /// The item policy's pre-judgment of each command, when the desk reads an
 /// item policy and the occurrence has none yet: only the first answer
 /// pre-judges.
 fn prejudge(
   ground: Ground(o, k),
   current: Occurrence(o),
-) -> Result(Option(Prejudged(o)), Refusal) {
+) -> Result(Option(entry.Prejudged(o)), Refusal) {
   // Only the first answer pre-judges.
   let already =
     list.any(current.entries, fn(entry) {
@@ -5999,10 +5987,10 @@ fn prejudge(
           }
         })
       Ok(
-        Some(Prejudged(
-          items: answers,
+        Some(entry.Prejudged(
           version: item_policy.version(items),
-          standing: ops.without(output, denied),
+          items: answers,
+          standing: ops.without(output, denied) |> option.from_result,
         )),
       )
     }
@@ -6056,17 +6044,9 @@ fn act_on(
   version: Int,
   outcome: policy.Outcome,
   later: List(policy.Step),
-  pre: Option(Prejudged(o)),
+  prejudged: Option(entry.Prejudged(o)),
 ) -> Draft(o) {
   let id = draft.occurrence.id
-  let #(items, item_version, standing) = case pre {
-    Some(pre) -> #(
-      pre.items,
-      Some(pre.version),
-      option.from_result(pre.standing),
-    )
-    None -> #([], None, None)
-  }
   let applied = fn(sampled, later) {
     add(
       draft,
@@ -6075,9 +6055,7 @@ fn act_on(
         outcome:,
         sampled:,
         later:,
-        items:,
-        item_version:,
-        standing:,
+        prejudged:,
         deny_asks: None,
       ),
     )
@@ -6181,7 +6159,10 @@ fn last_correction(current: Occurrence(o)) -> Option(Int) {
             Some(entry.seq),
             output,
           )
-          entry.PolicyApplied(standing: Some(list), ..) -> #(last, list)
+          entry.PolicyApplied(
+            prejudged: Some(entry.Prejudged(standing: Some(list), ..)),
+            ..,
+          ) -> #(last, list)
           entry.HandedOver(standing:, ..) | entry.Returned(standing:, ..) ->
             case standing == stood {
               True -> so_far

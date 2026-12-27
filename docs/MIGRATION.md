@@ -218,6 +218,22 @@ decisions.recommend_once(
 - If the expectation had `decided_by`, give the proposal that deadline with
   `decisions.valid_until`.
 
+### decisions: a policy answer holds one pre-judgment
+
+`entry.PolicyApplied` has `prejudged: Option(entry.Prejudged(output))` where it
+had `items`, `item_version` and `standing`. This matters only to code that reads
+these fields from a record's entries. The stored form is the same, and there is
+no migration to run.
+
+```gleam
+// Before
+entry.PolicyApplied(items:, item_version: Some(version), ..) ->
+  show(version, items)
+
+// After
+entry.PolicyApplied(prejudged: Some(pre), ..) -> show(pre.version, pre.items)
+```
+
 ### decisions: a turn's verdict takes an optional surface
 
 `Deciding` and `Reviewing`, the inputs of `decisions.turn`, take
