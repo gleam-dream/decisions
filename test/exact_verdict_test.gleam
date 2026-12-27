@@ -10,6 +10,9 @@ import decisions/vocabulary.{
   Correct, Manifest, Recommendation, RunAnswer, Subject, Trigger, Validator,
 }
 import decisions/wire
+import gleam/dynamic/decode
+import gleam/json
+import gleam/option.{None}
 import gleam/order
 import gleam/result
 import gleam/string
@@ -166,4 +169,24 @@ pub fn an_output_from_a_client_is_parsed_strictly_test() {
   let assert Error(_) = wire.parse(wire.text(), "{\"a\":1,\"a\":2}")
   let assert Ok(parsed) = wire.parse(wire.codec(codec.number()), exact)
   assert number.compare(parsed, amount(exact)) == order.Eq
+}
+
+pub fn the_verdict_codec_writes_only_what_it_reads_back_test() -> Nil {
+  // The encoder writes any number, and the decoder refuses a negative one.
+  let cents =
+    wire.plain(json.int, {
+      use cents <- decode.then(decode.int)
+      case cents >= 0 {
+        True -> decode.success(cents)
+        False -> decode.failure(0, "an amount from zero")
+      }
+    })
+  let verdicts = wire.verdict_codec(cents)
+  let correction = fn(cents) {
+    vocabulary.Correct(cents, vocabulary.Reason("price", None))
+  }
+  let assert Ok(text) = codec.encode_json(verdicts, correction(1150))
+  assert codec.decode_json(verdicts, text) == Ok(correction(1150))
+  let assert Error(_) = codec.encode_json(verdicts, correction(-1))
+  Nil
 }

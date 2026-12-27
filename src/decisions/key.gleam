@@ -91,7 +91,6 @@ pub fn codec() -> blueprint.Codec(Key) {
     blueprint.string(),
     decode: fn(text) { new(text) |> result.map_error(describe) },
     encode: fn(key) { Ok(to_string(key)) },
-    placeholder:,
   )
 }
 
