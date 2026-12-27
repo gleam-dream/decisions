@@ -4,14 +4,14 @@
 
 import decisions
 import decisions/ending
+import decisions/entry
 import decisions/key
 import decisions/memory
-import decisions/occurrence
 import decisions/store
 import decisions/testing
 import decisions/vocabulary
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
@@ -33,14 +33,15 @@ fn fresh() -> memory.Memory {
 fn once(
   memory: memory.Memory,
   key: String,
-  by: decisions.Deadline,
 ) -> Result(decisions.Once(String), decisions.Refusal) {
+  let proposed = replies.proposal(key)
   memory.transaction(memory, decisions.recommend_once(
     replies.desk(),
     _,
     key: proposing.key_of(key),
-    expectation: replies.expectation(key, by),
-    proposal: proposing.bare(replies.proposal(key)),
+    trigger: proposed.trigger,
+    about: proposed.about,
+    proposal: proposing.bare(proposed),
   ))
 }
 
@@ -48,8 +49,7 @@ fn once(
 /// by the one call.
 pub fn recommend_once_on_a_new_key_writes_the_expectation_first_test() {
   let memory = fresh()
-  let assert Ok(decisions.OnceRecommended(_)) =
-    once(memory, "new", decisions.Within(duration.hours(1)))
+  let assert Ok(decisions.OnceRecommended(_)) = once(memory, "new")
   let assert ["expected", "recommended", ..] = kinds(memory, "new")
 }
 
@@ -67,33 +67,69 @@ pub fn recommend_once_on_an_expected_key_recommends_it_test() {
         decisions.Within(duration.hours(1)),
       ),
     ))
-  let assert Ok(decisions.OnceRecommended(_)) =
-    once(memory, "open", decisions.Within(duration.hours(1)))
+  let assert Ok(decisions.OnceRecommended(_)) = once(memory, "open")
   let assert ["expected", "recommended", ..] = kinds(memory, "open")
 }
 
 /// The same call again finds the occurrence and writes nothing.
 pub fn recommend_once_again_writes_nothing_test() {
   let memory = fresh()
-  let assert Ok(decisions.OnceRecommended(first)) =
-    once(memory, "twice", decisions.Within(duration.hours(1)))
+  let assert Ok(decisions.OnceRecommended(first)) = once(memory, "twice")
   let written = kinds(memory, "twice")
-  let assert Ok(decisions.OnceRecommended(again)) =
-    once(memory, "twice", decisions.Within(duration.hours(1)))
+  let assert Ok(decisions.OnceRecommended(again)) = once(memory, "twice")
   assert again.id == first.id
   assert kinds(memory, "twice") == written
 }
 
-/// A recommendation written in the same append as its expectation is
-/// never late, even when the expectation's `recommend_by` has passed.
-pub fn a_recommendation_written_with_its_expectation_is_never_late_test() {
+/// The expectation of a new key is due when it is recommended, and a
+/// recommendation written with its expectation is never late.
+pub fn a_new_keys_expectation_is_due_now_and_never_late_test() {
   let memory = fresh()
-  let past = timestamp.add(world.t0(), duration.hours(-1))
-  let assert Ok(decisions.OnceRecommended(made)) =
-    once(memory, "past", decisions.At(past))
-  let assert ["expected", "recommended", ..rest] = kinds(memory, "past")
+  let assert Ok(decisions.OnceRecommended(made)) = once(memory, "new")
+  let assert ["expected", "recommended", ..rest] = kinds(memory, "new")
   assert !list.contains(rest, "expired")
-  assert made.status != occurrence.Expired(ending.DeadlinePassed)
+  let assert [entry.Entry(event: entry.Expected(recommend_by:, ..), ..), ..] =
+    made.entries
+  assert recommend_by == world.t0()
+}
+
+/// An expected key keeps the deadlines and the tries it was expected with:
+/// the recommendation adds no expectation of its own.
+pub fn an_expected_key_keeps_its_own_expectation_test() {
+  let memory = fresh()
+  let expectation =
+    replies.expectation("open", decisions.Within(duration.hours(24)))
+    |> decisions.decided_by(at: timestamp.add(world.t0(), duration.hours(48)))
+  let assert Ok(decisions.Open(_)) =
+    memory.transaction(memory, decisions.expect(
+      replies.desk(),
+      _,
+      key: proposing.key_of("open"),
+      expectation:,
+    ))
+  memory.set_clock(memory, timestamp.add(world.t0(), duration.hours(23)))
+  let assert Ok(decisions.OnceRecommended(made)) = once(memory, "open")
+  assert made.valid_until == Some(timestamp.add(world.t0(), duration.hours(48)))
+  let assert ["expected", "recommended", ..] = kinds(memory, "open")
+}
+
+/// An expected key whose own deadline passed ends by it, and the
+/// recommendation is not written.
+pub fn an_expected_key_past_its_own_deadline_has_ended_test() {
+  let memory = fresh()
+  let assert Ok(decisions.Open(_)) =
+    memory.transaction(memory, decisions.expect(
+      replies.desk(),
+      _,
+      key: proposing.key_of("open"),
+      expectation: replies.expectation(
+        "open",
+        decisions.Within(duration.hours(1)),
+      ),
+    ))
+  memory.set_clock(memory, timestamp.add(world.t0(), duration.hours(2)))
+  assert once(memory, "open") == Ok(decisions.OnceEnded(ending.DeadlinePassed))
+  assert kinds(memory, "open") == ["expected", "expired"]
 }
 
 /// The stored recommendation names neither the trigger nor the subject:
@@ -101,8 +137,7 @@ pub fn a_recommendation_written_with_its_expectation_is_never_late_test() {
 /// from it.
 pub fn the_stored_recommendation_repeats_no_trigger_or_subject_test() {
   let memory = fresh()
-  let assert Ok(decisions.OnceRecommended(made)) =
-    once(memory, "plain", decisions.Within(duration.hours(1)))
+  let assert Ok(decisions.OnceRecommended(made)) = once(memory, "plain")
   let assert Ok(recommended) =
     memory.entries(memory, proposing.key_of("plain"))
     |> list.find(fn(stored) { stored.kind == "recommended" })
@@ -228,8 +263,7 @@ pub fn happened_reports_a_corrupt_id_and_supersedes_the_others_test() {
 /// `read` gives such a key.
 pub fn once_occurrence_is_the_occurrence_or_how_the_key_ended_test() {
   let memory = fresh()
-  let by = decisions.Within(duration.hours(1))
-  let assert Ok(once) = once(memory, "found", by)
+  let assert Ok(once) = once(memory, "found")
   let assert Ok(found) = decisions.once_occurrence(once)
   assert found.id == proposing.key_of("found")
   assert decisions.once_occurrence(decisions.OnceEnded(ending.DeadlinePassed))

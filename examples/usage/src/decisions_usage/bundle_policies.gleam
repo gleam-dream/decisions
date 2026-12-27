@@ -25,7 +25,6 @@ import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
-import gleam/time/duration
 import json/blueprint/codec
 
 /// What the order desk can be told to do.
@@ -182,12 +181,8 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       orders(),
       _,
       key: clinic.key("order-77"),
-      expectation: decisions.expectation(
-        trigger: Trigger("message", "m-77"),
-        about: Subject("customer", "c-4411"),
-        recommend_by: decisions.Within(duration.hours(24)),
-        tries: clinic.tries(3),
-      ),
+      trigger: Trigger("message", "m-77"),
+      about: Subject("customer", "c-4411"),
       proposal: decisions.proposal(
         context: Manifest(
           refs: [vocabulary.Ref("message", "m-77", "1")],

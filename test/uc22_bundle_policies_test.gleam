@@ -431,12 +431,12 @@ fn itemised_desk(bundle_policy: Policy) -> Desk(Bundle(Command), Bundled, Tx) {
 
 fn pre_judgments(
   known: Occurrence(o),
-) -> #(List(#(String, item_policy.Answer)), option.Option(Int)) {
+) -> #(List(#(String, item_policy.Answer)), Int) {
   let assert Ok(found) =
     list.find_map(known.entries, fn(e) {
       case e.event {
-        entry.PolicyApplied(items:, item_version: Some(version), ..) ->
-          Ok(#(items, Some(version)))
+        entry.PolicyApplied(prejudged: Some(pre), ..) ->
+          Ok(#(pre.items, pre.version))
         _ -> Error(Nil)
       }
     })
@@ -460,7 +460,7 @@ pub fn a_routine_bundle_runs_with_no_person_test() {
         #("reply", item_policy.PreApprove),
         #("followup", item_policy.PreApprove),
       ],
-      Some(7),
+      7,
     )
   assert world.all(w.db, "sent") == ["reply,followup"]
   world.invariants_hold(w, [testing.audit_record(d)])
@@ -2644,9 +2644,7 @@ pub fn the_fold_accepts_nothing_while_an_item_is_out_test() {
           outcome:,
           sampled: False,
           later: [],
-          items: [],
-          item_version: None,
-          standing: None,
+          prejudged: None,
           deny_asks: None,
         ),
       ),

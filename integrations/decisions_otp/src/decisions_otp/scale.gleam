@@ -21,7 +21,6 @@ import decisions/occurrence
 import decisions/page
 import decisions/policy.{type Policy, AnyoneHolding, PerCent, Proceed, When}
 import decisions/store
-import decisions/tries as budget
 import decisions/vocabulary.{
   type Manifest, type Recommender, Approve, Assessment, Classifier, Manifest,
   Person, Recommendation, Ref, Right, RuleFired, Rules, Subject, Trigger,
@@ -103,12 +102,8 @@ fn recommend(
     desk,
     tx,
     key: stress.to_key(key),
-    expectation: decisions.expectation(
-      trigger: Trigger(kind: "scale", id: key),
-      about: stress.ana,
-      recommend_by: decisions.Within(duration.hours(24)),
-      tries: budget.plenty,
-    ),
+    trigger: Trigger(kind: "scale", id: key),
+    about: stress.ana,
     proposal: decisions.proposal(
       context: Manifest(refs: [Ref("input", key, "1")], renderer: "scale-1"),
       recommending: Recommendation(
@@ -352,12 +347,8 @@ pub fn waiting(target: Target(tx), count count_: Int) -> Result(Int, String) {
             desk,
             tx,
             key: stress.to_key("wt-" <> int.to_string(n)),
-            expectation: decisions.expectation(
-              trigger: Trigger(kind: "scale", id: int.to_string(n)),
-              about: about,
-              recommend_by: decisions.Within(duration.hours(24)),
-              tries: budget.plenty,
-            ),
+            trigger: Trigger(kind: "scale", id: int.to_string(n)),
+            about: about,
             proposal: decisions.proposal(
               context: Manifest(refs: [], renderer: "scale-1"),
               recommending: Recommendation(

@@ -1120,7 +1120,7 @@ fn consulting_desk() {
       proposal: proposal("check", consultation.recommendation.output),
     )
     |> result.replace(Nil)
-    |> result.map_error(decisions.describe)
+    |> result.map_error(decisions.DeskRefused)
   })
 }
 
@@ -1349,7 +1349,7 @@ fn credit_desk() -> Desk(Bundle(Command), Bundled, Tx) {
       proposal: proposal("check", consultation.recommendation.output),
     )
     |> result.replace(Nil)
-    |> result.map_error(decisions.describe)
+    |> result.map_error(decisions.DeskRefused)
   })
 }
 

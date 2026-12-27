@@ -161,6 +161,84 @@ or `result.is_ok`.
 - **A retry that opens the card again.** That is a new showing, so the same
   refusal is recorded a second time. Resume the card from its ticket instead.
 
+### decisions: a consult handler fails like the other handlers
+
+The handler given to `consulting` fails with a `HandlerFailure`, where it failed
+with a text. Return the consulted desk's refusal, and write `ApplicationFailed`
+for a failure of your own:
+
+```gleam
+// Before
+|> decisions.consulting(with: fn(tx, consultation) {
+  recommend_at_risk_desk(tx, consultation)
+  |> result.replace(Nil)
+  |> result.map_error(decisions.describe)
+})
+
+// After
+|> decisions.consulting(with: fn(tx, consultation) {
+  recommend_at_risk_desk(tx, consultation)
+  |> result.replace(Nil)
+  |> result.map_error(decisions.DeskRefused)
+})
+```
+
+A consulted desk whose store was busy is then tried again without counting a
+failure of the job. Every other refusal is `ConsultFailed`, as before.
+
+### decisions: `recommend_once` takes the trigger and the subject
+
+`recommend_once` takes `trigger:` and `about:` where it took an expectation. The
+deadline and the tries go: they had no effect on a new key. `Input.Recommending`
+of `turn` changes in the same way.
+
+```gleam
+// Before
+decisions.recommend_once(
+  desk,
+  tx,
+  key:,
+  expectation: decisions.expectation(
+    trigger: Trigger(kind: "message", id: message),
+    about: customer,
+    recommend_by: decisions.Within(duration.hours(1)),
+    tries: tries.one,
+  ),
+  proposal:,
+)
+
+// After
+decisions.recommend_once(
+  desk,
+  tx,
+  key:,
+  trigger: Trigger(kind: "message", id: message),
+  about: customer,
+  proposal:,
+)
+```
+
+- A key that `expect` or `admit` wrote keeps its own deadlines and tries. If you
+  relied on `recommend_once` to bring its deadline nearer, call `expect` first.
+- If the expectation had `decided_by`, give the proposal that deadline with
+  `decisions.valid_until`.
+
+### decisions: a policy answer holds one pre-judgment
+
+`entry.PolicyApplied` has `prejudged: Option(entry.Prejudged(output))` where it
+had `items`, `item_version` and `standing`. This matters only to code that reads
+these fields from a record's entries. The stored form is the same, and there is
+no migration to run.
+
+```gleam
+// Before
+entry.PolicyApplied(items:, item_version: Some(version), ..) ->
+  show(version, items)
+
+// After
+entry.PolicyApplied(prejudged: Some(pre), ..) -> show(pre.version, pre.items)
+```
+
 ### decisions: a turn's verdict takes an optional surface
 
 `Deciding` and `Reviewing`, the inputs of `decisions.turn`, take

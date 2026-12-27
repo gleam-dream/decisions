@@ -83,14 +83,15 @@
 //// import decisions
 //// import decisions_otp/store
 ////
-//// pub fn recommend(point, drives, under, key, expectation, proposal) {
+//// pub fn recommend(point, drives, under, key, trigger, about, proposal) {
 ////   let assert Ok(s) = store.start(store.defaults())
 ////   let desk = decisions.desk(point, drives:, under:, over: store.port())
 ////   store.transaction(s, decisions.recommend_once(
 ////     desk,
 ////     _,
 ////     key:,
-////     expectation:,
+////     trigger:,
+////     about:,
 ////     proposal:,
 ////   ))
 //// }

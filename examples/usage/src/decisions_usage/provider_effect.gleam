@@ -16,7 +16,6 @@ import decisions_usage/first_point
 import gleam/int
 import gleam/option
 import gleam/result
-import gleam/time/duration
 
 /// The tool writes the instruction; the release's key is the idempotency
 /// key the provider will be sent.
@@ -85,12 +84,8 @@ pub fn run() -> List(String) {
         desk(),
         tx,
         key:,
-        expectation: decisions.expectation(
-          trigger: Trigger(kind: "message", id: "m-ana-2"),
-          about: clinic.ana,
-          recommend_by: decisions.Within(duration.hours(1)),
-          tries: clinic.tries(3),
-        ),
+        trigger: Trigger(kind: "message", id: "m-ana-2"),
+        about: clinic.ana,
         proposal: proposal(),
       )
     })

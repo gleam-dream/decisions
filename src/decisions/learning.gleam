@@ -425,15 +425,15 @@ pub fn policy_tally(
 ) -> List(#(Int, PolicyTally)) {
   list.fold(occurrences, [], fn(tallies, known) {
     case pre_judged(known), reviewed_final(known), is_accepted(known) {
-      Ok(#(version, answers)), Some(final), True -> {
-        use so_far <- bump(tallies, version, PolicyTally(0, 0, 0, 0, 0, 0))
+      Ok(pre), Some(final), True -> {
+        use so_far <- bump(tallies, pre.version, PolicyTally(0, 0, 0, 0, 0, 0))
         let verified = verified_items(known)
         let diff = bundle.diff(known.recommendation.output, final)
         let change_of = fn(name) {
           list.find(diff, fn(one) { vocabulary.item_name(one.item) == name })
           |> result.map(fn(one) { one.change })
         }
-        list.fold(answers, so_far, fn(tally, pair) {
+        list.fold(pre.items, so_far, fn(tally, pair) {
           let #(name, answer) = pair
           case answer, verified(name), change_of(name) {
             item_policy.PreApprove, False, _ ->
@@ -568,8 +568,8 @@ pub fn escalations(
     let tallies =
       list.fold(known.entries, tallies, fn(tallies, e) {
         case e.event {
-          entry.PolicyApplied(items:, item_version: Some(_), ..) ->
-            list.fold(items, tallies, fn(tallies, pair) {
+          entry.PolicyApplied(prejudged: Some(pre), ..) ->
+            list.fold(pre.items, tallies, fn(tallies, pair) {
               case pair.1 {
                 item_policy.HandTo(point:) ->
                   bump(tallies, point, no_escalations, fn(t) {
@@ -612,15 +612,12 @@ pub fn escalations(
   })
 }
 
-/// The item policy version that pre-judged a bundle, with its answer per
-/// item, by name.
-fn pre_judged(
-  known: Occurrence(o),
-) -> Result(#(Int, List(#(String, item_policy.Answer))), Nil) {
+/// The item policy's pre-judgment of a bundle: its version, and its answer
+/// per item, by name.
+fn pre_judged(known: Occurrence(o)) -> Result(entry.Prejudged(o), Nil) {
   list.find_map(known.entries, fn(e) {
     case e.event {
-      entry.PolicyApplied(items:, item_version: Some(version), ..) ->
-        Ok(#(version, items))
+      entry.PolicyApplied(prejudged: Some(pre), ..) -> Ok(pre)
       _ -> Error(Nil)
     }
   })
@@ -1129,7 +1126,7 @@ fn item_members(
   output: Codec(o),
 ) -> Result(List(#(String, Value)), String) {
   let #(version, answers) = case pre_judged(known) {
-    Ok(#(version, answers)) -> #(json.int(version), answers)
+    Ok(pre) -> #(json.int(pre.version), pre.items)
     Error(Nil) -> #(json.null(), [])
   }
   let pre_judgments =

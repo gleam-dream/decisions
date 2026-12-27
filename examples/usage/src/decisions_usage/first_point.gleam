@@ -12,7 +12,6 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
-import gleam/time/duration
 
 /// Version 1 of the policy: always ask a holder of `finance`.
 pub fn always_ask() -> policy.Policy {
@@ -35,19 +34,10 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
 }
 
 /// The billing agent recommends refunding Ana's late fee. The trigger's id
-/// is the key, so a message delivered twice is one occurrence. The key's
-/// expectation names what the record is about; it is written with the
-/// recommendation.
+/// is the key, so a message delivered twice is one occurrence.
 pub fn recommend(
   store: Memory,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  let expectation =
-    decisions.expectation(
-      trigger: Trigger(kind: "message", id: "m-ana-1"),
-      about: clinic.ana,
-      recommend_by: decisions.Within(duration.hours(1)),
-      tries: clinic.tries(3),
-    )
   let proposal =
     decisions.proposal(
       context: Manifest(
@@ -66,7 +56,8 @@ pub fn recommend(
     desk(),
     _,
     key: clinic.key("m-ana-1"),
-    expectation:,
+    trigger: Trigger(kind: "message", id: "m-ana-1"),
+    about: clinic.ana,
     proposal:,
   ))
   |> result.try(decisions.once_occurrence)

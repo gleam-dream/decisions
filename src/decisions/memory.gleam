@@ -25,13 +25,13 @@
 //// import decisions/memory
 //// import gleam/result
 ////
-//// pub fn waiting_for_finance(point, drives, under, expectation, proposal) {
+//// pub fn waiting_for_finance(point, drives, under, trigger, about, proposal) {
 ////   let store = memory.new()
 ////   let desk = decisions.desk(point, drives:, under:, over: memory.port())
 ////   let assert Ok(decisions.OnceRecommended(_)) =
 ////     memory.transaction(store, fn(tx) {
 ////       use key <- result.try(decisions.new_key(desk, tx))
-////       decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+////       decisions.recommend_once(desk, tx, key:, trigger:, about:, proposal:)
 ////     })
 ////   memory.queue(store, "finance")
 //// }

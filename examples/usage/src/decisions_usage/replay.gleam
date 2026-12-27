@@ -19,7 +19,6 @@ import gleam/int
 import gleam/list
 import gleam/option.{None}
 import gleam/result
-import gleam/time/duration
 import gleam/time/timestamp
 
 /// A rule that refunds the whole fee whose statement line it reads.
@@ -102,12 +101,8 @@ pub fn run() -> #(Replay, Replay) {
             first_point.desk(),
             tx,
             key:,
-            expectation: decisions.expectation(
-              trigger: Trigger("line", fee),
-              about: clinic.clinica_x,
-              recommend_by: decisions.Within(duration.hours(24)),
-              tries: clinic.tries(3),
-            ),
+            trigger: Trigger("line", fee),
+            about: clinic.clinica_x,
             proposal: decisions.proposal(context:, recommending: recommendation),
           )
           |> result.try(decisions.once_occurrence),

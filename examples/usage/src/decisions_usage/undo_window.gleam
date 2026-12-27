@@ -65,12 +65,8 @@ pub fn run() -> List(String) {
         desk(),
         tx,
         key:,
-        expectation: decisions.expectation(
-          trigger: Trigger(kind: "statement_line", id: "fee-9"),
-          about: clinic.clinica_x,
-          recommend_by: decisions.Within(duration.hours(24)),
-          tries: clinic.tries(3),
-        ),
+        trigger: Trigger(kind: "statement_line", id: "fee-9"),
+        about: clinic.clinica_x,
         proposal: decisions.proposal(
           context: Manifest(refs: [], renderer: "refund-1"),
           recommending: Recommendation(

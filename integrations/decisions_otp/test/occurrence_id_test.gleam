@@ -10,7 +10,6 @@ import gleam/order
 import gleam/otp/static_supervisor as supervisor
 import gleam/result
 import gleam/string
-import gleam/time/duration
 import support/lab
 
 pub fn ids_are_not_reused_after_a_supervised_restart_test() {
@@ -57,12 +56,8 @@ fn recommend(desk, tx) {
     desk,
     tx,
     key:,
-    expectation: decisions.expectation(
-      trigger: vocabulary.Trigger("lab", "ids"),
-      about: lab.ana,
-      recommend_by: decisions.Within(duration.hours(24)),
-      tries: lab.tries(20),
-    ),
+    trigger: vocabulary.Trigger("lab", "ids"),
+    about: lab.ana,
     proposal: decisions.proposal(
       context: vocabulary.Manifest(refs: [], renderer: "lab-1"),
       recommending: vocabulary.Recommendation(

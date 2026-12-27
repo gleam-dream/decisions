@@ -78,10 +78,12 @@ fn context() {
   Manifest(refs: [Ref("message", "m1", "1")], renderer: "reply-1")
 }
 
+const trigger = Trigger(kind: "message", id: "m1")
+
 fn expectation() -> decisions.Expectation {
   let assert Ok(tries) = decisions.tries(3)
   decisions.expectation(
-    trigger: Trigger(kind: "message", id: "m1"),
+    trigger:,
     about: ana,
     recommend_by: decisions.Within(duration.hours(1)),
     tries:,
@@ -102,7 +104,7 @@ fn proposal() -> decisions.Proposal(String) {
 }
 
 fn recommending() -> Input(String) {
-  Recommending(expectation: expectation(), proposal: proposal())
+  Recommending(trigger:, about: ana, proposal: proposal())
 }
 
 /// One turn that must answer.
@@ -715,7 +717,8 @@ pub fn the_desk_and_the_turn_keep_the_same_record_for_a_verdict_and_a_hold_test(
       desk,
       _,
       key: k1(),
-      expectation: expectation(),
+      trigger:,
+      about: ana,
       proposal: proposal(),
     ))
   memory.set_clock(db, at(duration.minutes(1)))
@@ -805,7 +808,8 @@ pub fn the_desk_and_the_turn_keep_the_same_record_for_a_failed_try_and_a_policy_
       desk,
       _,
       key: k1(),
-      expectation: expectation(),
+      trigger:,
+      about: ana,
       proposal: proposal(),
     ))
 
