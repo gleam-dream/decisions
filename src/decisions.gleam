@@ -717,7 +717,7 @@ pub opaque type Desk(output, kind, tx) {
     tool: fn(output) -> Gated(output, tx),
     policy: fn(tx) -> Result(Policy, String),
     port: Port(tx),
-    consult: fn(tx, Consultation(output)) -> Result(Nil, String),
+    consult: fn(tx, Consultation(output)) -> Result(Nil, HandlerFailure),
     check: fn(tx, ToRelease(output)) -> Result(List(Ref), Stop),
     items: Option(fn(tx) -> Result(ItemPolicy, String)),
     /// Hands the named item of a bundle occurrence to the named delegate
@@ -761,7 +761,9 @@ pub fn desk(
     policy:,
     port:,
     consult: fn(_, consultation) {
-      Error("no decision point is wired to answer " <> consultation.point)
+      Error(ApplicationFailed(
+        "no decision point is wired to answer " <> consultation.point,
+      ))
     },
     check: fn(_, _) { Ok([]) },
     items: None,
@@ -1156,10 +1158,12 @@ pub fn item_policy(
 
 /// How this desk reaches the points its policy may consult. The handler
 /// recommends at the consulted point, whose gated tool calls `inform` on
-/// this occurrence, in this transaction or a later one.
+/// this occurrence, in this transaction or a later one. Give the desk's
+/// refusal back as `DeskRefused`, so that a store that was busy is not counted
+/// as a failure.
 pub fn consulting(
   desk: Desk(o, k, tx),
-  with consult: fn(tx, Consultation(o)) -> Result(Nil, String),
+  with consult: fn(tx, Consultation(o)) -> Result(Nil, HandlerFailure),
 ) -> Desk(o, k, tx) {
   Desk(..desk, consult:)
 }
@@ -1306,13 +1310,14 @@ pub type Refusal {
   /// The guard, the release check or the tool could not tell (`Unsure`).
   /// Nothing was recorded; roll back and try again later.
   ToolUnsure(reason: String)
-  /// The handler wired with `consulting` failed to ask `point`.
+  /// The handler wired with `consulting` failed to ask `point`, or no
+  /// handler is wired. When the desk it called refused, `reason` describes
+  /// that refusal, unless the refusal says to redeliver: that one is returned
+  /// as it is. `HandOverFailed`, `ReturnFailed` and `RecallFailed` hold the
+  /// same.
   ConsultFailed(point: String, reason: String)
   /// The handler wired to hand an item over failed to ask the delegate
-  /// point `point`, or no handler is wired. When the desk it called
-  /// refused, `reason` describes that refusal, unless the refusal says to
-  /// redeliver: that one is returned as it is. `ReturnFailed` and
-  /// `RecallFailed` hold the same.
+  /// point `point`, or no handler is wired.
   HandOverFailed(point: String, reason: String)
   /// `decide_bundle` leaves out an item the item policy left to a person:
   /// every such item is judged explicitly.
@@ -1388,8 +1393,8 @@ pub type Refusal {
   StoreFailed(error: StoreError)
 }
 
-/// Why a handler the application wrote (a settlement follower, a wake-up
-/// or job handler) failed: one type both runtimes take.
+/// Why a handler the application wrote (a settlement follower, a wake-up or
+/// job handler, or a handler of a desk that asks another desk) failed: one type both runtimes take.
 pub type HandlerFailure {
   /// A verb of the desk refused; `disposition` classifies it.
   DeskRefused(refusal: Refusal)
@@ -1432,9 +1437,9 @@ pub fn handling(failure: HandlerFailure) -> Handling {
 /// What to do after a refusal, without reading its text. Every variant is
 /// named here, so a new one cannot be classified by accident. The answer
 /// speaks about the record that refused. When the desk of the other record
-/// refuses a hand-over, a recall or a return, the verb answers
-/// `HandOverFailed`, `RecallFailed` or `ReturnFailed`, so the answer still
-/// speaks about the verb's own record. Only a refusal that says `Redeliver`
+/// refuses a consult, a hand-over, a recall or a return, the verb answers
+/// `ConsultFailed`, `HandOverFailed`, `RecallFailed` or `ReturnFailed`, so the
+/// answer still speaks about the verb's own record. Only a refusal that says `Redeliver`
 /// comes back as it is. A settlement follower has no such rule: `handling`
 /// classifies the refusal it returns, also when another record refused.
 ///
@@ -5708,10 +5713,12 @@ fn perform(
         Consult(consultation:) -> {
           use Nil <- result.try(
             desk.consult(tx, consultation)
-            |> result.map_error(ConsultFailed(
-              point: consultation.point,
-              reason: _,
-            )),
+            |> result.map_error(
+              handler_refusal(_, ConsultFailed(
+                point: consultation.point,
+                reason: _,
+              )),
+            ),
           )
           read(desk, tx, key) |> result.map(Begun)
         }

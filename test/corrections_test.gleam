@@ -533,6 +533,43 @@ pub fn c13_inform_applies_and_records_the_current_version_test() {
     == ["consult", "ask"]
 }
 
+/// The verb's refusal speaks about its own record, so a consulted desk's
+/// refusal is this consult's failure. Only one that says to try again soon
+/// passes as it is, and a store that was busy is then not counted as a
+/// failure of the job.
+pub fn a_consulted_desks_refusal_keeps_only_try_again_test() {
+  let refused_with = fn(refusal) {
+    let desk =
+      text_desk.over(
+        base_point(),
+        policies.checked(
+          1,
+          [policy.When(policy.Always, Consult("risk"))],
+          policy.AnyoneHolding("nobody"),
+        ),
+      )
+      |> decisions.consulting(fn(_, _) { Error(decisions.DeskRefused(refusal)) })
+    let assert Error(answer) =
+      memory.transaction(world.new().db, proposing.recommend(
+        desk,
+        _,
+        proposal("1"),
+      ))
+    answer
+  }
+  let busy = decisions.StoreFailed(store.Contended("lock timeout"))
+  assert refused_with(busy) == busy
+  assert decisions.disposition(busy) == decisions.Redeliver
+
+  let moved_on = refused_with(decisions.NotAwaiting)
+  assert moved_on
+    == decisions.ConsultFailed(
+      point: "risk",
+      reason: decisions.describe(decisions.NotAwaiting),
+    )
+  assert decisions.disposition(moved_on) == decisions.Backoff
+}
+
 /// A failed consult handler, a key another point holds, the tool on the
 /// release, and the reads of a cascade.
 pub fn c14_interface_corrections_test() {
@@ -546,7 +583,9 @@ pub fn c14_interface_corrections_test() {
         policy.AnyoneHolding("nobody"),
       ),
     )
-    |> decisions.consulting(fn(_, _) { Error("the queue is down") })
+    |> decisions.consulting(fn(_, _) {
+      Error(decisions.ApplicationFailed("the queue is down"))
+    })
   assert memory.transaction(db, proposing.recommend(failing, _, proposal("1")))
     |> result.replace(Nil)
     == Error(decisions.ConsultFailed(point: "risk", reason: "the queue is down"))

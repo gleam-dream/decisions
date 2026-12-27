@@ -161,6 +161,26 @@ or `result.is_ok`.
 - **A retry that opens the card again.** That is a new showing, so the same
   refusal is recorded a second time. Resume the card from its ticket instead.
 
+### decisions: a consult handler fails like the other handlers
+
+The handler given to `consulting` fails with a `HandlerFailure`, where it failed
+with a text. Return the consulted desk's refusal, and write `ApplicationFailed`
+for a failure of your own:
+
+```gleam
+|> decisions.consulting(with: fn(tx, consultation) {
+  recommend_at_risk_desk(tx, consultation)
+  |> result.replace(Nil)
+  // Before
+  |> result.map_error(decisions.describe)
+  // After
+  |> result.map_error(decisions.DeskRefused)
+})
+```
+
+A consulted desk whose store was busy is then tried again without counting a
+failure of the job. Every other refusal is `ConsultFailed`, as before.
+
 ### decisions: a turn's verdict takes an optional surface
 
 `Deciding` and `Reviewing`, the inputs of `decisions.turn`, take
