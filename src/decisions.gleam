@@ -4339,12 +4339,13 @@ fn return_to(
   // whose delegate key is the return's. An earlier delegate of the same
   // item, or any other occurrence, matches none and is refused. The key is
   // compared, never parsed, so an item name may hold a slash.
+  let out = occurrence.outstanding(current)
   use item <- result.try(
     case occurrence.is_undecided(current.status) {
       True ->
         list.find(bundle.items(standing), fn(one) {
           let name = vocabulary.item_name(one.0)
-          list.contains(occurrence.outstanding(current), #(name, sent.from))
+          list.contains(out, #(name, sent.from))
           && sent.key
           == delegate_key(
             current.id,
