@@ -13,7 +13,7 @@ repository = { type = "github", user = "gleam-dream", repo = "decisions" }
 # TODO(release): a version range again once the next core is on Hex.
 decisions = { path = "../.." }
 # TODO(release): a version range again once the Fabric after 0.12 is on Hex.
-fabric = { git = "https://github.com/gleam-dream/fabric.git", ref = "d0b5e007f0b7e4a691be90c3c2fe0f506c7498cc" }
+fabric = { git = "https://github.com/gleam-dream/fabric.git", ref = "26b0699a1e373530cfdfdfe2c811518f700d7897" }
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
 # TODO(release): a version range again once json_blueprint's next major is on Hex.
 json_blueprint = { git = "https://github.com/gleam-dream/json_blueprint.git", ref = "eaa917af85549a0c1355d91013c1198386cf2b99" }

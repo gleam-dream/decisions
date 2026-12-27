@@ -596,7 +596,9 @@ pub fn decode_verdict(
 
 /// A verdict as a json_blueprint codec over the forms `verdict` writes, for
 /// reading a client's text with `codec.decode_json` and writing it with
-/// `codec.encode_json`. Its schema admits any JSON.
+/// `codec.encode_json`. Its schema admits any JSON. Writing refuses a verdict
+/// that this codec would not read back, such as a correction whose output the
+/// decoder of `output` refuses. `verdict` writes without that check.
 pub fn verdict_codec(output: Codec(o)) -> blueprint.Codec(Verdict(o)) {
   blueprint.try_map(
     blueprint.value(),
