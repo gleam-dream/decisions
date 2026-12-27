@@ -250,12 +250,8 @@ pub fn recommend(
         desk,
         tx,
         key: key_of(key),
-        expectation: decisions.expectation(
-          trigger: Trigger(kind: "lab", id: key),
-          about:,
-          recommend_by: decisions.Within(duration.hours(24)),
-          tries: tries(20),
-        ),
+        trigger: Trigger(kind: "lab", id: key),
+        about:,
         proposal:,
       )
       |> result.map(fn(once) {

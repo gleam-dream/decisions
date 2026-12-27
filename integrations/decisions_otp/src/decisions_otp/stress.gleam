@@ -65,9 +65,9 @@ import decisions/store.{type Stored}
 import decisions/testing
 import decisions/tries as budget
 import decisions/vocabulary.{
-  type Recommender, type Subject, Approve, ApproveRejectOrCorrect, Correct,
-  Manifest, Person, Reason, Recommendation, Ref, Reject, Right, RuleFired, Rules,
-  Subject, Trigger, Validator,
+  type Recommender, type Subject, type Trigger, Approve, ApproveRejectOrCorrect,
+  Correct, Manifest, Person, Reason, Recommendation, Ref, Reject, Right,
+  RuleFired, Rules, Subject, Trigger, Validator,
 }
 import decisions/wire
 import decisions_otp/backlog.{type Backlog, type Submitted}
@@ -682,7 +682,8 @@ fn recommend(
         desk,
         tx,
         key: to_key(key),
-        expectation: expectation_for(key, about:),
+        trigger: trigger_for(key),
+        about:,
         proposal:,
       )
       |> result.map(fn(once) {
@@ -729,6 +730,10 @@ fn proposal_by_rules(
   proposal_for(key, output:, by: Rules("rules", "1"), score: 0.5)
 }
 
+fn trigger_for(key: String) -> Trigger {
+  Trigger(kind: "stress", id: key)
+}
+
 /// The expectation the scenarios write for `key`: due within a day, and
 /// nothing is decided by it.
 fn expectation_for(key: String, about about: Subject) -> decisions.Expectation {
@@ -747,7 +752,7 @@ fn expectation_due(
   tries tries: decisions.Tries,
 ) -> decisions.Expectation {
   decisions.expectation(
-    trigger: Trigger(kind: "stress", id: key),
+    trigger: trigger_for(key),
     about:,
     recommend_by:,
     tries:,
@@ -4911,17 +4916,18 @@ fn queue_order(target: Target(tx), _load: Load) -> Result(Nil, String) {
     [#(undated, None), #(far, Some(in_2300)), #(near, Some(tomorrow))]
     |> list.try_each(fn(card) {
       let #(key, deadline) = card
-      let expectation = expectation_for(key, about: ana)
-      let expectation = case deadline {
-        Some(at) -> decisions.decided_by(expectation, at:)
-        None -> expectation
+      let proposal = proposal_by_rules(key, output: "80.00")
+      let proposal = case deadline {
+        Some(at) -> decisions.valid_until(proposal, at:)
+        None -> proposal
       }
       within(target, decisions.recommend_once(
         asks(target),
         _,
         key: to_key(key),
-        expectation:,
-        proposal: proposal_by_rules(key, output: "80.00"),
+        trigger: trigger_for(key),
+        about: ana,
+        proposal:,
       ))
       |> result.map_error(said)
       |> result.replace(Nil)

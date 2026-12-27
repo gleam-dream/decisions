@@ -23,7 +23,7 @@
 //// let assert Ok(Nil) = decisions_postgres.migrate(db)
 ////
 //// // A request: the verb runs in a transaction of its own.
-//// case decisions_postgres.transaction(db, decisions.recommend_once(refunds, _, key:, expectation:, proposal:)) {
+//// case decisions_postgres.transaction(db, decisions.recommend_once(refunds, _, key:, trigger:, about:, proposal:)) {
 ////   Ok(standing) -> show(standing)
 ////   Error(refusal) -> case decisions.disposition(refusal) {
 ////     decisions.Drop -> explain(refusal)
@@ -893,7 +893,7 @@ pub fn migrate(db: Pool) -> Result(Nil, MigrateError) {
 
 /// Run `body` in a transaction of its own on the pool: commit on `Ok`,
 /// roll back on `Error` or a crash. `body` is usually one verb, such as
-/// `decisions.recommend_once(desk, _, key:, expectation:, proposal:)`, with any writes of the
+/// `decisions.recommend_once(desk, _, key:, trigger:, about:, proposal:)`, with any writes of the
 /// application's own that must commit with it (run them on
 /// `connection(tx)`). It is also the `in:` of `decisions.work`:
 ///
@@ -961,7 +961,7 @@ pub fn transaction(
 ///     decisions.new_key(desk, tx) |> result.map_error(Desk),
 ///   )
 ///   use standing <- result.try(
-///     decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+///     decisions.recommend_once(desk, tx, key:, trigger:, about:, proposal:)
 ///     |> result.map_error(Desk),
 ///   )
 ///   let own = decisions_postgres.connection(tx)

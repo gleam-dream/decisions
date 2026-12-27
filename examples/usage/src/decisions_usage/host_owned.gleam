@@ -124,12 +124,8 @@ pub fn always_ask() -> policy.Policy {
 
 pub fn recommending() -> Input(Refund) {
   Recommending(
-    expectation: decisions.expectation(
-      trigger: Trigger(kind: "message", id: "m-ana-1"),
-      about: clinic.ana,
-      recommend_by: decisions.Within(duration.hours(1)),
-      tries: clinic.tries(3),
-    ),
+    trigger: Trigger(kind: "message", id: "m-ana-1"),
+    about: clinic.ana,
     proposal: decisions.proposal(
       context: Manifest(
         refs: [Ref("message", "m-ana-1", "1")],

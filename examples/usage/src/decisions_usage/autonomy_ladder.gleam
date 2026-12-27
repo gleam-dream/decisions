@@ -127,12 +127,8 @@ pub fn arrive(
     desk(),
     _,
     key: clinic.key(fee),
-    expectation: decisions.expectation(
-      trigger: Trigger(kind: "statement_line", id: fee),
-      about: clinic.clinica_x,
-      recommend_by: decisions.Within(duration.hours(24)),
-      tries: clinic.tries(3),
-    ),
+    trigger: Trigger(kind: "statement_line", id: fee),
+    about: clinic.clinica_x,
     proposal: decisions.proposal(
       context: Manifest(
         refs: [Ref("statement_line", fee, "1")],

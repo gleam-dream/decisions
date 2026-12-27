@@ -181,6 +181,43 @@ for a failure of your own:
 A consulted desk whose store was busy is then tried again without counting a
 failure of the job. Every other refusal is `ConsultFailed`, as before.
 
+### decisions: `recommend_once` takes the trigger and the subject
+
+`recommend_once` takes `trigger:` and `about:` where it took an expectation. The
+deadline and the tries go: they had no effect on a new key. `Input.Recommending`
+of `turn` changes in the same way.
+
+```gleam
+// Before
+decisions.recommend_once(
+  desk,
+  tx,
+  key:,
+  expectation: decisions.expectation(
+    trigger: Trigger(kind: "message", id: message),
+    about: customer,
+    recommend_by: decisions.Within(duration.hours(1)),
+    tries: tries.one,
+  ),
+  proposal:,
+)
+
+// After
+decisions.recommend_once(
+  desk,
+  tx,
+  key:,
+  trigger: Trigger(kind: "message", id: message),
+  about: customer,
+  proposal:,
+)
+```
+
+- A key that `expect` or `admit` wrote keeps its own deadlines and tries. If you
+  relied on `recommend_once` to bring its deadline nearer, call `expect` first.
+- If the expectation had `decided_by`, give the proposal that deadline with
+  `decisions.valid_until`.
+
 ### decisions: a turn's verdict takes an optional surface
 
 `Deciding` and `Reviewing`, the inputs of `decisions.turn`, take

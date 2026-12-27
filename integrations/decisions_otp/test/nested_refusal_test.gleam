@@ -86,12 +86,8 @@ fn handed_out(desk: Desk(Bundle(String), Bundled, Tx)) -> Store {
         desk,
         tx,
         key: lab.key_of("order-1"),
-        expectation: decisions.expectation(
-          trigger:,
-          about: lab.ana,
-          recommend_by: decisions.Within(duration.hours(1)),
-          tries: lab.tries(1),
-        ),
+        trigger:,
+        about: lab.ana,
         proposal: decisions.proposal(
           context: Manifest(refs: [], renderer: "r-1"),
           recommending: Recommendation(

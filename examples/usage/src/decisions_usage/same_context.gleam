@@ -16,7 +16,6 @@ import decisions/vocabulary.{
 import decisions_usage/clinic.{type Refund, Refund}
 import decisions_usage/first_point
 import gleam/result
-import gleam/time/duration
 
 /// What the billing model needs to decide a refund.
 pub type Dossier {
@@ -147,12 +146,8 @@ pub fn run() -> #(Dossier, List(view.Item)) {
         first_point.desk(),
         tx,
         key:,
-        expectation: decisions.expectation(
-          trigger: Trigger(kind: "message", id: "m-ana-3"),
-          about: clinic.ana,
-          recommend_by: decisions.Within(duration.hours(24)),
-          tries: clinic.tries(3),
-        ),
+        trigger: Trigger(kind: "message", id: "m-ana-3"),
+        about: clinic.ana,
         proposal: decisions.proposal(context:, recommending: recommendation),
       )
       |> result.try(decisions.once_occurrence)

@@ -13,7 +13,6 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
-import gleam/time/duration
 
 pub const head_of_finance = Validator(subject: "lia", holds: ["head_of_finance"])
 
@@ -67,12 +66,8 @@ pub fn ask(store: Memory, fee: String) -> decisions.Key {
         desk(),
         tx,
         key:,
-        expectation: decisions.expectation(
-          trigger: Trigger(kind: "request", id: fee),
-          about: clinic.clinica_x,
-          recommend_by: decisions.Within(duration.hours(24)),
-          tries: clinic.tries(3),
-        ),
+        trigger: Trigger(kind: "request", id: fee),
+        about: clinic.clinica_x,
         proposal: decisions.proposal(
           context: Manifest(refs: [], renderer: "refund-1"),
           recommending: Recommendation(

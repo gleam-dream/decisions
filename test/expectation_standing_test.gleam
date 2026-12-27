@@ -680,7 +680,8 @@ pub fn s14_a_try_settled_after_an_abandon_is_kept_late_test() {
       desk(),
       _,
       key: proposing.key_of(key),
-      expectation: expectation(decisions.Within(minutes(15))),
+      trigger: proposal().trigger,
+      about: proposal().about,
       proposal: proposing.bare(proposal()),
     ))
     == Ok(decisions.OnceEnded(ending.Abandoned("customer left")))
@@ -843,7 +844,8 @@ pub fn s17_another_points_desk_cannot_touch_the_key_test() {
       other_desk(),
       _,
       key: proposing.key_of(key),
-      expectation: expectation(decisions.Within(minutes(15))),
+      trigger: proposal().trigger,
+      about: proposal().about,
       proposal: proposing.bare(proposal()),
     ))
     == Error(decisions.KeyTaken(point: "exp.reply"))
@@ -908,7 +910,8 @@ pub fn recommend_once_on_an_expected_key_is_its_redelivery_test() {
       desk(),
       _,
       key: proposing.key_of(key),
-      expectation: expectation(decisions.Within(minutes(15))),
+      trigger: proposal().trigger,
+      about: proposal().about,
       proposal: proposing.bare(proposal()),
     ))
     == Ok(decisions.OnceEnded(ending.Abandoned("moot")))

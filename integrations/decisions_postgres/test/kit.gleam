@@ -1048,12 +1048,8 @@ fn recommend_under(
     desk,
     tx,
     key:,
-    expectation: decisions.expectation(
-      trigger: proposed.trigger,
-      about: proposed.about,
-      recommend_by: decisions.Within(duration.hours(24)),
-      tries: tries(20),
-    ),
+    trigger: proposed.trigger,
+    about: proposed.about,
     proposal: proposed.proposal,
   )
   |> result.try(decisions.once_occurrence)

@@ -277,7 +277,6 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
-import gleam/time/duration
 
 /// Version 1 of the policy: always ask a holder of `finance`.
 pub fn always_ask() -> policy.Policy {
@@ -300,19 +299,10 @@ pub fn desk() -> decisions.Desk(Refund, decisions.Ordinary, Tx) {
 }
 
 /// The billing agent recommends refunding Ana's late fee. The trigger's id
-/// is the key, so a message delivered twice is one occurrence. The key's
-/// expectation names what the record is about; it is written with the
-/// recommendation.
+/// is the key, so a message delivered twice is one occurrence.
 pub fn recommend(
   store: Memory,
 ) -> Result(Occurrence(Refund), decisions.Refusal) {
-  let expectation =
-    decisions.expectation(
-      trigger: Trigger(kind: "message", id: "m-ana-1"),
-      about: clinic.ana,
-      recommend_by: decisions.Within(duration.hours(1)),
-      tries: clinic.tries(3),
-    )
   let proposal =
     decisions.proposal(
       context: Manifest(
@@ -331,7 +321,8 @@ pub fn recommend(
     desk(),
     _,
     key: clinic.key("m-ana-1"),
-    expectation:,
+    trigger: Trigger(kind: "message", id: "m-ana-1"),
+    about: clinic.ana,
     proposal:,
   ))
   |> result.try(decisions.once_occurrence)
@@ -508,12 +499,8 @@ pub fn arrive(
     desk(),
     _,
     key: clinic.key(fee),
-    expectation: decisions.expectation(
-      trigger: Trigger(kind: "statement_line", id: fee),
-      about: clinic.clinica_x,
-      recommend_by: decisions.Within(duration.hours(24)),
-      tries: clinic.tries(3),
-    ),
+    trigger: Trigger(kind: "statement_line", id: fee),
+    about: clinic.clinica_x,
     proposal: decisions.proposal(
       context: Manifest(
         refs: [Ref("statement_line", fee, "1")],
@@ -749,12 +736,8 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
     desk(),
     _,
     key: clinic.key("refund-cx-1"),
-    expectation: decisions.expectation(
-      trigger: Trigger(kind: "request", id: "refund-cx-1"),
-      about: clinic.clinica_x,
-      recommend_by: decisions.Within(duration.hours(24)),
-      tries: clinic.tries(3),
-    ),
+    trigger: Trigger(kind: "request", id: "refund-cx-1"),
+    about: clinic.clinica_x,
     proposal: decisions.proposal(
       context: Manifest(refs: [], renderer: "refund-1"),
       recommending: Recommendation(
@@ -827,7 +810,6 @@ import decisions/vocabulary.{
 }
 import decisions_usage/clinic.{type Refund, Refund}
 import gleam/result
-import gleam/time/duration
 
 pub const head_of_finance = Validator(subject: "lia", holds: ["head_of_finance"])
 
@@ -1025,7 +1007,6 @@ import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
-import gleam/time/duration
 import json/blueprint/codec
 
 /// What the deployer can be told to do. A command is data: nothing runs
@@ -1153,12 +1134,8 @@ fn deploy_9(store: memory.Memory) -> occurrence.Occurrence(Bundle(Command)) {
       plans(),
       _,
       key: clinic.key("deploy-9"),
-      expectation: decisions.expectation(
-        trigger: Trigger(kind: "build", id: "9"),
-        about: Subject(kind: "service", id: "api"),
-        recommend_by: decisions.Within(duration.hours(24)),
-        tries: clinic.tries(3),
-      ),
+      trigger: Trigger(kind: "build", id: "9"),
+      about: Subject(kind: "service", id: "api"),
       proposal: decisions.proposal(
         context: Manifest(refs: [], renderer: "deploy-1"),
         recommending: Recommendation(
@@ -1309,7 +1286,6 @@ import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
-import gleam/time/duration
 import json/blueprint/codec
 
 /// What the order desk can be told to do.
@@ -1466,12 +1442,8 @@ pub fn run() -> #(String, learning.BundleTally, learning.Escalations) {
       orders(),
       _,
       key: clinic.key("order-77"),
-      expectation: decisions.expectation(
-        trigger: Trigger("message", "m-77"),
-        about: Subject("customer", "c-4411"),
-        recommend_by: decisions.Within(duration.hours(24)),
-        tries: clinic.tries(3),
-      ),
+      trigger: Trigger("message", "m-77"),
+      about: Subject("customer", "c-4411"),
       proposal: decisions.proposal(
         context: Manifest(
           refs: [vocabulary.Ref("message", "m-77", "1")],
@@ -1602,11 +1574,11 @@ exactly one way, and never implicitly:
 | Abandoned    | `settle` with `Abandon(reason)`, from a fresh or a stale try               | `Ended(Abandoned(reason))`; a try taken before it that recommends is kept, starts expired and runs nothing              |
 | Given up     | `settle` with `GaveUp(failure)`, or with `Failed(failure)` on the last try | `Ended(GaveUp(failure))`, with the failure; a try taken before it that recommends is kept, starts expired, runs nothing |
 
-A key has one door. `recommend_once` with the key's expectation and a
-proposal writes both in one append on a key that holds nothing, and such a
-recommendation is never late, even when its `recommend_by` has passed. On a
-key already expected, `recommend_once` is the expectation's redelivery: it
-settles the open try with the proposal, answers `OnceRecommended(first)`
+A key has one door. `recommend_once` with a trigger, a subject and a proposal
+writes an expectation due now and the recommendation in one append on a key that
+holds nothing, and such a recommendation is never late. A key already expected
+keeps the deadlines and the tries `expect` gave it: `recommend_once` settles its
+open try with the proposal, answers `OnceRecommended(first)`
 or `OnceEnded(cause)` when the key has settled
 (`decisions.once_occurrence` turns either into the occurrence or
 `EndedBefore(cause)`), and is refused
@@ -1902,7 +1874,6 @@ import decisions_usage/first_point
 import gleam/int
 import gleam/option
 import gleam/result
-import gleam/time/duration
 
 /// The tool writes the instruction; the release's key is the idempotency
 /// key the provider will be sent.
@@ -1985,7 +1956,6 @@ import decisions/vocabulary.{
 import decisions_usage/clinic.{type Refund, Refund}
 import decisions_usage/first_point
 import gleam/result
-import gleam/time/duration
 
 /// What the billing model needs to decide a refund.
 pub type Dossier {
@@ -2198,7 +2168,6 @@ import gleam/int
 import gleam/list
 import gleam/option.{None}
 import gleam/result
-import gleam/time/duration
 import gleam/time/timestamp
 
 /// A rule that refunds the whole fee whose statement line it reads.

@@ -58,12 +58,8 @@ pub fn ask(store: Memory) -> Result(Occurrence(Refund), decisions.Refusal) {
     desk(),
     _,
     key: clinic.key("refund-cx-1"),
-    expectation: decisions.expectation(
-      trigger: Trigger(kind: "request", id: "refund-cx-1"),
-      about: clinic.clinica_x,
-      recommend_by: decisions.Within(duration.hours(24)),
-      tries: clinic.tries(3),
-    ),
+    trigger: Trigger(kind: "request", id: "refund-cx-1"),
+    about: clinic.clinica_x,
     proposal: decisions.proposal(
       context: Manifest(refs: [], renderer: "refund-1"),
       recommending: Recommendation(

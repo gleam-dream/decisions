@@ -103,7 +103,8 @@ fn once(
     desk,
     tx,
     key:,
-    expectation: expectation(proposed),
+    trigger: proposed.trigger,
+    about: proposed.about,
     proposal: proposed.proposal,
   )
   |> result.try(decisions.once_occurrence)

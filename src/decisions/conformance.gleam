@@ -1215,8 +1215,7 @@ fn well_formed(
   made
 }
 
-/// `recommend_once` under `key`, expected as `proposal` would be, with the
-/// occurrence it made or found.
+/// `recommend_once` under `key`, with the occurrence it made or found.
 fn recommended_once(
   desk: decisions.Desk(String, k, tx),
   tx: tx,
@@ -1224,14 +1223,14 @@ fn recommended_once(
   name: String,
   proposal: decisions.Proposal(String),
 ) -> Result(occurrence.Occurrence(String), decisions.Refusal) {
-  let expectation =
-    decisions.expectation(
-      trigger: Trigger("conformance", name),
-      about: Subject("company", "clinica-x"),
-      recommend_by: decisions.Within(duration.hours(24)),
-      tries: budget.plenty,
-    )
-  decisions.recommend_once(desk, tx, key:, expectation:, proposal:)
+  decisions.recommend_once(
+    desk,
+    tx,
+    key:,
+    trigger: Trigger("conformance", name),
+    about: Subject("company", "clinica-x"),
+    proposal:,
+  )
   |> result.try(decisions.once_occurrence)
 }
 

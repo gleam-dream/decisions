@@ -157,12 +157,8 @@ pub fn the_asker_does_not_see_their_own_card_test() {
         desk,
         tx,
         key: lab.key_of("refund-1"),
-        expectation: decisions.expectation(
-          trigger: Trigger("lab", "refund-1"),
-          about: lab.ana,
-          recommend_by: decisions.Within(duration.hours(24)),
-          tries: lab.tries(20),
-        ),
+        trigger: Trigger("lab", "refund-1"),
+        about: lab.ana,
         proposal: decisions.proposal(
           context: Manifest(refs: [], renderer: "lab-1"),
           recommending: Recommendation(
@@ -279,19 +275,13 @@ pub fn a_merged_queue_puts_no_deadline_last_test() {
   let s = lab.start()
   let ask = fn(set, key, bounded) {
     let desk = lab.desk(lab.point("lab." <> set, None), lab.asking(set))
-    let expectation =
-      decisions.expectation(
-        trigger: Trigger("lab", key),
-        about: lab.ana,
-        recommend_by: decisions.Within(duration.hours(24)),
-        tries: lab.tries(20),
-      )
     let assert Ok(_) =
       store.transaction(s, decisions.recommend_once(
         desk,
         _,
         key: lab.key_of(key),
-        expectation: bounded(expectation),
+        trigger: Trigger("lab", key),
+        about: lab.ana,
         proposal: decisions.proposal(
           context: Manifest(refs: [], renderer: "lab-1"),
           recommending: Recommendation(
@@ -301,14 +291,15 @@ pub fn a_merged_queue_puts_no_deadline_last_test() {
             signals: [],
             reads: vocabulary.no_reads,
           ),
-        ),
+        )
+          |> bounded,
       ))
     lab.key_of(key)
   }
   // 2300-01-01T00:00:00Z
   let far = timestamp.from_unix_seconds(10_413_792_000)
-  let undated = ask("finance", "undated", fn(expectation) { expectation })
-  let dated = ask("support", "dated", decisions.decided_by(_, at: far))
+  let undated = ask("finance", "undated", fn(proposal) { proposal })
+  let dated = ask("support", "dated", decisions.valid_until(_, at: far))
   assert store.queue_for(s, lab.bia) == [dated, undated]
   assert store.queue_page_for(s, lab.bia, page.size(1)) == [dated]
   assert store.queue_page_for(s, lab.bia, page.size(2)) == [dated, undated]
