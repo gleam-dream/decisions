@@ -37,7 +37,7 @@ import decisions/occurrence.{type Occurrence}
 import decisions/policy
 import decisions/vocabulary.{
   type Recommendation, type Ref, type Subject, type Verdict, type Verdicts,
-  Recommendation, Ref, Rules, Subject,
+  Recommendation, Ref, Subject,
 }
 import decisions/wire.{type Codec}
 import gleam/dynamic/decode
@@ -261,7 +261,6 @@ pub fn codec(output: Codec(o)) -> blueprint.Codec(View(o)) {
         }
       },
       encode: fn(_) { Ok("decision-card.v1") },
-      placeholder: Nil,
     ),
     get: fn(_: View(o)) { Nil },
   )
@@ -570,17 +569,17 @@ fn recommendation_codec(
   })
   use by <- blueprint.field(
     "by",
-    passthrough(wire.recommender, wire.recommender_decoder(), Rules("", "")),
+    wire.any_json(wire.recommender, wire.recommender_decoder()),
     get: fn(r: Recommendation(o)) { r.by },
   )
   use explanation <- blueprint.field(
     "explanation",
-    passthrough(wire.explanation, wire.explanation_decoder(), vocabulary.OwnAct),
+    wire.any_json(wire.explanation, wire.explanation_decoder()),
     get: fn(r: Recommendation(o)) { r.explanation },
   )
   use signals <- blueprint.field(
     "signals",
-    passthrough(wire.facts, wire.facts_decoder(), []),
+    wire.any_json(wire.facts, wire.facts_decoder()),
     get: fn(r: Recommendation(o)) { r.signals },
   )
   use reads <- blueprint.field(
@@ -592,7 +591,6 @@ fn recommendation_codec(
         |> result.replace_error("one content per read")
       },
       encode: fn(reads) { Ok(vocabulary.received(reads)) },
-      placeholder: vocabulary.no_reads,
     ),
     get: fn(r: Recommendation(o)) { r.reads },
   )
@@ -624,29 +622,6 @@ fn verdicts_codec() -> blueprint.Codec(Verdicts) {
         vocabulary.ApproveRejectOrCorrect -> ["approve", "reject", "correct"]
       })
     },
-    placeholder: vocabulary.ApproveOrReject,
-  )
-}
-
-/// A value kept in its `decisions/wire` JSON form inside the document.
-/// Encoding re-reads the text the wire encoder just wrote, which is trusted,
-/// so it parses without json_blueprint's limits for untrusted input.
-fn passthrough(
-  encode: fn(a) -> Json,
-  decoder: decode.Decoder(a),
-  placeholder: a,
-) -> blueprint.Codec(a) {
-  blueprint.try_map(
-    blueprint.value(),
-    decode: fn(raw) {
-      json.parse(value.to_string(raw), decoder)
-      |> result.replace_error("does not decode")
-    },
-    encode: fn(item) {
-      value.parse(json.to_string(encode(item)), value.unlimited())
-      |> result.replace_error("does not encode")
-    },
-    placeholder:,
   )
 }
 

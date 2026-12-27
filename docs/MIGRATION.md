@@ -4,7 +4,9 @@
 
 decisions is written for the major version of `json_blueprint` after 4, where
 a record codec opens with `use <- codec.record` and ends in `codec.build`, and
-`codec.success` is gone. No function or type of decisions changes. The stored
+`codec.success` is gone. `codec.try_map` and `codec.custom` lose their
+`placeholder` argument, and `codec.try_map` refuses to write a value that its
+own `decode` refuses. No function or type of decisions changes. The stored
 entries, the card document and its schema stay the same, byte for byte, so no
 record needs a migration.
 

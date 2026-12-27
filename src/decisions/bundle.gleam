@@ -112,7 +112,6 @@ pub fn named(items: List(#(Item, a)), name: String) -> Result(a, Nil) {
 @internal
 pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
   let command = wire.blueprint(command)
-  let assert Ok(placeholder_item) = vocabulary.item(name: "item")
   let item =
     blueprint.try_map(
       blueprint.string(),
@@ -121,7 +120,6 @@ pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
         |> result.replace_error("an item name must be non-empty")
       },
       encode: fn(item) { Ok(vocabulary.item_name(item)) },
-      placeholder: placeholder_item,
     )
   let entry = {
     use <- blueprint.record
@@ -133,20 +131,21 @@ pub fn codec(of command: Codec(o)) -> Codec(Bundle(o)) {
     })
     blueprint.build(fn(row) { #(name(row), given(row)) })
   }
-  wire.codec(blueprint.try_map(
-    blueprint.list(entry),
-    decode: fn(items) {
-      new(items)
-      |> result.map_error(fn(fault) {
-        case fault {
-          Empty -> "a bundle holds at least one item"
-          RepeatedItem(item:) -> "the item " <> item <> " is given twice"
-        }
-      })
-    },
-    encode: fn(bundle) { Ok(bundle.items) },
-    placeholder: Bundle(items: []),
-  ))
+  wire.codec(
+    blueprint.try_map(
+      blueprint.list(entry),
+      decode: fn(items) {
+        new(items)
+        |> result.map_error(fn(fault) {
+          case fault {
+            Empty -> "a bundle holds at least one item"
+            RepeatedItem(item:) -> "the item " <> item <> " is given twice"
+          }
+        })
+      },
+      encode: fn(bundle) { Ok(bundle.items) },
+    ),
+  )
 }
 
 /// The command of the item named in a bundle's JSON form, as `codec`

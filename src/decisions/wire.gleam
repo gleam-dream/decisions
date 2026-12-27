@@ -98,32 +98,29 @@ pub fn plain(encode: fn(a) -> Json, decoder: Decoder(a)) -> Codec(a) {
 /// Its schema admits any value. Encoding re-reads the text the encoder just
 /// wrote, which is trusted, so it parses without json_blueprint's limits for
 /// untrusted input (1 MiB, 128 levels deep).
-fn any_json(encode: fn(a) -> Json, decoder: Decoder(a)) -> blueprint.Codec(a) {
-  blueprint.try_map(
-    blueprint.value(),
-    decode: fn(raw) {
-      json.parse(value.to_string(raw), decoder)
-      |> result.replace_error("the value does not decode")
-    },
+///
+/// A `custom` codec, because `try_map` would render and parse the value once
+/// more on each write to check it.
+@internal
+pub fn any_json(
+  encode: fn(a) -> Json,
+  decoder: Decoder(a),
+) -> blueprint.Codec(a) {
+  blueprint.custom(
     encode: fn(item) {
       value.parse(json.to_string(encode(item)), value.unlimited())
-      |> result.replace_error("the value does not encode")
+      |> result.replace_error(blueprint.encode_failure(
+        "the value does not encode",
+      ))
     },
-    placeholder: placeholder(decoder),
+    decode: fn(raw) {
+      json.parse(value.to_string(raw), decoder)
+      |> result.replace_error(blueprint.decode_failure(
+        "the value does not decode",
+      ))
+    },
+    schema: option.from_result(blueprint.schema(blueprint.value())),
   )
-}
-
-@external(erlang, "gleam_stdlib", "identity")
-@external(javascript, "../../gleam_stdlib/gleam_stdlib.mjs", "identity")
-fn coerce(value: a) -> b
-
-/// A placeholder of `a` for json_blueprint, which needs one to describe a
-/// codec and never encodes it: the zero value of a decoder that failed.
-fn placeholder(decoder: Decoder(a)) -> a {
-  case decode.run(coerce(Nil), decoder) {
-    Ok(item) -> item
-    Error(_) -> coerce(Nil)
-  }
 }
 
 /// The output's codec as a `json_blueprint` codec, for building a document
@@ -605,7 +602,6 @@ pub fn verdict_codec(output: Codec(o)) -> blueprint.Codec(Verdict(o)) {
     blueprint.value(),
     decode: decode_verdict(_, output),
     encode: verdict(_, output),
-    placeholder: Approve,
   )
 }
 

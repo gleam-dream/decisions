@@ -37,6 +37,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import json/blueprint/codec
+import json/blueprint/value
 import support/bundles.{bundle_of as order, card, kinds, named}
 import support/held
 import support/policies
@@ -3244,10 +3245,13 @@ pub fn the_export_keeps_the_item_supervision_test() {
   assert list_at(
       text,
       "returns",
-      decode.at(
-        ["result", "command"],
-        codec.decoder(wire.blueprint(command_codec())),
-      ),
+      decode.at(["result", "command"], {
+        use raw <- decode.then(value.decoder())
+        case codec.decode(wire.blueprint(command_codec()), raw) {
+          Ok(command) -> decode.success(command)
+          Error(_) -> decode.failure(IssueInvoice(0), "a command")
+        }
+      }),
     )
     == [IssueInvoice(1150)]
 }
