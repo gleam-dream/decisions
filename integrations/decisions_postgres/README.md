@@ -3,13 +3,10 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> decisions_postgres 0.9.1 also accepts Grind 0.4; nothing else changed.
->
-> **Breaking:** decisions_postgres 0.9.0 requires decisions 0.8 and
-> json_blueprint 4. Its own API and its schema are unchanged from 0.8.0, so
-> a 0.8.0 deployment upgrades in place. From 0.7.0, `trigger.submit` takes
-> `job:` in place of `payload:`, and `trigger.worker` takes `observe:`. See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
+> **Breaking:** decisions_postgres 0.10.0 requires decisions 0.9, json_blueprint 5
+> and Grind 0.5, and so PostgreSQL 17 or later.
+> The [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-09)
+> lists every change since 0.9.1.
 
 The PostgreSQL store for [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): the storage port over
 the application's own transactions, the migrations that create its tables, the
@@ -24,19 +21,13 @@ and runtime contexts of the [design layer](https://github.com/gleam-dream/decisi
 `decisions_postgres` is released by Git tag of this repository, not on Hex.
 The `pog` and `pgo` ranges must equal Grind's.
 
-This page describes the release after 0.9.1, which is not published yet. The
-lines below install 0.9.1. The
-[migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md)
-lists what the next release changes. Among other things, 0.9.1 does not have
-`with_ending` or `trigger.with_name`, and it sets a row aside in a transaction
-before the one that ends the job. The next release needs the Grind after 0.4,
-and so PostgreSQL 17 or later.
+It requires PostgreSQL 17 or later, because Grind 0.5 does.
 
 ```toml
 [dependencies]
-decisions = ">= 0.8.0 and < 0.9.0"
-decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.9.1", path = "integrations/decisions_postgres" }
-grind = ">= 0.3.0 and < 0.5.0"
+decisions = ">= 0.9.0 and < 0.10.0"
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.10.0", path = "integrations/decisions_postgres" }
+grind = ">= 0.5.0 and < 0.6.0"
 pog = ">= 4.1.0 and < 4.2.0"
 pgo = ">= 0.20.0 and < 0.21.0"
 ```
@@ -237,7 +228,7 @@ Its `settle` receives Grind's settlement transaction as a `Tx`, so a verb
 such as `decisions.report`, the application's own writes, a follow-up
 `grind.submit_in` and Grind's decision commit together, or none of them does.
 
-From the release after 0.9.1, a worker that must record something on a decision
+A worker that must record something on a decision
 when its job fails for good uses `decisions_postgres.with_ending`, in place of
 `worker.with_ending`. Its `write` receives the transaction in which Grind ends the job as a `Tx`, so a
 verb such as `decisions.abandon` and the job's end commit together, or neither

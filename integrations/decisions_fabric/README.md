@@ -12,15 +12,10 @@ content, kept as evidence, and a recommendation whose explanation names the
 run. The recommendation then replays exactly, from the decisions record
 alone, after Fabric no longer retains the run.
 
-> **Breaking:** decisions_fabric 0.7.0 requires decisions 0.8 and Fabric 0.11,
-> and with them json_blueprint 4. 0.6.0 was never tagged, so 0.7.0 is the
-> first tag after `decisions_fabric-v0.5.0`. Its own API is unchanged from
-> 0.5.0, and so are the reads it takes from a run: they come from the run's
-> actions, so the status lines Fabric keeps in the transcript since 0.10 are
-> never reads. Fabric 0.10 and 0.11 write run records as version 12, which a
-> Fabric 0.9 node cannot read; while one still reads the store, keep writing
-> version 11. See Fabric's
-> [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#migrating-from-09-to-010).
+> **Breaking:** decisions_fabric 0.8.0 requires decisions 0.9 and Fabric 0.13,
+> and with them json_blueprint 5.
+> The [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-09)
+> lists every change since 0.7.0.
 
 ## Install
 
@@ -28,9 +23,9 @@ alone, after Fabric no longer retains the run.
 
 ```toml
 [dependencies]
-decisions = ">= 0.8.0 and < 0.9.0"
-fabric = ">= 0.11.0 and < 0.12.0"
-decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.7.0", path = "integrations/decisions_fabric" }
+decisions = ">= 0.9.0 and < 0.10.0"
+fabric = ">= 0.13.0 and < 0.14.0"
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.8.0", path = "integrations/decisions_fabric" }
 ```
 
 ## What counts as a read

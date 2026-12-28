@@ -21,11 +21,11 @@ The core is released to Hex: pushing a signed `v<version>` tag on the version
 bump's merge commit runs `.github/workflows/release.yml`, which stages the
 release on hex.pm for a maintainer's approval (staged publishing is on). The
 integrations are released as Git tags of this
-repository, not on Hex. The released ones are `decisions_otp-v0.8.0`,
-`decisions_postgres-v0.9.1` and `decisions_fabric-v0.7.0`, which require core
-0.8, the last with Fabric 0.11.
+repository, not on Hex. The released ones are `decisions_otp-v0.9.0`,
+`decisions_postgres-v0.10.0` and `decisions_fabric-v0.8.0`, which require core
+0.9, the last with Fabric 0.13.
 Each integration requires the published core by its Hex range
-(`decisions = ">= 0.8.0 and < 0.9.0"`), and its tests run against that release. When a change to an integration needs an unreleased core, the
+(`decisions = ">= 0.9.0 and < 0.10.0"`), and its tests run against that release. When a change to an integration needs an unreleased core, the
 integration depends on the working-tree core (`decisions = { path = "../.." }`)
 until the core is published, and its release commit puts the Hex range back.
 A `TODO(release)` comment in a `gleam.toml` marks each line that must be a
