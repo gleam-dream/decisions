@@ -1,8 +1,21 @@
-# Migrating to the next breaking release
+# Migrating to decisions 0.9
 
-### Every package: json_blueprint moves to its next major version
+These versions belong together. Upgrade every one that you use in the same
+change:
 
-decisions is written for the major version of `json_blueprint` after 4, where
+| Package              | From  | To     | Also requires                                   |
+| -------------------- | ----- | ------ | ----------------------------------------------- |
+| `decisions`          | 0.8   | 0.9.0  | `json_blueprint` 5                              |
+| `decisions_otp`      | 0.8.0 | 0.9.0  |                                                 |
+| `decisions_postgres` | 0.9.1 | 0.10.0 | `grind` 0.5, and with it PostgreSQL 17 or later |
+| `decisions_fabric`   | 0.7.0 | 0.8.0  | `fabric` 0.13                                   |
+
+`decisions` is on Hex. The other three are Git tags of this repository, such as
+`decisions_otp-v0.9.0`.
+
+### Every package: json_blueprint moves to version 5
+
+decisions requires `json_blueprint >= 5.0.0 and < 6.0.0`, where
 a record codec opens with `use <- codec.record` and ends in `codec.build`, and
 `codec.success` is gone. `codec.try_map` and `codec.custom` lose their
 `placeholder` argument, and `codec.try_map` refuses to write a value that its
@@ -11,7 +24,7 @@ entries, the card document and its schema stay the same, byte for byte, so no
 record needs a migration.
 
 Every application that gives a codec to `wire.codec` changes it, as the
-[json_blueprint guide](https://github.com/gleam-dream/json_blueprint/blob/main/docs/MIGRATION.md#from-4x-to-the-next-major-version)
+[json_blueprint guide](https://github.com/gleam-dream/json_blueprint/blob/main/docs/MIGRATION.md#from-4x-to-50)
 shows:
 
 ```gleam
@@ -31,9 +44,9 @@ wire.codec({
 })
 ```
 
-### decisions_fabric: Fabric moves past 0.12
+### decisions_fabric: Fabric moves to 0.13
 
-`decisions_fabric` requires the Fabric release after 0.12, which moves to the
+`decisions_fabric` 0.8.0 requires `fabric >= 0.13.0 and < 0.14.0`, which moves to the
 same `json_blueprint`, where 0.7.0 required Fabric 0.11. It names the same
 reads for the same run, and its API gains one refusal, below. Work through Fabric's
 [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md)
@@ -520,9 +533,9 @@ tables. What to check:
   `decisions.abandon`, does so in the transaction that ends the job. Use it in
   place of code that works out in the handler whether an attempt is the last
   and then writes in a second transaction.
-- It needs the Grind release after 0.4, the first with `worker.with_ending`.
+- It requires `grind >= 0.5.0 and < 0.6.0`, the first with `worker.with_ending`.
   Work through its
-  [changelog](https://github.com/gleam-dream/grind/blob/main/CHANGELOG.md)
+  [migration guide](https://github.com/gleam-dream/grind/blob/main/docs/MIGRATION.md#migrating-from-grind-04-to-05)
   too. These points reach every application that runs these workers:
 
   - **PostgreSQL 17 is the minimum.** On an older server Grind does not
@@ -537,7 +550,7 @@ tables. What to check:
     registers, and leaves the others queued. These workers keep theirs, so
     none of their jobs waits for that reason after this upgrade.
 
-# After decisions 0.8.0
+# Smaller changes in decisions 0.9
 
 - A refusal of the other desk behind a hand-over, a recall or a return
   is now the failure of that step: `HandOverFailed`, `RecallFailed` or
