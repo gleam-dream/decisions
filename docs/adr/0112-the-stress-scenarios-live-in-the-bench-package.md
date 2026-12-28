@@ -8,7 +8,7 @@ Recorded on 2026-12-27. Moves the modules of [ADR-0026](0026-the-stress-scenario
 
 - `decisions_otp/stress` and `decisions_otp/scale` are now `decisions_otp_bench/stress` and `decisions_otp_bench/scale`, in `integrations/decisions_otp/bench`. That package is not published.
 - `gleam test` in `bench` runs the scenarios against the OTP store. `decisions_postgres` depends on `decisions_otp_bench` as a dev-dependency and runs them against PostgreSQL.
-- `scripts/test.sh` tests `bench`, where it only built it.
+- `scripts/test.sh` runs the scenarios against both stores.
 
 ## Rationale and alternatives
 

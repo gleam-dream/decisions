@@ -15,7 +15,7 @@ import decisions/vocabulary.{
 }
 import decisions/wire
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import support/bundles
 import support/policies
 import support/proposing
@@ -100,7 +100,7 @@ fn recommend(
   desk: Desk(Bundle(String), Bundled, Tx),
   key: String,
   items: List(#(String, String)),
-) {
+) -> Result(occurrence.Occurrence(Bundle(String)), decisions.Refusal) {
   world.in_tx(w, proposing.recommend_once(
     desk,
     _,
@@ -120,7 +120,11 @@ fn recommend(
   ))
 }
 
-fn approve(w: World, desk: Desk(String, Ordinary, Tx), key: String) {
+fn approve(
+  w: World,
+  desk: Desk(String, Ordinary, Tx),
+  key: String,
+) -> Result(decisions.VerdictAnswer(String), decisions.Refusal) {
   world.in_tx(w, world.open_and_decide(
     desk,
     _,
@@ -131,7 +135,11 @@ fn approve(w: World, desk: Desk(String, Ordinary, Tx), key: String) {
 }
 
 /// Who approved each item, with the point that returned it.
-fn returns(w: World, desk: Desk(Bundle(String), Bundled, Tx), key: String) {
+fn returns(
+  w: World,
+  desk: Desk(Bundle(String), Bundled, Tx),
+  key: String,
+) -> List(#(String, String, Option(String))) {
   world.read(w, desk, proposing.key_of(key)).entries
   |> list.filter_map(fn(one) {
     case one.event {
@@ -144,7 +152,7 @@ fn returns(w: World, desk: Desk(Bundle(String), Bundled, Tx), key: String) {
 
 /// Each item is recommended at the point it was handed to and returns from
 /// it.
-pub fn a_bundle_hands_items_to_several_delegates_test() {
+pub fn a_bundle_hands_items_to_several_delegates_test() -> Nil {
   let w = world.new()
   let assert Ok(made) =
     recommend(w, orders(), "order", [#("a", "invoice"), #("b", "refund")])
@@ -157,7 +165,7 @@ pub fn a_bundle_hands_items_to_several_delegates_test() {
 
 /// One delegate point serves two bundle points. A result goes to the bundle
 /// that handed the item over, whichever desk was connected last.
-pub fn a_delegate_returns_to_the_bundle_point_that_handed_the_item_over_test() {
+pub fn a_delegate_returns_to_the_bundle_point_that_handed_the_item_over_test() -> Nil {
   let w = world.new()
   let assert Ok(_) = recommend(w, orders(), "order", [#("a", "ship")])
   let assert Ok(_) = recommend(w, invoices(), "invoice", [#("a", "send")])
@@ -170,7 +178,7 @@ pub fn a_delegate_returns_to_the_bundle_point_that_handed_the_item_over_test() {
 
 /// The bundle desk names no desk for the point its item policy hands to, so
 /// nothing is recommended.
-pub fn an_item_for_a_point_that_is_not_connected_is_refused_test() {
+pub fn an_item_for_a_point_that_is_not_connected_is_refused_test() -> Nil {
   let w = world.new()
   let half = alone("orders") |> decisions.delegating(to: review)
   assert recommend(w, half, "order", [#("b", "refund")])
@@ -183,7 +191,7 @@ pub fn an_item_for_a_point_that_is_not_connected_is_refused_test() {
 
 /// A bundle that ends must recall the item that is out. A desk that cannot
 /// reach the delegate leaves both waiting.
-pub fn a_bundle_does_not_end_without_recalling_its_delegate_test() {
+pub fn a_bundle_does_not_end_without_recalling_its_delegate_test() -> Nil {
   let w = world.new()
   let assert Ok(_) = recommend(w, orders(), "order", [#("a", "ship")])
   let reject = fn(desk) {
@@ -209,12 +217,13 @@ pub fn a_bundle_does_not_end_without_recalling_its_delegate_test() {
   let assert Ok(_) = reject(orders())
   let recalled = world.read(w, review(), proposing.key_of("order/a/1"))
   let assert occurrence.Expired(_) = recalled.status
+  Nil
 }
 
 /// The verdict on a handed-over item is refused when the delegate desk is
 /// connected to no bundle desk, or to none that holds the bundle: the bundle
 /// would wait until its deadline for a result that was given.
-pub fn a_delegate_does_not_settle_without_returning_test() {
+pub fn a_delegate_does_not_settle_without_returning_test() -> Nil {
   let w = world.new()
   let assert Ok(_) = recommend(w, orders(), "order", [#("a", "ship")])
   assert approve(w, delegate_at("review"), "order/a/1")

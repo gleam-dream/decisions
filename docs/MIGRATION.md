@@ -296,7 +296,7 @@ No known application used these. Each has another way, or was an internal step.
 | `item_policy.rules`, `item_policy.otherwise`                                                                                        | `item_policy.to_json`                                 |
 | `policy.describe_malformed`, `item_policy.describe_malformed`                                                                       | a `case` on `Malformed`                               |
 | `view.verdict_to_json`                                                                                                              | the client writes the JSON that `view.verdict` reads  |
-| `decisions.item_declared`, `decisions.item_facts`, `occurrence.due`, `ending.admits`, `conformance.checks`, `conformance.run_check` | internal; `conformance.run` runs every check          |
+| `decisions.item_declared`, `decisions.item_facts`, `occurrence.due`, `ending.admits`, `conformance.checks`, `conformance.run_check` | internal; `conformance.names` names every check       |
 
 ### decisions: a turn's verdict takes an optional surface
 
