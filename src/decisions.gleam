@@ -302,7 +302,7 @@ pub fn item_fact(
 /// policy that names one is not publishable (`item_publishable`), and a
 /// judgment that names one is a `BadJudgment`. So a point that nobody
 /// wired to judge an item is found when the policy is published, not at
-/// every admission. Wire each declared point with `handing_over`.
+/// every admission. Connect each declared point's desk with `delegating`.
 pub fn hands_to(
   point: Point(Bundle(o), Bundled),
   name: String,
@@ -721,12 +721,12 @@ pub opaque type Desk(output, kind, tx) {
     check: fn(tx, ToRelease(output)) -> Result(List(Ref), Stop),
     items: Option(fn(tx) -> Result(ItemPolicy, String)),
     /// Hands the named item of a bundle occurrence to the named delegate
-    /// point (`handing_over`).
+    /// point (`delegating`).
     hand: fn(tx, Occurrence(output), String, String) ->
       Result(Nil, HandlerFailure),
     recall: fn(tx, Recall) -> Result(Nil, HandlerFailure),
     /// Returns a settled delegate occurrence's result to its bundle
-    /// (`returning`).
+    /// (`returning_to`).
     returning: Option(fn(tx, Occurrence(output)) -> Result(Nil, HandlerFailure)),
   )
 }
@@ -772,17 +772,20 @@ pub fn desk(
         "no delegate point is wired to judge an item at " <> point,
       ))
     },
-    recall: fn(_, _) { Ok(Nil) },
+    recall: fn(_, recall: Recall) {
+      Error(ApplicationFailed(
+        "no delegate point is wired to recall an item from " <> recall.point,
+      ))
+    },
     returning: None,
   )
 }
 
-/// One item of a bundle handed to a delegate point, as the bundle desk's
-/// `handing_over` handler receives it (ADR 0078): pass it to `take` on the
-/// desk of the delegate point it names (`hand_over_point`), in the same
-/// transaction. Only the library builds one and only `take` reads it, so
-/// the delegate occurrence is always the library's own: its id is the key
-/// the bundle later recalls and matches its return by.
+/// One item of a bundle handed to a delegate point (ADR 0078), which `take`
+/// recommends at that point's desk in the same transaction. The delegate
+/// occurrence is always the library's own: its id is the key the bundle
+/// later recalls and matches its return by.
+@internal
 pub opaque type HandOver(o) {
   HandOver(
     /// The bundle occurrence the item belongs to.
@@ -802,25 +805,16 @@ pub opaque type HandOver(o) {
   )
 }
 
-/// The delegate point a hand-over goes to: the desk to `take` it at.
-pub fn hand_over_point(hand_over: HandOver(o)) -> String {
-  hand_over.point
-}
-
 /// A delegate occurrence the bundle no longer needs, because the bundle
-/// settled first: expire it with `recall` on the delegate point's desk.
+/// settled first: `recall` expires it on the delegate point's desk.
+@internal
 pub opaque type Recall {
   Recall(bundle: Key, point: String, key: Key)
 }
 
-/// The delegate point the recalled item was handed to.
-pub fn recall_point(recall: Recall) -> String {
-  recall.point
-}
-
-/// A delegate occurrence's result for its bundle, as the delegate desk's
-/// `returning` handler receives it: pass it to `returned` on the bundle
-/// desk, in the same transaction.
+/// A delegate occurrence's result for its bundle, which `returned` records
+/// on the bundle desk in the same transaction.
+@internal
 pub opaque type Return(o) {
   Return(
     bundle: Key,
@@ -835,7 +829,7 @@ pub opaque type Return(o) {
 }
 
 /// How a delegate occurrence settled.
-pub type ReturnOutcome(o) {
+type ReturnOutcome(o) {
   /// Released as handed over.
   ReturnApproved
   /// Released corrected to `command`, for `reason`.
@@ -845,16 +839,6 @@ pub type ReturnOutcome(o) {
   /// Settled without a verdict: expired, withdrawn or refused, as `cause`
   /// says.
   ReturnUnjudged(cause: String)
-}
-
-/// The bundle a return goes to.
-pub fn return_bundle(sent: Return(o)) -> Key {
-  sent.bundle
-}
-
-/// How the delegate occurrence settled.
-pub fn return_outcome(sent: Return(o)) -> ReturnOutcome(o) {
-  sent.outcome
 }
 
 /// The key of the delegate occurrence for the `n`th hand-over of `item`
@@ -909,60 +893,114 @@ fn is_delegate(current: Occurrence(o)) -> Bool {
   }
 }
 
-/// How a bundle point's desk hands an item to a delegate point and takes
-/// one back (ADR 0078). `hand` passes the hand-over to `decisions.take` on
-/// the desk of the delegate point it names (`hand_over_point`); `recall`
-/// expires a delegate occurrence whose bundle settled first, with
-/// `decisions.recall` on that desk (`recall_point`). Both run in the
-/// transaction of the verb that needs them.
+/// Connect this bundle desk to the desk of a delegate point its point
+/// declares (`hands_to`, ADR 0078). An item handed to that point is
+/// recommended there, and when the bundle settles while the item is out, the
+/// delegate occurrence is recalled. Both happen in the transaction of the
+/// verb that needs them. `returning_to` connects the delegate desk back.
+///
+/// The desk is given as a function because the two desks name each other.
+/// Call this once for each point the bundle point hands to; a point connected
+/// again takes the later desk. An item handed to a point that is not
+/// connected is refused with `HandOverFailed`, and a bundle that settles
+/// while an item is out there is refused with `RecallFailed`, so no delegate
+/// is left waiting for a bundle that ended.
+///
+/// ```gleam
+/// pub fn orders() {
+///   decisions.desk(orders_point(), drives:, under:, over:)
+///   |> decisions.delegating(to: invoice_review)
+/// }
+///
+/// pub fn invoice_review() {
+///   decisions.desk(review_point(), drives:, under:, over:)
+///   |> decisions.returning_to(orders)
+/// }
+/// ```
+pub fn delegating(
+  desk: Desk(Bundle(o), Bundled, tx),
+  to receiving: fn() -> Desk(o, Ordinary, tx),
+) -> Desk(Bundle(o), Bundled, tx) {
+  Desk(
+    ..desk,
+    hand: fn(tx, current, item, point) {
+      let at = receiving()
+      case at.point.name == point {
+        True -> {
+          use hand_over <- result.try(hand_over_of(current, item, point))
+          take(at, tx, hand_over)
+          |> result.replace(Nil)
+          |> result.map_error(DeskRefused)
+        }
+        False -> desk.hand(tx, current, item, point)
+      }
+    },
+    recall: fn(tx, recalled: Recall) {
+      let at = receiving()
+      case at.point.name == recalled.point {
+        True -> recall(at, tx, recalled) |> result.map_error(DeskRefused)
+        False -> desk.recall(tx, recalled)
+      }
+    },
+  )
+}
+
+/// `delegating` with handlers of the caller's own, so that a test can make
+/// one fail. `hand` passes the hand-over to `take`, and `recall` the recall to
+/// `recall`, on the desk of the delegate point.
 ///
 /// When code that runs while items are taken ends the bundle, the verb
 /// answers the bundle as it ended, and every item is recalled again after the
 /// last was taken, so `recall` can receive an item it already recalled.
+@internal
 pub fn handing_over(
   desk: Desk(Bundle(o), Bundled, tx),
   hand hand: fn(tx, HandOver(o)) -> Result(Nil, HandlerFailure),
   recall recall: fn(tx, Recall) -> Result(Nil, HandlerFailure),
 ) -> Desk(Bundle(o), Bundled, tx) {
-  let handing = fn(tx, current: Occurrence(Bundle(o)), name: String, point) {
-    let standing = occurrence.standing(current).0
-    case bundle.named(bundle.items(standing), name) {
-      Error(Nil) ->
-        Error(ApplicationFailed("the bundle holds no item " <> name))
-      Ok(command) ->
-        hand(
-          tx,
-          HandOver(
-            bundle: current.id,
-            point:,
-            key: delegate_key(
-              current.id,
-              name,
-              occurrence.hand_overs(current, name),
-            ),
-            subject: current.subject,
-            context: vocabulary.Manifest(
-              ..current.context,
-              refs: list.append(current.context.refs, [
-                // The bundle's record at its recommendation: the commands
-                // as recommended, and none of the operators' judgments.
-                Ref(
-                  kind: "occurrence",
-                  id: keys.to_string(current.id),
-                  revision: int.to_string(recommended_seq(current)),
-                ),
-              ]),
-            ),
-            recommendation: vocabulary.Recommendation(
-              ..current.recommendation,
-              output: command,
-              signals: [],
-            ),
-          ),
-        )
-    }
+  let handing = fn(tx, current, item, point) {
+    use hand_over <- result.try(hand_over_of(current, item, point))
+    hand(tx, hand_over)
   }
   Desk(..desk, hand: handing, recall:)
+}
+
+/// The hand-over of the bundle's item `name` to the delegate point `point`.
+fn hand_over_of(
+  current: Occurrence(Bundle(o)),
+  name: String,
+  point: String,
+) -> Result(HandOver(o), HandlerFailure) {
+  let standing = occurrence.standing(current).0
+  use command <- result.map(
+    bundle.named(bundle.items(standing), name)
+    |> result.replace_error(ApplicationFailed(
+      "the bundle holds no item " <> name,
+    )),
+  )
+  HandOver(
+    bundle: current.id,
+    point:,
+    key: delegate_key(current.id, name, occurrence.hand_overs(current, name)),
+    subject: current.subject,
+    context: vocabulary.Manifest(
+      ..current.context,
+      refs: list.append(current.context.refs, [
+        // The bundle's record at its recommendation: the commands as
+        // recommended, and none of the operators' judgments.
+        Ref(
+          kind: "occurrence",
+          id: keys.to_string(current.id),
+          revision: int.to_string(recommended_seq(current)),
+        ),
+      ]),
+    ),
+    recommendation: vocabulary.Recommendation(
+      ..current.recommendation,
+      output: command,
+      signals: [],
+    ),
+  )
 }
 
 /// The sequence number of the occurrence's `recommended` entry.
@@ -977,9 +1015,7 @@ fn recommended_seq(current: Occurrence(o)) -> Int {
 }
 
 /// Recommend the delegate occurrence of a hand-over at its delegate point
-/// (ADR 0078), in the transaction of the hand-over: the bundle desk's
-/// `hand` handler calls it with the hand-over it received, on the desk of
-/// the point the hand-over names.
+/// (ADR 0078), in the transaction of the hand-over.
 ///
 /// The occurrence is the library's own. Its id is the hand-over's key, its
 /// trigger names the hand-over, it hangs from the bundle, and it carries
@@ -993,6 +1029,7 @@ fn recommended_seq(current: Occurrence(o)) -> Int {
 /// nothing. A desk of another point than the hand-over names is refused
 /// `HandOverFailed`, and a key that already holds anything but this
 /// hand-over's occurrence `KeyTaken`.
+@internal
 pub fn take(
   desk: Desk(o, Ordinary, tx),
   tx: tx,
@@ -1047,10 +1084,37 @@ fn taking(
   }
 }
 
-/// How a delegate point's desk returns its results (ADR 0078): when an
-/// occurrence `take` recommended at it settles, `with` runs in the
-/// same transaction and passes the `Return` to `returned` on the bundle
-/// desk. A recalled occurrence returns nothing.
+/// Connect this delegate desk back to the bundle desk that hands it items
+/// (`delegating`, ADR 0078): when a handed-over item settles here, its result
+/// is recorded on its bundle in the same transaction. A recalled occurrence
+/// returns nothing.
+///
+/// The desk is given as a function because the two desks name each other.
+/// Call this once for each bundle point that hands items to this point: a
+/// result goes to the desk whose point holds its bundle. When none does, the
+/// verb that settled the item is refused with `ReturnFailed`.
+pub fn returning_to(
+  desk: Desk(o, Ordinary, tx),
+  bundle: fn() -> Desk(Bundle(o), Bundled, tx),
+) -> Desk(o, Ordinary, tx) {
+  let returning = fn(tx, current: Occurrence(o)) {
+    case return_of(current) {
+      None -> Ok(Nil)
+      Some(sent) ->
+        case returned(bundle(), tx, sent), desk.returning {
+          Ok(_), _ -> Ok(Nil)
+          // The bundle is another point's.
+          Error(UnknownOccurrence), Some(earlier) -> earlier(tx, current)
+          Error(refusal), _ -> Error(DeskRefused(refusal))
+        }
+    }
+  }
+  Desk(..desk, returning: Some(returning))
+}
+
+/// `returning_to` with a handler of the caller's own, so that a test can make
+/// it fail. `send` passes the return to `returned` on the bundle desk.
+@internal
 pub fn returning(
   desk: Desk(o, k, tx),
   with send: fn(tx, Return(o)) -> Result(Nil, HandlerFailure),
@@ -1068,6 +1132,7 @@ pub fn returning(
 /// when it is not a delegate occurrence (one `take` recommended), has not
 /// settled, or was recalled. Only the library builds a `Return`, from the
 /// record, so none can be forged.
+@internal
 pub fn return_of(current: Occurrence(o)) -> Option(Return(o)) {
   case current.parent {
     Some(vocabulary.ParentBundle(id: bundle)) -> {
@@ -1305,8 +1370,8 @@ pub type Refusal {
   /// as it is. `HandOverFailed`, `ReturnFailed` and `RecallFailed` hold the
   /// same.
   ConsultFailed(point: String, reason: String)
-  /// The handler wired to hand an item over failed to ask the delegate
-  /// point `point`, or no handler is wired.
+  /// An item could not be recommended at the delegate point `point`, or no
+  /// desk of that point is connected (`delegating`).
   HandOverFailed(point: String, reason: String)
   /// `decide_bundle` leaves out an item the item policy left to a person:
   /// every such item is judged explicitly.
@@ -1320,16 +1385,16 @@ pub type Refusal {
   /// The judgment given to `decide_bundle` names an item that is out with
   /// a delegate point: only its delegate judges it.
   ItemHandedOver(item: String)
-  /// `returned` with a return no item of the bundle is out for: `key` is
-  /// the delegate key the return carries. The bundle handed nothing to that
+  /// A delegate's return that no item of the bundle is out for: `key` is the
+  /// delegate occurrence's. The bundle handed nothing to that
   /// point under it, the item returned already or was handed over again
   /// since, or the bundle settled.
   NotHandedOver(key: Key)
-  /// The handler wired with `returning` failed to return a delegate
-  /// occurrence's result to its bundle.
+  /// A delegate occurrence's result could not be recorded on its bundle, or
+  /// the delegate desk is connected to no bundle desk (`returning_to`).
   ReturnFailed(reason: String)
-  /// The handler wired with `handing_over` failed to recall the delegate
-  /// occurrence at `point` of a bundle that settled.
+  /// The delegate occurrence at `point` of a bundle that settled could not
+  /// be recalled, or no desk of that point is connected (`delegating`).
   RecallFailed(point: String, reason: String)
   /// The key's expectation ended before anything was recommended under it,
   /// with this cause: it lapsed at its own deadline by the store clock
@@ -1355,13 +1420,13 @@ pub type Refusal {
   /// The key already holds a record this verb may not use, of `point`.
   /// `recommend_once`, `expect` or `settle` meet it on a key another
   /// point's record holds: keys are one namespace across every point of a
-  /// store. `take` meets it on a delegate key that holds anything but the
-  /// hand-over's own occurrence, such as a key the application expected
-  /// at the delegate point itself; `point` then names that point.
+  /// store. A hand-over meets it on a delegate key that holds anything but
+  /// its own occurrence, such as a key the application expected at the
+  /// delegate point itself; `point` then names that point.
   KeyTaken(point: String)
   /// `expect`, `attempt` or `settle` was given the key of a delegate
   /// occurrence, which hangs from the bundle that handed it an item: the
-  /// key belongs to its hand-over, and only `take` recommends it.
+  /// key belongs to its hand-over, and only a hand-over recommends it.
   ReservedParent(bundle: Key)
   /// `recommend_once` or `settle` was given reads
   /// that give one read two contents: on the recommendation, across it and
@@ -3065,7 +3130,7 @@ pub type VerdictRefusal {
 ///
 /// On `Error`, roll the transaction back, as for every verb: nothing is
 /// recorded then. Committing after an `Error` can keep half an act, because
-/// a handler runs after the append and can fail there (`HandOverFailed`,
+/// the step on another desk runs after the append and can fail there (`HandOverFailed`,
 /// `ReturnFailed`, `RecallFailed`, `ConsultFailed`).
 ///
 /// Only the tool's own writes are undone. Rows the caller wrote earlier in
@@ -4102,16 +4167,16 @@ pub type Supersession(output) {
 /// the lock is `StoreFailed` (`Contended` after a long wait), so the
 /// delivery is tried again.
 ///
-/// **A handler that refuses.** A bundle that ends recalls the items it
-/// handed over, and a delegate that ends returns to its bundle. When that
-/// handler refuses, `happened` answers its refusal, as every verb does
+/// **A recall or a return that is refused.** A bundle that ends recalls the
+/// items it handed over, and a delegate that ends returns to its bundle. When
+/// the other desk refuses, `happened` answers its refusal, as every verb does
 /// (`RecallFailed`, `ReturnFailed`, or `StoreFailed` when the store was busy or
 /// lost). The library does not roll back: the transaction is yours. Roll it back, with
 /// everything the event did to the subject's other records, and deliver the
 /// event again: committing after it would keep an ending whose other half is
 /// missing.
 ///
-/// A handler can also refuse because the other record is damaged: a delegate
+/// It can also refuse because its record is damaged: a delegate
 /// that does not decode cannot be recalled, so its bundle cannot end, and the
 /// event stops for the whole subject until the record is repaired. On
 /// PostgreSQL an operator can take the bundle out of the way with
@@ -4315,8 +4380,8 @@ fn informing(
 }
 
 /// A delegate point's result for one item this bundle handed over (ADR
-/// 0078), in the transaction where the delegate occurrence settled (the
-/// delegate desk's `returning` handler calls it). It only records: it
+/// 0078), in the transaction where the delegate occurrence settled. It only
+/// records: it
 /// appends one `returned` entry, in which an approval keeps the item, a
 /// correction replaces its command, a rejection removes it, and an
 /// unjudged return leaves it needing a person on the bundle again. It
@@ -4333,6 +4398,7 @@ fn informing(
 ///
 /// Refused with `NotHandedOver` for an item not out with that point, one
 /// that returned already, or a bundle that settled.
+@internal
 pub fn returned(
   desk: Desk(Bundle(o), Bundled, tx),
   tx: tx,
@@ -4446,12 +4512,11 @@ fn every_item_rejected(point: Point(o, k), current: Occurrence(o)) -> Bool {
 
 /// Expire a delegate occurrence whose bundle settled first (ADR 0078),
 /// with the cause `Recalled`: it returns nothing, and its bundle would
-/// refuse a late return. The bundle desk's `recall` handler calls it. A
-/// delegate occurrence already settled, or never recommended, is left as
+/// refuse a late return. A delegate occurrence already settled, or never recommended, is left as
 /// it is, and so is any occurrence under that key that is not this
-/// bundle's delegate. A desk of another point than the recall names
-/// (`recall_point`) is refused `RecallFailed`: it cannot tell whether the
-/// delegate still waits.
+/// bundle's delegate. A desk of another point than the recall names is
+/// refused `RecallFailed`: it cannot tell whether the delegate still waits.
+@internal
 pub fn recall(
   desk: Desk(o, k, tx),
   tx: tx,
@@ -5820,7 +5885,11 @@ fn settling(
         Error(failure) -> Error(handler_refusal(failure, ReturnFailed))
         Ok(Nil) -> Ok(Nil)
       }
-    None -> Ok(Nil)
+    None ->
+      case return_of(current) {
+        Some(_) -> Error(ReturnFailed("no bundle desk is wired to return to"))
+        None -> Ok(Nil)
+      }
   }
 }
 

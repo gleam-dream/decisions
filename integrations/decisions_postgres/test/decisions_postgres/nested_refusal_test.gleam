@@ -74,14 +74,8 @@ fn review(
     under: fn(_) { Ok(kit.ask()) },
     over: decisions_postgres.port(store),
   )
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(
-      orders(store, Names(..names, orders: to), recalled),
-      tx,
-      sent,
-    )
-    |> result.replace(Nil)
-    |> result.map_error(DeskRefused)
+  |> decisions.returning_to(fn() {
+    orders(store, Names(..names, orders: to), recalled)
   })
 }
 

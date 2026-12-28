@@ -67,11 +67,7 @@ fn review(to: String) -> Desk(String, Ordinary, Tx) {
     under: fn(_) { Ok(lab.asking("finance")) },
     over: store.port(),
   )
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(orders(to, fn(_, _) { Ok(Nil) }), tx, sent)
-    |> result.replace(Nil)
-    |> result.map_error(DeskRefused)
-  })
+  |> decisions.returning_to(fn() { orders(to, fn(_, _) { Ok(Nil) }) })
 }
 
 /// A store two hours after a bundle handed its one item out.

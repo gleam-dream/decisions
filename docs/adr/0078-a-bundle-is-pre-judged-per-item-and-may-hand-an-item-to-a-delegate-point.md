@@ -2,6 +2,8 @@
 
 <a id="adr-0078"></a>
 
+The handlers that connect the two desks are replaced by `delegating` and `returning_to` ([ADR-0111](0111-a-delegate-is-connected-by-its-desk.md#adr-0111)).
+
 A proposal can no longer be made to hang from a bundle ([ADR-0101](0101-one-work-per-delivery-and-abandon-is-an-outcome.md#adr-0101)): `hanging_from` takes `HangsFrom`, which has no bundle, so `recommend` and `recommend_once` need no `ReservedParent` check. `take` still records `ParentBundle`, and the verbs still refuse a delegate's key with it.
 
 Its rule that a refusal of the nested verb keeps its own disposition no longer holds: that refusal is about another record, so it is the handler's failure (`HandOverFailed`, `RecallFailed` or `ReturnFailed`), unless it says `Redeliver`. The design of bundles in the record context owns the rule.

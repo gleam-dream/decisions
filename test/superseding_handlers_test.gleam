@@ -156,7 +156,7 @@ pub fn a_recall_that_fails_is_the_answer_and_nothing_ends_test() {
   let broken =
     orders(
       Handlers(..wired(), recall: fn(tx, recall) {
-        world.push(tx, "recalls", decisions.recall_point(recall))
+        world.push(tx, "recalls", "review")
         case world.list_in(tx, "recalls") {
           [_] -> wired().recall(tx, recall)
           _ -> Error(ApplicationFailed("the ledger is closed"))

@@ -1252,14 +1252,13 @@ The operator judges every item that needs them, explicitly
 reason. `decisions.preview(desk, tx, card, judgment)` says what submitting
 would do without writing anything. An item can be handed to a delegate
 point the bundle point declares (`decisions.hands_to`), with
-`bundle.hand_over` or by the item policy's `HandTo`: the desk's
-`handing_over` handler passes the hand-over to `decisions.take` on that
-point's desk, which recommends an ordinary occurrence there whose output is
-the one command and whose context is the order's. The operators judge the
-other items meanwhile. When the delegate occurrence settles, its release
-runs no tool: its desk's `returning` handler calls `decisions.returned` on
-the bundle in the same transaction, which only records the result. The
-bundle is then due at once, and its next wake-up asks the policy again and
+`bundle.hand_over` or by the item policy's `HandTo`. `decisions.delegating`
+connects the bundle desk to that point's desk, where the library recommends
+an ordinary occurrence whose output is the one command and whose context is
+the order's. The operators judge the other items meanwhile.
+`decisions.returning_to` connects the delegate desk back: when the delegate
+occurrence settles, its release runs no tool, and its result is recorded on
+the bundle in the same transaction. The bundle is then due at once, and its next wake-up asks the policy again and
 releases the list, so the command runs once, with the bundle; a bundle that
 settles first recalls its delegates. `learning.policy_tally`,
 `learning.deny_tally` and `learning.escalations` measure the policies and the
@@ -1372,17 +1371,7 @@ pub fn orders() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
     )
     |> result.replace_error("malformed item policy")
   })
-  |> decisions.handing_over(
-    hand: fn(tx, hand_over) {
-      decisions.take(invoice_review(), tx, hand_over)
-      |> result.replace(Nil)
-      |> result.map_error(decisions.DeskRefused)
-    },
-    recall: fn(tx, recall) {
-      decisions.recall(invoice_review(), tx, recall)
-      |> result.map_error(decisions.DeskRefused)
-    },
-  )
+  |> decisions.delegating(to: invoice_review)
 }
 
 /// The delegate point: finance judges one command, and its result returns
@@ -1413,11 +1402,7 @@ pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
     },
     over: memory.port(),
   )
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(orders(), tx, sent)
-    |> result.replace(Nil)
-    |> result.map_error(decisions.DeskRefused)
-  })
+  |> decisions.returning_to(orders)
 }
 
 fn named(name: String) -> vocabulary.Item {

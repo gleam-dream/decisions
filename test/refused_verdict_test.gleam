@@ -218,27 +218,13 @@ fn orders(says: fn(Tx) -> Result(Nil, Stop)) {
     under: fn(_) { Ok(policies.checked(1, [], AnyoneHolding("finance"))) },
     over: memory.port(),
   )
-  |> decisions.handing_over(
-    hand: fn(tx, hand_over) {
-      decisions.take(review(), tx, hand_over)
-      |> result.replace(Nil)
-      |> result.map_error(decisions.DeskRefused)
-    },
-    recall: fn(tx, recall) {
-      decisions.recall(review(), tx, recall)
-      |> result.map_error(decisions.DeskRefused)
-    },
-  )
+  |> decisions.delegating(to: review)
 }
 
 fn review() -> Desk(String, Ordinary, Tx) {
   desk("review", closed)
   |> decisions.checking(with: fn(_, _) { Error(Refuse("checked")) })
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(orders(closed), tx, sent)
-    |> result.replace(Nil)
-    |> result.map_error(decisions.DeskRefused)
-  })
+  |> decisions.returning_to(fn() { orders(closed) })
 }
 
 /// The verdict on an item that is out runs no tool, so it stands. Once it

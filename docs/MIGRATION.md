@@ -239,6 +239,51 @@ entry.PolicyApplied(items:, item_version: Some(version), ..) ->
 entry.PolicyApplied(prejudged: Some(pre), ..) -> show(pre.version, pre.items)
 ```
 
+### decisions: a delegate is connected by its desk
+
+`handing_over` and `returning` are replaced by `delegating` and `returning_to`,
+which take the other desk instead of handlers. The desk is given as a function,
+because the two desks name each other.
+
+```gleam
+// Before, on the bundle desk
+|> decisions.handing_over(
+  hand: fn(tx, hand_over) {
+    decisions.take(invoice_review(), tx, hand_over)
+    |> result.replace(Nil)
+    |> result.map_error(decisions.DeskRefused)
+  },
+  recall: fn(tx, recall) {
+    decisions.recall(invoice_review(), tx, recall)
+    |> result.map_error(decisions.DeskRefused)
+  },
+)
+// and on the delegate desk
+|> decisions.returning(with: fn(tx, sent) {
+  decisions.returned(orders(), tx, sent)
+  |> result.replace(Nil)
+  |> result.map_error(decisions.DeskRefused)
+})
+
+// After, on the bundle desk
+|> decisions.delegating(to: invoice_review)
+// and on the delegate desk
+|> decisions.returning_to(orders)
+```
+
+- **Several points.** Call `delegating` once for each point the bundle point
+  hands to, where one handler looked at `hand_over_point`. Call `returning_to`
+  once for each bundle point that hands items to this point.
+- **A missing connection is refused.** A bundle that settles while an item is out
+  at a point its desk is not connected to is refused with `RecallFailed`. The
+  verdict on a handed-over item at a desk without `returning_to` is refused with
+  `ReturnFailed`. Before, both went through, and the other record kept waiting.
+- These leave the public API: the types `HandOver`, `Recall`, `Return` and
+  `ReturnOutcome`, and `take`, `recall`, `returned`, `hand_over_point`,
+  `recall_point`, `return_of`, `return_bundle` and `return_outcome`. The bundle's
+  record holds each result: read its `returned` entries.
+- No stored record changes.
+
 ### decisions: a turn's verdict takes an optional surface
 
 `Deciding` and `Reviewing`, the inputs of `decisions.turn`, take
@@ -472,8 +517,8 @@ tables. What to check:
 
 # After decisions 0.8.0
 
-- A refusal of the desk that a `hand`, `recall` or `returning` handler calls
-  is now the handler's failure: `HandOverFailed`, `RecallFailed` or
+- A refusal of the other desk behind a hand-over, a recall or a return
+  is now the failure of that step: `HandOverFailed`, `RecallFailed` or
   `ReturnFailed`, with the refusal described in its reason. Before, the
   refusal itself came back, as if it were about the bundle or the delegate
   the verb was called on. A wake-up could then be dropped as done though its
@@ -491,15 +536,9 @@ tables. What to check:
     worker's attempts (20 unless set), where it cost one. Set fewer attempts
     for a point whose tries are dear.
 
-- `decisions.recall` on the desk of another point than the recall names
-  (`decisions.recall_point`) is refused `RecallFailed`. Before, it answered
-  `Ok`, so the bundle ended while its delegate still waited. A `recall`
-  handler that passes every recall to one desk now needs one desk for each
-  delegate point.
-
-- `decisions.happened` answers `Error` when the handler that recalls a
-  bundle's items (`handing_over`) or returns a delegate's result
-  (`returning`) refuses, as every other verb does. Before, it answered `Ok`
+- `decisions.happened` answers `Error` when a bundle's item cannot be
+  recalled or a delegate's result cannot be returned, as every other verb
+  does. Before, it answered `Ok`
   with the record under `unreadable`, and the ending stayed without its
   other half: a bundle ended while its delegate still waited, or a delegate
   ended while its bundle still waited for it. Roll the transaction back, which
