@@ -3,12 +3,10 @@
 [![CI](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/decisions/actions/workflows/ci.yml)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-> **Breaking:** decisions_otp 0.8.0 requires decisions 0.8, which requires
-> json_blueprint 4. Its own API is unchanged from 0.7.0. From 0.6.0 or
-> earlier, `runtime.handled` takes `decisions.work`'s answer,
-> `Result(Worked(o), Refusal)`, in place of `Result(Standing(o), Refusal)`.
-> See the
-> [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-07).
+> **Breaking:** decisions_otp 0.9.0 requires decisions 0.9, which requires
+> json_blueprint 5.
+> The [migration guide](https://github.com/gleam-dream/decisions/blob/main/docs/MIGRATION.md#migrating-to-decisions-09)
+> lists every change since 0.8.0.
 
 The BEAM around [`decisions`](https://github.com/gleam-dream/decisions/blob/main/README.md): everything that needs
 processes, and nothing that keeps the truth. The record stays in the store.
@@ -21,8 +19,8 @@ killed at any instant and its replacement carries on.
 
 ```toml
 [dependencies]
-decisions = ">= 0.8.0 and < 0.9.0"
-decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.8.0", path = "integrations/decisions_otp" }
+decisions = ">= 0.9.0 and < 0.10.0"
+decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.9.0", path = "integrations/decisions_otp" }
 ```
 
 Each module's own documentation states what it gives. How its timing, live
