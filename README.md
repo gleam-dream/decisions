@@ -79,8 +79,8 @@ application code.
 `decisions` is published on Hex. The integrations are not: take them from
 this repository by Git tag, one tag per package and version
 (`decisions_otp-v0.9.0`, `decisions_postgres-v0.10.0`,
-`decisions_fabric-v0.8.0`). They may be published on
-Hex later.
+`decisions_fabric-v0.8.0`). Their tags are created after the core
+version that they require is on Hex. They may be published on Hex later.
 
 ```toml
 [dependencies]
