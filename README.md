@@ -78,28 +78,27 @@ application code.
 
 `decisions` is published on Hex. The integrations are not: take them from
 this repository by Git tag, one tag per package and version
-(`decisions_otp-v0.8.0`, `decisions_postgres-v0.9.1`,
-`decisions_fabric-v0.7.0`). They may be published on
-Hex later. `decisions_fabric` 0.6.0 was never tagged, so
-`decisions_fabric-v0.7.0` is the first tag after `decisions_fabric-v0.5.0`.
+(`decisions_otp-v0.9.0`, `decisions_postgres-v0.10.0`,
+`decisions_fabric-v0.8.0`). Their tags are created after the core
+version that they require is on Hex. They may be published on Hex later.
 
 ```toml
 [dependencies]
-decisions = ">= 0.8.0 and < 0.9.0"
+decisions = ">= 0.9.0 and < 0.10.0"
 
 # Processes: the in-memory store, the supervised runtime, isolated model calls.
-decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.8.0", path = "integrations/decisions_otp" }
+decisions_otp = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_otp-v0.9.0", path = "integrations/decisions_otp" }
 
 # PostgreSQL: the storage port, migrations, Grind workers and queue queries.
 # pog and pgo must match Grind's ranges exactly.
-decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.9.1", path = "integrations/decisions_postgres" }
-grind = ">= 0.3.0 and < 0.5.0"
+decisions_postgres = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_postgres-v0.10.0", path = "integrations/decisions_postgres" }
+grind = ">= 0.5.0 and < 0.6.0"
 pog = ">= 4.1.0 and < 4.2.0"
 pgo = ">= 0.20.0 and < 0.21.0"
 
 # Fabric: a Fabric agent run as the recommender.
-decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.7.0", path = "integrations/decisions_fabric" }
-fabric = ">= 0.11.0 and < 0.12.0"
+decisions_fabric = { git = "https://github.com/gleam-dream/decisions.git", ref = "decisions_fabric-v0.8.0", path = "integrations/decisions_fabric" }
+fabric = ">= 0.13.0 and < 0.14.0"
 ```
 
 Commit `manifest.toml` to keep the resolved commit of each tag. Below 1.0 a
@@ -2113,7 +2112,7 @@ copies your values:
 From core 0.1.1, a codec built with `wire.codec` holds only the json_blueprint
 codec it was given, and one built with `wire.plain` holds only its encoder and
 decoder. In 0.1.0, `wire.codec` also holds a rendered schema and two closures
-over the codec. The core requires `json_blueprint >= 4.0.0 and < 5.0.0`, whose
+over the codec. The core requires `json_blueprint >= 5.0.0 and < 6.0.0`, whose
 combinator codecs copy at about their own size; the integrations take the
 range through the core.
 

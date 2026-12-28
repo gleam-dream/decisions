@@ -1,5 +1,5 @@
 name = "decisions"
-version = "0.8.0"
+version = "0.9.0"
 target = "erlang"
 gleam = ">= 1.18.0"
 licenses = ["Apache-2.0"]
@@ -16,8 +16,7 @@ source = "./docs/MIGRATION.md"
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
 gleam_json = ">= 3.0.0 and < 4.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
-# TODO(release): a version range again once json_blueprint's next major is on Hex.
-json_blueprint = { git = "https://github.com/gleam-dream/json_blueprint.git", ref = "eaa917af85549a0c1355d91013c1198386cf2b99" }
+json_blueprint = ">= 5.0.0 and < 6.0.0"
 # SHA-256 for sampling and for evidence revisions, on both targets.
 gleam_crypto = ">= 1.5.0 and < 2.0.0"
 
