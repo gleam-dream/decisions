@@ -8,3 +8,5 @@
 ```sh
 nix develop ../.. --command bash -c 'gleam build --warnings-as-errors && gleam test'
 ```
+
+- `bench` is a package that is not published. It holds the shared race and crash scenarios and the scale run. Run `gleam test` inside it too after a change to the store or the runtime.

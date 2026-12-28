@@ -1,4 +1,4 @@
-//// The scale run: H1 to H6 (`decisions_otp/scale`) against a real
+//// The scale run: H1 to H6 (`decisions_otp_bench/scale`) against a real
 //// PostgreSQL, the savepoint's cost and the NOTIFY latency. Not part of
 //// `gleam test`; run it with `bash scripts/test-postgres.sh scale` from the
 //// repository root. It prints one line per measurement.

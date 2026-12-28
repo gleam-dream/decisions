@@ -28,8 +28,8 @@ compare captures only on the same machine and method.
 
 ## Method
 
-- The workloads are written once, against a `decisions_otp/stress.Target`, in
-  `decisions_otp/scale` (H1 to H6 and use case 12). The PostgreSQL run adds the
+- The workloads are written once, against a `decisions_otp_bench/stress.Target`, in
+  `decisions_otp_bench/scale` (H1 to H6 and use case 12). The PostgreSQL run adds the
   cost of the savepoint, the port's `load` alone, one more append, and the delay
   of `NOTIFY` (`integrations/decisions_postgres/test/scale.gleam`).
 - Every workload asserts that its work was done as well as timing it: a count

@@ -79,7 +79,7 @@
   #answers(title: "Conformance suite", responsibility: [Show that an adapter meets each clause one process can observe.], interface: [`conformance.run(fresh)` with `fresh` returning an `Adapter(port:, inspect:, transaction:, cleanup:)`; `conformance.checks()` lists the named checks; failures are `Unmet`: `SetupFailed(reason)` or `CheckFailed(check, saw)`.], interactions: [Each check gets a fresh adapter and reads and writes only inside transactions that `transaction` opens: the port has no value that stands for "no transaction" (#adr(63)). Three checks drive a real desk over the adapter: every invariant holds, a refused release leaves nothing, and an early wake-up says when to come back.], invariants: [The core's own tests break an in-memory adapter in each clause in turn and show that the check naming it fails.], failure: [Every failing check is reported with what it saw; the suite does not stop at the first.])
   #points(
     [`decisions/testing.check(tx, inspection, audits)` reads every occurrence of the audited points through the inspection and their desks and reports each violation of I1 to I9, as the root design states them. `testing.audit(desk, effects:)` also counts the gated tool's effects for I1; `testing.audit_record(desk)` does not.],
-    [The clauses that need several processes are proved by `decisions_otp/stress`, which a store runs by building a target (#ctx("runtime")). #adr(6) records why the contract is executable.],
+    [The clauses that need several processes are proved by `decisions_otp_bench/stress`, which a store runs by building a target (#ctx("runtime")). #adr(6) records why the contract is executable.],
   )
 ])
 

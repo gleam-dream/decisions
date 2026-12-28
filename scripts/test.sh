@@ -4,7 +4,7 @@
 #   .                              the core package: build, gleam test
 #   examples/usage                 build, gleam test, both on JavaScript too
 #   integrations/decisions_otp     build, gleam test
-#   integrations/decisions_otp/bench  build only: its run is a measurement
+#   integrations/decisions_otp/bench  build, gleam test (its run is a measurement)
 #   integrations/decisions_fabric  build, gleam test
 #   integrations/decisions_postgres  build, scripts/test-postgres.sh
 #   scripts/check_negative.sh      compiler-negative fixtures still fail
@@ -42,10 +42,7 @@ for package in . examples/usage integrations/decisions_otp integrations/decision
       ERL_LIBS="$PWD/build/dev/erlang" find "${sources[@]}" -name '*.erl' \
         -exec erlc -Werror ${includes[@]+"${includes[@]}"} -o "$native_output" {} +
     fi
-    case "$package" in
-    integrations/decisions_postgres | integrations/decisions_otp/bench) ;;
-    *) gleam test ;;
-    esac
+    if [[ $package != integrations/decisions_postgres ]]; then gleam test; fi
     if [[ $package == examples/usage ]]; then
       # The core on the JavaScript target; without Node.js this fails.
       gleam build --target javascript --warnings-as-errors

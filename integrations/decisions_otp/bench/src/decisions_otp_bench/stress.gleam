@@ -45,7 +45,7 @@
 //// A database adapter's test runs them like this:
 ////
 //// ```gleam
-//// import decisions_otp/stress
+//// import decisions_otp_bench/stress
 ////
 //// pub fn stress_test() {
 ////   let assert Ok(Nil) = stress.run(fresh_target, stress.default_load())

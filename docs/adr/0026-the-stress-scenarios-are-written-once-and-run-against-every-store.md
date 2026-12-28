@@ -2,6 +2,8 @@
 
 <a id="adr-0026"></a>
 
+The modules moved to `decisions_otp_bench` ([ADR-0112](0112-the-stress-scenarios-live-in-the-bench-package.md#adr-0112)).
+
 ## Decision
 
 - `decisions_otp/stress` holds the race and crash scenarios (A1 to A4, one key, the multi-process clauses of the port, B1, B2 and B4 to B7) against a `Target`, and `decisions_otp/scale` holds the H workloads and moderation at volume against the same target.

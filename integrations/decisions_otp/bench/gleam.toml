@@ -1,6 +1,8 @@
-# The scale run of decisions_otp: condition H and use case 12 against the
-# process-safe in-memory store. A separate package, so that the library
-# ships no benchmark. Run with `gleam run` in this directory.
+# The race and crash scenarios that every store of decisions is tested with
+# (`decisions_otp_bench/stress`) and the scale run: condition H and use case 12.
+# A separate package, so that the library ships neither. `gleam test` runs the
+# scenarios against the process-safe in-memory store, and `gleam run` the scale
+# run.
 name = "decisions_otp_bench"
 version = "0.1.0"
 target = "erlang"
@@ -10,5 +12,10 @@ licenses = ["Apache-2.0"]
 [dependencies]
 decisions = { path = "../../.." }
 decisions_otp = { path = ".." }
+gleam_erlang = ">= 1.0.0 and < 2.0.0"
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
+sinal = ">= 0.2.0 and < 0.4.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -1,12 +1,12 @@
 //// The scale run: condition H and use case 12 against the process-safe
 //// in-memory store, each on a fresh store. It prints the load and the
 //// machine with every number. The workloads are
-//// `decisions_otp/scale`'s, which another store can run unchanged.
+//// `decisions_otp_bench/scale`'s, which another store can run unchanged.
 
 import decisions/page
-import decisions_otp/scale
 import decisions_otp/store
-import decisions_otp/stress.{type Target}
+import decisions_otp_bench/scale
+import decisions_otp_bench/stress.{type Target}
 import gleam/int
 import gleam/io
 import gleam/list

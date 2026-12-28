@@ -1,5 +1,5 @@
-//// A `decisions_otp/stress.Target` over PostgreSQL, so the race and crash
-//// scenarios written once in `decisions_otp/stress` run against this
+//// A `decisions_otp_bench/stress.Target` over PostgreSQL, so the race and crash
+//// scenarios written once in `decisions_otp_bench/stress` run against this
 //// adapter.
 ////
 //// Each target lives in a schema of its own: its pool's `search_path`
@@ -31,7 +31,7 @@ import decisions_otp/backlog.{
   NotYet, NoticeJob, Pending, Received, Remove, SetAside, Submitted, TriggerJob,
   WakeJob,
 }
-import decisions_otp/stress.{type Target, Target}
+import decisions_otp_bench/stress.{type Target, Target}
 import decisions_postgres
 import decisions_postgres/internal/sql
 import decisions_postgres/queue

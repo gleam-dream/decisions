@@ -2,7 +2,7 @@
 # Breaks one rule at a time and checks that a test notices. Each patch under
 # fixtures/broken/ breaks one rule of a job's life in a store or a runtime.
 # Its first lines say which rule (`Rule:`), what runs (`Runs:`, `otp` for the
-# tests of decisions_otp, or the name of a shared scenario, which runs against
+# tests of decisions_otp and its bench, or the name of a shared scenario, which runs against
 # PostgreSQL), and what the failing output must hold (`Fails:`, one fragment a
 # line). The run must fail with every fragment. Before that, everything that
 # runs must pass without a patch.
@@ -24,7 +24,12 @@ trap 'rm -rf "$copy"' EXIT
 
 run() {
   case "$1" in
-  otp) (cd "$copy/integrations/decisions_otp" && gleam test) ;;
+  otp)
+    local status=0
+    (cd "$copy/integrations/decisions_otp" && gleam test) || status=1
+    (cd "$copy/integrations/decisions_otp/bench" && gleam test) || status=1
+    return "$status"
+    ;;
   *) (cd "$copy" && bash scripts/test-postgres.sh stress "$1") ;;
   esac
 }

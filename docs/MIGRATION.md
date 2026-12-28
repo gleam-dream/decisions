@@ -447,6 +447,14 @@ before, as `aside` shows them, where it carried 0.
 `runtime.Config.attempts` below 1 counts as 1: the first counted failure
 sets the job aside. No value is refused.
 
+### decisions_otp: the stress suite is no longer published
+
+`decisions_otp/stress` and `decisions_otp/scale` moved to the repository's
+`integrations/decisions_otp/bench` package, which is not on Hex. If you wrote a
+store and ran the scenarios against it, copy
+`integrations/decisions_otp/bench/src/decisions_otp_bench/stress.gleam` into your
+tests. `decisions/conformance` stays in `decisions`.
+
 ### decisions_postgres: work is set aside in the transaction that ends its job
 
 `decisions_postgres` sets a wake-up or a notice aside, and abandons a

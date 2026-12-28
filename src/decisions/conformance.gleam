@@ -31,8 +31,8 @@
 //// transaction loading an absent or a present id waits for the first, that
 //// uncommitted writes are invisible to other transactions, and that a
 //// process killed inside a transaction or a savepoint leaves nothing.
-//// The stress suites of `decisions_otp` and `decisions_postgres` check
-//// those.
+//// The stress scenarios in the repository check those for `decisions_otp`
+//// and `decisions_postgres`.
 ////
 //// ```gleam
 //// import decisions/conformance

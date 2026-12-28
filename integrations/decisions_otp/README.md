@@ -72,6 +72,13 @@ From this directory, in the repository's development shell:
 nix develop ../.. --command bash -c 'gleam build --warnings-as-errors && gleam test'
 ```
 
+The race and crash scenarios that both stores are tested with are in the `bench`
+package beside this one, which is not published:
+
+```sh
+cd bench && nix develop ../../.. --command gleam test
+```
+
 The scale run (condition H and use case 12 against the in-memory store)
 prints its load and the machine with every number; the retained capture is in
 [`docs/BENCHMARKS.md`](https://github.com/gleam-dream/decisions/blob/main/docs/BENCHMARKS.md):
