@@ -31,8 +31,8 @@
 //// transaction loading an absent or a present id waits for the first, that
 //// uncommitted writes are invisible to other transactions, and that a
 //// process killed inside a transaction or a savepoint leaves nothing.
-//// The stress suites of `decisions_otp` and `decisions_postgres` check
-//// those.
+//// The stress scenarios in the repository check those for `decisions_otp`
+//// and `decisions_postgres`.
 ////
 //// ```gleam
 //// import decisions/conformance
@@ -98,7 +98,7 @@ pub type Adapter(tx) {
 }
 
 /// A named check of one clause of the contract.
-pub type Check(tx) {
+type Check(tx) {
   Check(name: String, run: fn(Adapter(tx)) -> Result(Nil, String))
 }
 
@@ -111,7 +111,7 @@ pub type Unmet {
 }
 
 /// Every check, in the order `run` runs them.
-pub fn checks() -> List(Check(tx)) {
+fn checks() -> List(Check(tx)) {
   [
     Check("an absent id loads empty", absent_loads_empty),
     Check("an absent id takes its first entry once", first_entry_once),
@@ -169,7 +169,7 @@ pub fn run(
 }
 
 /// Run one check on a fresh adapter.
-pub fn run_check(
+fn run_check(
   check: Check(tx),
   fresh: fn() -> Result(Adapter(tx), String),
 ) -> Result(Nil, Unmet) {

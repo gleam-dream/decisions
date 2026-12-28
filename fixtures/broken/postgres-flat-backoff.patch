@@ -4,10 +4,10 @@ Fails: Failed waits
 Fails: ms after 2 failures
 
 diff --git a/integrations/decisions_postgres/test/stress_target.gleam b/integrations/decisions_postgres/test/stress_target.gleam
-index b1860ac..8a97b53 100644
+index a158bea..b5c108c 100644
 --- a/integrations/decisions_postgres/test/stress_target.gleam
 +++ b/integrations/decisions_postgres/test/stress_target.gleam
-@@ -416,7 +416,7 @@ fn backoff(earlier: String) -> String {
+@@ -393,7 +393,7 @@ fn backoff(earlier: String) -> String {
    int.to_string(retry_backoff_ms)
    <> " * (1 << greatest(0, least("
    <> earlier
@@ -15,4 +15,4 @@ index b1860ac..8a97b53 100644
 +  <> ", 0)))"
  }
  
- fn waiting_trigger(
+ /// The first of the triggers that no worker holds, claimed. Claimed, then read:

@@ -7,7 +7,7 @@ version = "0.8.0"
 target = "erlang"
 gleam = ">= 1.18.0"
 licenses = ["Apache-2.0"]
-description = "The BEAM around decisions: a process-safe store, a supervised runtime, isolated model calls, parallel replay, live notifications and a reusable stress suite."
+description = "The BEAM around decisions: a process-safe store, a supervised runtime, isolated model calls, parallel replay and live notifications."
 repository = { type = "github", user = "gleam-dream", repo = "decisions" }
 internal_modules = ["decisions_otp/internal", "decisions_otp/internal/*"]
 

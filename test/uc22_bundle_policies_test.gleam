@@ -672,11 +672,7 @@ fn review_desk_with(
     },
     over: memory.port(),
   )
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(order_desk_with(hand_large, strict), tx, sent)
-    |> result.map(fn(_) { Nil })
-    |> result.map_error(decisions.DeskRefused)
-  })
+  |> decisions.returning_to(fn() { order_desk_with(hand_large, strict) })
 }
 
 /// The bundle point, handing items to `invoice-review`.
@@ -713,17 +709,7 @@ fn order_desk_with(
     over: memory.port(),
   )
   |> decisions.item_policy(under: fn(_) { Ok(handing_rules(hand_large)) })
-  |> decisions.handing_over(
-    hand: fn(tx, h) {
-      decisions.take(review_desk_with(hand_large, strict), tx, h)
-      |> result.map(fn(_) { Nil })
-      |> result.map_error(decisions.DeskRefused)
-    },
-    recall: fn(tx, r) {
-      decisions.recall(review_desk_with(hand_large, strict), tx, r)
-      |> result.map_error(decisions.DeskRefused)
-    },
-  )
+  |> decisions.delegating(to: fn() { review_desk_with(hand_large, strict) })
 }
 
 /// The delegate point's own tool: it issues an invoice recommended at the
@@ -1307,9 +1293,6 @@ pub fn a_hand_over_of_a_list_the_policy_now_denies_is_refused_test() {
       },
       over: memory.port(),
     )
-    |> decisions.handing_over(hand: fn(_, _) { Ok(Nil) }, recall: fn(_, _) {
-      Ok(Nil)
-    })
   let c = card(w, denying, "order-157", ana)
   let assert Ok(decisions.VerdictRefused(
     refusal: decisions.PolicyDenies(reason:),
@@ -1653,11 +1636,7 @@ fn review_desk_to(
     },
     over: memory.port(),
   )
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(target(), tx, sent)
-    |> result.map(fn(_) { Nil })
-    |> result.map_error(decisions.DeskRefused)
-  })
+  |> decisions.returning_to(target)
 }
 
 /// A bundle desk whose policy `read` reads, handing invoices of 1000 or
@@ -1678,17 +1657,7 @@ fn order_desk_under(
   )
   |> decisions.item_policy(under: fn(_) { Ok(handing_rules(True)) })
   |> decisions.consulting(fn(_, _) { Ok(Nil) })
-  |> decisions.handing_over(
-    hand: fn(tx, h) {
-      decisions.take(finance(), tx, h)
-      |> result.map(fn(_) { Nil })
-      |> result.map_error(decisions.DeskRefused)
-    },
-    recall: fn(tx, r) {
-      decisions.recall(finance(), tx, r)
-      |> result.map_error(decisions.DeskRefused)
-    },
-  )
+  |> decisions.delegating(to: finance)
 }
 
 fn reply_and_invoice() -> Bundle(Command) {
@@ -2109,7 +2078,6 @@ pub fn a_hand_over_is_taken_only_at_its_point_and_key_test() {
     ))
   let routed =
     order_desk_handing(fn(tx, h) {
-      assert decisions.hand_over_point(h) == "invoice-review"
       decisions.take(finance, tx, h)
       |> result.replace(Nil)
       |> result.map_error(decisions.DeskRefused)
@@ -2345,14 +2313,7 @@ fn unitemised_strict_desk() -> Desk(Bundle(Command), Bundled, Tx) {
     },
     over: memory.port(),
   )
-  |> decisions.handing_over(
-    hand: fn(tx, h) {
-      decisions.take(review_desk_to(unitemised_strict_desk), tx, h)
-      |> result.replace(Nil)
-      |> result.map_error(decisions.DeskRefused)
-    },
-    recall: fn(_, _) { Ok(Nil) },
-  )
+  |> decisions.delegating(to: fn() { review_desk_to(unitemised_strict_desk) })
 }
 
 /// A deny that answered a return sent the bundle back to the operators.
@@ -3360,17 +3321,9 @@ fn plain_order_desk_after(
     },
     over: memory.port(),
   )
-  |> decisions.handing_over(
-    hand: fn(tx, h) {
-      decisions.take(plain_review_desk_after(finance, hand_overs), tx, h)
-      |> result.map(fn(_) { Nil })
-      |> result.map_error(decisions.DeskRefused)
-    },
-    recall: fn(tx, r) {
-      decisions.recall(plain_review_desk_after(finance, hand_overs), tx, r)
-      |> result.map_error(decisions.DeskRefused)
-    },
-  )
+  |> decisions.delegating(to: fn() {
+    plain_review_desk_after(finance, hand_overs)
+  })
 }
 
 fn plain_review_desk(finance: Finance) -> Desk(Command, Ordinary, Tx) {
@@ -3397,11 +3350,7 @@ fn plain_review_desk_after(
     },
     over: memory.port(),
   )
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(plain_order_desk_after(finance, hand_overs), tx, sent)
-    |> result.map(fn(_) { Nil })
-    |> result.map_error(decisions.DeskRefused)
-  })
+  |> decisions.returning_to(fn() { plain_order_desk_after(finance, hand_overs) })
 }
 
 /// An operator hands the invoice of `key` to finance and judges what

@@ -231,11 +231,7 @@ fn review(
     under: fn(_) { Ok(kit.ask()) },
     over: decisions_postgres.port(env.store),
   )
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(orders(env, bundle_point, point), tx, sent)
-    |> result.map(fn(_) { Nil })
-    |> result.map_error(decisions.DeskRefused)
-  })
+  |> decisions.returning_to(fn() { orders(env, bundle_point, point) })
 }
 
 /// A bundle point whose replies are pre-approved and whose other commands
@@ -285,17 +281,7 @@ fn orders(
     over: decisions_postgres.port(env.store),
   )
   |> decisions.item_policy(under: fn(_) { Ok(items) })
-  |> decisions.handing_over(
-    hand: fn(tx, h) {
-      decisions.take(review(env, review_point, point), tx, h)
-      |> result.map(fn(_) { Nil })
-      |> result.map_error(decisions.DeskRefused)
-    },
-    recall: fn(tx, r) {
-      decisions.recall(review(env, review_point, point), tx, r)
-      |> result.map_error(decisions.DeskRefused)
-    },
-  )
+  |> decisions.delegating(to: fn() { review(env, review_point, point) })
 }
 
 pub fn a_hand_over_and_its_return_round_trip_through_the_store_test() {

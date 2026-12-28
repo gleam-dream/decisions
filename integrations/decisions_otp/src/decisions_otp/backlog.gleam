@@ -7,7 +7,7 @@
 //// `decisions_otp/store.backlog` implements it over the process-safe
 //// in-memory store. Another store implements it over its own tables and
 //// can then run `decisions_otp/runtime` and the scenarios of
-//// `decisions_otp/stress` unchanged.
+//// `decisions_otp_bench/stress` unchanged.
 ////
 //// What an implementation must guarantee:
 ////

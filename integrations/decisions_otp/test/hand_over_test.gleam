@@ -49,11 +49,7 @@ fn review() -> Desk(String, Ordinary, Tx) {
     under: fn(_) { Ok(lab.asking("finance")) },
     over: store.port(),
   )
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(orders(), tx, sent)
-    |> result.map(fn(_) { Nil })
-    |> result.map_error(decisions.DeskRefused)
-  })
+  |> decisions.returning_to(orders)
 }
 
 fn orders() -> Desk(Bundle(String), Bundled, Tx) {
@@ -92,17 +88,7 @@ fn orders() -> Desk(Bundle(String), Bundled, Tx) {
     over: store.port(),
   )
   |> decisions.item_policy(under: fn(_) { Ok(items) })
-  |> decisions.handing_over(
-    hand: fn(tx, h) {
-      decisions.take(review(), tx, h)
-      |> result.map(fn(_) { Nil })
-      |> result.map_error(decisions.DeskRefused)
-    },
-    recall: fn(tx, r) {
-      decisions.recall(review(), tx, r)
-      |> result.map_error(decisions.DeskRefused)
-    },
-  )
+  |> decisions.delegating(to: review)
 }
 
 fn read(

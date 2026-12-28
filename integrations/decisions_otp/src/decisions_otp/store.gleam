@@ -185,7 +185,7 @@ pub type Clock {
   Wall
   /// A clock stopped at `at`: it moves only when `advance` moves it, so a
   /// test reads the same time twice. It breaks the port's clause that
-  /// `now` is the wall clock, so `decisions_otp/stress` needs `Wall`.
+  /// `now` is the wall clock, so `decisions_otp_bench/stress` needs `Wall`.
   Stopped(at: Timestamp)
 }
 
@@ -1500,7 +1500,7 @@ pub fn unsubscribe(store: Store, subscription: Subscription) -> Nil {
 // -- The backlog ------------------------------------------------------------------------
 
 /// The store's backlog, for `decisions_otp/runtime` and
-/// `decisions_otp/stress`.
+/// `decisions_otp_bench/stress`.
 pub fn backlog(store: Store) -> Backlog(Tx) {
   Backlog(
     transaction: fn(body) { transaction(store, body) },

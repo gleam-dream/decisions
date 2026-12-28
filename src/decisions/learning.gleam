@@ -737,8 +737,8 @@ pub type ExportError {
 /// with every input resolved. It needs nothing else to be replayed. Only
 /// `example` builds one and only `widened` changes one, so its reads hold
 /// one content for each read, and `sources` gives every reader what it
-/// received. Read it with `as_of`, `known`, `prompt`, `context`, `reads`
-/// and `expansions`.
+/// received. Read it with `known`, `context`, `reads` and `expansions`,
+/// or whole, with its time and its prompt, as JSON.
 pub opaque type Example(output) {
   Example(
     as_of: Timestamp,
@@ -750,19 +750,9 @@ pub opaque type Example(output) {
   )
 }
 
-/// The time the example was exported as of.
-pub fn as_of(example: Example(o)) -> Timestamp {
-  example.as_of
-}
-
 /// The occurrence folded from only the entries up to `as_of`.
 pub fn known(example: Example(o)) -> Occurrence(o) {
   example.known
-}
-
-/// The prompt the archive's renderer built from the context.
-pub fn prompt(example: Example(o)) -> String {
-  example.prompt
 }
 
 /// Each context reference with its content.

@@ -108,16 +108,6 @@ pub fn version(policy: ItemPolicy) -> Int {
   policy.version
 }
 
-/// The rules, in the order they are read.
-pub fn rules(policy: ItemPolicy) -> List(Rule) {
-  policy.rules
-}
-
-/// The answer when no rule holds.
-pub fn otherwise(policy: ItemPolicy) -> Answer {
-  policy.otherwise
-}
-
 /// The pre-judgment of one command, from its facts. The rules are read in
 /// order and the first whose condition holds decides; a condition that
 /// cannot be told (a fact absent or of another type) stops the reading
@@ -187,14 +177,6 @@ pub fn delegates(policy: ItemPolicy) -> List(String) {
     }
   })
   |> list.unique
-}
-
-/// Why `new` refused, as one line of text, for an operator.
-pub fn describe_malformed(malformed: Malformed) -> String {
-  case malformed {
-    DenyWithoutReason -> "pre-denies with no reason category"
-    HandToNobody -> "hands a command to no point"
-  }
 }
 
 // -- As data --------------------------------------------------------------------

@@ -637,15 +637,6 @@ pub fn verdict(
   blueprint.decode_json(wire.verdict_codec(output), text)
 }
 
-/// A verdict as JSON text, as a client sends it back, with a corrected
-/// output's numbers exact.
-pub fn verdict_to_json(
-  verdict: Verdict(o),
-  output: Codec(o),
-) -> Result(String, String) {
-  wire.verdict(verdict, output) |> result.map(value.to_string)
-}
-
 /// The ticket fields of a card document, read back by a client.
 pub fn ticket_decoder() -> decode.Decoder(decisions.Ticket) {
   use occurrence <- decode.field("occurrence", key.decoder())

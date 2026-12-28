@@ -407,7 +407,7 @@ The script starts a throwaway PostgreSQL 17 cluster, sets
 Plain `gleam test` fails without that URL.
 
 The suite also runs the shared race and crash scenarios of
-`decisions_otp/stress` (a dev-dependency) against PostgreSQL, through a
+`decisions_otp_bench/stress` (a dev-dependency) against PostgreSQL, through a
 `Target` in `test/stress_target.gleam`. Production delivery of wake-ups and
 settlement notices is Grind's (`wake_worker`, `settlement_worker`); the
 `Backlog` in that test module, and its test-only trigger table, exist only so

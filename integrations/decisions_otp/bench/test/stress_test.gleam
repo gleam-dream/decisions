@@ -3,24 +3,28 @@
 
 import decisions/conformance
 import decisions/store
-import decisions_otp/stress
+import decisions_otp_bench/stress
 import gleam/list
 import gleam/result
 import gleam/string
-import support/lab
+import support/quick
 
 fn run(prefix: String) -> Nil {
   run_at(prefix, stress.default_load())
 }
 
 fn run_at(prefix: String, load: stress.Load) -> Nil {
-  lab.quiet()
+  quick.quiet()
   let assert [scenario] =
     list.filter(stress.scenarios(), fn(scenario) {
       string.starts_with(scenario.name, prefix)
     })
   let outcome =
-    stress.run_scenario(scenario, fn() { stress.in_memory(lab.config()) }, load)
+    stress.run_scenario(
+      scenario,
+      fn() { stress.in_memory(quick.config()) },
+      load,
+    )
   assert outcome == Ok(Nil)
 }
 
@@ -44,7 +48,7 @@ pub fn a4_test() {
 /// to cover. A store that refuses to write one of them does not pass, and
 /// the scenario names the ending, whichever way the walk goes.
 pub fn a4_names_an_ending_the_store_cannot_write_test() {
-  lab.quiet()
+  quick.quiet()
   let assert [walk] =
     list.filter(stress.scenarios(), fn(scenario) {
       string.starts_with(scenario.name, "A4 ")
@@ -53,7 +57,9 @@ pub fn a4_names_an_ending_the_store_cannot_write_test() {
   let outcome =
     stress.run_scenario(
       walk,
-      fn() { stress.in_memory(lab.config()) |> result.map(without(_, ending)) },
+      fn() {
+        stress.in_memory(quick.config()) |> result.map(without(_, ending))
+      },
       stress.light_load(),
     )
   let assert Error(stress.Failed(saw:, ..)) = outcome as ending

@@ -1,5 +1,5 @@
 //// The workloads of condition H and use case 12, written once against a
-//// `decisions_otp/stress.Target`, so that any store can be measured with
+//// `decisions_otp_bench/stress.Target`, so that any store can be measured with
 //// the same work. Each returns what it measured; printing and the
 //// statement of load and machine belong to the caller (the `bench`
 //// package beside this one prints them for the in-memory store).
@@ -8,7 +8,7 @@
 //// count that does not match is an `Error`, not a number.
 ////
 //// ```gleam
-//// import decisions_otp/scale
+//// import decisions_otp_bench/scale
 ////
 //// let assert Ok(ms) = scale.h1(target, count: 10_000, processes: 4)
 //// ```
@@ -28,7 +28,7 @@ import decisions/vocabulary.{
 }
 import decisions_otp/replay
 import decisions_otp/runtime
-import decisions_otp/stress.{type Target}
+import decisions_otp_bench/stress.{type Target}
 import gleam/erlang/process
 import gleam/int
 import gleam/list

@@ -111,17 +111,7 @@ pub fn orders() -> decisions.Desk(Bundle(Command), decisions.Bundled, Tx) {
     )
     |> result.replace_error("malformed item policy")
   })
-  |> decisions.handing_over(
-    hand: fn(tx, hand_over) {
-      decisions.take(invoice_review(), tx, hand_over)
-      |> result.replace(Nil)
-      |> result.map_error(decisions.DeskRefused)
-    },
-    recall: fn(tx, recall) {
-      decisions.recall(invoice_review(), tx, recall)
-      |> result.map_error(decisions.DeskRefused)
-    },
-  )
+  |> decisions.delegating(to: invoice_review)
 }
 
 /// The delegate point: finance judges one command, and its result returns
@@ -152,11 +142,7 @@ pub fn invoice_review() -> decisions.Desk(Command, decisions.Ordinary, Tx) {
     },
     over: memory.port(),
   )
-  |> decisions.returning(with: fn(tx, sent) {
-    decisions.returned(orders(), tx, sent)
-    |> result.replace(Nil)
-    |> result.map_error(decisions.DeskRefused)
-  })
+  |> decisions.returning_to(orders)
 }
 
 fn named(name: String) -> vocabulary.Item {

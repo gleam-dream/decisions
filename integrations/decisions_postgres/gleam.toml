@@ -32,6 +32,7 @@ pgo = ">= 0.20.0 and < 0.21.0"
 
 [dev-dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
-# The shared race and crash scenarios (`decisions_otp/stress`), run against
-# this adapter in the test suite only.
+# The shared race and crash scenarios (`decisions_otp_bench/stress`), run
+# against this adapter in the test suite only, and the `Backlog` they drive.
 decisions_otp = { path = "../decisions_otp" }
+decisions_otp_bench = { path = "../decisions_otp/bench" }

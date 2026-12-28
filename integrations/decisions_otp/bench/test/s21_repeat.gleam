@@ -1,19 +1,20 @@
 //// Every S21 scenario against the process-safe store at
 //// the default load, a hundred times each, one line per run (and the
 //// scenarios' TALLY lines), failing at the end when any run failed:
-//// `nix develop -c gleam run -m s21_repeat` from integrations/decisions_otp.
+//// `nix develop -c gleam run -m s21_repeat` from
+//// integrations/decisions_otp/bench.
 
-import decisions_otp/stress
+import decisions_otp_bench/stress
 import gleam/int
 import gleam/io
 import gleam/list
 import gleam/string
-import support/lab
+import support/quick
 
 const runs = 100
 
 pub fn main() -> Nil {
-  lab.quiet()
+  quick.quiet()
   let s21 =
     list.filter(stress.scenarios(), fn(scenario) {
       string.starts_with(scenario.name, "S21")
@@ -29,7 +30,7 @@ pub fn main() -> Nil {
             let outcome =
               stress.run_scenario(
                 scenario,
-                fn() { stress.in_memory(lab.config()) },
+                fn() { stress.in_memory(quick.config()) },
                 stress.default_load(),
               )
             case outcome {

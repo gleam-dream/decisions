@@ -1,11 +1,11 @@
-//// The shared race and crash scenarios of `decisions_otp/stress`, run
+//// The shared race and crash scenarios of `decisions_otp_bench/stress`, run
 //// against PostgreSQL at the light load, one test per scenario so each has
 //// gleeunit's whole time limit (50 s) to itself; run together in one test
 //// they exceeded it on a loaded machine. The default load runs with
 //// `bash scripts/test-postgres.sh stress`. `every_scenario_has_a_test`
 //// fails when the shared list gains one that has no test here.
 
-import decisions_otp/stress
+import decisions_otp_bench/stress
 import gleam/list
 import gleam/string
 import stress_target

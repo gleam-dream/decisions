@@ -3,7 +3,7 @@
 //// with `stress`, the shared scenarios at their default load, or only the
 //// one whose name follows; with `s21`, the expectation races ten times each.
 
-import decisions_otp/stress
+import decisions_otp_bench/stress
 import decisions_postgres/expectation_races_test
 import gleam/int
 import gleam/io
