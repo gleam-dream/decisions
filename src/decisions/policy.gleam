@@ -377,14 +377,6 @@ pub fn sets(eligible: Eligible) -> List(String) {
   }
 }
 
-/// Every fact the policy reads, each once.
-pub fn reads(policy: Policy) -> List(String) {
-  conditions(policy)
-  |> list.flat_map(uses)
-  |> list.map(fn(used) { used.0 })
-  |> list.unique
-}
-
 /// Refuse a policy that reads a fact not in `declared` or compares a fact
 /// as the wrong type. Every fault is listed. `waited_minutes` is always
 /// declared.
@@ -442,21 +434,6 @@ pub fn describe(fault: Fault) -> String {
       "declares \"" <> fact <> "\", a name kept for a bundle's judgment count"
     UndeclaredDelegate(point:) ->
       "hands a command to \"" <> point <> "\", which the point does not declare"
-  }
-}
-
-/// Why `new` refused a policy, as one line of text, for an operator.
-pub fn describe_malformed(malformed: Malformed) -> String {
-  case malformed {
-    TooFewApprovals(count:) ->
-      "asks for " <> int.to_string(count) <> " approvals"
-    SampleOutOfRange(per_cent:) ->
-      "samples " <> int.to_string(per_cent) <> " per cent"
-    NestedSeveral -> "counts approvals with a Several inside another Several"
-    EmptyEither -> "asks an Either with no alternative"
-    NonPositiveHold(milliseconds:) ->
-      "holds a proceed for " <> int.to_string(milliseconds) <> " ms"
-    DenyWithoutReason -> "denies with no reason category"
   }
 }
 

@@ -825,7 +825,7 @@ pub fn has_lapsed(occurrence: Occurrence(o), now: Timestamp) -> Bool {
 
 /// When the occurrence next needs attention: the end of its validity while
 /// it waits, the end of its hold while it is held.
-pub fn due(occurrence: Occurrence(o)) -> Option(Timestamp) {
+fn due(occurrence: Occurrence(o)) -> Option(Timestamp) {
   case occurrence.status {
     Recommended(_) | Awaiting(_) | WaitingForReturns -> occurrence.valid_until
     Held(until:, ..) -> Some(until)

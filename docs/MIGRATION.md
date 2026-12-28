@@ -284,6 +284,20 @@ because the two desks name each other.
   record holds each result: read its `returned` entries.
 - No stored record changes.
 
+### decisions: functions that nothing called are gone
+
+No known application used these. Each has another way, or was an internal step.
+
+| Removed                                                                                                                             | Instead                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `decisions.verdicts`                                                                                                                | `decisions.allowed` on a card                         |
+| `learning.as_of`, `learning.prompt`                                                                                                 | the fields `as_of` and `prompt` of the example's JSON |
+| `policy.reads`                                                                                                                      | `policy.to_json`, or your own list of the facts       |
+| `item_policy.rules`, `item_policy.otherwise`                                                                                        | `item_policy.to_json`                                 |
+| `policy.describe_malformed`, `item_policy.describe_malformed`                                                                       | a `case` on `Malformed`                               |
+| `view.verdict_to_json`                                                                                                              | the client writes the JSON that `view.verdict` reads  |
+| `decisions.item_declared`, `decisions.item_facts`, `occurrence.due`, `ending.admits`, `conformance.checks`, `conformance.run_check` | internal; `conformance.run` runs every check          |
+
 ### decisions: a turn's verdict takes an optional surface
 
 `Deciding` and `Reviewing`, the inputs of `decisions.turn`, take

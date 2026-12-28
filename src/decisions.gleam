@@ -332,7 +332,7 @@ pub fn delegates(point: Point(o, k)) -> List(String) {
 }
 
 /// Every fact an item policy for this point may read, with its type.
-pub fn item_declared(point: Point(o, k)) -> List(#(String, Kind)) {
+fn item_declared(point: Point(o, k)) -> List(#(String, Kind)) {
   case point.after_correction {
     AsksAgain(items: ops) ->
       list.reverse(ops.item_facts)
@@ -343,7 +343,7 @@ pub fn item_declared(point: Point(o, k)) -> List(#(String, Kind)) {
 
 /// The facts of the item named `item` in `output`, as an item policy reads
 /// them: each declared item fact, computed from that item's command.
-pub fn item_facts(point: Point(o, k), output: o, item: String) -> Facts {
+fn item_facts(point: Point(o, k), output: o, item: String) -> Facts {
   case point.after_correction {
     AsksAgain(items: ops) ->
       list.reverse(ops.item_facts)
@@ -482,11 +482,6 @@ pub fn name(point: Point(o, k)) -> String {
 /// The point's output codec.
 pub fn codec(point: Point(o, k)) -> Codec(o) {
   point.output
-}
-
-/// The verdicts the point allows.
-pub fn verdicts(point: Point(o, k)) -> Verdicts {
-  point.verdicts
 }
 
 /// Every fact a policy for this point may read, with its type.

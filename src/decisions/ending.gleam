@@ -45,7 +45,7 @@ pub type ExpiryCause {
 
 /// How a record ended by expiry, as its head keeps it.
 ///
-/// Each stage admits only some causes, and `admits` says which:
+/// Each stage admits only some causes:
 /// `Abandoned` and `GaveUp` end only an expectation, `Recalled` ends only
 /// an occurrence, and `DeadlinePassed` and `Superseded` end either. The
 /// fold writes no other pair, `decoder` refuses one, and an adapter's head
@@ -65,7 +65,7 @@ pub type Ending {
 }
 
 /// Whether the ending's stage admits its cause.
-pub fn admits(ending: Ending) -> Bool {
+fn admits(ending: Ending) -> Bool {
   case ending {
     BeforeRecommendation(cause: DeadlinePassed)
     | BeforeRecommendation(cause: Superseded(_))
